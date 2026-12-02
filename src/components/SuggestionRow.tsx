@@ -1,4 +1,5 @@
-import { memo, useCallback, useState } from 'react';
+import { memo, useCallback, useRef, useState } from 'react';
+import { selectDestination } from '../services/destinationTransition';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   Beer,
@@ -180,6 +181,7 @@ export const SuggestionRow = memo(function SuggestionRow({
   query,
   segment,
   prominent = false,
+  morphToRoutes = false,
 }: {
   item: Suggestion;
   onPress?: () => void;
@@ -189,7 +191,9 @@ export const SuggestionRow = memo(function SuggestionRow({
   query?: string;
   segment?: 'first' | 'middle' | 'last' | 'single';
   prominent?: boolean;
+  morphToRoutes?: boolean;
 }) {
+  const rowRef = useRef<View>(null);
   const [focused, setFocused] = useState(false);
   const s = useStrings();
   const meta = getSuggestionIconMeta(item);
@@ -198,9 +202,13 @@ export const SuggestionRow = memo(function SuggestionRow({
   const iconFg = prominent ? scheme.onPrimaryContainer : meta.fg;
 
   const handlePress = useCallback(() => {
-    if (onSelect) onSelect(item);
-    else onPress?.();
-  }, [item, onPress, onSelect]);
+    const select = () => {
+      if (onSelect) onSelect(item);
+      else onPress?.();
+    };
+    if (morphToRoutes) selectDestination(rowRef.current, item.title, select);
+    else select();
+  }, [item, morphToRoutes, onPress, onSelect]);
 
   // Oczyszczenie adresu z ewentualnych pozostałości numeru słupka (np. z pamięci podręcznej).
   let cleanAddress = (item.address || '')
@@ -218,6 +226,7 @@ export const SuggestionRow = memo(function SuggestionRow({
 
   return (
     <Pressable
+      ref={rowRef}
       onPress={handlePress}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}

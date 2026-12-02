@@ -62,9 +62,9 @@ import {
   RoutingService,
   SearchService,
   subscribeSavedRoutes,
-  recordTripSearch,
-  type LocationResult,
-} from '../src/services';
+} from '../src/services/api';
+import { recordTripSearch } from '../src/services/smartRanker';
+import type { LocationResult } from '../src/services/types';
 import { liveTracker } from '../src/services/liveTracker';
 import { useTrackedTrip } from '../src/services/notifications/useTrackedTrip';
 import {
@@ -107,6 +107,7 @@ import type {
 } from '../src/types/models';
 import { SavedPlacesRow, SAVED_PLACE_ICONS } from '../src/components/SavedPlacesRow';
 import { getSuggestionIconMeta, type SuggestionIconMeta } from '../src/components/SuggestionRow';
+import { takeDestinationSource } from '../src/services/destinationTransition';
 import { HomeThumbBar } from '../src/components/HomeThumbBar';
 import type { DockChip } from '../src/components/HomeDockChips';
 import {
@@ -117,9 +118,8 @@ import {
   LastTripPull,
   type LastTripOption,
 } from '../src/components/LastTripPull';
-import { SheetLoadingFallback } from '../src/components/SkeletonPulse';
+import { CardSkeletonFallback, SheetLoadingFallback } from '../src/components/SkeletonPulse';
 import { SmartHistoryList } from '../src/components/SmartHistoryList';
-import { SavedRoutesList } from '../src/components/SavedRoutesList';
 import type { SavedRoute } from '../src/types/models';
 import { getCity, suggestCityForCoords, type CityId } from '../src/cities';
 import { hasCityDb } from '../src/services/gtfsDatabase';
@@ -143,6 +143,9 @@ const ManagePlacesSheet = lazy(() =>
 );
 const CitySelectSheet = lazy(() =>
   import('../src/components/CitySelectSheet').then((m) => ({ default: m.CitySelectSheet })),
+);
+const SavedRoutesList = lazy(() =>
+  import('../src/components/SavedRoutesList').then((m) => ({ default: m.SavedRoutesList })),
 );
 
 /** Okno widoczności chipu biletu w docku: odjazd w ciągu 3 h. */
@@ -223,7 +226,7 @@ export default function HomeScreen() {
   const [boardedOrigin, setBoardedOrigin] = useState<BoardedTripOrigin | null>(null);
   const [dismissedOnboardKey, setDismissedOnboardKey] = useState<string | null>(null);
   const [liveVersion, setLiveVersion] = useState(0);
-  const [gtfsLoaded, setGtfsLoaded] = useState(() => gtfsStore.isLoaded);
+  const [gtfsLoaded, setGtfsLoaded] = useState(false);
   // Ref dla asynchronicznych fixów GPS: nie mogą nadpisać ręcznie wybranego startu.
   const isCustomStartRef = useRef(isCustomStart);
   isCustomStartRef.current = isCustomStart;
@@ -402,7 +405,9 @@ export default function HomeScreen() {
     useCallback(() => {
       if (!shouldWatchLive || hasSeenOnboardingSync() === false) return undefined;
       liveTracker.acquire();
-      if (!gtfsStore.isLoaded && getDataStatus().state === 'ready') {
+      if (gtfsStore.isLoaded) {
+        setGtfsLoaded(true);
+      } else if (getDataStatus().state === 'ready') {
         void gtfsStore.load().then(() => setGtfsLoaded(gtfsStore.isLoaded)).catch(() => {});
       }
       setLiveVersion((v) => v + 1);
@@ -1344,6 +1349,7 @@ export default function HomeScreen() {
           fromGps: fromCustom ? '0' : '1',
           boardedTrip: activeBoarded ? JSON.stringify(activeBoarded) : undefined,
           toId: to.id,
+          entrySource: takeDestinationSource(to.title),
           toTitle: to.title,
           toLat: String(to.lat),
           toLon: String(to.lon),
@@ -1759,15 +1765,17 @@ export default function HomeScreen() {
     );
 
   const savedRoutesContent = (
-    <SavedRoutesList
-      routes={orderedSavedRoutes}
-      activeId={trackedConnId}
-      ticketIds={ticketIds}
-      onSelect={handleSelectSavedRoute}
-      onRemove={handleRemoveSavedRoute}
-      onOpenTicket={handleOpenSavedTicket}
-      onUnpin={handleUnpinSavedRoute}
-    />
+    <Suspense fallback={<CardSkeletonFallback rows={3} />}>
+      <SavedRoutesList
+        routes={orderedSavedRoutes}
+        activeId={trackedConnId}
+        ticketIds={ticketIds}
+        onSelect={handleSelectSavedRoute}
+        onRemove={handleRemoveSavedRoute}
+        onOpenTicket={handleOpenSavedTicket}
+        onUnpin={handleUnpinSavedRoute}
+      />
+    </Suspense>
   );
 
   return (
@@ -2157,6 +2165,7 @@ export default function HomeScreen() {
         {sheetMode && (
           <Suspense fallback={<SheetLoadingFallback />}>
             <SearchSheet
+              morphToRoutes={sheetMode === 'destination'}
               query={query}
               loading={loading}
               error={searchError}
