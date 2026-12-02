@@ -1,4 +1,5 @@
-import React, { memo } from 'react';
+import React, { memo, useRef } from 'react';
+import { selectDestination } from '../services/destinationTransition';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { ChevronRight, History } from './icons';
 import { SpringPressable } from './SpringPressable';
@@ -32,6 +33,7 @@ const SmartHistoryRow = memo(function SmartHistoryRow({
   meta,
   onSelect,
 }: SmartHistoryRowProps) {
+  const rowRef = useRef<View>(null);
   const s = useStrings();
   const Icon = meta?.Icon ?? History;
 
@@ -42,38 +44,40 @@ const SmartHistoryRow = memo(function SmartHistoryRow({
   ];
 
   return (
-    <SpringPressable
-      onPress={() => onSelect(item)}
-      accessibilityRole="button"
-      accessibilityLabel={s.home.searchToA11y(item.title)}
-      scaleDelta={0.016}
-      opacityDelta={0.05}
-      haptic="selection"
-      style={[styles.card, ...cardRadii]}
-    >
-      <View style={styles.iconSlide}>
-        <View style={[styles.icon, { backgroundColor: meta?.bg ?? scheme.secondaryContainer }]}>
-          <Icon size={20} color={meta?.fg ?? scheme.onSecondaryContainer} />
-        </View>
-      </View>
-
-      <View style={styles.mid}>
-        <Text style={styles.title} numberOfLines={compact ? undefined : 1}>
-          {item.title}
-        </Text>
-        <Text style={styles.sub} numberOfLines={compact ? undefined : 1}>
-          {item.address}
-        </Text>
-      </View>
-
-      {!compact && (
-        <View style={styles.rightSlide}>
-          <View style={styles.rightPlaceholder}>
-            <ChevronRight size={17} color={scheme.onSurfaceVariant} />
+    <View ref={rowRef} collapsable={false}>
+      <SpringPressable
+        onPress={() => selectDestination(rowRef.current, item.title, () => onSelect(item))}
+        accessibilityRole="button"
+        accessibilityLabel={s.home.searchToA11y(item.title)}
+        scaleDelta={0.016}
+        opacityDelta={0.05}
+        haptic="selection"
+        style={[styles.card, ...cardRadii]}
+      >
+        <View style={styles.iconSlide}>
+          <View style={[styles.icon, { backgroundColor: meta?.bg ?? scheme.secondaryContainer }]}>
+            <Icon size={20} color={meta?.fg ?? scheme.onSecondaryContainer} />
           </View>
         </View>
-      )}
-    </SpringPressable>
+
+        <View style={styles.mid}>
+          <Text style={styles.title} numberOfLines={compact ? undefined : 1}>
+            {item.title}
+          </Text>
+          <Text style={styles.sub} numberOfLines={compact ? undefined : 1}>
+            {item.address}
+          </Text>
+        </View>
+
+        {!compact && (
+          <View style={styles.rightSlide}>
+            <View style={styles.rightPlaceholder}>
+              <ChevronRight size={17} color={scheme.onSurfaceVariant} />
+            </View>
+          </View>
+        )}
+      </SpringPressable>
+    </View>
   );
 });
 
