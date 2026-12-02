@@ -215,10 +215,16 @@ export default function RootLayout() {
     [],
   );
 
-  const routesScreenOptions = useMemo(
-    () => ({
-      fullScreenGestureEnabled: false,
-    }),
+  const routesScreenOptions = useCallback(
+    ({ route }: { route: { params?: Readonly<object> } }) => {
+      const params = route.params as
+        | { entrySource?: string; params?: { entrySource?: string } }
+        | undefined;
+      return {
+        fullScreenGestureEnabled: false,
+        ...(params?.entrySource || params?.params?.entrySource ? { animation: 'none' as const } : {}),
+      };
+    },
     [],
   );
 

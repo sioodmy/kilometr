@@ -12,7 +12,7 @@ import {
   View,
   type LayoutChangeEvent,
 } from 'react-native';
-import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useScreenTransitionSettled } from '../../src/hooks/useScreenTransitionSettled';
@@ -41,6 +41,7 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
+import { DestinationEntry } from '../../src/components/DestinationEntry';
 import { RouteLoadingView } from '../../src/components/RouteLoadingView';
 import { SpringPressable } from '../../src/components/SpringPressable';
 import { EarlierConnectionsPull } from '../../src/components/EarlierConnectionsPull';
@@ -183,7 +184,7 @@ function parseBoardedParam(raw?: string): BoardedTripOrigin | null {
 export default function RoutesScreen() {
   const s = useStrings();
   const insets = useSafeAreaInsets();
-  const transitionSettled = useScreenTransitionSettled();
+  const navigationSettled = useScreenTransitionSettled();
   const webLayout = useWebLayout();
   const { cityId } = useActiveCity();
   const cityDef = defaultLocationForCity(cityId);
@@ -200,6 +201,7 @@ export default function RoutesScreen() {
     [s],
   );
   const router = useRouter();
+  const navigation = useNavigation();
   const reduceMotion = useReducedMotion();
   const params = useLocalSearchParams<{
     fromId?: string;
@@ -212,6 +214,7 @@ export default function RoutesScreen() {
     boardedTrip?: string;
     toId?: string;
     toTitle: string;
+    entrySource?: string;
     toLat: string;
     toLon: string;
     directOnly?: string;
@@ -221,6 +224,18 @@ export default function RoutesScreen() {
     /** Id połączenia, do którego ma prowadzić przycisk „Trasa” w powiadomieniu. */
     open?: string;
   }>();
+
+  const [entrySettled, setEntrySettled] = useState(!params.entrySource || reduceMotion || webLayout.isMedium);
+  const transitionSettled = navigationSettled && entrySettled;
+  const handleEntrySettled = useCallback(() => {
+    setEntrySettled(true);
+    // Po wejściu przywracamy standardową animację powrotu rodzica.
+    if (params.entrySource) {
+      navigation.getParent()?.setOptions({
+        animation: reduceMotion || webLayout.isMedium ? 'none' : 'fade_from_bottom',
+      });
+    }
+  }, [navigation, params.entrySource, reduceMotion, webLayout.isMedium]);
 
   const [fromTitle, setFromTitle] = useState(params.fromTitle || cityDef.title);
   const [fromLat, setFromLat] = useState(Number(params.fromLat || cityDef.lat));
@@ -2595,7 +2610,7 @@ export default function RoutesScreen() {
     <GestureDetector gesture={pullPanGesture}>{flatListStage}</GestureDetector>
   );
 
-  return (
+  const screenContent = (
     <View style={[styles.safe, { paddingTop: insets.top }]}>
       {webLayout.isDesktop ? (
         <View style={styles.desktopSplit}>
@@ -2695,6 +2710,11 @@ export default function RoutesScreen() {
         </Suspense>
       )}
     </View>
+  );
+  return (
+    <DestinationEntry source={params.entrySource} title={params.toTitle} onSettled={handleEntrySettled}>
+      {screenContent}
+    </DestinationEntry>
   );
 }
 
