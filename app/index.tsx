@@ -107,6 +107,7 @@ import type {
 } from '../src/types/models';
 import { SavedPlacesRow, SAVED_PLACE_ICONS } from '../src/components/SavedPlacesRow';
 import { getSuggestionIconMeta, type SuggestionIconMeta } from '../src/components/SuggestionRow';
+import { takeDestinationSource } from '../src/services/destinationTransition';
 import { HomeThumbBar } from '../src/components/HomeThumbBar';
 import type { DockChip } from '../src/components/HomeDockChips';
 import {
@@ -1348,6 +1349,7 @@ export default function HomeScreen() {
           fromGps: fromCustom ? '0' : '1',
           boardedTrip: activeBoarded ? JSON.stringify(activeBoarded) : undefined,
           toId: to.id,
+          entrySource: takeDestinationSource(to.title),
           toTitle: to.title,
           toLat: String(to.lat),
           toLon: String(to.lon),
@@ -2163,6 +2165,7 @@ export default function HomeScreen() {
         {sheetMode && (
           <Suspense fallback={<SheetLoadingFallback />}>
             <SearchSheet
+              morphToRoutes={sheetMode === 'destination'}
               query={query}
               loading={loading}
               error={searchError}
