@@ -1,6 +1,8 @@
 import { useCallback } from 'react';
 import {
+  Platform,
   Pressable,
+  StyleSheet,
   type GestureResponderEvent,
   type PressableProps,
   type StyleProp,
@@ -35,7 +37,8 @@ export function SpringPressable({
   const press = useSharedValue(0);
 
   const animStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: 1 - press.value * scaleDelta }],
+    // Safari wyznacza cel kliknięcia po dotyku, więc nie zmniejszamy obszaru przycisku w PWA.
+    transform: Platform.OS === 'web' ? [] : [{ scale: 1 - press.value * scaleDelta }],
     opacity: 1 - press.value * opacityDelta,
   }));
 
@@ -78,9 +81,16 @@ export function SpringPressable({
       onPress={onPress ? handlePress : undefined}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
-      style={[animStyle, style]}
+      style={[animStyle, style, Platform.OS === 'web' && styles.web]}
     >
       {children}
     </AnimatedPressable>
   );
 }
+
+const styles = StyleSheet.create({
+  web: {
+    // Zaznaczenie tekstu ikony przerywa onPress w React Native Web na iOS.
+    userSelect: 'none',
+  },
+});
