@@ -52,11 +52,13 @@
     "patch-package": "8.0.1",
     "prettier": "^3.9.10",
     "react-native-web": "^0.21.4",
+    "sharp": "^0.35.5",
     "tsx": "^4.20.0",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.72.1"
   },
   "scripts": {
+    "generate:android-icons": "node scripts/generate-android-icons.mjs",
     "check:dead-code": "knip",
     "check:android-permissions": "node scripts/check-android-permissions.mjs",
     "check:permission-gate": "node --test scripts/check-android-permissions.test.mjs",
