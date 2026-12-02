@@ -27,6 +27,7 @@ import Animated, {
   useReducedMotion,
   useSharedValue,
   withTiming,
+  withSpring,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft, ChevronRight, LocateFixed, MapPin, MapPinned, Search, X } from './icons';
@@ -98,6 +99,7 @@ export const SearchSheet = memo(function SearchSheet({
   onChangeOrigin,
   onOpenLiveMap,
   closeOnSelect = true,
+  morphToRoutes = false,
 }: {
   open?: boolean;
   query: string;
@@ -115,6 +117,7 @@ export const SearchSheet = memo(function SearchSheet({
   onChangeOrigin?: () => void;
   onOpenLiveMap?: () => void;
   closeOnSelect?: boolean;
+  morphToRoutes?: boolean;
 }) {
   const inputRef = useRef<TextInput>(null);
   const [focused, setFocused] = useState(false);
@@ -168,7 +171,7 @@ export const SearchSheet = memo(function SearchSheet({
       backdropProgress.value = 1;
       return;
     }
-    translateY.value = withTiming(0, motion.enter);
+    translateY.value = withSpring(0, { ...motion.spring.spatialDefault, overshootClamping: true });
     backdropProgress.value = withTiming(1, motion.enter);
   }, [backdropProgress, reducedMotion, translateY]);
 
@@ -323,14 +326,33 @@ export const SearchSheet = memo(function SearchSheet({
               },
             );
           } else {
-            translateY.value = withTiming(0, motion.state);
+            translateY.value = withSpring(0, motion.spring.spatialDefault);
           }
         }),
-    [backdropProgress, reducedMotion, requestClose, targetSheetHeight, translateY, webLayout.isMedium],
+    [
+      backdropProgress,
+      reducedMotion,
+      requestClose,
+      targetSheetHeight,
+      translateY,
+      webLayout.isMedium,
+    ],
   );
 
   const sheetAnimatedStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],
+    borderTopLeftRadius: interpolate(
+      translateY.value,
+      [0, targetSheetHeight],
+      [shape.extraLarge, 48],
+      'clamp',
+    ),
+    borderTopRightRadius: interpolate(
+      translateY.value,
+      [0, targetSheetHeight],
+      [shape.extraLarge, 48],
+      'clamp',
+    ),
   }));
 
   const backdropAnimatedStyle = useAnimatedStyle(() => {
@@ -631,9 +653,10 @@ export const SearchSheet = memo(function SearchSheet({
           onSelect={handleSelect}
           segment={row.first ? (row.last ? 'single' : 'first') : row.last ? 'last' : 'middle'}
           prominent={row.prominent}
+          morphToRoutes={morphToRoutes}
         />
       ),
-    [handleLineSelect, handleOpenLiveMap, handleSelect, s, trimmed],
+    [handleLineSelect, handleOpenLiveMap, handleSelect, morphToRoutes, s, trimmed],
   );
 
   const listContentStyle = useMemo(
