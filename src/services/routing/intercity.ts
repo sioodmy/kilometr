@@ -51,8 +51,9 @@ const PLATFORM_BUFFER_SEC = 300;
 const RAIL_HORIZON_SEC = 6 * 3600;
 /** Ile pociągów poza zasięgiem nogi miejskiej dostaje doliczony dojazd. */
 const MAX_FOLLOW_UPS = 2;
-/** Ile połączeń kolejowych w trybie reverse dostaje nogę miejską. */
+/** Ile połączeń kolejowych na stację w trybie reverse dostaje nogę miejską. */
 const MAX_REVERSE_CITY_LEGS = 3;
+const MAX_NEARBY_GATEWAYS = 3;
 /** Maksymalna długość spaceru do stacji, żeby dokleić go jako nogę. */
 const MAX_WALK_TO_STATION_SEC = 30 * 60;
 /** Sąsiednie stacje liczone jako cel nogi kolejowej (Śródmieście obok Centralnej). */
@@ -92,8 +93,8 @@ function stationById(stopId: string): RailStation | undefined {
   return { stopId: s.stop_id, name: s.stop_name ?? s.stop_id, lat: s.stop_lat, lon: s.stop_lon };
 }
 
-/** Stacje bramowe aktywnego miasta (cities.ts railGateways → magazyn polska). */
-function gatewayStations(): RailStation[] {
+/** Dworce z konfiguracji i pobliskie stacje w obszarze aktywnego miasta. */
+function gatewayStations(lat: number, lon: number): RailStation[] {
   let gateways: string[] = [];
   try {
     gateways = getCity(getActiveCityIdSync()).railGateways;
@@ -104,6 +105,14 @@ function gatewayStations(): RailStation[] {
   for (const name of gateways) {
     const st = stationByName(name);
     if (st) out.push(st);
+  }
+  // Lokalne stacje pozwalają wsiąść po drodze, bez cofania do dworca głównego.
+  const nearby = [...stationIndex().values()]
+    .filter((station) => !isOutsideServiceArea(station.lat, station.lon))
+    .sort((a, b) => distanceMeters(lat, lon, a.lat, a.lon) - distanceMeters(lat, lon, b.lat, b.lon))
+    .slice(0, MAX_NEARBY_GATEWAYS);
+  for (const station of nearby) {
+    if (!out.some((gateway) => gateway.stopId === station.stopId)) out.push(station);
   }
   return out;
 }
@@ -591,7 +600,9 @@ export async function planIntercity(options: PlanOptions): Promise<IntercityPlan
       : undefined;
   }
 
-  const gateways = gatewayStations();
+  const gateways = originInsideCity
+    ? gatewayStations(options.fromLat, options.fromLon)
+    : gatewayStations(options.toLat, options.toLon);
   const bufferSec = Math.max(120, Math.round(options.trainMinTransferSec ?? PLATFORM_BUFFER_SEC));
 
   if (originInsideCity) {
@@ -650,22 +661,23 @@ async function planForward(
   bufferSec: number,
 ): Promise<IntercityPlanResult> {
   const arrivalMode = options.arriveBySec !== undefined && Number.isFinite(options.arriveBySec);
-  const railOptions = railQueryOptions(
-    options,
-    gateways.map((g) => g.stopId),
-    destinationStopIds,
-    gateways[0],
-    destination,
+  // Oddzielne zapytania zachowują warianty stacji do porównania pełnego dojazdu.
+  const railPromise = Promise.all(
+    gateways.map((gateway) =>
+      planConnections(
+        railQueryOptions(options, [gateway.stopId], destinationStopIds, gateway, destination),
+        polskaStore,
+      ),
+    ),
   );
-  const railPromise = planConnections(railOptions, polskaStore);
   const rawCombined: Connection[] = [];
 
   if (arrivalMode) {
     // "Bądź na": pociągi przyjeżdżające przed terminem, do każdego dolicz
     // nogę miejską "bądź na stacji o odjazd - bufor" (jak najpóźniej z domu).
-    const [rail] = await Promise.all([railPromise, gtfsStore.load()]);
+    const [railByGateway] = await Promise.all([railPromise, gtfsStore.load()]);
     const targets: Array<{ railConn: Connection; gateway: RailStation }> = [];
-    for (const railConn of rail.slice(0, MAX_REVERSE_CITY_LEGS + 2)) {
+    for (const railConn of railByGateway.flatMap((rail) => rail.slice(0, MAX_REVERSE_CITY_LEGS + 2))) {
       const firstTrain = firstTransitLeg(railConn);
       const gateway = gateways.find((g) => g.stopId === firstTrain?.fromStopId);
       if (firstTrain && gateway) targets.push({ railConn, gateway });
@@ -704,7 +716,7 @@ async function planForward(
     const cityMaxArrival = new Map<string, number>();
 
     await gtfsStore.load();
-    const [rail, gatewayResults] = await Promise.all([
+    const [railByGateway, gatewayResults] = await Promise.all([
       railPromise,
       Promise.all(
         gateways.map((gateway) =>
@@ -750,7 +762,7 @@ async function planForward(
     const currentSec = warsawNow(now).sec;
     const minDep = options.departureTimeSec ?? currentSec;
 
-    for (const railConn of rail) {
+    for (const railConn of railByGateway.flat()) {
       const firstTrain = firstTransitLeg(railConn);
       if (!firstTrain) continue;
       const gatewayId = firstTrain.fromStopId ?? '';
@@ -836,25 +848,28 @@ async function planReverse(
 ): Promise<IntercityPlanResult> {
   const arrivalMode = options.arriveBySec !== undefined && Number.isFinite(options.arriveBySec);
   const deadline = arrivalMode ? (options.arriveBySec as number) : undefined;
-  const railOptions = railQueryOptions(
-    arrivalMode
-      ? { ...options, arriveBySec: Math.max(0, (deadline ?? 0) - REVERSE_ARRIVAL_CITY_MARGIN_SEC) }
-      : options,
-    [originStation.stopId],
-    gateways.map((g) => g.stopId),
-    originStation,
-    gateways[0],
-  );
-  const [rail] = await Promise.all([planConnections(railOptions, polskaStore), gtfsStore.load()]);
+  const railOptions = arrivalMode
+    ? { ...options, arriveBySec: Math.max(0, (deadline ?? 0) - REVERSE_ARRIVAL_CITY_MARGIN_SEC) }
+    : options;
+  const [railByGateway] = await Promise.all([
+    Promise.all(
+      gateways.map((gateway) =>
+        planConnections(
+          railQueryOptions(railOptions, [originStation.stopId], [gateway.stopId], originStation, gateway),
+          polskaStore,
+        ),
+      ),
+    ),
+    gtfsStore.load(),
+  ]);
 
   const candidates: Array<{ railConn: Connection; gateway: RailStation; cityDepart: number }> = [];
-  for (const railConn of rail) {
+  for (const railConn of railByGateway.flatMap((rail) => rail.slice(0, MAX_REVERSE_CITY_LEGS))) {
     const arriveStationId = lastTransitLeg(railConn)?.toStopId;
     const gateway = gateways.find((g) => g.stopId === arriveStationId);
     if (!gateway) continue;
     const railArrive = railConn.arrivalSec ?? 0;
     candidates.push({ railConn, gateway, cityDepart: railArrive + bufferSec });
-    if (candidates.length >= MAX_REVERSE_CITY_LEGS + 2) break;
   }
 
   const cityLists = await Promise.all(
@@ -879,7 +894,7 @@ async function planReverse(
   );
 
   const rawCombined: Connection[] = [];
-  for (let i = 0; i < candidates.length && rawCombined.length < MAX_REVERSE_CITY_LEGS; i++) {
+  for (let i = 0; i < candidates.length; i++) {
     const { railConn, cityDepart } = candidates[i];
     // Noga miejska musi zaczynać się po przyjeździe pociągu (+ bufor).
     const best = cityLists[i]

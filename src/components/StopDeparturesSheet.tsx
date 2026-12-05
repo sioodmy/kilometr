@@ -21,9 +21,17 @@ import {
   type TransitLine,
 } from '../services/lineTimetable';
 import { motion } from '../theme/motion';
-import { DesktopSheetTopSpacer, getDesktopSheetProps, useEscapeKey, useWebLayout } from '../theme/layout';
+import {
+  DESKTOP_SHEET_TOP_SPACER_HEIGHT,
+  DesktopSheetTopSpacer,
+  getDesktopSheetProps,
+  useEscapeKey,
+  useWebLayout,
+} from '../theme/layout';
 import { useSheetBackHandler } from '../hooks/useSheetBackHandler';
 import { scheme, shape, type } from '../theme/tokens';
+
+const HANDLE_HEIGHT = 24;
 
 export interface StopDeparturesSheetProps {
   line: TransitLine;
@@ -63,16 +71,17 @@ export function StopDeparturesSheet({
   const webLayout = useWebLayout();
   const { height: windowHeight } = useWindowDimensions();
   const desktopHeight = Math.min(windowHeight - 96, 680);
+  const sheetHeight = webLayout.isMedium
+    ? desktopHeight
+    : Math.min(Math.round(windowHeight * 0.74), windowHeight - insets.top);
+  const handleHeight = webLayout.isMedium ? DESKTOP_SHEET_TOP_SPACER_HEIGHT : HANDLE_HEIGHT;
   const sheetProps = getDesktopSheetProps(webLayout, insets.bottom, 560, desktopHeight);
   const sheetRef = useRef<BottomSheet>(null);
   useEscapeKey(true, () => sheetRef.current?.close());
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  const snapPoints = useMemo(
-    () => (webLayout.isMedium ? [desktopHeight] : ['74%', '92%']),
-    [desktopHeight, webLayout.isMedium],
-  );
+  const snapPoints = useMemo(() => [sheetHeight], [sheetHeight]);
   const animationConfigs = useBottomSheetSpringConfigs(motion.sheet);
   const renderBackdrop = useCallback(
     (props: BottomSheetBackdropProps) => (
@@ -113,6 +122,7 @@ export function StopDeparturesSheet({
       detached={sheetProps.detached}
       style={sheetProps.sheetStyle}
       enablePanDownToClose={!webLayout.isMedium}
+      enableContentPanningGesture={false}
       onChange={onSheetChange}
       onClose={() => onCloseRef.current()}
       backgroundStyle={[styles.sheet, sheetProps.backgroundExtraStyle]}
@@ -120,7 +130,7 @@ export function StopDeparturesSheet({
       handleIndicatorStyle={styles.handle}
       backdropComponent={renderBackdrop}
     >
-      <View style={styles.container} accessibilityViewIsModal>
+      <View style={{ height: Math.max(0, sheetHeight - handleHeight) }} accessibilityViewIsModal>
         <View style={styles.header}>
           <View style={styles.headerIdentity}>
             <LineBadge line={line.shortName} mode={line.mode} size="medium" />
@@ -216,11 +226,13 @@ export function StopDeparturesSheet({
         </View>
 
         <BottomSheetScrollView
+          style={styles.scroll}
           contentContainerStyle={[
             styles.scrollContent,
             { paddingBottom: Math.max(insets.bottom, 16) + 20 },
           ]}
-          showsVerticalScrollIndicator={false}
+          showsVerticalScrollIndicator
+          nestedScrollEnabled
         >
           <TimetableDeparturesView
             stop={stop}
@@ -237,8 +249,9 @@ export function StopDeparturesSheet({
 }
 
 const styles = StyleSheet.create({
-  container: {
+  scroll: {
     flex: 1,
+    minHeight: 0,
   },
   sheet: {
     backgroundColor: scheme.surfaceContainerLow,
