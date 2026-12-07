@@ -7,6 +7,7 @@
 
 import React, {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -163,7 +164,8 @@ function routeCenter(route: MapRoute | null): [number, number] | null {
 const toGeoJson = (coords: [number, number][]): [number, number][] =>
   coords.map(([lat, lon]) => [lon, lat]);
 
-export const RouteMap = forwardRef<RouteMapHandle, RouteMapProps>(function RouteMap(
+export const RouteMap = memo(
+  forwardRef<RouteMapHandle, RouteMapProps>(function RouteMap(
   {
     route,
     vehicle = null,
@@ -506,7 +508,8 @@ export const RouteMap = forwardRef<RouteMapHandle, RouteMapProps>(function Route
       />
     </View>
   );
-});
+  }),
+);
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: scheme.surface },

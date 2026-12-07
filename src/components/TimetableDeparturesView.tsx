@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Clock3, Flag } from './icons';
 import { useStrings } from '../i18n';
@@ -21,7 +21,7 @@ export interface TimetableDeparturesViewProps {
 }
 
 /** Wspólny widok najbliższych odjazdów i siatki godzinowej dla arkusza oraz ekranu pełnego. */
-export function TimetableDeparturesView({
+export const TimetableDeparturesView = memo(function TimetableDeparturesView({
   stop,
   terminal,
   isToday,
@@ -202,7 +202,7 @@ export function TimetableDeparturesView({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   root: {

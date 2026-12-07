@@ -1102,26 +1102,26 @@ export default function LiveVehiclesMapScreen() {
     requestAnimationFrame(() => searchInputRef.current?.focus());
   }, []);
 
-  const handleSelectVehicle = useCallback(
-    (vehicleId: string) => {
-      void Haptics.selectionAsync().catch(() => {});
-      setSelectedStopId(null);
-      setRouteStopFallback(null);
-      setSelectedDisruptionId(null);
-      setSelectedDelayId(null);
-      poiDetailSeqRef.current++;
-      setSelectedPoiId(null);
-      setSelectedPoiDetail(null);
-      setSelectedId(vehicleId);
-      setFollowVehicle(false);
-      setSheetExpanded(false);
-      const found = vehicles.find((v) => v.vehicleId === vehicleId);
-      if (found) {
-        mapRef.current?.centerOn(found.lat, found.lon, 15.2);
-      }
-    },
-    [vehicles],
-  );
+  const latestVehiclesRef = useRef(vehicles);
+  latestVehiclesRef.current = vehicles;
+
+  const handleSelectVehicle = useCallback((vehicleId: string) => {
+    void Haptics.selectionAsync().catch(() => {});
+    setSelectedStopId(null);
+    setRouteStopFallback(null);
+    setSelectedDisruptionId(null);
+    setSelectedDelayId(null);
+    poiDetailSeqRef.current++;
+    setSelectedPoiId(null);
+    setSelectedPoiDetail(null);
+    setSelectedId(vehicleId);
+    setFollowVehicle(false);
+    setSheetExpanded(false);
+    const found = latestVehiclesRef.current.find((v) => v.vehicleId === vehicleId);
+    if (found) {
+      mapRef.current?.centerOn(found.lat, found.lon, 15.2);
+    }
+  }, []);
 
   const handleSelectStop = useCallback(
     (stopId: string) => {

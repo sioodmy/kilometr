@@ -4,7 +4,7 @@
 // Zmiana miasta przełącza bazę SQLite i pakiet kafli per-miasto, więc dane
 // drugiego miasta zostają nietknięte na dysku.
 
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { DEFAULT_CITY_ID, getCity, isCityId, type CityDef, type CityId } from '../cities';
 import { kvGet, kvSet } from './storage';
 
@@ -199,17 +199,22 @@ function subscribeCitySnapshot(onStoreChange: () => void): () => void {
   };
 }
 
+/** Lekki selektor samego ID miasta (bez alokacji obiektu i efektu w setkach instancji LineBadge). */
+export function useActiveCityId(): CityId {
+  return useSyncExternalStore(
+    subscribeCitySnapshot,
+    getActiveCityIdSync,
+    getActiveCityIdSync,
+  );
+}
+
 /** Hook do ekranów: chipy miasta, onboarding, ustawienia, nagłówki. */
 export function useActiveCity(): {
   cityId: CityId;
   city: CityDef;
   setCity: (id: CityId, options?: SetActiveCityOptions) => Promise<CityDef>;
 } {
-  const cityId = useSyncExternalStore(
-    subscribeCitySnapshot,
-    getActiveCityIdSync,
-    getActiveCityIdSync,
-  );
+  const cityId = useActiveCityId();
 
   useEffect(() => {
     if (!loaded) {
@@ -221,5 +226,5 @@ export function useActiveCity(): {
     (id: CityId, options?: SetActiveCityOptions) => setActiveCityId(id, options),
     [],
   );
-  return { cityId, city: getCity(cityId), setCity };
+  return useMemo(() => ({ cityId, city: getCity(cityId), setCity }), [cityId, setCity]);
 }
