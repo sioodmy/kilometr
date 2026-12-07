@@ -798,6 +798,9 @@ async function main() {
     db.exec('COMMIT');
   }
   db.exec('CREATE INDEX idx_trips_time ON trips (service_id, start_sec)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_stops_latlon ON stops (lat, lon)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_trips_route ON trips (route_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_trips_train_number ON trips (train_number)');
 
   // 8. Footpaths blob: ta sama siatka co store.ts (stacje w promieniu 800 m,
   //    np. Warszawa Centralna/Śródmieście). Format identyczny jak per-miasto.

@@ -207,6 +207,7 @@ class LiveTracker {
   private lastOk = 0;
   private inFlight = false;
   private pollStartedAt = 0;
+  private activePollToken = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private restored = false;
   private health = new Map<string, SourceHealth>();
@@ -227,6 +228,7 @@ class LiveTracker {
   private snapshotVersion = 0;
   private routingSnapshotCache: {
     index: DayIndex | null;
+    offsets: Map<string, number> | undefined;
     cityId: string;
     feedFresh: boolean;
     backendIntel: ReturnType<typeof getCachedBackendDelayIntel>;
@@ -659,12 +661,12 @@ class LiveTracker {
     const feedFresh = this.getLiveState() === 'fresh';
     const backendIntel = getCachedBackendDelayIntel(cityId);
     const now = Date.now();
-    const hasCustomOffsets = offsets != null && offsets.size > 0;
     const cached = this.routingSnapshotCache;
     if (
-      !hasCustomOffsets &&
+      !filterRouteIds &&
       cached &&
       cached.index === index &&
+      cached.offsets === offsets &&
       cached.cityId === cityId &&
       cached.feedFresh === feedFresh &&
       cached.backendIntel === backendIntel &&
@@ -683,9 +685,10 @@ class LiveTracker {
       backendIntel,
       filterRouteIds,
     );
-    if (!hasCustomOffsets && !filterRouteIds) {
+    if (!filterRouteIds) {
       this.routingSnapshotCache = {
         index,
+        offsets,
         cityId,
         feedFresh,
         backendIntel,
@@ -794,14 +797,15 @@ class LiveTracker {
   async poll(): Promise<void> {
     const now = Date.now();
     if (this.inFlight) {
-      // Jeśli poprzedni poll zawisł w tle podczas uśpienia aplikacji przez Androida,
-      // odzyskajmy stan po 10 sekundach.
-      if (now - this.pollStartedAt > 10000) {
+      // Odzyskujemy stan dopiero po przekroczeniu maksymalnego czasu fetchAll (32 s),
+      // żeby wygasły poll nie nakładał się na bieżący ani nie zerował mu flagi inFlight.
+      if (now - this.pollStartedAt > 32_000) {
         this.inFlight = false;
       } else {
         return;
       }
     }
+    const pollToken = ++this.activePollToken;
     this.inFlight = true;
     this.pollStartedAt = now;
     const cityAtStart = safeCityId();
@@ -857,7 +861,6 @@ class LiveTracker {
       // Odpowiedź dotyczy poprzedniego miasta: nie wolno jej dopasowywać do
       // nowego rozkładu ani zapisywać pod kluczem nowego miasta.
       if (safeCityId() !== cityAtStart) {
-        this.inFlight = false;
         return;
       }
       let ok = false;
@@ -895,7 +898,9 @@ class LiveTracker {
     } catch (err) {
       console.warn('[LiveTracker] poll failed:', err);
     } finally {
-      this.inFlight = false;
+      if (this.activePollToken === pollToken) {
+        this.inFlight = false;
+      }
     }
   }
 
@@ -1748,15 +1753,21 @@ class LiveTracker {
       const batchLen = end - start;
       const w = new BinaryWriter(16 + batchLen * 48);
       w.i32(nowSec).u32(batchLen);
+      const batchPrevs = new Array<TrackedVehicle | undefined>(batchLen);
+      const batchLines = new Array<string>(batchLen);
       let sliceStart = performance.now();
       for (let i = start; i < end; i++) {
         const row = usable[i];
-        const hints = matchHints(row, this.previousFor(row));
+        const prev = this.previousFor(row);
+        const line = row.name.trim().toUpperCase();
+        batchPrevs[i - start] = prev;
+        batchLines[i - start] = line;
+        const hints = matchHints(row, prev);
         const previous = hints.previous;
         const prevIdx = previous?.matchedTripId
           ? (this.liveTripIndex.get(previous.matchedTripId) ?? -1)
           : -1;
-        w.str(row.name.trim().toUpperCase())
+        w.str(line)
           .f64(row.x)
           .f64(row.y)
           .i32(nowSec - Math.round((now - (sampleTime(row, now) ?? now)) / 1000))
@@ -1780,7 +1791,7 @@ class LiveTracker {
       sliceStart = performance.now();
       for (let j = 0; j < count; j++) {
         const row = usable[start + j];
-        const line = row.name.trim().toUpperCase();
+        const line = batchLines[j];
         const ok = r.u8Val() !== 0;
         const tripIdx = r.u32();
         const delay = r.i32();
@@ -1789,7 +1800,7 @@ class LiveTracker {
         const score = r.f64();
         const tripId = ok ? this.liveTripIds[tripIdx] : undefined;
         const delayOutOfRange = !!tripId && delay !== 0 && Math.abs(delay) > DELAY_CAP_SEC;
-        const previous = this.previousFor(row);
+        const previous = batchPrevs[j];
         // Ścieżka Rusta nie zna route_type, więc typ bierzemy z bazy po meczu
         // (metro M1/M2 z feedu miasta przychodzi jako „bus", a po meczu
         // dostaje route_type 1 i kropkę metra).
@@ -1932,16 +1943,21 @@ class LiveTracker {
       delays.set(tripId, entry.delaySec);
     }
     const newByLine = new Map<string, TrackedVehicle[]>();
+    const seenByLine = new Map<string, Set<string>>();
     for (const tracked of byId.values()) {
-      const keys = [tracked.line, ...(tracked.aliases ?? [])];
+      const keys = tracked.aliases?.length ? [tracked.line, ...tracked.aliases] : [tracked.line];
       for (const k of keys) {
         const key = k.trim().toUpperCase();
         let list = newByLine.get(key);
-        if (!list) {
+        let seen = seenByLine.get(key);
+        if (!list || !seen) {
           list = [];
+          seen = new Set<string>();
           newByLine.set(key, list);
+          seenByLine.set(key, seen);
         }
-        if (!list.some((v) => v.vehicleId === tracked.vehicleId)) {
+        if (!seen.has(tracked.vehicleId)) {
+          seen.add(tracked.vehicleId);
           list.push(tracked);
         }
       }
