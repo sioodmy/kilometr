@@ -178,6 +178,12 @@ async function savePersistedRailCache(
     }
   }
   current.updates = pruneStaleUpdates(current.updates, now);
+  // Ograniczamy apiResponses po czasie i liczbie wpisów, żeby plik KV nie puchł w nieskończoność.
+  const freshResponses = Object.entries(current.apiResponses)
+    .filter(([, entry]) => entry && now - (entry.fetchedAt || 0) <= PERSISTENT_CACHE_TTL_MS)
+    .sort((a, b) => (b[1].fetchedAt || 0) - (a[1].fetchedAt || 0))
+    .slice(0, 24);
+  current.apiResponses = Object.fromEntries(freshResponses);
   current.savedAt = now;
   memoryRailCache = current;
   try {
