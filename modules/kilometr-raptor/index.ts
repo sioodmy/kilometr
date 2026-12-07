@@ -371,6 +371,27 @@ export function runRaptorQuerySync(
   return runWasmQuerySync(netId, getPackedNet, packedQuery);
 }
 
+export function dropRaptorNetwork(netId: number): void {
+  nativeLoadedNetIds.delete(netId);
+  nativeInflightLoads.delete(netId);
+  wasmLoadedNetIds.delete(netId);
+  const nativeMod = getNativeModule();
+  if (nativeMod) {
+    try {
+      nativeMod.dropNetworkSync(netId);
+    } catch {
+      // Ignore native teardown errors.
+    }
+  }
+  if (cachedWasm) {
+    try {
+      cachedWasm.raptor_drop_network(netId);
+    } catch {
+      // Ignore WASM teardown errors.
+    }
+  }
+}
+
 export function clearRaptorNetworks(): void {
   nativeLoadedNetIds.clear();
   nativeInflightLoads.clear();
