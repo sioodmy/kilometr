@@ -1,4 +1,4 @@
-import { createElement, useEffect, useRef } from 'react';
+import { createElement, useEffect, useMemo, useRef } from 'react';
 import { Platform, View, useWindowDimensions, type ViewStyle } from 'react-native';
 import { scheme, shape } from './tokens';
 
@@ -28,22 +28,23 @@ export interface WebLayoutInfo {
 export function useWebLayout(): WebLayoutInfo {
   const { width, height } = useWindowDimensions();
   const isWeb = Platform.OS === 'web';
-  const isMedium = isWeb && width >= 768;
-  const isDesktop = isWeb && width >= 1024;
-  const isWide = isWeb && width >= 1280;
-  const sidebarWidth = isDesktop ? 244 : isMedium ? 80 : 0;
-  const contentWidth = Math.max(320, width - sidebarWidth);
-
-  return {
-    width,
-    height,
-    isWeb,
-    isMedium,
-    isDesktop,
-    isWide,
-    sidebarWidth,
-    contentWidth,
-  };
+  return useMemo(() => {
+    const isMedium = isWeb && width >= 768;
+    const isDesktop = isWeb && width >= 1024;
+    const isWide = isWeb && width >= 1280;
+    const sidebarWidth = isDesktop ? 244 : isMedium ? 80 : 0;
+    const contentWidth = Math.max(320, width - sidebarWidth);
+    return {
+      width,
+      height,
+      isWeb,
+      isMedium,
+      isDesktop,
+      isWide,
+      sidebarWidth,
+      contentWidth,
+    };
+  }, [width, height, isWeb]);
 }
 
 export interface DesktopSheetProps {

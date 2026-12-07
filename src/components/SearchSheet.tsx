@@ -431,19 +431,32 @@ export const SearchSheet = memo(function SearchSheet({
     ).slice(0, PERSONAL_MAX);
   }, [trimmed, savedQuick, recent]);
 
-  const rest = useMemo(
+  const personalMeta = useMemo(
     () =>
-      results.filter(
-        (r) =>
-          !personal.some(
-            (p) =>
-              p.id === r.id ||
-              (normalizePolish(p.title) === normalizePolish(r.title) &&
-                distanceMeters(p.lat, p.lon, r.lat, r.lon) < SAME_PLACE_M),
-          ),
-      ),
-    [results, personal],
+      personal.map((p) => ({
+        id: p.id,
+        normTitle: normalizePolish(p.title),
+        lat: p.lat,
+        lon: p.lon,
+      })),
+    [personal],
   );
+
+  const rest = useMemo(() => {
+    if (personalMeta.length === 0) return results;
+    const personalIds = new Set(personalMeta.map((p) => p.id));
+    return results.filter((r) => {
+      if (personalIds.has(r.id)) return false;
+      const rNorm = normalizePolish(r.title);
+      for (let i = 0; i < personalMeta.length; i++) {
+        const p = personalMeta[i];
+        if (p.normTitle === rNorm && distanceMeters(p.lat, p.lon, r.lat, r.lon) < SAME_PLACE_M) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [results, personalMeta]);
   const ranked = useMemo(() => {
     const ordered = rankWithFrecency([...personal, ...rest], recent, trimmed);
     const seen = new Set<string>();
@@ -537,6 +550,7 @@ export const SearchSheet = memo(function SearchSheet({
 
   const listReady = useDeferredReveal(true, 2);
   const deferredRows = useDeferredValue(rows);
+  const deferredQuery = useDeferredValue(trimmed);
   const listOpacity = useSharedValue(1);
   const listTranslateY = useSharedValue(0);
   const hasQuery = Boolean(trimmed);
@@ -649,14 +663,14 @@ export const SearchSheet = memo(function SearchSheet({
       ) : (
         <SuggestionRow
           item={row.item}
-          query={trimmed}
+          query={deferredQuery}
           onSelect={handleSelect}
           segment={row.first ? (row.last ? 'single' : 'first') : row.last ? 'last' : 'middle'}
           prominent={row.prominent}
           morphToRoutes={morphToRoutes}
         />
       ),
-    [handleLineSelect, handleOpenLiveMap, handleSelect, morphToRoutes, s, trimmed],
+    [deferredQuery, handleLineSelect, handleOpenLiveMap, handleSelect, morphToRoutes, s],
   );
 
   const listContentStyle = useMemo(

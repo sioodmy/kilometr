@@ -30,7 +30,17 @@ export type NationalTimetableState =
 let state: NationalTimetableState = { phase: 'idle' };
 const listeners = new Set<(state: NationalTimetableState) => void>();
 
+function stateEqual(a: NationalTimetableState, b: NationalTimetableState): boolean {
+  if (a.phase !== b.phase) return false;
+  if (a.phase === 'downloading' && b.phase === 'downloading') return a.progress === b.progress;
+  if (a.phase === 'ready' && b.phase === 'ready') {
+    return a.version === b.version && a.endDate === b.endDate;
+  }
+  return true;
+}
+
 function setState(next: NationalTimetableState): void {
+  if (stateEqual(state, next)) return;
   state = next;
   for (const l of listeners) {
     try {

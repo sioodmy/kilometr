@@ -72,7 +72,7 @@ export async function getWebDbBytes(dbName: string): Promise<number | null> {
 }
 
 /** Czy baza SQLite na webie została już zapisana w OPFS. */
-export async function isWebDbReady(dbName: string): Promise<boolean> {
+async function isWebDbReady(dbName: string): Promise<boolean> {
   return (await kvGet(`${WEB_DB_READY_PREFIX}${dbName}`)) === '1';
 }
 
@@ -262,7 +262,9 @@ function liveHandle(): Promise<GtfsDbHandle> {
 async function initDb(name: string): Promise<SQLite.SQLiteDatabase> {
       const db = await SQLite.openDatabaseAsync(name);
       const nativePragmas =
-        Platform.OS === 'web' ? '' : 'PRAGMA journal_mode = WAL; PRAGMA mmap_size = 67108864;';
+        Platform.OS === 'web'
+          ? ''
+          : 'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA mmap_size = 67108864;';
       await db.execAsync(`
         ${nativePragmas}
         PRAGMA cache_size = -16000;
@@ -414,9 +416,13 @@ export const NATIONAL_DB_FILE = 'kilometr-gtfs-polska.db';
 
 let nationalSwapGate: Promise<void> | null = null;
 let releaseNationalSwapGate: (() => void) | null = null;
+let nationalDbPresence: { value: boolean; at: number } | null = null;
+const NATIONAL_NEG_CACHE_TTL_MS = 3000;
+const activeServicesCache = new WeakMap<GtfsDbHandle, Map<string, string[]>>();
 
 /** Bramka podmiany pliku bazy krajowej (odpowiednik beginGtfsSwap). */
 export function beginNationalDbSwap(): void {
+  nationalDbPresence = null;
   if (nationalSwapGate) return;
   nationalSwapGate = new Promise<void>((resolve) => {
     releaseNationalSwapGate = resolve;
@@ -424,6 +430,7 @@ export function beginNationalDbSwap(): void {
 }
 
 export function endNationalDbSwap(): void {
+  nationalDbPresence = null;
   const release = releaseNationalSwapGate;
   nationalSwapGate = null;
   releaseNationalSwapGate = null;
@@ -440,6 +447,7 @@ export function getNationalDb(): Promise<GtfsDbHandle> {
 
 /** Zamyka TYLKO uchwyt bazy krajowej (przed podmianą pliku). */
 export async function closeNationalDb(): Promise<void> {
+  nationalDbPresence = null;
   const p = dbPromises.get(NATIONAL_DB_FILE);
   if (!p) return;
   dbPromises.delete(NATIONAL_DB_FILE);
@@ -475,18 +483,31 @@ async function activeServicesForDb(
   dateStr?: string,
 ): Promise<Set<string>> {
   const day = ((weekday % 7) + 7) % 7;
+  const cacheKey = `${day}|${dateStr ?? ''}`;
+  let perDb = activeServicesCache.get(db);
+  const cached = perDb?.get(cacheKey);
+  if (cached) return new Set(cached);
+
   const col = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][day];
   // Zakres dat jak w lineTimetable: bez niego stary i nowy rozkład z jednego
   // feedu jeżdżą naraz, a wygasły serwis nadal wygląda na aktywny.
-  const rows = dateStr
-    ? await db.getAllAsync<{ service_id: string }>(
-        `SELECT service_id FROM calendar WHERE ${col} > 0 AND (start_date = '' OR start_date <= ?) AND (end_date = '' OR end_date >= ?)`,
-        dateStr,
-        dateStr,
-      )
-    : await db.getAllAsync<{ service_id: string }>(`SELECT service_id FROM calendar WHERE ${col} > 0`);
+  const [rows, total, dateExceptions] = await Promise.all([
+    dateStr
+      ? db.getAllAsync<{ service_id: string }>(
+          `SELECT service_id FROM calendar WHERE ${col} > 0 AND (start_date = '' OR start_date <= ?) AND (end_date = '' OR end_date >= ?)`,
+          dateStr,
+          dateStr,
+        )
+      : db.getAllAsync<{ service_id: string }>(`SELECT service_id FROM calendar WHERE ${col} > 0`),
+    db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM calendar'),
+    dateStr
+      ? db.getAllAsync<{ service_id: string; exc: number }>(
+          'SELECT service_id, exc FROM calendar_dates WHERE date = ?',
+          dateStr,
+        )
+      : Promise.resolve([] as { service_id: string; exc: number }[]),
+  ]);
   const weekdayServices = rows.map((r) => r.service_id);
-  const total = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM calendar');
   const calendarRowCount = total?.n ?? 0;
   const needsEverything = weekdayServices.length === 0 && (calendarRowCount === 0 || !dateStr);
   const allTripServices = needsEverything
@@ -494,13 +515,21 @@ async function activeServicesForDb(
         (r) => r.service_id,
       )
     : [];
-  const dateExceptions = dateStr
-    ? await db.getAllAsync<{ service_id: string; exc: number }>(
-        'SELECT service_id, exc FROM calendar_dates WHERE date = ?',
-        dateStr,
-      )
-    : [];
-  return resolveActiveServices(weekdayServices, calendarRowCount, !!dateStr, allTripServices, dateExceptions);
+  const resolved = resolveActiveServices(
+    weekdayServices,
+    calendarRowCount,
+    !!dateStr,
+    allTripServices,
+    dateExceptions,
+  );
+  if (resolved.size > 0) {
+    if (!perDb) {
+      perDb = new Map();
+      activeServicesCache.set(db, perDb);
+    }
+    perDb.set(cacheKey, Array.from(resolved));
+  }
+  return resolved;
 }
 
 /** Serwisy bazy ogólnopolskiej w danym dniu (feed PLK: tylko calendar_dates). */
@@ -537,11 +566,19 @@ export interface NationalStation {
   weight: number;
 }
 
-/** Czy plik bazy krajowej istnieje i ma stacje (tani EXISTS, bez ładowania). */
+/** Czy plik bazy krajowej istnieje i ma stacje (tani EXISTS, z pamięcią podręczną). */
 export async function hasNationalDb(): Promise<boolean> {
+  if (nationalDbPresence) {
+    if (nationalDbPresence.value || Date.now() - nationalDbPresence.at < NATIONAL_NEG_CACHE_TTL_MS) {
+      return nationalDbPresence.value;
+    }
+  }
   try {
     if (Platform.OS === 'web') {
-      if (!(await isWebDbReady(NATIONAL_DB_FILE))) return false;
+      if (!(await isWebDbReady(NATIONAL_DB_FILE))) {
+        nationalDbPresence = { value: false, at: Date.now() };
+        return false;
+      }
     } else {
       const FileSystem = await import('expo-file-system/legacy');
       const base = FileSystem.documentDirectory;
@@ -549,14 +586,18 @@ export async function hasNationalDb(): Promise<boolean> {
         const main = `${base.replace(/\/+$/, '')}/SQLite/${NATIONAL_DB_FILE}`;
         const info = await FileSystem.getInfoAsync(main);
         if (!info.exists || (typeof info.size === 'number' && info.size < 4096)) {
+          nationalDbPresence = { value: false, at: Date.now() };
           return false;
         }
       }
     }
     const db = await getNationalDb();
     const row = await db.getFirstAsync<{ n: number }>('SELECT EXISTS(SELECT 1 FROM stops) AS n');
-    return (row?.n ?? 0) > 0;
+    const ok = (row?.n ?? 0) > 0;
+    nationalDbPresence = { value: ok, at: Date.now() };
+    return ok;
   } catch {
+    nationalDbPresence = { value: false, at: Date.now() };
     return false;
   }
 }

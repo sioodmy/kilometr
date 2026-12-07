@@ -124,10 +124,17 @@ export function endPoiDbSwap(cityId: string): void {
   const gate = swapGates.get(cityId);
   if (!gate) return;
   swapGates.delete(cityId);
+  poiDbPresence.delete(cityId);
+  poiDbPresenceCheckedAt.delete(cityId);
   gate.release();
 }
 
+const poiDbPresenceCheckedAt = new Map<string, number>();
+const POI_NEG_CACHE_TTL_MS = 3000;
+
 export async function closePoiDb(cityId: string): Promise<void> {
+  poiDbPresence.delete(cityId);
+  poiDbPresenceCheckedAt.delete(cityId);
   const name = poiDbFileName(cityId);
   const p = dbPromises.get(name);
   if (!p) return;
@@ -265,6 +272,7 @@ export async function evictOtherWebPoiDbs(keepDbName: string): Promise<void> {
 
 export function setPoiDbPresenceCache(cityId: string, ready: boolean): void {
   poiDbPresence.set(cityId, ready);
+  poiDbPresenceCheckedAt.set(cityId, Date.now());
 }
 
 export function hasPoiDbSync(cityId?: string): boolean {
@@ -277,13 +285,21 @@ export async function hasPoiDb(cityId?: string): Promise<boolean> {
   const resolved = getCity(cityId ?? getActiveCityIdSync()).id;
   if (!hasPoiDatabase(resolved)) {
     poiDbPresence.set(resolved, false);
+    poiDbPresenceCheckedAt.set(resolved, Date.now());
     return false;
+  }
+  const cached = poiDbPresence.get(resolved);
+  if (cached === true) return true;
+  if (cached === false) {
+    const checkedAt = poiDbPresenceCheckedAt.get(resolved) ?? 0;
+    if (Date.now() - checkedAt < POI_NEG_CACHE_TTL_MS) return false;
   }
   const name = poiDbFileName(resolved);
   try {
     if (Platform.OS === 'web') {
       if (!(await isWebPoiDbReady(name))) {
         poiDbPresence.set(resolved, false);
+        poiDbPresenceCheckedAt.set(resolved, Date.now());
         return false;
       }
     } else {
@@ -294,6 +310,7 @@ export async function hasPoiDb(cityId?: string): Promise<boolean> {
         const info = await FileSystem.getInfoAsync(main);
         if (!info.exists || (typeof info.size === 'number' && info.size < 4096)) {
           poiDbPresence.set(resolved, false);
+          poiDbPresenceCheckedAt.set(resolved, Date.now());
           return false;
         }
       }
@@ -302,9 +319,11 @@ export async function hasPoiDb(cityId?: string): Promise<boolean> {
     const row = await db.getFirstAsync<{ n: number }>('SELECT EXISTS(SELECT 1 FROM pois) AS n');
     const ok = (row?.n ?? 0) > 0;
     poiDbPresence.set(resolved, ok);
+    poiDbPresenceCheckedAt.set(resolved, Date.now());
     return ok;
   } catch {
     poiDbPresence.set(resolved, false);
+    poiDbPresenceCheckedAt.set(resolved, Date.now());
     return false;
   }
 }

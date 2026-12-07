@@ -251,17 +251,36 @@ function applySetting(next: ThemeSetting): void {
   for (const listener of listeners) listener();
 }
 
-export async function initTheme(): Promise<void> {
-  const [dynamicPatch, stored] = await Promise.all([readDynamicColors(), kvGet(STORAGE_KEY)]);
+let wallpaperLoaded = false;
+
+async function ensureWallpaperLoaded(): Promise<void> {
+  const dynamicPatch = await readDynamicColors();
+  wallpaperLoaded = true;
   wallpaperAvailable = dynamicPatch !== null;
   wallpaperScheme = dynamicPatch ? { ...defaultScheme, ...dynamicPatch } : defaultScheme;
+}
+
+export async function initTheme(): Promise<void> {
+  const stored = await kvGet(STORAGE_KEY);
   const resolved = isThemeSetting(stored) ? stored : DEFAULT_SETTING;
-  // Przeglądarka nie udostępnia kolorów tapety, więc na Web wybieramy domyślny preset.
-  applySetting(Platform.OS === 'web' && resolved === 'system' ? 'teal' : resolved);
+  const effective = Platform.OS === 'web' && resolved === 'system' ? 'teal' : resolved;
+  if (effective === 'system') {
+    await ensureWallpaperLoaded();
+  } else {
+    wallpaperLoaded = false;
+    // Przy stałym presecie nie blokujemy pierwszej klatki natywnym odczytem tapety.
+    if (Platform.OS === 'android') {
+      void ensureWallpaperLoaded().catch(() => {});
+    }
+  }
+  applySetting(effective);
 }
 
 export async function setThemeSetting(next: ThemeSetting): Promise<void> {
   if (next === setting) return;
+  if (next === 'system' && !wallpaperLoaded) {
+    await ensureWallpaperLoaded().catch(() => {});
+  }
   await kvSetStrict(STORAGE_KEY, next);
   applySetting(next);
 }

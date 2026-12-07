@@ -107,11 +107,16 @@ function gatewayStations(lat: number, lon: number): RailStation[] {
     if (st) out.push(st);
   }
   // Lokalne stacje pozwalają wsiąść po drodze, bez cofania do dworca głównego.
-  const nearby = [...stationIndex().values()]
-    .filter((station) => !isOutsideServiceArea(station.lat, station.lon))
-    .sort((a, b) => distanceMeters(lat, lon, a.lat, a.lon) - distanceMeters(lat, lon, b.lat, b.lon))
-    .slice(0, MAX_NEARBY_GATEWAYS);
-  for (const station of nearby) {
+  const nearbyScored: { station: RailStation; dist: number }[] = [];
+  for (const station of stationIndex().values()) {
+    if (!isOutsideServiceArea(station.lat, station.lon)) {
+      nearbyScored.push({ station, dist: distanceMeters(lat, lon, station.lat, station.lon) });
+    }
+  }
+  nearbyScored.sort((a, b) => a.dist - b.dist);
+  const limit = Math.min(MAX_NEARBY_GATEWAYS, nearbyScored.length);
+  for (let i = 0; i < limit; i++) {
+    const station = nearbyScored[i].station;
     if (!out.some((gateway) => gateway.stopId === station.stopId)) out.push(station);
   }
   return out;

@@ -12,6 +12,16 @@ import java.nio.ByteOrder
 import java.util.zip.GZIPInputStream
 
 class KilometrRaptorModule : Module() {
+  private class PackIndex(
+    val lastModified: Long,
+    val fileLength: Long,
+    val version: Int,
+    val count: Int,
+    val table: ByteArray,
+  )
+
+  private val packIndexCache = java.util.concurrent.ConcurrentHashMap<String, PackIndex>()
+
   /** Kafle piesze z pakietów offline (`{miasto}-tiles.ktp` w filesDir/maps). */
   private fun packFiles(): List<File> {
     val ctx = appContext.reactContext?.applicationContext ?: return emptyList()
@@ -20,34 +30,50 @@ class KilometrRaptorModule : Module() {
       ?.sortedBy { it.name } ?: emptyList()
   }
 
+  private fun getPackIndex(packFile: File, raf: RandomAccessFile): PackIndex? {
+    val path = packFile.absolutePath
+    val mtime = packFile.lastModified()
+    val len = packFile.length()
+    val cached = packIndexCache[path]
+    if (cached != null && cached.lastModified == mtime && cached.fileLength == len) {
+      return cached
+    }
+    if (len < 32L) return null
+    val header = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
+    raf.seek(0)
+    raf.readFully(header.array())
+    val magic = String(header.array(), 0, 4, Charsets.US_ASCII)
+    if (magic != "KMTP") return null
+    header.position(4)
+    val version = header.int
+    if (version != 1 && version != 2) return null
+    val count = header.int
+    val tableBytes = count.toLong() * 18L
+    if (count <= 0 || tableBytes > len - 32L || tableBytes > 32L * 1024L * 1024L) return null
+    val table = ByteArray(tableBytes.toInt())
+    raf.seek(32L)
+    raf.readFully(table)
+    val idx = PackIndex(mtime, len, version, count, table)
+    packIndexCache[path] = idx
+    return idx
+  }
+
   private fun readTileFromPack(packFile: File, z: Int, x: Int, y: Int): ByteArray? {
     if (!packFile.exists() || packFile.length() < 32L) return null
     return try {
       RandomAccessFile(packFile, "r").use { raf ->
-        val header = ByteBuffer.allocate(32).order(ByteOrder.LITTLE_ENDIAN)
-        raf.seek(0)
-        raf.readFully(header.array())
-        val magic = String(header.array(), 0, 4, Charsets.US_ASCII)
-        if (magic != "KMTP") return null
-        header.position(4)
-        val version = header.int
-        if (version != 1 && version != 2) return null
-        val count = header.int
-        if (count <= 0) return null
-
-        val entryBuf = ByteBuffer.allocate(18).order(ByteOrder.LITTLE_ENDIAN)
+        val idx = getPackIndex(packFile, raf) ?: return null
+        val buf = ByteBuffer.wrap(idx.table).order(ByteOrder.LITTLE_ENDIAN)
         var lo = 0
-        var hi = count - 1
+        var hi = idx.count - 1
         while (lo <= hi) {
           val mid = (lo + hi) ushr 1
-          entryBuf.clear()
-          raf.seek(32L + mid.toLong() * 18L)
-          raf.readFully(entryBuf.array())
-          val offset = entryBuf.long
-          val length = entryBuf.int
-          val ez = entryBuf.get().toInt() and 0xFF
-          val ex = entryBuf.short.toInt() and 0xFFFF
-          val ey = entryBuf.short.toInt() and 0xFFFF
+          val base = mid * 18
+          val offset = buf.getLong(base)
+          val length = buf.getInt(base + 8)
+          val ez = buf.get(base + 12).toInt() and 0xFF
+          val ex = buf.getShort(base + 13).toInt() and 0xFFFF
+          val ey = buf.getShort(base + 15).toInt() and 0xFFFF
           val cmp = when {
             ez != z -> ez - z
             ex != x -> ex - x
@@ -59,7 +85,7 @@ class KilometrRaptorModule : Module() {
               val data = ByteArray(length)
               raf.seek(offset)
               raf.readFully(data)
-              return if (version == 2) {
+              return if (idx.version == 2) {
                 try {
                   GZIPInputStream(ByteArrayInputStream(data)).use { it.readBytes() }
                 } catch (_: Throwable) {

@@ -82,7 +82,29 @@ export function subscribeDataStatus(fn: (s: DataStatus) => void): () => void {
   };
 }
 
+function dataStatusEqual(a: DataStatus, b: DataStatus): boolean {
+  if (a.state !== b.state) return false;
+  if (a.state === 'empty' && b.state === 'empty') return true;
+  if (a.state === 'downloading' && b.state === 'downloading') return a.progress === b.progress;
+  if (a.state === 'importing' && b.state === 'importing') {
+    return a.step === b.step && a.progress === b.progress;
+  }
+  if (a.state === 'ready' && b.state === 'ready') {
+    return (
+      a.stops === b.stops &&
+      a.trips === b.trips &&
+      a.updatedAt === b.updatedAt &&
+      a.source === b.source
+    );
+  }
+  if (a.state === 'error' && b.state === 'error') {
+    return a.message === b.message && a.hint === b.hint && a.detail === b.detail;
+  }
+  return false;
+}
+
 function emit(next: DataStatus): void {
+  if (dataStatusEqual(status, next)) return;
   status = next;
   for (const fn of listeners) {
     try {

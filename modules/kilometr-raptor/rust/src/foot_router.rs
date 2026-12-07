@@ -1359,6 +1359,7 @@ fn try_route_foot_with_margin(
         let fx = f64::from(gx);
         let fy = f64::from(gy);
         let mut best_d2 = f64::INFINITY;
+        let mut best_r = f64::INFINITY;
         let mut best: Option<SnapEdge> = None;
 
         for &(u, v, w) in &edges {
@@ -1369,6 +1370,19 @@ fn try_route_foot_with_margin(
             let y1 = f64::from(nodes[u].1);
             let x2 = f64::from(nodes[v].0);
             let y2 = f64::from(nodes[v].1);
+            // Szybkie odrzucenie bboxem przed rzutowaniem na odcinek.
+            if best_r.is_finite() {
+                let min_x = x1.min(x2);
+                let max_x = x1.max(x2);
+                if fx < min_x - best_r || fx > max_x + best_r {
+                    continue;
+                }
+                let min_y = y1.min(y2);
+                let max_y = y1.max(y2);
+                if fy < min_y - best_r || fy > max_y + best_r {
+                    continue;
+                }
+            }
             let dx = x2 - x1;
             let dy = y2 - y1;
             let len_sq = dx * dx + dy * dy;
@@ -1382,6 +1396,7 @@ fn try_route_foot_with_margin(
             let d2 = (fx - px) * (fx - px) + (fy - py) * (fy - py);
             if d2 < best_d2 {
                 best_d2 = d2;
+                best_r = d2.sqrt();
                 best = Some(SnapEdge {
                     u,
                     v,
@@ -1397,6 +1412,8 @@ fn try_route_foot_with_margin(
     let mut full_grid_path: Vec<(f64, f64)> = Vec::with_capacity(128);
     let mut dist = vec![f64::INFINITY; nodes.len()];
     let mut prev = vec![usize::MAX; nodes.len()];
+    let mut seen_gen = vec![0u32; nodes.len()];
+    let mut cur_gen: u32 = 0;
     let mut heap = BinaryHeap::new();
 
     for leg_idx in 0..g_waypoints.len() - 1 {
@@ -1415,8 +1432,11 @@ fn try_route_foot_with_margin(
             continue;
         }
 
-        dist.fill(f64::INFINITY);
-        prev.fill(usize::MAX);
+        cur_gen = cur_gen.wrapping_add(1);
+        if cur_gen == 0 {
+            seen_gen.fill(0);
+            cur_gen = 1;
+        }
         heap.clear();
 
         let w1 = f64::from(s1.weight_milli) * 0.001;
@@ -1431,15 +1451,20 @@ fn try_route_foot_with_margin(
             (nx - s2.px).hypot(ny - s2.py) * 0.89
         };
 
+        seen_gen[s1.u] = cur_gen;
         dist[s1.u] = g_u1;
+        prev[s1.u] = usize::MAX;
         heap.push(HeapItem {
             f_cost: g_u1 + heuristic(s1.u),
             g_cost: g_u1,
             node: s1.u,
         });
 
-        if g_v1 < dist[s1.v] {
+        let cur_v1 = if seen_gen[s1.v] == cur_gen { dist[s1.v] } else { f64::INFINITY };
+        if g_v1 < cur_v1 {
+            seen_gen[s1.v] = cur_gen;
             dist[s1.v] = g_v1;
+            prev[s1.v] = usize::MAX;
             heap.push(HeapItem {
                 f_cost: g_v1 + heuristic(s1.v),
                 g_cost: g_v1,
@@ -1451,10 +1476,10 @@ fn try_route_foot_with_margin(
             g_cost, node: u, ..
         }) = heap.pop()
         {
-            if g_cost > dist[u] {
+            if seen_gen[u] != cur_gen || g_cost > dist[u] {
                 continue;
             }
-            if dist[s2.u].is_finite() && dist[s2.v].is_finite() {
+            if seen_gen[s2.u] == cur_gen && seen_gen[s2.v] == cur_gen {
                 let best_goal = dist[s2.u].min(dist[s2.v]);
                 if g_cost > best_goal + 64.0 {
                     break;
@@ -1482,7 +1507,9 @@ fn try_route_foot_with_margin(
                     }
                 }
                 let ng = g_cost + step_cost;
-                if ng < dist[v] {
+                let dv = if seen_gen[v] == cur_gen { dist[v] } else { f64::INFINITY };
+                if ng < dv {
+                    seen_gen[v] = cur_gen;
                     dist[v] = ng;
                     prev[v] = u;
                     heap.push(HeapItem {
@@ -1494,13 +1521,15 @@ fn try_route_foot_with_margin(
             }
         }
 
-        let cost_via_u = dist[s2.u]
+        let du = if seen_gen[s2.u] == cur_gen { dist[s2.u] } else { f64::INFINITY };
+        let dv = if seen_gen[s2.v] == cur_gen { dist[s2.v] } else { f64::INFINITY };
+        let cost_via_u = du
             + (f64::from(nodes[s2.u].0) - s2.px).hypot(f64::from(nodes[s2.u].1) - s2.py) * w2;
-        let cost_via_v = dist[s2.v]
+        let cost_via_v = dv
             + (f64::from(nodes[s2.v].0) - s2.px).hypot(f64::from(nodes[s2.v].1) - s2.py) * w2;
 
         let mut cur = if cost_via_u <= cost_via_v { s2.u } else { s2.v };
-        if !dist[cur].is_finite() {
+        if seen_gen[cur] != cur_gen || !dist[cur].is_finite() {
             return None;
         }
 

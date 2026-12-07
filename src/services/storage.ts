@@ -214,6 +214,44 @@ export async function kvPreload(keys: readonly string[]): Promise<void> {
   }
 }
 
+/**
+ * Zwraca podzbiór podanych kluczy, które faktycznie istnieją w pamięci lub na dysku.
+ * Na native jedno readDirectoryAsync zastępuje dziesiątki osobnych getInfoAsync.
+ */
+export async function kvFilterExistingKeys(keys: readonly string[]): Promise<string[]> {
+  if (keys.length === 0) return [];
+  if (IS_WEB) {
+    if (typeof indexedDB === 'undefined') {
+      return keys.filter((k) => memCache.has(k));
+    }
+    try {
+      const db = await openWebKvDb();
+      const storedKeys = await new Promise<Set<string>>((resolve, reject) => {
+        const tx = db.transaction(WEB_KV_STORE, 'readonly');
+        const req = tx.objectStore(WEB_KV_STORE).getAllKeys();
+        req.onsuccess = () =>
+          resolve(new Set((req.result as unknown[]).filter((k): k is string => typeof k === 'string')));
+        req.onerror = () => reject(req.error ?? new Error('IndexedDB getAllKeys failed'));
+      });
+      return keys.filter((k) => memCache.has(k) || storedKeys.has(k));
+    } catch {
+      return [...keys];
+    }
+  }
+  try {
+    const dir = await ensureDir();
+    if (!dir) return keys.filter((k) => memCache.has(k));
+    const existingFiles = new Set(await FileSystem.readDirectoryAsync(dir));
+    return keys.filter((key) => {
+      if (memCache.has(key)) return true;
+      const fileName = keyToFile(dir, key).slice(dir.length);
+      return existingFiles.has(fileName);
+    });
+  } catch {
+    return [...keys];
+  }
+}
+
 export async function kvGet(key: string): Promise<string | null> {
   try {
     return await kvGetStrict(key);
