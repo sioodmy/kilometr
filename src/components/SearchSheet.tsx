@@ -435,6 +435,8 @@ export const SearchSheet = memo(function SearchSheet({
     () =>
       personal.map((p) => ({
         id: p.id,
+        kind: p.kind,
+        savedIcon: p.savedIcon,
         normTitle: normalizePolish(p.title),
         lat: p.lat,
         lon: p.lon,
@@ -450,7 +452,11 @@ export const SearchSheet = memo(function SearchSheet({
       const rNorm = normalizePolish(r.title);
       for (let i = 0; i < personalMeta.length; i++) {
         const p = personalMeta[i];
-        if (p.normTitle === rNorm && distanceMeters(p.lat, p.lon, r.lat, r.lon) < SAME_PLACE_M) {
+        if (
+          p.normTitle === rNorm &&
+          (p.kind === r.kind || (p.savedIcon != null && r.kind !== 'stop')) &&
+          distanceMeters(p.lat, p.lon, r.lat, r.lon) < SAME_PLACE_M
+        ) {
           return false;
         }
       }

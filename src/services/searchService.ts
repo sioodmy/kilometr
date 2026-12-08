@@ -12,7 +12,7 @@ import { subscribePoiDbChanged } from './poiSync';
 import { searchPolinkaStops } from './polinkaSearch';
 import { searchPwrBuildings } from './pwrBuildings';
 import { matchSuggestions, rankWithFrecency } from './searchFrecency';
-import { dedupeAndSort, withDistances } from './searchRank';
+import { dedupeAndSort, isRailwayStationSuggestion, withDistances } from './searchRank';
 import { tr } from '../i18n/locale';
 import type { ISearchService } from './types';
 
@@ -132,11 +132,9 @@ export const SearchService: ISearchService = {
         onPartial?.(rank(dedupeAndSort(personal, offline, !!coords, q), history));
       }
       const city = getCity(cityId);
-      const extras = [
-        ...(city.features.cable ? searchPolinkaStops(q, coords?.lat, coords?.lon) : []),
-        ...(city.features.campusPois ? searchPwrBuildings(q, coords?.lat, coords?.lon, 8) : []),
-        ...personal,
-      ];
+      const polinka = city.features.cable ? searchPolinkaStops(q, coords?.lat, coords?.lon) : [];
+      const pwr = city.features.campusPois ? searchPwrBuildings(q, coords?.lat, coords?.lon, 8) : [];
+      const extras = [...polinka, ...pwr, ...personal];
       let stops: Suggestion[] = [];
       let stations: Suggestion[] = [];
       let pois: Suggestion[] = [];
@@ -147,7 +145,23 @@ export const SearchService: ISearchService = {
         // Wrocławia) wypada: dojazd liczy miejski silnik z KD.
         const cityStopNames = new Set(stops.map((s) => normalizePolish(s.title)));
         const visibleStations = stations.filter((s) => !cityStopNames.has(normalizePolish(s.title)));
-        return [...stops, ...visibleStations, ...pois, ...extras, ...addresses];
+        const stopNames = new Set([
+          ...cityStopNames,
+          ...visibleStations.map((s) => normalizePolish(s.title)),
+          ...polinka.map((s) => normalizePolish(s.title)),
+        ]);
+        const visiblePois = pois.filter(
+          (p) => !(isRailwayStationSuggestion(p) && stopNames.has(normalizePolish(p.title))),
+        );
+        return [
+          ...stops,
+          ...visibleStations,
+          ...polinka,
+          ...addresses,
+          ...visiblePois,
+          ...pwr,
+          ...personal,
+        ];
       };
       let local = extras;
       const merge = (remote: Suggestion[]) =>

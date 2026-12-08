@@ -1,7 +1,7 @@
 import { fuzzyMatchBatch } from '../gtfs/fuzzy';
 import { normalizePolish } from '../gtfs/geo';
 import type { Suggestion } from '../types/models';
-import { stopPenalty } from './searchRank';
+import { isRailwayStationSuggestion, stopPenalty } from './searchRank';
 
 const HALF_LIFE_MS = 14 * 86400000;
 
@@ -22,11 +22,19 @@ export function matchSuggestions(query: string, items: Suggestion[]): number[] {
   const matches = fuzzyMatchBatch(query, targets);
   let offset = 0;
   return items.map((item) => {
-    let score = 0;
-    const names = 1 + (item.aliases?.length ?? 0);
-    for (let i = 0; i < names; i++) {
-      const match = matches[offset++];
-      if (match?.matches) score = Math.max(score, match.score);
+    const titleMatch = matches[offset++];
+    let score = titleMatch?.matches ? titleMatch.score : 0;
+    const aliasCount = item.aliases?.length ?? 0;
+    for (let i = 0; i < aliasCount; i++) {
+      const aliasMatch = matches[offset++];
+      if (aliasMatch?.matches) {
+        // Alias adresu zawiera miejscowość; bez trafienia w tytuł karzemy go jak adres.
+        const aliasScore =
+          item.kind === 'address' && !titleMatch?.matches
+            ? Math.max(30, aliasMatch.score - 20)
+            : aliasMatch.score;
+        score = Math.max(score, aliasScore);
+      }
     }
     const address = matches[offset++];
     if (address?.matches) score = Math.max(score, address.score - 20);
@@ -34,7 +42,22 @@ export function matchSuggestions(query: string, items: Suggestion[]): number[] {
   });
 }
 
-/** Frecency rozstrzyga podobne trafienia; dokładna nazwa i trafiony przystanek zachowują priorytet. */
+function priorityTier(item: Suggestion, match: number, exact: boolean): number {
+  const isSaved = item.savedIcon != null;
+  if (isSaved && match >= 85) return exact ? 13 : 12;
+  if (match >= 80) {
+    if (item.kind === 'stop') return exact ? 11 : 10;
+    if (isRailwayStationSuggestion(item)) return exact ? 9 : 8;
+    if (item.kind === 'address') return exact ? 7 : 6;
+    return exact ? 5 : 4;
+  }
+  if (isSaved && match >= 65) return 3;
+  if ((item.kind === 'stop' || isRailwayStationSuggestion(item)) && match > 0) return 2;
+  if (item.kind === 'address' && match > 0) return 1;
+  return 0;
+}
+
+/** Frecency rozstrzyga remisy wewnątrz priorytetu: przystanki i stacje, potem adresy, potem POI. */
 export function rankWithFrecency(
   items: Suggestion[],
   history: Suggestion[],
@@ -45,27 +68,12 @@ export function rankWithFrecency(
   const byPlace = new Map(history.map((item) => [suggestionIdentity(item), item]));
   const matches = matchSuggestions(query, items);
   const normQuery = normalizePolish(query);
-  const wantsAddress = /\d/.test(query);
   return items
     .map((item, index) => {
       const remembered = byId.get(item.id) ?? byPlace.get(suggestionIdentity(item)) ?? item;
       const match = matches[index];
-      const exact = normalizePolish(item.title) === normQuery;
-      const isSaved = item.savedIcon != null;
-      const tier =
-        isSaved && match >= 65
-          ? exact
-            ? 4
-            : match >= 85
-              ? 3
-              : 2
-          : exact
-            ? 3
-            : item.kind === 'stop' && match >= 80
-              ? 2
-              : wantsAddress && item.kind === 'address'
-                ? 1
-                : 0;
+      const exact = Boolean(normQuery) && normalizePolish(item.title) === normQuery;
+      const tier = priorityTier(item, match, exact);
       const usage = frecency(remembered, now);
       const bonus = 24 * usage / (usage + 4);
       const score =

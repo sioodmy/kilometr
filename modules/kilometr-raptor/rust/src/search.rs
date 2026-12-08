@@ -913,7 +913,7 @@ pub fn stop_penalty(stop_m: u32) -> i32 {
 #[derive(Clone)]
 pub struct RankCandidate {
     pub orig_index: u32,
-    pub kind: u8, // 0 = stop, 1 = address, 2 = place
+    pub kind: u8, // 0 = stop, 1 = station_poi, 2 = address, 3 = place
     pub title: String,
     pub address: String,
     pub category_or_kind: String,
@@ -932,20 +932,32 @@ fn candidate_name_score(c: &RankCandidate, norm_q: &str) -> f64 {
     let mut best: i32 = if m_title { s_title } else { 0 };
     for alias in &c.aliases {
         let (m_al, s_al) = fuzzy_match(norm_q, alias);
-        if m_al && s_al > best {
-            best = s_al;
+        if m_al {
+            // Alias adresu zawiera miejscowość; bez trafienia w tytuł karzemy go jak adres.
+            let effective = if c.kind == 2 && !m_title {
+                30.max(s_al - 20)
+            } else {
+                s_al
+            };
+            if effective > best {
+                best = effective;
+            }
         }
-    }
-    if best > 0 {
-        return best as f64;
     }
     if !c.address.is_empty() {
         let (m_addr, s_addr) = fuzzy_match(norm_q, &c.address);
         if m_addr {
-            return 30.max(s_addr - 15) as f64;
+            let effective = 30.max(s_addr - 20);
+            if effective > best {
+                best = effective;
+            }
         }
     }
-    10.0
+    if best > 0 {
+        best as f64
+    } else {
+        10.0
+    }
 }
 
 #[inline]
@@ -975,10 +987,15 @@ pub fn dedupe_and_sort(
     norm_q: &str,
 ) -> Vec<u32> {
     let mut seen: HashSet<String> = HashSet::with_capacity(candidates.len());
-    let mut unique: Vec<(usize, f64)> = Vec::with_capacity(candidates.len());
+    struct ScoredCandidate {
+        idx: usize,
+        strong: bool,
+        exact: bool,
+        score: f64,
+    }
+    let mut unique: Vec<ScoredCandidate> = Vec::with_capacity(candidates.len());
 
     let norm_query = normalize_polish(norm_q);
-    let has_digit = norm_query.chars().any(|ch| ch.is_ascii_digit());
 
     for (idx, item) in candidates.iter().enumerate() {
         let key = format!(
@@ -989,45 +1006,40 @@ pub fn dedupe_and_sort(
             item.lon
         );
         if seen.insert(key) {
-            let score = candidate_name_score(item, &norm_query)
+            let name_score = candidate_name_score(item, &norm_query);
+            let strong = norm_query.is_empty() || name_score >= 80.0;
+            let exact = !norm_query.is_empty() && normalize_polish(&item.title) == norm_query;
+            let score = name_score
                 - candidate_dist_penalty(item, has_user_pos)
                 + candidate_weight_bonus(item);
-            unique.push((idx, score));
+            unique.push(ScoredCandidate {
+                idx,
+                strong,
+                exact,
+                score,
+            });
         }
     }
 
-    unique.sort_by(|&(ia, score_a), &(ib, score_b)| {
-        let a = &candidates[ia];
-        let b = &candidates[ib];
-        let a_strong = a.kind == 0 && (norm_query.is_empty() || score_a >= 80.0);
-        let b_strong = b.kind == 0 && (norm_query.is_empty() || score_b >= 80.0);
-
-        if a_strong && !b_strong {
-            return std::cmp::Ordering::Less;
-        }
-        if !a_strong && b_strong {
-            return std::cmp::Ordering::Greater;
-        }
-        if a_strong && b_strong {
-            return ia.cmp(&ib);
-        }
-
-        if has_digit {
-            if a.kind == 1 && b.kind != 1 {
-                return std::cmp::Ordering::Less;
-            }
-            if a.kind != 1 && b.kind == 1 {
-                return std::cmp::Ordering::Greater;
-            }
-        }
-
-        score_b
-            .partial_cmp(&score_a)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| ia.cmp(&ib))
+    unique.sort_by(|a, b| {
+        let ca = &candidates[a.idx];
+        let cb = &candidates[b.idx];
+        b.strong
+            .cmp(&a.strong)
+            .then_with(|| ca.kind.cmp(&cb.kind))
+            .then_with(|| b.exact.cmp(&a.exact))
+            .then_with(|| {
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| a.idx.cmp(&b.idx))
     });
 
-    unique.into_iter().map(|(idx, _)| candidates[idx].orig_index).collect()
+    unique
+        .into_iter()
+        .map(|entry| candidates[entry.idx].orig_index)
+        .collect()
 }
 
 // ============================================================================
@@ -1992,5 +2004,62 @@ mod tests {
 
         let fps = cat.build_footpaths(600.0, 1.34, 1.15, 45);
         assert_eq!(fps.len(), 2); // s1->s2 oraz s2->s1
+    }
+
+    #[test]
+    fn dedupe_and_sort_prioritizes_stops_stations_addresses_then_pois() {
+        let candidates = vec![
+            RankCandidate {
+                orig_index: 0,
+                kind: 3, // POI
+                title: "Grunwaldzka".into(),
+                address: "Restauracja".into(),
+                category_or_kind: "restaurant".into(),
+                lat: 51.11,
+                lon: 17.05,
+                distance_m: Some(50.0),
+                weight: 400.0,
+                aliases: vec![],
+            },
+            RankCandidate {
+                orig_index: 1,
+                kind: 2, // Address
+                title: "Grunwaldzka".into(),
+                address: "Wrocław".into(),
+                category_or_kind: "address".into(),
+                lat: 51.11,
+                lon: 17.051,
+                distance_m: Some(800.0),
+                weight: 0.0,
+                aliases: vec!["Grunwaldzka Wrocław".into()],
+            },
+            RankCandidate {
+                orig_index: 2,
+                kind: 1, // Railway station POI
+                title: "Grunwaldzka Stacja".into(),
+                address: "Stacja kolejowa".into(),
+                category_or_kind: "train".into(),
+                lat: 51.12,
+                lon: 17.06,
+                distance_m: Some(25_000.0),
+                weight: 340.0,
+                aliases: vec![],
+            },
+            RankCandidate {
+                orig_index: 3,
+                kind: 0, // Stop / national rail station
+                title: "GRUNWALDZKA".into(),
+                address: "".into(),
+                category_or_kind: "stop".into(),
+                lat: 51.112,
+                lon: 17.052,
+                distance_m: Some(270_000.0),
+                weight: 100.0,
+                aliases: vec![],
+            },
+        ];
+
+        assert_eq!(dedupe_and_sort(&candidates, true, "grunwaldzka"), vec![3, 2, 1, 0]);
+        assert_eq!(dedupe_and_sort(&candidates, true, "grunwald"), vec![3, 2, 1, 0]);
     }
 }

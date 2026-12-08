@@ -108,20 +108,46 @@ export function toSuggestion(row: NominatimRow): Suggestion | null {
     address = parts.slice(1, 3).join(', ') || fallback;
   }
   address = cityFirstAddress(address, city, fallback);
-  const isPlaceClass = Boolean(row.class && ['tourism', 'leisure', 'amenity', 'shop', 'commercial', 'landuse', 'historic', 'office'].includes(row.class));
-  const kind: Suggestion['kind'] =
-    row.class === 'place' || row.type === 'bus_stop'
-      ? 'stop'
-      : isPlaceClass || (!houseNo && !!row.name)
-        ? 'place'
-        : 'address';
-  const category = isPlaceClass
-    ? row.class === 'tourism'
-      ? 'tourism'
-      : row.class === 'shop'
-        ? 'shop'
-        : 'place'
-    : undefined;
+  const isTrainStation =
+    (row.class === 'railway' && (row.type === 'station' || row.type === 'halt')) ||
+    (row.class === 'public_transport' && row.type === 'station');
+  const isStop =
+    isTrainStation ||
+    row.type === 'bus_stop' ||
+    row.type === 'tram_stop' ||
+    (row.class === 'railway' && row.type === 'tram_stop') ||
+    (row.class === 'public_transport' &&
+      (row.type === 'stop_position' || row.type === 'platform'));
+  const isPlaceClass = Boolean(
+    row.class &&
+      ['tourism', 'leisure', 'amenity', 'shop', 'commercial', 'landuse', 'historic', 'office'].includes(
+        row.class,
+      ),
+  );
+  const isAddressLike =
+    Boolean(road && houseNo) ||
+    row.type === 'house' ||
+    row.class === 'building' ||
+    row.class === 'highway' ||
+    (parts.length >= 2 && isHouseNumber(parts[0]));
+  const kind: Suggestion['kind'] = isStop
+    ? 'stop'
+    : isPlaceClass
+      ? 'place'
+      : isAddressLike
+        ? 'address'
+        : !houseNo && !!row.name
+          ? 'place'
+          : 'address';
+  const category = isTrainStation
+    ? 'train'
+    : isPlaceClass
+      ? row.class === 'tourism'
+        ? 'tourism'
+        : row.class === 'shop'
+          ? 'shop'
+          : 'place'
+      : undefined;
   return {
     id: `nominatim-${row.place_id}`,
     title,
