@@ -3,7 +3,7 @@
 // (Overture + OSM + Wolt + CWOH + Wikidata), a w pozostałych miastach wraca
 // do tabeli `pois` w bazie GTFS. Działa w 100% offline.
 
-import { fuzzyMatch, fuzzyMatchBatch } from '../gtfs/fuzzy';
+import { fuzzyMatchBatch } from '../gtfs/fuzzy';
 import { distanceMeters, normalizePolish } from '../gtfs/geo';
 import type { Suggestion } from '../types/models';
 import { getActiveCityIdSync } from './cityStore';
@@ -16,30 +16,67 @@ export function ensurePoiIndex(): void {}
 const DIST_PENALTY_CAP = 40;
 const DIST_PENALTY_PER_M = 250;
 
-function scoreRichRow(
-  row: RichPoiRow,
+function scoreRichRowsBatch(
+  rich: RichPoiRow[],
   normQ: string,
-  nameMatchScore: number | null,
-  distM?: number,
-): number | null {
-  let base = nameMatchScore ?? 0;
-  if (base === 0) {
-    // Trafienie po kategorii, kuchni lub ulicy (np. "ramen", "pizza", "kawiarnia", "mariacka").
-    const tagMatch = row.tags ? fuzzyMatch(normQ, row.tags.replace(/,/g, ' ')) : { matches: false, score: 0 };
-    const subMatch = fuzzyMatch(normQ, row.subtype);
-    const addrMatch = row.street || row.district ? fuzzyMatch(normQ, `${row.district ?? ''} ${row.street ?? ''}`) : { matches: false, score: 0 };
-    const bestMeta = Math.max(
-      tagMatch.matches ? tagMatch.score : 0,
-      subMatch.matches ? subMatch.score : 0,
-      addrMatch.matches ? Math.max(55, addrMatch.score - 10) : 0,
-    );
-    if (bestMeta <= 0) return null;
-    base = Math.min(84, Math.max(66, bestMeta - 6));
+  nameMatches: { matches: boolean; score: number }[],
+  hasPos: boolean,
+  userLat?: number,
+  userLon?: number,
+): { row: RichPoiRow; score: number; distM?: number }[] {
+  // Zbieramy wszystkie nietrafione po nazwie pola meta do jednego wywołania fuzzyMatchBatch,
+  // zamiast wykonywać do 300 pojedynczych przejść przez mostek JNI/WASM.
+  const metaTexts: string[] = [];
+  const metaRefs: { idx: number; tagIdx: number; subIdx: number; addrIdx: number }[] = [];
+  for (let i = 0; i < rich.length; i++) {
+    if (nameMatches[i]?.matches && nameMatches[i].score > 0) continue;
+    const row = rich[i];
+    let tagIdx = -1;
+    if (row.tags) {
+      tagIdx = metaTexts.length;
+      metaTexts.push(row.tags.replace(/,/g, ' '));
+    }
+    const subIdx = metaTexts.length;
+    metaTexts.push(row.subtype);
+    let addrIdx = -1;
+    if (row.street || row.district) {
+      addrIdx = metaTexts.length;
+      metaTexts.push(`${row.district ?? ''} ${row.street ?? ''}`);
+    }
+    metaRefs.push({ idx: i, tagIdx, subIdx, addrIdx });
   }
 
-  const rankBonus = Math.min(24, Math.round(row.rank / 42));
-  const distPenalty = distM !== undefined ? Math.min(DIST_PENALTY_CAP, distM / DIST_PENALTY_PER_M) : 0;
-  return base + rankBonus - distPenalty;
+  const metaResults = metaTexts.length > 0 ? fuzzyMatchBatch(normQ, metaTexts) : [];
+  const metaBaseByRow = new Map<number, number>();
+  for (const ref of metaRefs) {
+    const tagMatch = ref.tagIdx >= 0 ? metaResults[ref.tagIdx] : undefined;
+    const subMatch = metaResults[ref.subIdx];
+    const addrMatch = ref.addrIdx >= 0 ? metaResults[ref.addrIdx] : undefined;
+    const bestMeta = Math.max(
+      tagMatch?.matches ? tagMatch.score : 0,
+      subMatch?.matches ? subMatch.score : 0,
+      addrMatch?.matches ? Math.max(55, addrMatch.score - 10) : 0,
+    );
+    if (bestMeta > 0) {
+      metaBaseByRow.set(ref.idx, Math.min(84, Math.max(66, bestMeta - 6)));
+    }
+  }
+
+  const scored: { row: RichPoiRow; score: number; distM?: number }[] = [];
+  for (let i = 0; i < rich.length; i++) {
+    const row = rich[i];
+    const match = nameMatches[i];
+    const base = match?.matches && match.score > 0 ? match.score : (metaBaseByRow.get(i) ?? 0);
+    if (base <= 0) continue;
+    const distM =
+      hasPos && userLat !== undefined && userLon !== undefined
+        ? Math.round(distanceMeters(userLat, userLon, row.lat, row.lon))
+        : undefined;
+    const rankBonus = Math.min(24, Math.round(row.rank / 42));
+    const distPenalty = distM !== undefined ? Math.min(DIST_PENALTY_CAP, distM / DIST_PENALTY_PER_M) : 0;
+    scored.push({ row, score: base + rankBonus - distPenalty, distM });
+  }
+  return scored;
 }
 
 function buildAliases(row: RichPoiRow): string[] | undefined {
@@ -79,18 +116,7 @@ export async function searchPois(
         normQ,
         rich.map((row) => row.name),
       );
-      const scored: { row: RichPoiRow; score: number; distM?: number }[] = [];
-      for (let i = 0; i < rich.length; i++) {
-        const row = rich[i];
-        const match = matches[i];
-        const distM =
-          hasPos && userLat !== undefined && userLon !== undefined
-            ? Math.round(distanceMeters(userLat, userLon, row.lat, row.lon))
-            : undefined;
-        const score = scoreRichRow(row, normQ, match?.matches ? match.score : null, distM);
-        if (score === null) continue;
-        scored.push({ row, score, distM });
-      }
+      const scored = scoreRichRowsBatch(rich, normQ, matches, hasPos, userLat, userLon);
       scored.sort((a, b) => b.score - a.score || b.row.rank - a.row.rank);
       return scored.slice(0, limit).map(({ row, distM }) => ({
         id: `poi-db-${row.id}`,

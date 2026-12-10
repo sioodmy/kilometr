@@ -1,6 +1,6 @@
 // Ranking podpowiedzi wykonywany w Rust (`CMD_DEDUPE_AND_SORT`).
-// Zasady: przystanki absolutnie pierwsze, potem dopasowanie nazwy,
-// kara za dystans (bliższe wyżej), bonus za popularność przystanku.
+// Zasady: przystanki i stacje kolejowe zawsze przed adresami, adresy przed POI,
+// w obrębie grupy dokładne dopasowanie, nazwa bez kary za dystans i waga.
 
 import {
   BinaryReader,
@@ -12,6 +12,25 @@ import { distanceMeters, normalizePolish } from '../gtfs/geo';
 import { fuzzyMatch } from '../gtfs/fuzzy';
 import type { Suggestion } from '../types/models';
 import { BOUNDS, activeBounds } from './gtfsConfig';
+
+/**
+ * Czy podpowiedź z indeksu POI lub Nominatim jest stacją/przystankiem kolejowym.
+ * Lotniska współdzielą kategorię `train` w klasyfikacji POI, więc je wykluczamy.
+ */
+export function isRailwayStationSuggestion(
+  item: Pick<Suggestion, 'kind' | 'category' | 'address' | 'aliases'>,
+): boolean {
+  if (item.kind === 'stop' || item.category !== 'train') return false;
+  const meta = `${item.address ?? ''} ${item.aliases?.[0] ?? ''}`.toLowerCase();
+  return !meta.includes('lotnisk') && !meta.includes('airport');
+}
+
+function candidateKindRank(item: Suggestion): number {
+  if (item.kind === 'stop') return 0;
+  if (isRailwayStationSuggestion(item)) return 1;
+  if (item.kind === 'address') return 2;
+  return 3;
+}
 
 /** Ścisły filtr: punkt w granicach aktywnego miasta. Viewbox Nominatim nie wystarcza. */
 export function inCity(lat: number, lon: number): boolean {
@@ -62,18 +81,27 @@ function distPenalty(s: Suggestion, hasUserPos: boolean): number {
 }
 
 function nameScore(s: Suggestion, normQ: string): number {
-  if (!normQ) return 0;
-  const match = fuzzyMatch(normQ, s.title);
-  if (match.matches) return match.score;
+  if (!normQ) return 50;
+  const titleMatch = fuzzyMatch(normQ, s.title);
+  let best = titleMatch.matches ? titleMatch.score : 0;
   for (const alias of s.aliases ?? []) {
     const aliasMatch = fuzzyMatch(normQ, alias);
-    if (aliasMatch.matches) return aliasMatch.score;
+    if (aliasMatch.matches) {
+      const effective =
+        s.kind === 'address' && !titleMatch.matches
+          ? Math.max(30, aliasMatch.score - 20)
+          : aliasMatch.score;
+      if (effective > best) best = effective;
+    }
   }
   if (s.address) {
     const addrMatch = fuzzyMatch(normQ, s.address);
-    if (addrMatch.matches) return Math.max(30, addrMatch.score - 15);
+    if (addrMatch.matches) {
+      const effective = Math.max(30, addrMatch.score - 20);
+      if (effective > best) best = effective;
+    }
   }
-  return 10;
+  return best > 0 ? best : 10;
 }
 
 /** Bonus za popularność przystanku (waga = liczba odjazdów). */
@@ -81,13 +109,13 @@ function weightBonus(s: Suggestion): number {
   return Math.min(12, (s.weight ?? 0) / 100);
 }
 
-/** Przystanek trafiony nazwą (nie literówką) wygrywa z resztą bezwarunkowo. */
-const STRONG_STOP_SCORE = 80;
+/** Przystanek/adres/POI z dopasowaniem nazwy lub prefiksu (nie literówką/środkiem słowa). */
+const STRONG_MATCH_SCORE = 80;
 
 /**
  * Deduplikacja ze współrzędnymi (~100 m) i ranking wykonywany natywnie w Rust:
- * przystanki zawsze na górze (w swojej kolejności: trafienie + waga),
- * potem adresy przy zapytaniach z numerem, potem nazwa − dystans + waga.
+ * przystanki i stacje kolejowe, potem adresy, potem POI (w obrębie silnych
+ * i słabych dopasowań), dalej dokładne trafienie, wynik nazwy, dystans i waga.
  */
 export function dedupeAndSort(
   local: Suggestion[],
@@ -105,7 +133,7 @@ export function dedupeAndSort(
 
   for (let i = 0; i < combined.length; i++) {
     const item = combined[i];
-    const kindCode = item.kind === 'stop' ? 0 : item.kind === 'address' ? 1 : 2;
+    const kindCode = candidateKindRank(item);
     const hasDist = item.distanceM !== undefined && Number.isFinite(item.distanceM);
     const aliases = item.aliases ?? [];
     w.u32(i)
@@ -144,26 +172,31 @@ export function dedupeAndSort(
     out.push(item);
   }
 
-  const wantsAddress = normQ ? /\d/.test(normQ) : false;
-  const q = normQ ?? '';
-  const names = new Map(out.map((s) => [s, nameScore(s, q)]));
-  const strongStop = (s: Suggestion) => s.kind === 'stop' && (!q || names.get(s)! >= STRONG_STOP_SCORE);
+  const q = normalizePolish(normQ ?? '');
+  const meta = new Map(
+    out.map((s) => {
+      const ns = nameScore(s, q);
+      return [
+        s,
+        {
+          strong: !q || ns >= STRONG_MATCH_SCORE,
+          kindRank: candidateKindRank(s),
+          exact: !!q && normalizePolish(s.title) === q,
+          score: ns - distPenalty(s, hasUserPos) + weightBonus(s),
+        },
+      ];
+    }),
+  );
 
   out.sort((a, b) => {
-    const aStop = strongStop(a) ? 1 : 0;
-    const bStop = strongStop(b) ? 1 : 0;
-    if (aStop !== bStop) return bStop - aStop;
-    if (aStop && bStop) return 0;
-
-    if (wantsAddress) {
-      const aAddr = a.kind === 'address' ? 0 : 1;
-      const bAddr = b.kind === 'address' ? 0 : 1;
-      if (aAddr !== bAddr) return aAddr - bAddr;
-    }
-
-    const scoreA = names.get(a)! - distPenalty(a, hasUserPos) + weightBonus(a);
-    const scoreB = names.get(b)! - distPenalty(b, hasUserPos) + weightBonus(b);
-    return scoreB - scoreA;
+    const ma = meta.get(a)!;
+    const mb = meta.get(b)!;
+    return (
+      Number(mb.strong) - Number(ma.strong) ||
+      ma.kindRank - mb.kindRank ||
+      Number(mb.exact) - Number(ma.exact) ||
+      mb.score - ma.score
+    );
   });
   return out;
 }

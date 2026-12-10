@@ -176,6 +176,60 @@ export async function buildSearchSlices(
 }
 
 /**
+ * Synchronicznie buduje SearchSlices wyłącznie z już załadowanych wycinków w pamięci.
+ * Pozwala pierwszemu wyszukiwaniu od razu użyć 1-godzinnego wycinka z warmupRouting().
+ */
+function tryBuildCachedSearchSlices(
+  rawTargetSec: number,
+  store: LocalGtfsStore,
+  horizonSec: number,
+): SearchSlices | null {
+  const now = new Date();
+  const nowWarsaw = warsawNow(now);
+  const dayOffsetSec = Math.floor(rawTargetSec / 86400) * 86400;
+  let departureSec = rawTargetSec % 86400;
+  if (departureSec < 0) departureSec += 86400;
+  const dayShift = Math.round(dayOffsetSec / 86400);
+  const targetWarsaw = dayShift === 0 ? nowWarsaw : shiftWarsawDate(nowWarsaw, dayShift);
+  const dayIndex = store.getCachedDayIndexSlice(
+    targetWarsaw.weekday,
+    targetWarsaw.dateStr,
+    departureSec - MAX_DELAY_SEC,
+    departureSec + horizonSec,
+  );
+  if (!dayIndex) return null;
+
+  let searchIndex = dayIndex;
+  let patternOffsets: Map<string, number> | undefined;
+  if (departureSec < 7 * 3600) {
+    const yWarsaw = shiftWarsawDate(targetWarsaw, -1);
+    const overnightIdx = store.getCachedDayIndexSlice(
+      yWarsaw.weekday,
+      yWarsaw.dateStr,
+      86400 + Math.min(-7200, departureSec - MAX_DELAY_SEC),
+      86400 + departureSec + horizonSec,
+    );
+    if (!overnightIdx) return null;
+    const merged = mergedOvernight(dayIndex, overnightIdx);
+    searchIndex = merged.index;
+    patternOffsets = merged.offsets;
+  } else if (departureSec + horizonSec > 86400) {
+    const tWarsaw = shiftWarsawDate(targetWarsaw, 1);
+    const tomorrowIdx = store.getCachedDayIndexSlice(
+      tWarsaw.weekday,
+      tWarsaw.dateStr,
+      0,
+      departureSec + horizonSec - 86400,
+    );
+    if (!tomorrowIdx) return null;
+    const merged = mergedOvernight(dayIndex, tomorrowIdx, 't_', 86400);
+    searchIndex = merged.index;
+    patternOffsets = merged.offsets;
+  }
+  return { departureSec, dayOffsetSec, searchStartSec: departureSec, searchIndex, patternOffsets };
+}
+
+/**
  * Rozgrzewka po starcie / imporcie: buduje wycinek na bieżącą porę w tle,
  * żeby pierwsze wyszukiwanie nie płaciło pełnego kosztu budowy indeksu.
  * Idzie przez buildSearchSlices, więc obejmuje też nocny merge przed 07:00.
@@ -1445,8 +1499,17 @@ export async function planConnections(
   // Horyzont wypychania: tramwaje jeżdżą często (3 h), kolej rzadko (6 h,
   // pierwszy pociąg do celu bywa poza standardowym zapasem).
   const horizonSec = options.searchAheadSec ?? 10800;
-  const slices = await buildSearchSlices(rawTarget, arrivalMode, store, horizonSec);
-  const { departureSec, dayOffsetSec, searchStartSec, searchIndex, patternOffsets } = slices;
+  // Jeśli pełny horyzont nie leży w cache, ale 1-godzinny wycinek z rozgrzewki już jest,
+  // liczymy najpierw pierwszą godzinę bez czekania na SQLite i kompilację 3h wycinka.
+  const fullCached = !arrivalMode ? tryBuildCachedSearchSlices(rawTarget, store, horizonSec) : null;
+  const warmOneHour =
+    !arrivalMode && !fullCached && horizonSec > 3600
+      ? tryBuildCachedSearchSlices(rawTarget, store, 3600)
+      : null;
+  let loadedHorizonSec = fullCached || !warmOneHour ? horizonSec : 3600;
+  const slices =
+    fullCached ?? warmOneHour ?? (await buildSearchSlices(rawTarget, arrivalMode, store, horizonSec));
+  let { departureSec, dayOffsetSec, searchStartSec, searchIndex, patternOffsets } = slices;
   const dayShift = Math.round(dayOffsetSec / 86400);
   const targetWarsaw = dayShift === 0 ? nowWarsaw : shiftWarsawDate(nowWarsaw, dayShift);
   // Przyjazd na jutro: kurs może wyjechać jeszcze dziś wieczorem, więc dolna
@@ -1511,27 +1574,31 @@ export async function planConnections(
   // Opóźnienia GPS tylko dla dzisiejszych kursów: ten sam trip_id jutro to
   // inny kurs. Tracker odświeża się w tle; planowanie nigdy nie czeka na sieć.
   await liveTracker.ensureFresh();
-  const snapshot = dayOffsetSec === 0 ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets) : emptyRoutingSnapshot();
-  const tripDelays = snapshot.delays;
-  const uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map(id => [id, 120]));
+  let snapshot = dayOffsetSec === 0 ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets) : emptyRoutingSnapshot();
+  let tripDelays = snapshot.delays;
+  let uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map(id => [id, 120]));
   const rawJourneys: RawJourney[] = [];
-  // Przyjazdy: ostatnia godzina przed celem. Odjazdy: nienakładające się okna
-  // [offsetSec, windowSec] pokrywające dokładnie [0, horizonSec] (0..15 min,
-  // 15..60 min, potem kroki po 60 min dla szerszych horyzontów kolejowych).
+  // Bez callbacka postępu łączymy cały horyzont w jeden przebieg Range RAPTOR,
+  // zachowując monotoniczne przycinanie etykiet i jednorazową budowę DelayOverlay.
+  // Z onProgress lub ciepłym wycinkiem 1h dzielimy na 0..15 min, 15..60 min i resztę.
   const timeWindows: [number, number][] = arrivalMode
     ? [[0, 3600]]
     : (() => {
-        const windows: [number, number][] = [];
-        const first = Math.min(900, Math.max(0, horizonSec));
-        windows.push([0, first]);
-        if (horizonSec > 900) {
-          windows.push([900, Math.min(2700, horizonSec - 900)]);
+        if (!options.onProgress && loadedHorizonSec >= horizonSec) {
+          return [[0, Math.max(0, horizonSec)]];
         }
-        let from = 3600;
-        while (from < horizonSec) {
-          const width = Math.min(3600, horizonSec - from);
-          windows.push([from, width]);
-          from += width;
+        const windows: [number, number][] = [];
+        if (options.onProgress) {
+          const first = Math.min(900, Math.max(0, horizonSec));
+          windows.push([0, first]);
+          if (horizonSec > 900) {
+            windows.push([900, Math.min(2700, horizonSec - 900)]);
+          }
+        } else {
+          windows.push([0, Math.min(3600, Math.max(0, horizonSec))]);
+        }
+        if (horizonSec > 3600) {
+          windows.push([3600, horizonSec - 3600]);
         }
         return windows;
       })();
@@ -1593,6 +1660,24 @@ export async function planConnections(
 
   for (let wi = 0; wi < timeWindows.length; wi++) {
     const [offsetSec, windowSec] = timeWindows[wi];
+    // Dociągamy pełny wycinek dopiero wtedy, gdy pierwsze 60 min nie wystarczyło.
+    if (!arrivalMode && offsetSec + windowSec > loadedHorizonSec) {
+      const fullSlices = await buildSearchSlices(rawTarget, false, store, horizonSec);
+      departureSec = fullSlices.departureSec;
+      dayOffsetSec = fullSlices.dayOffsetSec;
+      searchStartSec = fullSlices.searchStartSec;
+      searchIndex = fullSlices.searchIndex;
+      patternOffsets = fullSlices.patternOffsets;
+      loadedHorizonSec = horizonSec;
+      if (dayOffsetSec === 0) {
+        snapshot = liveTracker.getRoutingSnapshot(searchIndex, patternOffsets);
+        tripDelays = snapshot.delays;
+        uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map((id) => [id, 120]));
+        mapCtx.tripDelays = tripDelays;
+        mapCtx.confidence = snapshot.confidence;
+        costOpts.uncertaintyPenalty = uncertaintyPenalty;
+      }
+    }
     const batch = await runRaptorAsync(store, origins, destinations, (arrivalMode ? departureSec : searchStartSec) + offsetSec, {
       maxTransfers,
       minTransferSec,

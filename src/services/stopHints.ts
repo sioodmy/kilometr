@@ -164,15 +164,25 @@ function loadBundledStopHints(cityId: string): Promise<StopHintsDataset | null> 
 async function fetchRemoteStopHints(
   cityId: string,
   signal?: AbortSignal,
-): Promise<StopHintsDataset | null> {
+): Promise<{ status: 'ok'; data: StopHintsDataset } | { status: 'not_found' } | { status: 'error' }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
   try {
-    const res = await fetch(`https://data.kilometr.app/${encodeURIComponent(cityId)}/stop-hints.json`, { signal });
-    if (!res.ok) return null;
+    const res = await fetch(`https://data.kilometr.app/${encodeURIComponent(cityId)}/stop-hints.json`, {
+      signal: controller.signal,
+    });
+    if (res.status === 404) return { status: 'not_found' };
+    if (!res.ok) return { status: 'error' };
     const json = (await res.json()) as StopHintsDataset;
-    return json && json.stops ? json : null;
+    return json && json.stops ? { status: 'ok', data: json } : { status: 'not_found' };
   } catch {
     // Offline / fallback do bazy bundled
-    return null;
+    return { status: 'error' };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -211,10 +221,13 @@ export function ensureStopHintsLoaded(cityId: string): Promise<StopHintsDataset 
 function refreshRemoteStopHints(normCity: string): void {
   if (!normCity || remoteChecked.has(normCity) || inflightRemote.has(normCity)) return;
   const task = fetchRemoteStopHints(normCity)
-    .then((remote) => {
-      if (remote) {
+    .then((res) => {
+      if (res.status === 'ok') {
         remoteChecked.add(normCity);
-        setCityCache(normCity, remote);
+        setCityCache(normCity, res.data);
+      } else if (res.status === 'not_found') {
+        // Brak zestawu dla tego miasta: nie powtarzamy żądań 404 przy kolejnych renderach.
+        remoteChecked.add(normCity);
       }
     })
     .catch(() => {})

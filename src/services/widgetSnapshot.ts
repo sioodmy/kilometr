@@ -164,6 +164,7 @@ const EMPTY: Omit<WidgetSnapshot, 'labels'> = {
 // Ekran główny i monitor podróży piszą niezależnie; kolejka chroni przed
 // zgubieniem sekcji przy dwóch równoległych read-modify-write.
 let queue: Promise<void> = Promise.resolve();
+let lastWrittenSignature: string | null = null;
 
 /** Częściowa aktualizacja (np. samo przypięcie) bez nadpisywania reszty. */
 export function mergeWidgetSnapshot(partial: Partial<WidgetData>): Promise<void> {
@@ -194,14 +195,25 @@ async function writeMerged(partial: Partial<WidgetData>): Promise<void> {
       // brak pliku albo uszkodzony
     }
     const departuresChanged = partial.quick !== undefined;
+    const labels = widgetLabels();
+    const locale = getLocaleSync();
+    const signature = JSON.stringify({
+      origin: partial.origin !== undefined ? partial.origin : current.origin,
+      quick: partial.quick !== undefined ? partial.quick : current.quick,
+      pinned: partial.pinned !== undefined ? partial.pinned : current.pinned,
+      places: partial.places !== undefined ? partial.places : current.places,
+      labels,
+      locale,
+    });
+    if (signature === lastWrittenSignature) return;
     const next: WidgetSnapshot = {
       ...current,
       ...partial,
       v: 2,
       // „Stan z 12:30” dotyczy odjazdów, więc samo przypięcie go nie przesuwa.
       updatedAt: departuresChanged ? Date.now() : current.updatedAt,
-      labels: widgetLabels(),
-      locale: getLocaleSync(),
+      labels,
+      locale,
     };
     // Zapis atomowy jak w storage.writeValue: natywny widget czyta ten plik
     // co minutę równolegle, a ubity proces w połowie zapisu zostawiał ucięty
@@ -210,6 +222,7 @@ async function writeMerged(partial: Partial<WidgetData>): Promise<void> {
     const json = JSON.stringify(next);
     await FileSystem.writeAsStringAsync(tmp, json);
     await FileSystem.moveAsync({ from: tmp, to: path });
+    lastWrittenSignature = signature;
     await reloadWidgets(json);
   } catch (err) {
     console.warn('[WidgetSnapshot] merge failed:', err);

@@ -4,6 +4,7 @@
 
 import React, {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -81,8 +82,8 @@ interface LiveVehiclesMapProps {
 }
 
 /** Mapa wszystkich aktywnych pojazdów live, przystanków i korytarzy utrudnień. */
-export const LiveVehiclesMap = forwardRef<LiveVehiclesMapHandle, LiveVehiclesMapProps>(
-  function LiveVehiclesMap(
+export const LiveVehiclesMap = memo(
+  forwardRef<LiveVehiclesMapHandle, LiveVehiclesMapProps>(function LiveVehiclesMap(
     {
       vehicles,
       stops = [],
@@ -197,10 +198,49 @@ export const LiveVehiclesMap = forwardRef<LiveVehiclesMapHandle, LiveVehiclesMap
       }
     }, [cityId, attempt]);
 
+    // Zapamiętujemy referencje wstrzyknięte już w HTML bootstrap, żeby przy { t: 'ready' }
+    // nie serializować ponownie megabajtów niezmienionych tablic przystanków i pojazdów.
+    const bootstrappedRef = useRef<{
+      vehicles: LiveMapVehicleItem[];
+      stops: LiveMapStopItem[];
+      disruptions: LiveMapDisruptionItem[];
+      delaySegments: LiveMapDelaySegmentItem[];
+      pois: LiveMapPoiItem[];
+      selectedRoute: LiveMapSelectedRoute | null;
+      selectedId: string | null;
+      selectedStopId: string | null;
+      selectedDisruptionId: string | null;
+      selectedDelayId: string | null;
+      selectedPoiId: number | null;
+      showDisruptions: boolean;
+      showDelays: boolean;
+      showStops: boolean;
+      showPois: boolean;
+      userPos: [number, number] | null;
+    } | null>(null);
+
     const html = useMemo(() => {
       if (mapLibreHead === null) return null;
       readyRef.current = false;
       firstLoad.current = true;
+      bootstrappedRef.current = {
+        vehicles: vehiclesRef.current,
+        stops: stopsRef.current,
+        disruptions: disruptionsRef.current,
+        delaySegments: delaySegmentsRef.current,
+        pois: poisRef.current,
+        selectedRoute: selectedRouteRef.current ?? null,
+        selectedId: selectedIdRef.current,
+        selectedStopId: selectedStopIdRef.current,
+        selectedDisruptionId: selectedDisruptionIdRef.current,
+        selectedDelayId: selectedDelayIdRef.current,
+        selectedPoiId: selectedPoiIdRef.current,
+        showDisruptions: showDisruptionsRef.current,
+        showDelays: showDelaysRef.current,
+        showStops: showStopsRef.current,
+        showPois: showPoisRef.current,
+        userPos: userPosRef.current,
+      };
       return buildLiveVehiclesMapDocument({
         center: initialCenter,
         offlineBase,
@@ -337,34 +377,73 @@ export const LiveVehiclesMap = forwardRef<LiveVehiclesMapHandle, LiveVehiclesMap
         }
         if (msg.t === 'ready') {
           readyRef.current = true;
-          send({
-            t: 'disruptions',
-            disruptions: disruptionsRef.current,
-            selectedDisruptionId: selectedDisruptionIdRef.current,
-            visible: showDisruptionsRef.current,
-          });
-          send({
-            t: 'delaySegments',
-            segments: delaySegmentsRef.current,
-            selectedDelayId: selectedDelayIdRef.current,
-            visible: showDelaysRef.current,
-          });
-          send({ t: 'selectedRoute', route: selectedRouteRef.current ?? null });
-          send({ t: 'stops', stops: stopsRef.current, selectedStopId: selectedStopIdRef.current });
-          send({ t: 'stopsVisible', visible: showStopsRef.current });
-          send({
-            t: 'pois',
-            pois: poisRef.current,
-            selectedPoiId: selectedPoiIdRef.current,
-            visible: showPoisRef.current,
-          });
-          send({ t: 'vehicles', vehicles: vehiclesRef.current, selectedId: selectedIdRef.current });
-          if (userPosRef.current) {
+          const boot = bootstrappedRef.current;
+          if (
+            !boot ||
+            boot.disruptions !== disruptionsRef.current ||
+            boot.selectedDisruptionId !== selectedDisruptionIdRef.current ||
+            boot.showDisruptions !== showDisruptionsRef.current
+          ) {
+            send({
+              t: 'disruptions',
+              disruptions: disruptionsRef.current,
+              selectedDisruptionId: selectedDisruptionIdRef.current,
+              visible: showDisruptionsRef.current,
+            });
+          }
+          if (
+            !boot ||
+            boot.delaySegments !== delaySegmentsRef.current ||
+            boot.selectedDelayId !== selectedDelayIdRef.current ||
+            boot.showDelays !== showDelaysRef.current
+          ) {
+            send({
+              t: 'delaySegments',
+              segments: delaySegmentsRef.current,
+              selectedDelayId: selectedDelayIdRef.current,
+              visible: showDelaysRef.current,
+            });
+          }
+          if (!boot || boot.selectedRoute !== (selectedRouteRef.current ?? null)) {
+            send({ t: 'selectedRoute', route: selectedRouteRef.current ?? null });
+          }
+          if (
+            !boot ||
+            boot.stops !== stopsRef.current ||
+            boot.selectedStopId !== selectedStopIdRef.current
+          ) {
+            send({ t: 'stops', stops: stopsRef.current, selectedStopId: selectedStopIdRef.current });
+          }
+          if (!boot || boot.showStops !== showStopsRef.current) {
+            send({ t: 'stopsVisible', visible: showStopsRef.current });
+          }
+          if (
+            !boot ||
+            boot.pois !== poisRef.current ||
+            boot.selectedPoiId !== selectedPoiIdRef.current ||
+            boot.showPois !== showPoisRef.current
+          ) {
+            send({
+              t: 'pois',
+              pois: poisRef.current,
+              selectedPoiId: selectedPoiIdRef.current,
+              visible: showPoisRef.current,
+            });
+          }
+          if (
+            !boot ||
+            boot.vehicles !== vehiclesRef.current ||
+            boot.selectedId !== selectedIdRef.current
+          ) {
+            send({ t: 'vehicles', vehicles: vehiclesRef.current, selectedId: selectedIdRef.current });
+          }
+          if (userPosRef.current && (!boot || boot.userPos !== userPosRef.current)) {
             send({ t: 'user', lat: userPosRef.current[1], lon: userPosRef.current[0] });
           }
           if (bottomOffsetRef.current > 0) {
             send({ t: 'pad', bottom: bottomOffsetRef.current });
           }
+          bootstrappedRef.current = null;
           onReady?.();
           return;
         }
@@ -495,7 +574,7 @@ export const LiveVehiclesMap = forwardRef<LiveVehiclesMapHandle, LiveVehiclesMap
         />
       </View>
     );
-  },
+  }),
 );
 
 const styles = StyleSheet.create({

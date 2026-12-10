@@ -276,6 +276,7 @@ export default function HomeScreen() {
   currentCoordsRef.current = currentCoords;
   const insets = useSafeAreaInsets();
   const isFocusedRef = useRef(true);
+  const [screenFocused, setScreenFocused] = useState(true);
   const hasDockCountdownRef = useRef(false);
   const sheetModeRef = useRef(sheetMode);
   sheetModeRef.current = sheetMode;
@@ -283,7 +284,7 @@ export default function HomeScreen() {
   queryRef.current = query;
   const recentDirtyRef = useRef(false);
   const { location: motionLocation } = useCurrentLocation(
-    !isCustomStart && !boardedOrigin && !gpsUnsupported,
+    screenFocused && !isCustomStart && !boardedOrigin && !gpsUnsupported,
     false,
   );
   // Odliczanie w chipach docka (śledzony kurs / bilet) tyka tylko gdy są aktywne.
@@ -293,6 +294,7 @@ export default function HomeScreen() {
       let cancelled = false;
       const wasBlurred = !isFocusedRef.current;
       isFocusedRef.current = true;
+      setScreenFocused(true);
       let timer: ReturnType<typeof setTimeout> | null = null;
       if (wasBlurred) {
         // Odraczamy odświeżenia tła za 200 ms animację powrotu, aby gest wstecz z listy tras był natychmiastowy.
@@ -315,6 +317,7 @@ export default function HomeScreen() {
         cancelled = true;
         if (timer) clearTimeout(timer);
         isFocusedRef.current = false;
+        setScreenFocused(false);
       };
     }, []),
   );

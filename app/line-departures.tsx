@@ -29,6 +29,7 @@ import {
   shiftTimetableDate,
   timetableToday,
 } from '../src/services/lineTimetable';
+import { warsawNow } from '../src/gtfs/geo';
 import { useLineTimetable } from '../src/services/useLineTimetable';
 import { resolveRailStrokeColor } from '../src/theme/colorContrast';
 import { useWebLayout } from '../src/theme/layout';
@@ -36,17 +37,7 @@ import { elev, scheme, shape, type } from '../src/theme/tokens';
 
 /** Zwraca aktualny czas dnia w sekundach w strefie Europe/Warsaw. */
 function nowSecondsInWarsaw(): number {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/Warsaw',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).formatToParts(new Date());
-  const h = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
-  const m = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
-  const s = Number(parts.find((p) => p.type === 'second')?.value ?? 0);
-  return (h % 24) * 3600 + m * 60 + s;
+  return warsawNow().sec;
 }
 
 /** Pełnoekranowy widok odjazdów z przystanku spójny z ekranem rozkładu linii. */

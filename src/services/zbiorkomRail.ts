@@ -66,65 +66,97 @@ async function fetchJson(url: string): Promise<unknown> {
 }
 
 const KEY_ZB_RAIL_STOPS = 'kilometr.cache.zb_rail_stops.v1';
+const KEY_ZB_RAIL_STOPS_TS = 'kilometr.cache.zb_rail_stops_ts.v1';
+const STATIONS_REFRESH_TTL_MS = 24 * 60 * 60 * 1000;
+
+async function buildStationIndex(raw: unknown): Promise<StationIndex | null> {
+  if (!isRecord(raw) || !Array.isArray(raw.stops)) return null;
+  const byStopId = new Map<string, ZbStation>();
+  const byName = new Map<string, ZbStation[]>();
+  let sliceStart = performance.now();
+  for (let i = 0; i < raw.stops.length; i++) {
+    const entry = raw.stops[i];
+    if (!Array.isArray(entry)) continue;
+    const stopId = typeof entry[0] === 'string' ? entry[0] : '';
+    const name = typeof entry[2] === 'string' ? entry[2].trim() : '';
+    if (!stopId || !name) continue;
+    const loc = Array.isArray(entry[4]) ? entry[4] : [];
+    const lon = typeof loc[0] === 'number' ? loc[0] : undefined;
+    const lat = typeof loc[1] === 'number' ? loc[1] : undefined;
+    const station: ZbStation = {
+      stopId,
+      gtfsIds: [stopId],
+      name,
+      lon,
+      lat,
+    };
+    byStopId.set(stopId, station);
+    const key = normalized(name);
+    const group = byName.get(key) ?? [];
+    group.push(station);
+    byName.set(key, group);
+    if ((i & 127) === 127 && performance.now() - sliceStart >= getUiYieldBudgetMs()) {
+      await yieldToUiFrame();
+      sliceStart = performance.now();
+    }
+  }
+  return { byStopId, byName };
+}
 
 async function loadStations(): Promise<StationIndex> {
   if (stationsPromise) return stationsPromise;
   stationsPromise = (async () => {
+    // Cache-first: katalog stacji PKP zmienia się rzadko, więc nie blokujemy startu na sieci.
     let raw: unknown;
     try {
-      raw = await fetchJson(`${ZBIORKOM.baseUrl}/api6-open/pkp/stops`);
-      const snapshotToSave = raw;
-      setTimeout(() => {
-        void waitForUiScrollIdle(800).then(() => {
-          void kvSet(KEY_ZB_RAIL_STOPS, JSON.stringify(snapshotToSave));
-        });
-      }, 700);
-    } catch (netErr) {
-      try {
-        const cached = await kvGet(KEY_ZB_RAIL_STOPS);
-        if (cached) raw = JSON.parse(cached);
-      } catch {
-        // brak cache
+      const [cached, savedAtRaw] = await Promise.all([
+        kvGet(KEY_ZB_RAIL_STOPS),
+        kvGet(KEY_ZB_RAIL_STOPS_TS),
+      ]);
+      if (cached) {
+        raw = JSON.parse(cached);
+        const savedAt = savedAtRaw ? Number(savedAtRaw) : 0;
+        if (!Number.isFinite(savedAt) || Date.now() - savedAt > STATIONS_REFRESH_TTL_MS) {
+          void fetchJson(`${ZBIORKOM.baseUrl}/api6-open/pkp/stops`)
+            .then(async (fresh) => {
+              const idx = await buildStationIndex(fresh);
+              if (idx && idx.byStopId.size > 0) {
+                stationsPromise = Promise.resolve(idx);
+                void waitForUiScrollIdle(800).then(() =>
+                  Promise.all([
+                    kvSet(KEY_ZB_RAIL_STOPS, JSON.stringify(fresh)),
+                    kvSet(KEY_ZB_RAIL_STOPS_TS, String(Date.now())),
+                  ]),
+                );
+              }
+            })
+            .catch(() => {});
+        }
       }
-      if (!raw) {
+    } catch {
+      // brak albo uszkodzony cache
+    }
+    if (!raw) {
+      try {
+        raw = await fetchJson(`${ZBIORKOM.baseUrl}/api6-open/pkp/stops`);
+        const snapshotToSave = raw;
+        setTimeout(() => {
+          void waitForUiScrollIdle(800).then(() => {
+            void kvSet(KEY_ZB_RAIL_STOPS, JSON.stringify(snapshotToSave));
+            void kvSet(KEY_ZB_RAIL_STOPS_TS, String(Date.now()));
+          });
+        }, 700);
+      } catch (netErr) {
         stationsPromise = null;
         throw netErr;
       }
     }
-    const byStopId = new Map<string, ZbStation>();
-    const byName = new Map<string, ZbStation[]>();
-    if (!isRecord(raw) || !Array.isArray(raw.stops)) {
+    const built = await buildStationIndex(raw);
+    if (!built) {
       stationsPromise = null;
       throw new Error('Nieprawidłowy katalog stacji');
     }
-    let sliceStart = performance.now();
-    for (let i = 0; i < raw.stops.length; i++) {
-      const entry = raw.stops[i];
-      if (!Array.isArray(entry)) continue;
-      const stopId = typeof entry[0] === 'string' ? entry[0] : '';
-      const name = typeof entry[2] === 'string' ? entry[2].trim() : '';
-      if (!stopId || !name) continue;
-      const loc = Array.isArray(entry[4]) ? entry[4] : [];
-      const lon = typeof loc[0] === 'number' ? loc[0] : undefined;
-      const lat = typeof loc[1] === 'number' ? loc[1] : undefined;
-      const station: ZbStation = {
-        stopId,
-        gtfsIds: [stopId],
-        name,
-        lon,
-        lat,
-      };
-      byStopId.set(stopId, station);
-      const key = normalized(name);
-      const group = byName.get(key) ?? [];
-      group.push(station);
-      byName.set(key, group);
-      if ((i & 127) === 127 && performance.now() - sliceStart >= getUiYieldBudgetMs()) {
-        await yieldToUiFrame();
-        sliceStart = performance.now();
-      }
-    }
-    return { byStopId, byName };
+    return built;
   })();
   return stationsPromise;
 }

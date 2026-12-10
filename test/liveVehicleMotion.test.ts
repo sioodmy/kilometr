@@ -293,7 +293,9 @@ test('buildLiveVehiclesMapDocument osadza skrypt ruchu, warstwy trasy pojazdu i 
   assert.ok(html.includes('paddedViewportBounds'));
   assert.ok(html.includes('live-selected-route-line'));
   assert.ok(html.includes('live-selected-stop'));
-  assert.ok(html.includes('drawOrbitDirectionArrow'));
+  assert.ok(html.includes('ensureVehicleArrowSprite'));
+  assert.ok(html.includes('live-veh-arrows'));
+  assert.ok(html.includes('"icon-rotate"'));
   assert.ok(html.includes('RAIL_SPECS'));
   assert.ok(html.includes('var MIN_VEHICLE_ZOOM = 13.4;'));
   // Wybrany pojazd ma znacznik także poniżej progu zoomu, więc warstwy nie mogą go odcinać przez minzoom.
