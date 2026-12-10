@@ -154,40 +154,59 @@ async function fetchJson(url: string): Promise<unknown> {
 }
 
 const KEY_ZB_RAIL_STOPS = 'kilometr.cache.zb_rail_stop_tuples.v1';
+const KEY_ZB_RAIL_STOPS_TS = 'kilometr.cache.zb_rail_stop_tuples_ts.v1';
+const STOPS_REFRESH_TTL_MS = 24 * 60 * 60 * 1000;
+
+function extractStopTuples(raw: unknown): StopTuple[] {
+  const list = Array.isArray(raw) ? raw : (raw as { stops?: unknown })?.stops;
+  if (!Array.isArray(list)) return [];
+  return list.filter(
+    (s): s is StopTuple => Array.isArray(s) && s.length >= 5 && typeof s[0] === 'string',
+  );
+}
 
 /** Katalog stacji zbiorkomu (cache na sesję + dysk, ~3.5k krotek). */
 function loadStops(): Promise<StopTuple[]> {
   if (stopsPromise) return stopsPromise;
   stopsPromise = (async () => {
+    // Cache-first: unikamy pobierania kilkuset KB przy każdym cold starcie.
     try {
-      const raw = await fetchJson(`${ZBIORKOM.baseUrl}/api6-open/pkp/stops`);
-      const list = (raw as { stops?: unknown })?.stops;
-      if (Array.isArray(list)) {
-        const tuples = list.filter(
-          (s): s is StopTuple => Array.isArray(s) && s.length >= 5 && typeof s[0] === 'string',
-        );
+      const [cached, savedAtRaw] = await Promise.all([
+        kvGet(KEY_ZB_RAIL_STOPS),
+        kvGet(KEY_ZB_RAIL_STOPS_TS),
+      ]);
+      if (cached) {
+        const tuples = extractStopTuples(JSON.parse(cached));
         if (tuples.length > 0) {
-          void kvSet(KEY_ZB_RAIL_STOPS, JSON.stringify(tuples));
+          const savedAt = savedAtRaw ? Number(savedAtRaw) : 0;
+          if (!Number.isFinite(savedAt) || Date.now() - savedAt > STOPS_REFRESH_TTL_MS) {
+            void fetchJson(`${ZBIORKOM.baseUrl}/api6-open/pkp/stops`)
+              .then((fresh) => {
+                const nextTuples = extractStopTuples(fresh);
+                if (nextTuples.length > 0) {
+                  stopsPromise = Promise.resolve(nextTuples);
+                  void kvSet(KEY_ZB_RAIL_STOPS, JSON.stringify(nextTuples));
+                  void kvSet(KEY_ZB_RAIL_STOPS_TS, String(Date.now()));
+                }
+              })
+              .catch(() => {});
+          }
           return tuples;
         }
       }
     } catch {
-      // Błąd sieci (np. brak internetu w pociągu)
+      // brak albo uszkodzony cache
     }
     try {
-      const cached = await kvGet(KEY_ZB_RAIL_STOPS);
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        const list = Array.isArray(parsed) ? parsed : (parsed as { stops?: unknown[] })?.stops;
-        if (Array.isArray(list)) {
-          const tuples = list.filter(
-            (s): s is StopTuple => Array.isArray(s) && s.length >= 5 && typeof s[0] === 'string',
-          );
-          if (tuples.length > 0) return tuples;
-        }
+      const raw = await fetchJson(`${ZBIORKOM.baseUrl}/api6-open/pkp/stops`);
+      const tuples = extractStopTuples(raw);
+      if (tuples.length > 0) {
+        void kvSet(KEY_ZB_RAIL_STOPS, JSON.stringify(tuples));
+        void kvSet(KEY_ZB_RAIL_STOPS_TS, String(Date.now()));
+        return tuples;
       }
     } catch {
-      // brak cache
+      // Błąd sieci (np. brak internetu w pociągu)
     }
     stopsPromise = null;
     return [];

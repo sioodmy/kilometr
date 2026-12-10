@@ -47,6 +47,9 @@ const STARTUP_KV_KEYS = [
   'kilometr.routingSettings.v1',
   'kilometr.trackedTrip.v2',
   'kilometr.notificationPrefs.v1',
+  'kilometr.places.migrated.v1',
+  'kilometr.cache.last_location.v1',
+  'kilometr.rail_tickets.v1',
 ] as const;
 
 let BootSplash: { hide: (options?: { fade?: boolean }) => Promise<boolean> } = {
@@ -323,14 +326,8 @@ export default function RootLayout() {
         .catch(() => {});
     }, 0);
     const nationalTimer = setTimeout(() => {
-      void import('../src/services/gtfsDatabase')
-        .then(async (db) => {
-          if (await db.hasNationalDb()) {
-            const handle = await db.getNationalDb();
-            await handle.getFirstAsync('SELECT bits FROM station_amenities LIMIT 1');
-            await handle.getFirstAsync('SELECT bits FROM trip_amenities LIMIT 1');
-          }
-          const national = await import('../src/services/nationalTimetable');
+      void import('../src/services/nationalTimetable')
+        .then((national) => {
           void national.ensureNationalTimetable().catch(() => {});
         })
         .catch(() => {});

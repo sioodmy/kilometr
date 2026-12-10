@@ -252,6 +252,27 @@ async function readCache(): Promise<Map<string, GeometryCacheRecord>> {
   return cacheLoaded;
 }
 
+let cacheFlushTimer: ReturnType<typeof setTimeout> | null = null;
+let cacheToFlush: Map<string, GeometryCacheRecord> | null = null;
+
+function scheduleCacheFlush(cache: Map<string, GeometryCacheRecord>): void {
+  cacheToFlush = cache;
+  if (cacheFlushTimer !== null) return;
+  // Zbieramy sąsiednie nogi tej samej trasy do jednej serializacji JSON zamiast pisać MB na każdą nogę.
+  cacheFlushTimer = setTimeout(() => {
+    cacheFlushTimer = null;
+    const target = cacheToFlush;
+    cacheToFlush = null;
+    if (!target) return;
+    const entries: CacheEntry[] = Array.from(target, ([k, v]) => ({
+      k,
+      c: v.c,
+      ts: v.ts,
+    }));
+    void kvSet(CACHE_KEY, JSON.stringify(entries));
+  }, 250);
+}
+
 /**
  * Które klucze wypadają przy przekroczeniu limitu. Wydzielone do
  * geometryEviction.ts, bo tam da się to przetestować bez react-native.
@@ -265,12 +286,7 @@ async function writeCache(key: string, coords: Coord[]): Promise<void> {
       cache.delete(k);
     }
   }
-  const entries: CacheEntry[] = Array.from(cache, ([k, v]) => ({
-    k,
-    c: v.c,
-    ts: v.ts,
-  }));
-  await kvSet(CACHE_KEY, JSON.stringify(entries));
+  scheduleCacheFlush(cache);
 }
 
 /**
@@ -279,10 +295,25 @@ async function writeCache(key: string, coords: Coord[]): Promise<void> {
  * jest (ekran mapy dociągnął ją wcześniej).
  */
 export async function pinRouteGeometry(route: MapRoute): Promise<void> {
+  const pins = await readPins();
+  let changed = false;
   for (const leg of route.legs) {
     if (leg.stops.length < 2 || isApproxOnlyLeg(leg)) continue;
     const key = `${legProfile(leg)}:${waypointKey(legWaypoints(leg))}`;
-    await pinKey(key);
+    if (!pins.has(key)) {
+      pins.add(key);
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  const arr = Array.from(pins);
+  if (arr.length > PINS_MAX) {
+    for (const k of arr.slice(0, arr.length - PINS_MAX)) pins.delete(k);
+  }
+  try {
+    await kvSet(PINS_KEY, JSON.stringify(Array.from(pins)));
+  } catch {
+    // best-effort
   }
 }
 

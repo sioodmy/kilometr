@@ -40,6 +40,7 @@ const native: AlarmNative | null = Platform.OS === 'android'
   ? requireOptionalNativeModule<AlarmNative>('KilometrAlarm')
   : Platform.OS === 'ios' ? iosDepartureAlarm : null;
 let cached: DepartureAlarm | null = null;
+let cachedRaw: string | null | undefined = undefined;
 const listeners = new Set<() => void>();
 
 export const isDepartureAlarmSupported = () =>
@@ -48,8 +49,14 @@ export const getDepartureAlarmSync = () => (isDepartureAlarmActive(cached) ? cac
 
 export async function refreshDepartureAlarm(): Promise<void> {
   try {
-    const raw = await native?.getAlarm();
-    cached = raw ? JSON.parse(raw) as DepartureAlarm : null;
+    const raw = (await native?.getAlarm()) ?? null;
+    const prevActive = isDepartureAlarmActive(cached);
+    if (raw === cachedRaw) {
+      // Gdy surowy alarm nie zmienił się ani nie wygasł, nie wymuszamy re-renderu ekranu co 5 s.
+      if (prevActive === isDepartureAlarmActive(cached)) return;
+    }
+    cachedRaw = raw;
+    cached = raw ? (JSON.parse(raw) as DepartureAlarm) : null;
     for (const listener of listeners) listener();
   } catch (err) {
     console.warn('[Budzik] odczyt:', err);

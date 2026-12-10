@@ -9,8 +9,8 @@
 //! - wyznaczania punktów wejścia/wyjścia i bonusu kotwicy dla RAPTOR-a,
 //! - budowy grafu przesiadek pieszych (`build_footpaths`).
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::{OnceLock, RwLock};
 
 const EARTH_RADIUS_METERS: f64 = 6_371_000.0;
 
@@ -139,7 +139,68 @@ pub fn damerau_levenshtein_chars(a: &[char], b: &[char]) -> u32 {
     prev1[lb]
 }
 
+pub fn damerau_levenshtein_bytes(a: &[u8], b: &[u8]) -> u32 {
+    let la = a.len();
+    let lb = b.len();
+    if la == 0 {
+        return lb as u32;
+    }
+    if lb == 0 {
+        return la as u32;
+    }
+
+    const MAX_STACK: usize = 64;
+    if lb + 1 <= MAX_STACK {
+        let mut prev2 = [0u16; MAX_STACK];
+        let mut prev1 = [0u16; MAX_STACK];
+        let mut curr = [0u16; MAX_STACK];
+        for j in 0..=lb {
+            prev1[j] = j as u16;
+        }
+        for i in 1..=la {
+            curr[0] = i as u16;
+            let ai = a[i - 1];
+            for j in 1..=lb {
+                let cost = if ai == b[j - 1] { 0u16 } else { 1u16 };
+                let del = prev1[j] + 1;
+                let ins = curr[j - 1] + 1;
+                let sub = prev1[j - 1] + cost;
+                let mut best = del.min(ins).min(sub);
+                if i > 1 && j > 1 && ai == b[j - 2] && a[i - 2] == b[j - 1] {
+                    best = best.min(prev2[j - 2] + 1);
+                }
+                curr[j] = best;
+            }
+            prev2[..=lb].copy_from_slice(&prev1[..=lb]);
+            prev1[..=lb].copy_from_slice(&curr[..=lb]);
+        }
+        return prev1[lb] as u32;
+    }
+
+    let mut prev2 = vec![0u32; lb + 1];
+    let mut prev1: Vec<u32> = (0..=(lb as u32)).collect();
+    let mut curr = vec![0u32; lb + 1];
+    for i in 1..=la {
+        curr[0] = i as u32;
+        let ai = a[i - 1];
+        for j in 1..=lb {
+            let cost = if ai == b[j - 1] { 0 } else { 1 };
+            let mut best = (prev1[j] + 1).min(curr[j - 1] + 1).min(prev1[j - 1] + cost);
+            if i > 1 && j > 1 && ai == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(prev2[j - 2] + 1);
+            }
+            curr[j] = best;
+        }
+        prev2.copy_from_slice(&prev1);
+        prev1.copy_from_slice(&curr);
+    }
+    prev1[lb]
+}
+
 pub fn damerau_levenshtein(a: &str, b: &str) -> u32 {
+    if a.is_ascii() && b.is_ascii() {
+        return damerau_levenshtein_bytes(a.as_bytes(), b.as_bytes());
+    }
     let ac: Vec<char> = a.chars().collect();
     let bc: Vec<char> = b.chars().collect();
     damerau_levenshtein_chars(&ac, &bc)
@@ -181,13 +242,21 @@ struct TokenMatch {
     is_prefix: bool,
 }
 
-fn match_token_against_target_words(q_token: &str, t_words: &[&str]) -> TokenMatch {
+fn match_token_against_target_words<S: AsRef<str>>(q_token: &str, t_words: &[S]) -> TokenMatch {
     let mut min_dist = u32::MAX;
     let mut best_is_prefix = false;
-    let q_chars: Vec<char> = q_token.chars().collect();
-    let q_len = q_chars.len();
+    let q_is_ascii = q_token.is_ascii();
+    let q_chars_owned: Vec<char>;
+    let q_len = if q_is_ascii {
+        q_chars_owned = Vec::new();
+        q_token.len()
+    } else {
+        q_chars_owned = q_token.chars().collect();
+        q_chars_owned.len()
+    };
 
-    for &tw in t_words {
+    for tw_raw in t_words {
+        let tw = tw_raw.as_ref();
         if tw == q_token {
             return TokenMatch {
                 matched: true,
@@ -209,17 +278,38 @@ fn match_token_against_target_words(q_token: &str, t_words: &[&str]) -> TokenMat
         }
         if q_len >= 4 {
             let max_edits: u32 = if q_len >= 6 { 2 } else { 1 };
-            let tw_chars: Vec<char> = tw.chars().collect();
-            let tw_len = tw_chars.len();
             let candidates = [q_len, q_len + 1, q_len.saturating_sub(1)];
-            for &len in &candidates {
-                if len == 0 || len > tw_len {
-                    continue;
+            if q_is_ascii && tw.is_ascii() {
+                let qb = q_token.as_bytes();
+                let tb = tw.as_bytes();
+                let tw_len = tb.len();
+                for &len in &candidates {
+                    if len == 0 || len > tw_len {
+                        continue;
+                    }
+                    let d = damerau_levenshtein_bytes(qb, &tb[..len]);
+                    if d <= max_edits && d < min_dist {
+                        min_dist = d;
+                        best_is_prefix = true;
+                    }
                 }
-                let d = damerau_levenshtein_chars(&q_chars, &tw_chars[..len]);
-                if d <= max_edits && d < min_dist {
-                    min_dist = d;
-                    best_is_prefix = true;
+            } else {
+                let q_chars: Vec<char> = if q_is_ascii {
+                    q_token.chars().collect()
+                } else {
+                    q_chars_owned.clone()
+                };
+                let tw_chars: Vec<char> = tw.chars().collect();
+                let tw_len = tw_chars.len();
+                for &len in &candidates {
+                    if len == 0 || len > tw_len {
+                        continue;
+                    }
+                    let d = damerau_levenshtein_chars(&q_chars, &tw_chars[..len]);
+                    if d <= max_edits && d < min_dist {
+                        min_dist = d;
+                        best_is_prefix = true;
+                    }
                 }
             }
         }
@@ -260,13 +350,97 @@ fn compute_initials(words: &[&str]) -> String {
     s
 }
 
-/// Rdzeń dopasowania rozmytego (1:1 z `src/gtfs/fuzzy.ts`).
-pub fn fuzzy_match_pretokenized(
-    norm_q: &str,
+/// Wstępnie przetworzone zapytanie: synonimy, tokeny i wersja bez spacji liczone raz na wsad.
+struct PreparedQuery<'a> {
+    norm_q: &'a str,
+    q_char_len: usize,
+    q_no_space: String,
+    q_tokens: Vec<&'a str>,
+    q_variants: Vec<Vec<&'a str>>,
+}
+
+impl<'a> PreparedQuery<'a> {
+    fn new(norm_q: &'a str) -> Self {
+        let q_char_len = if norm_q.is_ascii() {
+            norm_q.len()
+        } else {
+            norm_q.chars().count()
+        };
+        let q_no_space: String = norm_q
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-' && *c != '.')
+            .collect();
+        let q_tokens = split_words(norm_q);
+        let q_variants: Vec<Vec<&'a str>> = q_tokens
+            .iter()
+            .map(|&qt| expand_token_synonyms(qt))
+            .collect();
+        Self {
+            norm_q,
+            q_char_len,
+            q_no_space,
+            q_tokens,
+            q_variants,
+        }
+    }
+}
+
+#[inline]
+fn match_no_space(q_no_space: &str, norm_t: &str) -> Option<i32> {
+    if q_no_space.is_empty() {
+        return None;
+    }
+    // Większość znormalizowanych nazw to krótki ASCII: omijamy alokację String na stercie.
+    if norm_t.is_ascii() && norm_t.len() <= 128 {
+        let mut buf = [0u8; 128];
+        let mut n = 0usize;
+        for &b in norm_t.as_bytes() {
+            if !b.is_ascii_whitespace() && b != b'-' && b != b'.' {
+                buf[n] = b;
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return None;
+        }
+        let t_ns = unsafe { std::str::from_utf8_unchecked(&buf[..n]) };
+        if q_no_space == t_ns {
+            return Some(98);
+        }
+        if t_ns.starts_with(q_no_space) {
+            return Some(90);
+        }
+        if q_no_space.len() >= 4 && t_ns.contains(q_no_space) {
+            return Some(75);
+        }
+        return None;
+    }
+    let t_no_space: String = norm_t
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-' && *c != '.')
+        .collect();
+    if t_no_space.is_empty() {
+        return None;
+    }
+    if q_no_space == t_no_space {
+        return Some(98);
+    }
+    if t_no_space.starts_with(q_no_space) {
+        return Some(90);
+    }
+    if q_no_space.len() >= 4 && t_no_space.contains(q_no_space) {
+        return Some(75);
+    }
+    None
+}
+
+fn fuzzy_match_prepared<S: AsRef<str>>(
+    q: &PreparedQuery<'_>,
     norm_t: &str,
-    t_words: &[&str],
+    t_words: &[S],
     t_initials: &str,
 ) -> (bool, i32) {
+    let norm_q = q.norm_q;
     if norm_q.is_empty() || norm_t.is_empty() {
         return (false, 0);
     }
@@ -275,35 +449,28 @@ pub fn fuzzy_match_pretokenized(
         return (true, 100);
     }
 
-    let q_char_len = norm_q.chars().count();
-    let t_char_len = norm_t.chars().count();
+    let q_char_len = q.q_char_len;
+    let t_char_len = if norm_t.is_ascii() {
+        norm_t.len()
+    } else {
+        norm_t.chars().count()
+    };
 
     if norm_t.starts_with(norm_q) {
         let score = 92.max(98 - (t_char_len as i32 - q_char_len as i32));
         return (true, score);
     }
 
-    let q_no_space: String = norm_q.chars().filter(|c| !c.is_whitespace() && *c != '-' && *c != '.').collect();
-    let t_no_space: String = norm_t.chars().filter(|c| !c.is_whitespace() && *c != '-' && *c != '.').collect();
-    if !q_no_space.is_empty() && !t_no_space.is_empty() {
-        if q_no_space == t_no_space {
-            return (true, 98);
-        }
-        if t_no_space.starts_with(&q_no_space) {
-            return (true, 90);
-        }
-        if q_no_space.len() >= 4 && t_no_space.contains(&q_no_space) {
-            return (true, 75);
-        }
+    if let Some(score) = match_no_space(&q.q_no_space, norm_t) {
+        return (true, score);
     }
 
-    let q_tokens: Vec<&str> = split_words(norm_q);
-    if q_tokens.is_empty() {
+    if q.q_tokens.is_empty() {
         return (false, 0);
     }
 
     // Dopasowanie akronimem (np. "pg" -> "Plac Grunwaldzki", "dw" -> "Dworzec Główny")
-    if q_tokens.len() == 1 && (2..=4).contains(&q_char_len) && t_words.len() >= 2 {
+    if q.q_tokens.len() == 1 && (2..=4).contains(&q_char_len) && t_words.len() >= 2 {
         if t_initials.starts_with(norm_q) {
             return (true, 85);
         }
@@ -314,8 +481,7 @@ pub fn fuzzy_match_pretokenized(
     let mut all_exact = true;
     let mut all_prefix = true;
 
-    for &qt in &q_tokens {
-        let variants = expand_token_synonyms(qt);
+    for variants in &q.q_variants {
         let mut best = TokenMatch {
             matched: false,
             dist: u32::MAX,
@@ -323,7 +489,7 @@ pub fn fuzzy_match_pretokenized(
             is_prefix: false,
         };
 
-        for v in variants {
+        for &v in variants {
             let res = match_token_against_target_words(v, t_words);
             if res.matched {
                 if !best.matched
@@ -351,9 +517,9 @@ pub fn fuzzy_match_pretokenized(
         }
     }
 
-    if matches_count == q_tokens.len() {
+    if matches_count == q.q_tokens.len() {
         if total_dist == 0 {
-            if all_exact && q_tokens.len() == t_words.len() {
+            if all_exact && q.q_tokens.len() == t_words.len() {
                 return (true, 98);
             }
             if all_prefix {
@@ -365,7 +531,7 @@ pub fn fuzzy_match_pretokenized(
         return (true, score);
     }
 
-    if q_tokens.len() > 2 && matches_count >= q_tokens.len() - 1 && total_dist <= 1 {
+    if q.q_tokens.len() > 2 && matches_count >= q.q_tokens.len() - 1 && total_dist <= 1 {
         let score = 40.max(65 - (total_dist as i32) * 10);
         return (true, score);
     }
@@ -374,18 +540,28 @@ pub fn fuzzy_match_pretokenized(
         return (true, 72);
     }
 
-    if q_tokens.len() == 1 {
-        let qt = q_tokens[0];
-        let qt_chars: Vec<char> = qt.chars().collect();
-        let qt_len = qt_chars.len();
+    if q.q_tokens.len() == 1 {
+        let qt = q.q_tokens[0];
+        let qt_is_ascii = qt.is_ascii();
+        let qt_len = if qt_is_ascii { qt.len() } else { qt.chars().count() };
         if qt_len >= 5 {
             let max_edits: u32 = if qt_len >= 7 { 2 } else { 1 };
-            for &tw in t_words {
-                let tw_chars: Vec<char> = tw.chars().collect();
-                if tw_chars.len().abs_diff(qt_len) > max_edits as usize {
-                    continue;
-                }
-                let d = damerau_levenshtein_chars(&qt_chars, &tw_chars);
+            let mut qt_chars_opt: Option<Vec<char>> = None;
+            for tw_raw in t_words {
+                let tw = tw_raw.as_ref();
+                let d = if qt_is_ascii && tw.is_ascii() {
+                    if tw.len().abs_diff(qt_len) > max_edits as usize {
+                        continue;
+                    }
+                    damerau_levenshtein_bytes(qt.as_bytes(), tw.as_bytes())
+                } else {
+                    let tw_chars: Vec<char> = tw.chars().collect();
+                    if tw_chars.len().abs_diff(qt_len) > max_edits as usize {
+                        continue;
+                    }
+                    let qt_chars = qt_chars_opt.get_or_insert_with(|| qt.chars().collect());
+                    damerau_levenshtein_chars(qt_chars, &tw_chars)
+                };
                 if d <= max_edits {
                     return (true, 74 - (d as i32) * 8);
                 }
@@ -394,6 +570,20 @@ pub fn fuzzy_match_pretokenized(
     }
 
     (false, 0)
+}
+
+/// Rdzeń dopasowania rozmytego (1:1 z `src/gtfs/fuzzy.ts`).
+pub fn fuzzy_match_pretokenized(
+    norm_q: &str,
+    norm_t: &str,
+    t_words: &[&str],
+    t_initials: &str,
+) -> (bool, i32) {
+    if norm_q.is_empty() || norm_t.is_empty() {
+        return (false, 0);
+    }
+    let pq = PreparedQuery::new(norm_q);
+    fuzzy_match_prepared(&pq, norm_t, t_words, t_initials)
 }
 
 pub fn fuzzy_match(query: &str, target: &str) -> (bool, i32) {
@@ -565,12 +755,11 @@ impl StopCatalog {
         if norm_q.is_empty() || limit == 0 {
             return Vec::new();
         }
+        let pq = PreparedQuery::new(&norm_q);
         let mut scored: Vec<(usize, i32, i32)> = Vec::new();
         for &idx in &self.unique_by_name {
             let s = &self.stops[idx];
-            let word_refs: Vec<&str> = s.words.iter().map(|w| w.as_str()).collect();
-            let (matches, score) =
-                fuzzy_match_pretokenized(&norm_q, &s.norm_name, &word_refs, &s.initials);
+            let (matches, score) = fuzzy_match_prepared(&pq, &s.norm_name, &s.words, &s.initials);
             if matches && score >= 50 {
                 scored.push((idx, score, s.weight));
             }
@@ -652,11 +841,11 @@ impl PoiCatalog {
         let u_lat = user_lat.unwrap_or(0.0);
         let u_lon = user_lon.unwrap_or(0.0);
 
+        let pq = PreparedQuery::new(&norm_q);
         let mut results: Vec<(usize, f64, Option<i32>)> = Vec::new();
         for (idx, poi) in self.pois.iter().enumerate() {
-            let word_refs: Vec<&str> = poi.words.iter().map(|w| w.as_str()).collect();
             let (matches, score) =
-                fuzzy_match_pretokenized(&norm_q, &poi.norm_name, &word_refs, &poi.initials);
+                fuzzy_match_prepared(&pq, &poi.norm_name, &poi.words, &poi.initials);
             if !matches || score < 50 {
                 continue;
             }
@@ -682,17 +871,26 @@ impl PoiCatalog {
     }
 }
 
-thread_local! {
-    static STOP_CATALOG: RefCell<StopCatalog> = RefCell::new(StopCatalog::default());
-    static POI_CATALOG: RefCell<PoiCatalog> = RefCell::new(PoiCatalog::default());
+// Współdzielone między wątkami: Android AsyncFunction uruchamia komendy na puli wątków.
+static STOP_CATALOG: OnceLock<RwLock<StopCatalog>> = OnceLock::new();
+static POI_CATALOG: OnceLock<RwLock<PoiCatalog>> = OnceLock::new();
+
+fn stop_catalog() -> &'static RwLock<StopCatalog> {
+    STOP_CATALOG.get_or_init(|| RwLock::new(StopCatalog::default()))
+}
+
+fn poi_catalog() -> &'static RwLock<PoiCatalog> {
+    POI_CATALOG.get_or_init(|| RwLock::new(PoiCatalog::default()))
 }
 
 pub fn with_stop_catalog<R>(f: impl FnOnce(&StopCatalog) -> R) -> R {
-    STOP_CATALOG.with(|c| f(&c.borrow()))
+    let guard = stop_catalog().read().unwrap_or_else(|e| e.into_inner());
+    f(&guard)
 }
 
 pub fn with_stop_catalog_mut<R>(f: impl FnOnce(&mut StopCatalog) -> R) -> R {
-    STOP_CATALOG.with(|c| f(&mut c.borrow_mut()))
+    let mut guard = stop_catalog().write().unwrap_or_else(|e| e.into_inner());
+    f(&mut guard)
 }
 
 // ============================================================================
@@ -715,7 +913,7 @@ pub fn stop_penalty(stop_m: u32) -> i32 {
 #[derive(Clone)]
 pub struct RankCandidate {
     pub orig_index: u32,
-    pub kind: u8, // 0 = stop, 1 = address, 2 = place
+    pub kind: u8, // 0 = stop, 1 = station_poi, 2 = address, 3 = place
     pub title: String,
     pub address: String,
     pub category_or_kind: String,
@@ -734,20 +932,32 @@ fn candidate_name_score(c: &RankCandidate, norm_q: &str) -> f64 {
     let mut best: i32 = if m_title { s_title } else { 0 };
     for alias in &c.aliases {
         let (m_al, s_al) = fuzzy_match(norm_q, alias);
-        if m_al && s_al > best {
-            best = s_al;
+        if m_al {
+            // Alias adresu zawiera miejscowość; bez trafienia w tytuł karzemy go jak adres.
+            let effective = if c.kind == 2 && !m_title {
+                30.max(s_al - 20)
+            } else {
+                s_al
+            };
+            if effective > best {
+                best = effective;
+            }
         }
-    }
-    if best > 0 {
-        return best as f64;
     }
     if !c.address.is_empty() {
         let (m_addr, s_addr) = fuzzy_match(norm_q, &c.address);
         if m_addr {
-            return 30.max(s_addr - 15) as f64;
+            let effective = 30.max(s_addr - 20);
+            if effective > best {
+                best = effective;
+            }
         }
     }
-    10.0
+    if best > 0 {
+        best as f64
+    } else {
+        10.0
+    }
 }
 
 #[inline]
@@ -777,10 +987,15 @@ pub fn dedupe_and_sort(
     norm_q: &str,
 ) -> Vec<u32> {
     let mut seen: HashSet<String> = HashSet::with_capacity(candidates.len());
-    let mut unique: Vec<(usize, f64)> = Vec::with_capacity(candidates.len());
+    struct ScoredCandidate {
+        idx: usize,
+        strong: bool,
+        exact: bool,
+        score: f64,
+    }
+    let mut unique: Vec<ScoredCandidate> = Vec::with_capacity(candidates.len());
 
     let norm_query = normalize_polish(norm_q);
-    let has_digit = norm_query.chars().any(|ch| ch.is_ascii_digit());
 
     for (idx, item) in candidates.iter().enumerate() {
         let key = format!(
@@ -791,45 +1006,40 @@ pub fn dedupe_and_sort(
             item.lon
         );
         if seen.insert(key) {
-            let score = candidate_name_score(item, &norm_query)
+            let name_score = candidate_name_score(item, &norm_query);
+            let strong = norm_query.is_empty() || name_score >= 80.0;
+            let exact = !norm_query.is_empty() && normalize_polish(&item.title) == norm_query;
+            let score = name_score
                 - candidate_dist_penalty(item, has_user_pos)
                 + candidate_weight_bonus(item);
-            unique.push((idx, score));
+            unique.push(ScoredCandidate {
+                idx,
+                strong,
+                exact,
+                score,
+            });
         }
     }
 
-    unique.sort_by(|&(ia, score_a), &(ib, score_b)| {
-        let a = &candidates[ia];
-        let b = &candidates[ib];
-        let a_strong = a.kind == 0 && (norm_query.is_empty() || score_a >= 80.0);
-        let b_strong = b.kind == 0 && (norm_query.is_empty() || score_b >= 80.0);
-
-        if a_strong && !b_strong {
-            return std::cmp::Ordering::Less;
-        }
-        if !a_strong && b_strong {
-            return std::cmp::Ordering::Greater;
-        }
-        if a_strong && b_strong {
-            return ia.cmp(&ib);
-        }
-
-        if has_digit {
-            if a.kind == 1 && b.kind != 1 {
-                return std::cmp::Ordering::Less;
-            }
-            if a.kind != 1 && b.kind == 1 {
-                return std::cmp::Ordering::Greater;
-            }
-        }
-
-        score_b
-            .partial_cmp(&score_a)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| ia.cmp(&ib))
+    unique.sort_by(|a, b| {
+        let ca = &candidates[a.idx];
+        let cb = &candidates[b.idx];
+        b.strong
+            .cmp(&a.strong)
+            .then_with(|| ca.kind.cmp(&cb.kind))
+            .then_with(|| b.exact.cmp(&a.exact))
+            .then_with(|| {
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .then_with(|| a.idx.cmp(&b.idx))
     });
 
-    unique.into_iter().map(|(idx, _)| candidates[idx].orig_index).collect()
+    unique
+        .into_iter()
+        .map(|entry| candidates[entry.idx].orig_index)
+        .collect()
 }
 
 // ============================================================================
@@ -961,6 +1171,7 @@ pub fn handle_fuzzy_cmd(payload: &[u8]) -> Vec<u8> {
         2 => {
             let q = read_str(payload, &mut off);
             let norm_q = normalize_polish(q);
+            let pq = PreparedQuery::new(&norm_q);
             let count = read_u32(payload, &mut off) as usize;
             out.reserve(4 + count * 5);
             write_u32(&mut out, count as u32);
@@ -969,7 +1180,7 @@ pub fn handle_fuzzy_cmd(payload: &[u8]) -> Vec<u8> {
                 let norm_t = normalize_polish(t);
                 let words = split_words(&norm_t);
                 let initials = compute_initials(&words);
-                let (m, score) = fuzzy_match_pretokenized(&norm_q, &norm_t, &words, &initials);
+                let (m, score) = fuzzy_match_prepared(&pq, &norm_t, &words, &initials);
                 out.push(if m { 1 } else { 0 });
                 write_i32(&mut out, score);
             }
@@ -1092,7 +1303,9 @@ pub fn handle_poi_cmd(payload: &[u8]) -> Vec<u8> {
                 let address = read_str(payload, &mut off).to_string();
                 entries.push((osm_id, name, category, lat, lon, address));
             }
-            POI_CATALOG.with(|c| c.borrow_mut().load(entries));
+            if let Ok(mut guard) = poi_catalog().write() {
+                guard.load(entries);
+            }
             write_u32(&mut out, count as u32);
         }
         1 => {
@@ -1102,14 +1315,17 @@ pub fn handle_poi_cmd(payload: &[u8]) -> Vec<u8> {
             let user_lat = read_f64(payload, &mut off);
             let user_lon = read_f64(payload, &mut off);
             let limit = read_u32(payload, &mut off) as usize;
-            let hits = POI_CATALOG.with(|c| {
-                c.borrow().search(
-                    query,
-                    if has_pos { Some(user_lat) } else { None },
-                    if has_pos { Some(user_lon) } else { None },
-                    limit,
-                )
-            });
+            let hits = poi_catalog()
+                .read()
+                .map(|c| {
+                    c.search(
+                        query,
+                        if has_pos { Some(user_lat) } else { None },
+                        if has_pos { Some(user_lon) } else { None },
+                        limit,
+                    )
+                })
+                .unwrap_or_default();
             out.reserve(4 + hits.len() * 17);
             write_u32(&mut out, hits.len() as u32);
             for (idx, score, dist_opt) in hits {
@@ -1788,5 +2004,62 @@ mod tests {
 
         let fps = cat.build_footpaths(600.0, 1.34, 1.15, 45);
         assert_eq!(fps.len(), 2); // s1->s2 oraz s2->s1
+    }
+
+    #[test]
+    fn dedupe_and_sort_prioritizes_stops_stations_addresses_then_pois() {
+        let candidates = vec![
+            RankCandidate {
+                orig_index: 0,
+                kind: 3, // POI
+                title: "Grunwaldzka".into(),
+                address: "Restauracja".into(),
+                category_or_kind: "restaurant".into(),
+                lat: 51.11,
+                lon: 17.05,
+                distance_m: Some(50.0),
+                weight: 400.0,
+                aliases: vec![],
+            },
+            RankCandidate {
+                orig_index: 1,
+                kind: 2, // Address
+                title: "Grunwaldzka".into(),
+                address: "Wrocław".into(),
+                category_or_kind: "address".into(),
+                lat: 51.11,
+                lon: 17.051,
+                distance_m: Some(800.0),
+                weight: 0.0,
+                aliases: vec!["Grunwaldzka Wrocław".into()],
+            },
+            RankCandidate {
+                orig_index: 2,
+                kind: 1, // Railway station POI
+                title: "Grunwaldzka Stacja".into(),
+                address: "Stacja kolejowa".into(),
+                category_or_kind: "train".into(),
+                lat: 51.12,
+                lon: 17.06,
+                distance_m: Some(25_000.0),
+                weight: 340.0,
+                aliases: vec![],
+            },
+            RankCandidate {
+                orig_index: 3,
+                kind: 0, // Stop / national rail station
+                title: "GRUNWALDZKA".into(),
+                address: "".into(),
+                category_or_kind: "stop".into(),
+                lat: 51.112,
+                lon: 17.052,
+                distance_m: Some(270_000.0),
+                weight: 100.0,
+                aliases: vec![],
+            },
+        ];
+
+        assert_eq!(dedupe_and_sort(&candidates, true, "grunwaldzka"), vec![3, 2, 1, 0]);
+        assert_eq!(dedupe_and_sort(&candidates, true, "grunwald"), vec![3, 2, 1, 0]);
     }
 }

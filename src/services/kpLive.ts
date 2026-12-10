@@ -182,13 +182,43 @@ async function loadKpStops(prefix: string): Promise<KpStopEntry[] | null> {
  * (using up to 2 stops per route when available) plus spatial grid fallback
  * for cities whose GTFS IDs differ from KP place IDs (e.g. Bielsko-Biała).
  */
+const hubStopsCache = new WeakMap<
+  KpStopEntry[],
+  {
+    stopTimesRef: GtfsStopCoverageSource['stopTimes'] | undefined;
+    stopTimesSize: number;
+    tripsSize: number;
+    ids: string[];
+  }
+>();
+
 export function selectKpHubStops(
   kpStops: KpStopEntry[],
   store?: GtfsStopCoverageSource,
 ): string[] {
+  const stopTimesRef = store?.isLoaded ? store.stopTimes : undefined;
+  const stopTimesSize = store?.isLoaded ? store.stopTimes.size : -1;
+  const tripsSize = store?.isLoaded ? store.trips.size : -1;
+  const cached = hubStopsCache.get(kpStops);
+  if (
+    cached &&
+    cached.stopTimesRef === stopTimesRef &&
+    cached.stopTimesSize === stopTimesSize &&
+    cached.tripsSize === tripsSize
+  ) {
+    return cached.ids;
+  }
+
   const boardable = kpStops.filter((s) => !s.onlyDisembarking);
-  if (boardable.length === 0) return [];
-  if (boardable.length <= MAX_HUB_STOPS) return boardable.map((s) => s.placeId);
+  if (boardable.length === 0) {
+    hubStopsCache.set(kpStops, { stopTimesRef, stopTimesSize, tripsSize, ids: [] });
+    return [];
+  }
+  if (boardable.length <= MAX_HUB_STOPS) {
+    const ids = boardable.map((s) => s.placeId);
+    hubStopsCache.set(kpStops, { stopTimesRef, stopTimesSize, tripsSize, ids });
+    return ids;
+  }
 
   const kpById = new Map<string, KpStopEntry>();
   for (const s of boardable) kpById.set(s.placeId, s);
@@ -199,8 +229,12 @@ export function selectKpHubStops(
     if (!gs) return null;
     let bestId: string | null = null;
     let bestDist = 120;
+    const lat = gs.stop_lat;
+    const lon = gs.stop_lon;
     for (const ks of boardable) {
-      const d = distanceMeters(gs.stop_lat, gs.stop_lon, ks.lat, ks.lon);
+      // 120 m w Polsce to najwyżej ~0.0011° szer. i ~0.002° dł., więc odrzucamy resztę przed Haversine.
+      if (Math.abs(lat - ks.lat) > 0.0012 || Math.abs(lon - ks.lon) > 0.0022) continue;
+      const d = distanceMeters(lat, lon, ks.lat, ks.lon);
       if (d < bestDist) {
         bestDist = d;
         bestId = ks.placeId;
@@ -286,6 +320,7 @@ export function selectKpHubStops(
     }
   }
 
+  hubStopsCache.set(kpStops, { stopTimesRef, stopTimesSize, tripsSize, ids: selected });
   return selected;
 }
 

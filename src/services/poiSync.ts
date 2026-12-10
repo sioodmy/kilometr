@@ -62,7 +62,22 @@ const lastAutoAttempt = new Map<string, number>();
 const listeners = new Set<(cityId: string, state: PoiDbState) => void>();
 const dataListeners = new Set<(cityId: string) => void>();
 
+function poiStateEqual(a: PoiDbState | undefined, b: PoiDbState): boolean {
+  if (!a || a.phase !== b.phase) return false;
+  if (a.phase === 'downloading' && b.phase === 'downloading') return a.progress === b.progress;
+  if (a.phase === 'ready' && b.phase === 'ready') {
+    return (
+      a.version === b.version &&
+      a.count === b.count &&
+      a.builtAt === b.builtAt &&
+      a.sizeBytes === b.sizeBytes
+    );
+  }
+  return true;
+}
+
 function setState(cityId: string, next: PoiDbState): void {
+  if (poiStateEqual(states.get(cityId), next)) return;
   states.set(cityId, next);
   for (const fn of listeners) {
     try {
