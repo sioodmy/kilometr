@@ -2975,11 +2975,24 @@ export function suggestCityForCoords(lat: number, lon: number): CityDef | null {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   let best: CityDef | null = null;
   let bestDist = Infinity;
-  for (const c of CITIES) {
+  // ~111 km/stopień szerokości i >= 60 km/stopień długości w Polsce: szybkie odrzucenie przed Haversine.
+  const INV_LAT_DEG_M = 1 / 110_000;
+  const INV_LON_DEG_M = 1 / 60_000;
+  for (let i = 0; i < CITIES.length; i++) {
+    const c = CITIES[i];
+    const inBounds =
+      lat >= c.bounds.minLat &&
+      lat <= c.bounds.maxLat &&
+      lon >= c.bounds.minLon &&
+      lon <= c.bounds.maxLon;
+    if (!inBounds) {
+      const dLat = Math.abs(lat - c.center.lat);
+      if (dLat > c.radiusM * INV_LAT_DEG_M) continue;
+      const dLon = Math.abs(lon - c.center.lon);
+      if (dLon > c.radiusM * INV_LON_DEG_M) continue;
+    }
     const d = cityDistanceM(lat, lon, c.center.lat, c.center.lon);
-    const inBounds = inCityBounds(c, lat, lon);
-    const inRadius = d <= c.radiusM;
-    if ((inBounds || inRadius) && d < bestDist) {
+    if ((inBounds || d <= c.radiusM) && d < bestDist) {
       best = c;
       bestDist = d;
     }
@@ -3006,6 +3019,99 @@ export function isOutsideCity(city: CityDef, lat: number, lon: number): boolean 
   return cityDistanceM(lat, lon, city.center.lat, city.center.lon) > city.radiusM;
 }
 
+const CITY_NAME_ALIASES: ReadonlyArray<readonly [CityId, readonly string[]]> = [
+  [
+    'gzm',
+    [
+      'katowice', 'gliwice', 'sosnowiec', 'zabrze', 'bytom', 'ruda śląska', 'tychy',
+      'dąbrowa górnicza', 'chorzów', 'jaworzno', 'mysłowice', 'siemianowice śląskie',
+      'tarnowskie góry', 'piekary śląskie', 'będzin', 'świętochłowice', 'mikołów',
+      'czeladź', 'knurów', 'pyskowice', 'radzionków', 'łaziska górne', 'bieruń',
+      'lędziny', 'siewierz', 'sławków', 'wojkowice', 'imielin', 'chełm śląski',
+      'bojszowy', 'kobiór', 'wyry', 'ornontowice', 'gierałtowice', 'pilchowice',
+      'sośnicowice', 'rudziniec', 'zbrosławice', 'świerklaniec', 'ożarowice',
+      'bobrowniki', 'psary', 'mierzęcice', 'pyrzowice', 'miasteczko śląskie',
+      'kalety', 'tworóg', 'toszek', 'wielowieś', 'krupski młyn', 'nakło śląskie',
+      'orzech', 'kozłowa góra', 'gostyń', 'kotulin', 'pławniowice', 'przyszowice',
+      'paniówki', 'chudów', 'wieszowa', 'czekanów', 'przezchlebie', 'miedary',
+      'zendek', 'sączów', 'tąpkowice', 'celiny', 'sarnów', 'preczów', 'gródków',
+      'strzyżowice', 'ruda',
+    ],
+  ],
+  [
+    'trojmiasto',
+    [
+      'gdańsk', 'gdynia', 'sopot', 'wejherowo', 'rumia', 'reda', 'pruszcz gdański',
+      'puck', 'kosakowo', 'kolbudy', 'żukowo', 'banino', 'chwaszczyno', 'kowale',
+      'bolszewo', 'luzino',
+    ],
+  ],
+  [
+    'warszawa',
+    [
+      'warszawa', 'pruszków', 'legionowo', 'piaseczno', 'otwock', 'wołomin', 'ząbki',
+      'marki', 'łomianki', 'józefów', 'sulejówek', 'kobyłka', 'zielonka',
+      'ożarów mazowiecki', 'grodzisk mazowiecki', 'milanówek', 'piastów', 'raszyn',
+      'konstancin-jeziorna', 'nowy dwór mazowiecki', 'jabłonna', 'nieporęt', 'radzymin',
+      'halinów', 'błonie', 'lesznowola', 'michałowice', 'brwinów', 'podkowa leśna',
+      'izabelin', 'stare babice',
+    ],
+  ],
+  [
+    'lodz',
+    [
+      'łódź', 'zgierz', 'pabianice', 'aleksandrów łódzki', 'konstantynów łódzki',
+      'stryków', 'rzgów', 'brzeziny', 'andrespol',
+    ],
+  ],
+  [
+    'poznan',
+    [
+      'poznań', 'swarzędz', 'luboń', 'tarnowo podgórne', 'komorniki', 'suchy las',
+      'czerwonak', 'kórnik', 'mosina', 'środa wielkopolska', 'puszczykowo', 'pobiedziska',
+    ],
+  ],
+  [
+    'wroclaw',
+    [
+      'wrocław', 'długołęka', 'siechnice', 'czernica', 'kobierzyce', 'kąty wrocławskie',
+      'miękinia', 'wisznia mała', 'trzebnica', 'sobótka', 'żórawina', 'jelcz-laskowice',
+    ],
+  ],
+  [
+    'krakow',
+    [
+      'kraków', 'wieliczka', 'skawina', 'niepołomice', 'zabierzów', 'zielonki',
+      'michałowice', 'kocmyrzów-luborzyca', 'mogilany', 'liszki', 'czernichów',
+      'krzeszowice', 'wielka wieś',
+    ],
+  ],
+  ['kalisz', ['kalisz', 'ostrow wielkopolski', 'pleszew', 'opatówek', 'skalmierzyce']],
+  ['olkusz', ['olkusz', 'bukowno', 'klucze', 'bolesław']],
+  ['chrzanow', ['chrzanów', 'trzebinia', 'libiąż', 'chełmek']],
+  ['walbrzych', ['wałbrzych', 'szczawno-zdrój', 'szczawno', 'stare bogaczowice']],
+];
+
+let supportedCityMap: Map<string, CityId> | null = null;
+
+function getSupportedCityMap(): Map<string, CityId> {
+  if (supportedCityMap) return supportedCityMap;
+  const map = new Map<string, CityId>();
+  // Najpierw dokładne nazwy i ID (mają najwyższy priorytet, jak dotychczasowe CITIES.find).
+  for (const c of CITIES) {
+    const lowerName = c.name.toLocaleLowerCase();
+    if (!map.has(lowerName)) map.set(lowerName, c.id);
+    if (!map.has(c.id)) map.set(c.id, c.id);
+  }
+  for (const [cityId, names] of CITY_NAME_ALIASES) {
+    for (const alias of names) {
+      if (!map.has(alias)) map.set(alias, cityId);
+    }
+  }
+  supportedCityMap = map;
+  return map;
+}
+
 /** Rozpoznaje id obsługiwanego miasta na podstawie nazwy miejscowości (np. z geocodera). */
 export function resolveSupportedCityId(name?: string | null): CityId | undefined {
   if (!name) return undefined;
@@ -3013,249 +3119,5 @@ export function resolveSupportedCityId(name?: string | null): CityId | undefined
     .trim()
     .toLocaleLowerCase()
     .replace(/^(gmina|miasto|powiat|wieś)\s+/i, '');
-  const direct = CITIES.find((c) => c.name.toLocaleLowerCase() === n || c.id === n);
-  if (direct) return direct.id;
-
-  // GZM (Metropolia Górnośląsko-Zagłębiowska) – 41 gmin członkowskich i kluczowe miejscowości
-  if (
-    [
-      'katowice',
-      'gliwice',
-      'sosnowiec',
-      'zabrze',
-      'bytom',
-      'ruda śląska',
-      'tychy',
-      'dąbrowa górnicza',
-      'chorzów',
-      'jaworzno',
-      'mysłowice',
-      'siemianowice śląskie',
-      'tarnowskie góry',
-      'piekary śląskie',
-      'będzin',
-      'świętochłowice',
-      'mikołów',
-      'czeladź',
-      'knurów',
-      'pyskowice',
-      'radzionków',
-      'łaziska górne',
-      'bieruń',
-      'lędziny',
-      'siewierz',
-      'sławków',
-      'wojkowice',
-      'imielin',
-      'chełm śląski',
-      'bojszowy',
-      'kobiór',
-      'wyry',
-      'ornontowice',
-      'gierałtowice',
-      'pilchowice',
-      'sośnicowice',
-      'rudziniec',
-      'zbrosławice',
-      'świerklaniec',
-      'ożarowice',
-      'bobrowniki',
-      'psary',
-      'mierzęcice',
-      'pyrzowice',
-      'miasteczko śląskie',
-      'kalety',
-      'tworóg',
-      'toszek',
-      'wielowieś',
-      'krupski młyn',
-      'nakło śląskie',
-      'orzech',
-      'kozłowa góra',
-      'gostyń',
-      'kotulin',
-      'pławniowice',
-      'przyszowice',
-      'paniówki',
-      'chudów',
-      'wieszowa',
-      'czekanów',
-      'przezchlebie',
-      'miedary',
-      'zendek',
-      'sączów',
-      'tąpkowice',
-      'celiny',
-      'sarnów',
-      'preczów',
-      'gródków',
-      'strzyżowice',
-      'ruda',
-    ].includes(n)
-  ) {
-    return 'gzm';
-  }
-
-  // Trójmiasto (Gdańsk-Gdynia-Sopot i powiązane gminy)
-  if (
-    [
-      'gdańsk',
-      'gdynia',
-      'sopot',
-      'wejherowo',
-      'rumia',
-      'reda',
-      'pruszcz gdański',
-      'puck',
-      'kosakowo',
-      'kolbudy',
-      'żukowo',
-      'banino',
-      'chwaszczyno',
-      'kowale',
-      'bolszewo',
-      'luzino',
-    ].includes(n)
-  ) {
-    return 'trojmiasto';
-  }
-
-  // Warszawa (aglomeracja / strefa ZTM)
-  if (
-    [
-      'warszawa',
-      'pruszków',
-      'legionowo',
-      'piaseczno',
-      'otwock',
-      'wołomin',
-      'ząbki',
-      'marki',
-      'łomianki',
-      'józefów',
-      'sulejówek',
-      'kobyłka',
-      'zielonka',
-      'ożarów mazowiecki',
-      'grodzisk mazowiecki',
-      'milanówek',
-      'piastów',
-      'raszyn',
-      'konstancin-jeziorna',
-      'nowy dwór mazowiecki',
-      'jabłonna',
-      'nieporęt',
-      'radzymin',
-      'halinów',
-      'błonie',
-      'lesznowola',
-      'michałowice',
-      'brwinów',
-      'podkowa leśna',
-      'izabelin',
-      'stare babice',
-    ].includes(n)
-  ) {
-    return 'warszawa';
-  }
-
-  // Łódź i aglomeracja
-  if (
-    [
-      'łódź',
-      'zgierz',
-      'pabianice',
-      'aleksandrów łódzki',
-      'konstantynów łódzki',
-      'stryków',
-      'rzgów',
-      'brzeziny',
-      'andrespol',
-    ].includes(n)
-  ) {
-    return 'lodz';
-  }
-
-  // Poznań i aglomeracja
-  if (
-    [
-      'poznań',
-      'swarzędz',
-      'luboń',
-      'tarnowo podgórne',
-      'komorniki',
-      'suchy las',
-      'czerwonak',
-      'kórnik',
-      'mosina',
-      'środa wielkopolska',
-      'puszczykowo',
-      'pobiedziska',
-    ].includes(n)
-  ) {
-    return 'poznan';
-  }
-
-  // Wrocław i aglomeracja
-  if (
-    [
-      'wrocław',
-      'długołęka',
-      'siechnice',
-      'czernica',
-      'kobierzyce',
-      'kąty wrocławskie',
-      'miękinia',
-      'wisznia mała',
-      'trzebnica',
-      'sobótka',
-      'żórawina',
-      'jelcz-laskowice',
-    ].includes(n)
-  ) {
-    return 'wroclaw';
-  }
-
-  // Kraków i aglomeracja
-  if (
-    [
-      'kraków',
-      'wieliczka',
-      'skawina',
-      'niepołomice',
-      'zabierzów',
-      'zielonki',
-      'michałowice',
-      'kocmyrzów-luborzyca',
-      'mogilany',
-      'liszki',
-      'czernichów',
-      'krzeszowice',
-      'wielka wieś',
-    ].includes(n)
-  ) {
-    return 'krakow';
-  }
-
-  // Kalisz i aglomeracja (feedy kasznia.net: KLA, przewoźnicy, PKS)
-  if (['kalisz', 'ostrow wielkopolski', 'pleszew', 'opatówek', 'skalmierzyce'].includes(n)) {
-    return 'kalisz';
-  }
-
-  // Olkusz i powiat olkuski (ZKGKM)
-  if (['olkusz', 'bukowno', 'klucze', 'bolesław'].includes(n)) {
-    return 'olkusz';
-  }
-
-  // Chrzanów i powiat chrzanowski (ZKKM)
-  if (['chrzanów', 'trzebinia', 'libiąż', 'chełmek'].includes(n)) {
-    return 'chrzanow';
-  }
-
-  // Wałbrzych i powiat wałbrzyski (MZUK)
-  if (['wałbrzych', 'szczawno-zdrój', 'szczawno', 'stare bogaczowice'].includes(n)) {
-    return 'walbrzych';
-  }
-
-  return undefined;
+  return getSupportedCityMap().get(n);
 }

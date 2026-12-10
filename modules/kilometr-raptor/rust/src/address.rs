@@ -1,6 +1,6 @@
-use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::sync::{OnceLock, RwLock};
 
 use crate::search::{
     damerau_levenshtein_chars, distance_meters, expand_token_synonyms, normalize_polish,
@@ -330,8 +330,11 @@ impl AddressCatalog {
     }
 }
 
-thread_local! {
-    static CATALOG: RefCell<AddressCatalog> = RefCell::new(AddressCatalog::default());
+// Współdzielony między wątkami: pozwala ładować i przeszukiwać adresy przez invokeRustAsync.
+static CATALOG: OnceLock<RwLock<AddressCatalog>> = OnceLock::new();
+
+fn address_catalog() -> &'static RwLock<AddressCatalog> {
+    CATALOG.get_or_init(|| RwLock::new(AddressCatalog::default()))
 }
 
 struct Reader<'a> {
@@ -378,27 +381,32 @@ pub fn handle_address_cmd(payload: &[u8]) -> Vec<u8> {
         let mut reader = Reader { bytes, offset: 0 };
         let mut out = Vec::new();
         match command {
-            0 => CATALOG.with(|catalog| *catalog.borrow_mut() = AddressCatalog::default()),
+            0 => {
+                if let Ok(mut catalog) = address_catalog().write() {
+                    *catalog = AddressCatalog::default();
+                } else {
+                    return None;
+                }
+            }
             1 => {
                 let count = reader.u32()?;
-                CATALOG.with(|catalog| {
-                    let mut catalog = catalog.borrow_mut();
-                    for _ in 0..count {
-                        catalog.append(
-                            reader.string()?,
-                            reader.string()?,
-                            reader.string()?,
-                            reader.string()?,
-                            reader.f64()?,
-                            reader.f64()?,
-                            reader.u32()?,
-                            reader.u32()?,
-                        );
-                    }
-                    Some(())
-                })?;
+                let mut catalog = address_catalog().write().ok()?;
+                for _ in 0..count {
+                    catalog.append(
+                        reader.string()?,
+                        reader.string()?,
+                        reader.string()?,
+                        reader.string()?,
+                        reader.f64()?,
+                        reader.f64()?,
+                        reader.u32()?,
+                        reader.u32()?,
+                    );
+                }
             }
-            2 => CATALOG.with(|catalog| catalog.borrow_mut().finish()),
+            2 => {
+                address_catalog().write().ok()?.finish();
+            }
             3 => {
                 let query = reader.string()?;
                 let has_position = reader.take::<1>()?[0] != 0;
@@ -409,40 +417,38 @@ pub fn handle_address_cmd(payload: &[u8]) -> Vec<u8> {
                 let fuzzy = reader.take::<1>().is_some_and(|flag| flag[0] != 0);
                 let position =
                     (has_position && lat.is_finite() && lon.is_finite()).then_some((lat, lon));
-                CATALOG.with(|catalog| {
-                    let catalog = catalog.borrow();
-                    let hits = catalog.search(query, position, limit, fuzzy);
-                    out.extend_from_slice(&(hits.len() as u32).to_le_bytes());
-                    for hit in hits {
-                        let title = if hit.with_house {
-                            format!("{} {}", hit.street.name, hit.address.house)
-                        } else {
-                            hit.street.name.clone()
-                        };
-                        let id = if hit.with_house {
-                            &hit.address.id
-                        } else {
-                            &hit.street.id
-                        };
-                        write_string(
-                            &mut out,
-                            &format!(
-                                "{}{}",
-                                if hit.with_house {
-                                    "address-"
-                                } else {
-                                    "street-"
-                                },
-                                id
-                            ),
-                        );
-                        write_string(&mut out, &title);
-                        write_string(&mut out, &hit.street.locality);
-                        out.extend_from_slice(&hit.address.lat.to_le_bytes());
-                        out.extend_from_slice(&hit.address.lon.to_le_bytes());
-                        out.extend_from_slice(&hit.address.stop_m.to_le_bytes());
-                    }
-                });
+                let catalog = address_catalog().read().ok()?;
+                let hits = catalog.search(query, position, limit, fuzzy);
+                out.extend_from_slice(&(hits.len() as u32).to_le_bytes());
+                for hit in hits {
+                    let title = if hit.with_house {
+                        format!("{} {}", hit.street.name, hit.address.house)
+                    } else {
+                        hit.street.name.clone()
+                    };
+                    let id = if hit.with_house {
+                        &hit.address.id
+                    } else {
+                        &hit.street.id
+                    };
+                    write_string(
+                        &mut out,
+                        &format!(
+                            "{}{}",
+                            if hit.with_house {
+                                "address-"
+                            } else {
+                                "street-"
+                            },
+                            id
+                        ),
+                    );
+                    write_string(&mut out, &title);
+                    write_string(&mut out, &hit.street.locality);
+                    out.extend_from_slice(&hit.address.lat.to_le_bytes());
+                    out.extend_from_slice(&hit.address.lon.to_le_bytes());
+                    out.extend_from_slice(&hit.address.stop_m.to_le_bytes());
+                }
                 return Some(out);
             }
             _ => return None,

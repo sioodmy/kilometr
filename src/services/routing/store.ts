@@ -14,8 +14,8 @@ import {
   CMD_STOPS_QUERY,
   invokeRustSync,
 } from '../../../modules/kilometr-raptor';
-import { clearRaptorNetCache } from './network';
-import { UI_YIELD_BUDGET_MS, yieldToUiFrame } from './yieldFrame';
+import { clearRaptorNetCache, evictRaptorNet } from './network';
+import { getUiYieldBudgetMs, UI_YIELD_BUDGET_MS, yieldToUiFrame } from './yieldFrame';
 import { getCity } from '../../cities';
 import { getActiveCityIdSync } from '../cityStore';
 import { isFareBoundary } from '../../gtfs/fareBoundary';
@@ -142,8 +142,42 @@ function readInt32HexAt(hex: string, idx: number): number {
   return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
 }
 
+type BlobValue = Uint8Array | ArrayBuffer | string | null;
+
+function toBlobBytes(val: Uint8Array | ArrayBuffer): Uint8Array {
+  return val instanceof Uint8Array ? val : new Uint8Array(val);
+}
+
+function bytesSeqKey(bytes: Uint8Array): string {
+  const n = bytes.byteLength;
+  let out = '';
+  let i = 0;
+  for (; i + 1 < n; i += 2) {
+    out += String.fromCharCode(bytes[i] | (bytes[i + 1] << 8));
+  }
+  if (i < n) out += String.fromCharCode(bytes[i]);
+  return out;
+}
+
+class VersionedMap<K, V> extends Map<K, V> {
+  version = 0;
+  override set(key: K, value: V): this {
+    this.version++;
+    return super.set(key, value);
+  }
+  override delete(key: K): boolean {
+    const ok = super.delete(key);
+    if (ok) this.version++;
+    return ok;
+  }
+  override clear(): void {
+    if (this.size > 0) this.version++;
+    super.clear();
+  }
+}
+
 /** Maksymalna liczba kursów z blobami pobierana z SQLite w jednym rzucie przez mostek JSI. */
-const TRIP_BLOB_PAGE_SIZE = 300;
+const TRIP_BLOB_PAGE_SIZE = 1200;
 
 /** Dokłada kursy Polinki do mapy kursów wycinka (własna linia, brak konfliktu id). */
 function mergePolinkaTrips(
@@ -160,7 +194,7 @@ function mergePolinkaTrips(
 
 export class LocalGtfsStore {
   stops = new Map<string, StoreStop>();
-  routes = new Map<string, GtfsRoute>();
+  routes: Map<string, GtfsRoute> = new VersionedMap<string, GtfsRoute>();
   trips = new Map<string, GtfsTrip>();
   stopTimes = new Map<string, GtfsStopTime[]>();
   footpaths = new Map<string, Footpath[]>();
@@ -214,6 +248,9 @@ export class LocalGtfsStore {
   // Schemat bazy i kolejność refów stopów (patrz buildSlice).
   private tripBlobSchema: boolean | null = null;
   private stopRefsCache: string[] | null = null;
+  private routeIdsByShortNameCache: Map<string, string[]> | null = null;
+  private routeIdsByShortNameRef: Map<string, GtfsRoute> | null = null;
+  private routeIdsByShortNameVer = -1;
   isLoaded = false;
   /** Wspólny load w locie: ekrany startują równolegle, a bazę czytamy raz. */
   private loadPromise: Promise<void> | null = null;
@@ -243,6 +280,9 @@ export class LocalGtfsStore {
     this.jsStopGridSize = -1;
     this.tripBlobSchema = null;
     this.stopRefsCache = null;
+    this.routeIdsByShortNameCache = null;
+    this.routeIdsByShortNameRef = null;
+    this.routeIdsByShortNameVer = -1;
     this.isLoaded = false;
     this.loadPromise = null;
     this.generation++;
@@ -290,7 +330,7 @@ export class LocalGtfsStore {
     // load nie może podmienić map nowego miasta ani zostawić mieszanki dwóch
     // baz, bo przystanki obu feedów mają te same id.
     const stops = new Map<string, StoreStop>();
-    const routes = new Map<string, GtfsRoute>();
+    const routes = new VersionedMap<string, GtfsRoute>();
     const footpaths = new Map<string, Footpath[]>();
 
     // 1. Load stops (ORDER BY stop_id wykorzystuje klucz główny i od razu daje kolejność stopRefs).
@@ -592,14 +632,63 @@ export class LocalGtfsStore {
     if (applied > 0) console.log(`[LocalGtfsStore] Interchanges MPK<->KD: ${applied}.`);
   }
 
-  /** route_ids dla oznaczenia linii ("4", "K") - case-insensitive. */
+  /** route_ids dla oznaczenia linii ("4", "K"), bez rozróżniania wielkości liter. */
   getRouteIdsByShortName(shortName: string): string[] {
-    const key = shortName.trim().toUpperCase();
-    const out: string[] = [];
-    for (const [id, r] of this.routes.entries()) {
-      if (String(r.route_short_name ?? '').trim().toUpperCase() === key) out.push(id);
+    const versioned = this.routes instanceof VersionedMap ? this.routes : null;
+    const ver = versioned ? versioned.version : -1;
+    if (
+      !versioned ||
+      !this.routeIdsByShortNameCache ||
+      this.routeIdsByShortNameRef !== this.routes ||
+      this.routeIdsByShortNameVer !== ver
+    ) {
+      const idx = new Map<string, string[]>();
+      for (const [id, r] of this.routes.entries()) {
+        const k = String(r.route_short_name ?? '').trim().toUpperCase();
+        if (!k) continue;
+        let list = idx.get(k);
+        if (!list) {
+          list = [];
+          idx.set(k, list);
+        }
+        list.push(id);
+      }
+      if (versioned) {
+        this.routeIdsByShortNameCache = idx;
+        this.routeIdsByShortNameRef = this.routes;
+        this.routeIdsByShortNameVer = ver;
+      }
+      const key = shortName.trim().toUpperCase();
+      return idx.get(key) ?? [];
     }
-    return out;
+    const key = shortName.trim().toUpperCase();
+    return this.routeIdsByShortNameCache.get(key) ?? [];
+  }
+
+  /** Synchroniczny odczyt gotowego wycinka z pamięci, jeśli pokrywa [fromSec, toSec]. */
+  getCachedDayIndexSlice(
+    weekday: number,
+    dateStr: string | undefined,
+    fromSec: number,
+    toSec: number,
+  ): DayIndex | null {
+    const day = ((weekday % 7) + 7) % 7;
+    const qFrom = Math.floor(fromSec / 3600);
+    const qTo = Math.floor(toSec / 3600);
+    const cacheKey = `${day}|${dateStr ?? ''}|${qFrom}|${qTo}`;
+    const hit = this.sliceIndexes.get(cacheKey);
+    if (hit) return hit;
+
+    const wantFrom = qFrom * 3600 - 1800;
+    const wantTo = (qTo + 1) * 3600 + 1800;
+    const dayPrefix = `${day}|${dateStr ?? ''}|`;
+    for (const [key, idx] of this.sliceIndexes) {
+      if (!key.startsWith(dayPrefix)) continue;
+      const horizon = this.sliceHorizons.get(idx);
+      if (!horizon || horizon.from > wantFrom || horizon.to < wantTo) continue;
+      return idx;
+    }
+    return null;
   }
 
   /**
@@ -710,14 +799,12 @@ export class LocalGtfsStore {
           headsign: string;
           direction: number;
           shape: string;
-          seq_blob: string | null;
-          arr_blob: string | null;
-          dep_blob: string | null;
+          seq_blob: BlobValue;
+          arr_blob: BlobValue;
+          dep_blob: BlobValue;
         }>(
           `SELECT rowid AS _rowid, trip_id, route_id, service_id, headsign, direction, shape,
-                  CASE WHEN seq_blob IS NOT NULL THEN hex(seq_blob) END AS seq_blob,
-                  CASE WHEN arr_blob IS NOT NULL THEN hex(arr_blob) END AS arr_blob,
-                  CASE WHEN dep_blob IS NOT NULL THEN hex(dep_blob) END AS dep_blob
+                  seq_blob, arr_blob, dep_blob
            FROM trips
            WHERE service_id IN (${servicePlaceholders}) AND start_sec <= ? AND end_sec >= ? AND rowid > ?
            ORDER BY rowid
@@ -748,39 +835,86 @@ export class LocalGtfsStore {
           group.push(t);
           tripIds.push(r.trip_id);
           if (r.seq_blob !== null && r.arr_blob !== null && r.dep_blob !== null) {
-            let seqEntry = seqCache.get(r.seq_blob);
-            if (!seqEntry) {
-              const nSeq = r.seq_blob.length >>> 3;
-              const stopIds = new Array<string>(nSeq);
-              for (let i = 0; i < nSeq; i++) {
-                stopIds[i] = stopRefs[readInt32HexAt(r.seq_blob, i)];
+            if (
+              typeof r.seq_blob !== 'string' &&
+              typeof r.arr_blob !== 'string' &&
+              typeof r.dep_blob !== 'string'
+            ) {
+              const seqBytes = toBlobBytes(r.seq_blob);
+              const seqKey = bytesSeqKey(seqBytes);
+              let seqEntry = seqCache.get(seqKey);
+              if (!seqEntry) {
+                const nSeq = seqBytes.byteLength >>> 2;
+                const seqView = new DataView(seqBytes.buffer, seqBytes.byteOffset, seqBytes.byteLength);
+                const stopIds = new Array<string>(nSeq);
+                for (let i = 0; i < nSeq; i++) {
+                  stopIds[i] = stopRefs[seqView.getInt32(i << 2, true)];
+                }
+                seqEntry = { key: stopIds.join(','), stopIds };
+                seqCache.set(seqKey, seqEntry);
               }
-              seqEntry = { key: stopIds.join(','), stopIds };
-              seqCache.set(r.seq_blob, seqEntry);
-            }
-            const stopIds = seqEntry.stopIds;
-            const n = Math.min(stopIds.length, r.arr_blob.length >>> 3, r.dep_blob.length >>> 3);
-            const times = new Array<GtfsStopTime>(n);
-            const arrHex = r.arr_blob;
-            const depHex = r.dep_blob;
-            for (let i = 0; i < n; i++) {
-              times[i] = {
-                trip_id: r.trip_id,
-                stop_id: stopIds[i],
-                arrival_sec: readInt32HexAt(arrHex, i),
-                departure_sec: readInt32HexAt(depHex, i),
-                stop_sequence: i,
-              };
-            }
-            this.stopTimes.set(r.trip_id, times);
-            if (n === stopIds.length) {
-              tripPatternMeta.set(r.trip_id, seqEntry);
+              const arrBytes = toBlobBytes(r.arr_blob);
+              const depBytes = toBlobBytes(r.dep_blob);
+              const stopIds = seqEntry.stopIds;
+              const n = Math.min(stopIds.length, arrBytes.byteLength >>> 2, depBytes.byteLength >>> 2);
+              const arrView = new DataView(arrBytes.buffer, arrBytes.byteOffset, arrBytes.byteLength);
+              const depView = new DataView(depBytes.buffer, depBytes.byteOffset, depBytes.byteLength);
+              const times = new Array<GtfsStopTime>(n);
+              for (let i = 0; i < n; i++) {
+                const off = i << 2;
+                times[i] = {
+                  trip_id: r.trip_id,
+                  stop_id: stopIds[i],
+                  arrival_sec: arrView.getInt32(off, true),
+                  departure_sec: depView.getInt32(off, true),
+                  stop_sequence: i,
+                };
+              }
+              this.stopTimes.set(r.trip_id, times);
+              if (n === stopIds.length) {
+                tripPatternMeta.set(r.trip_id, seqEntry);
+              }
+            } else if (
+              typeof r.seq_blob === 'string' &&
+              typeof r.arr_blob === 'string' &&
+              typeof r.dep_blob === 'string'
+            ) {
+              let seqEntry = seqCache.get(r.seq_blob);
+              if (!seqEntry) {
+                const nSeq = r.seq_blob.length >>> 3;
+                const stopIds = new Array<string>(nSeq);
+                for (let i = 0; i < nSeq; i++) {
+                  stopIds[i] = stopRefs[readInt32HexAt(r.seq_blob, i)];
+                }
+                seqEntry = { key: stopIds.join(','), stopIds };
+                seqCache.set(r.seq_blob, seqEntry);
+              }
+              const stopIds = seqEntry.stopIds;
+              const n = Math.min(stopIds.length, r.arr_blob.length >>> 3, r.dep_blob.length >>> 3);
+              const times = new Array<GtfsStopTime>(n);
+              const arrHex = r.arr_blob;
+              const depHex = r.dep_blob;
+              for (let i = 0; i < n; i++) {
+                times[i] = {
+                  trip_id: r.trip_id,
+                  stop_id: stopIds[i],
+                  arrival_sec: readInt32HexAt(arrHex, i),
+                  departure_sec: readInt32HexAt(depHex, i),
+                  stop_sequence: i,
+                };
+              }
+              this.stopTimes.set(r.trip_id, times);
+              if (n === stopIds.length) {
+                tripPatternMeta.set(r.trip_id, seqEntry);
+              }
+            } else {
+              missing.push(r.trip_id);
             }
           } else {
             // Kurs bez bloba (nieznany stop_id w buildzie): stara ścieżka.
             missing.push(r.trip_id);
           }
-          if ((rowIdx & 31) === 31 && performance.now() - sliceStart >= UI_YIELD_BUDGET_MS) {
+          if ((rowIdx & 63) === 63 && performance.now() - sliceStart >= getUiYieldBudgetMs()) {
             await yieldToUiFrame();
             sliceStart = performance.now();
             // Reset/import mógł wyczyścić mapy w trakcie porcji.
@@ -792,9 +926,11 @@ export class LocalGtfsStore {
           break;
         }
         lastRowId = tailRowId;
-        await yieldToUiFrame();
-        sliceStart = performance.now();
-        if (this.generation !== genAtStart) return emptyIdx;
+        if (performance.now() - sliceStart >= getUiYieldBudgetMs()) {
+          await yieldToUiFrame();
+          sliceStart = performance.now();
+          if (this.generation !== genAtStart) return emptyIdx;
+        }
       }
       if (missing.length > 0) {
         await this.loadStopTimesChunked(db, missing);
@@ -1070,7 +1206,9 @@ export class LocalGtfsStore {
     if (this.sliceIndexes.size > 4) {
       const oldest = this.sliceIndexes.keys().next().value;
       if (oldest) {
+        const evicted = this.sliceIndexes.get(oldest);
         this.sliceIndexes.delete(oldest);
+        if (evicted) evictRaptorNet(evicted);
         this.releaseSlice(oldest);
       }
     }

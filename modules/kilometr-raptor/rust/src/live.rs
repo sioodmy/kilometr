@@ -2,9 +2,9 @@
 //! (`zbiorkom.ts`), dopasowania pojazdu do geometrii odcinka na mapie (`liveVehicle.ts`)
 //! oraz operacji geometrycznych na poliliniach (`routeGeometry.ts`).
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f64::consts::PI;
+use std::sync::{OnceLock, RwLock};
 
 use crate::search::{distance_meters, normalize_polish};
 
@@ -227,8 +227,49 @@ struct MatchRow {
     next_sec: Option<i32>,
 }
 
+#[derive(Clone, Copy)]
+struct MotionHint {
+    moved_far: bool,
+    cos_lat: f64,
+    dx: f64,
+    dy: f64,
+}
+
 impl MatchRow {
-    fn score(&self, trip: &LiveTripEntry, delay: i32, dist: f64, next: (f64, f64), next_name: &str, next_sec: i32) -> f64 {
+    #[inline]
+    fn motion_hint(&self) -> MotionHint {
+        let moved_far =
+            distance_meters(self.previous_lat, self.previous_lon, self.lat, self.lon) >= 25.0;
+        if moved_far {
+            let cos_lat = self.lat.to_radians().cos();
+            let dx = (self.lon - self.previous_lon) * cos_lat;
+            let dy = self.lat - self.previous_lat;
+            MotionHint {
+                moved_far: true,
+                cos_lat,
+                dx,
+                dy,
+            }
+        } else {
+            MotionHint {
+                moved_far: false,
+                cos_lat: 1.0,
+                dx: 0.0,
+                dy: 0.0,
+            }
+        }
+    }
+
+    fn score(
+        &self,
+        motion: MotionHint,
+        trip: &LiveTripEntry,
+        delay: i32,
+        dist: f64,
+        next: (f64, f64),
+        next_name: &str,
+        next_sec: i32,
+    ) -> f64 {
         if !(MIN_DELAY_SEC..=MAX_DELAY_SEC).contains(&delay) { return f64::INFINITY; }
         let direction_match = !self.headsign.is_empty() && self.headsign == trip.headsign;
         if !self.headsign.is_empty() && !trip.headsign.is_empty() && !direction_match { return f64::INFINITY; }
@@ -243,11 +284,10 @@ impl MatchRow {
                 score += diff.min((diff - 86400).abs()) as f64 * 2.0;
             }
         }
-        if distance_meters(self.previous_lat, self.previous_lon, self.lat, self.lon) >= 25.0 {
-            let cos = self.lat.to_radians().cos();
-            let dx = (self.lon - self.previous_lon) * cos;
-            let dy = self.lat - self.previous_lat;
-            if dx * (next.1 - self.lon) * cos + dy * (next.0 - self.lat) < 0.0 { score += 900.0; }
+        if motion.moved_far {
+            if motion.dx * (next.1 - self.lon) * motion.cos_lat + motion.dy * (next.0 - self.lat) < 0.0 {
+                score += 900.0;
+            }
         }
         score
     }
@@ -260,6 +300,7 @@ impl LiveScheduleIndex {
         if patterns.is_empty() {
             return None;
         }
+        let motion = row.motion_hint();
 
         // Margines 350 m w stopniach (~0.0035 deg lat, ~0.0055 deg lon)
         const LAT_MARGIN: f64 = 0.004;
@@ -313,7 +354,7 @@ impl LiveScheduleIndex {
                 if !(MIN_DELAY_SEC..=MAX_DELAY_SEC).contains(&delay) {
                     continue;
                 }
-                let score = row.score(trip, delay, proj.distance_meters, (lat2, lon2), &pattern.stop_names[seg_idx + 1], arr2);
+                let score = row.score(motion, trip, delay, proj.distance_meters, (lat2, lon2), &pattern.stop_names[seg_idx + 1], arr2);
                 if score.is_finite() && best.map_or(true, |b| score < b.4) {
                     best = Some((trip.trip_idx, delay, curr_stop_idx, next_stop_idx, score));
                 }
@@ -322,22 +363,29 @@ impl LiveScheduleIndex {
 
         // Krok 2: Fallback na bliskość pojedynczego przystanku (<= 200 m)
         if best.is_none() {
+            const FALLBACK_LAT_MARGIN: f64 = 0.0022;
+            const FALLBACK_LON_MARGIN: f64 = 0.0038;
             for pattern in patterns {
                 for trip in &pattern.trips {
                     let st_len = trip.fallback_stops.len();
                     for (i, &(stop_idx, s_lat, s_lon, dep_sec)) in
                         trip.fallback_stops.iter().enumerate()
                     {
-                        let dist = distance_meters(lat, lon, s_lat, s_lon);
-                        if dist > 200.0 {
-                            continue;
-                        }
                         let delay = now_sec - dep_sec;
                         if !(MIN_DELAY_SEC..=MAX_DELAY_SEC).contains(&delay) {
                             continue;
                         }
+                        if (lat - s_lat).abs() > FALLBACK_LAT_MARGIN
+                            || (lon - s_lon).abs() > FALLBACK_LON_MARGIN
+                        {
+                            continue;
+                        }
+                        let dist = distance_meters(lat, lon, s_lat, s_lon);
+                        if dist > 200.0 {
+                            continue;
+                        }
                         let next = trip.fallback_stops[(i + 1).min(st_len - 1)];
-                        let score = row.score(trip, delay, dist, (next.1, next.2), &trip.fallback_names[(i + 1).min(st_len - 1)], next.3);
+                        let score = row.score(motion, trip, delay, dist, (next.1, next.2), &trip.fallback_names[(i + 1).min(st_len - 1)], next.3);
                         if score.is_finite() && best.map_or(true, |b| score < b.4) {
                             let next_stop_idx = trip.fallback_stops[(i + 1).min(st_len - 1)].0;
                             best = Some((trip.trip_idx, delay, stop_idx, next_stop_idx, score));
@@ -408,8 +456,11 @@ impl LiveScheduleIndex {
     }
 }
 
-thread_local! {
-    static LIVE_SCHEDULE: RefCell<LiveScheduleIndex> = RefCell::new(LiveScheduleIndex::default());
+// Współdzielony między wątkami: Android AsyncFunction uruchamia komendy na puli wątków.
+static LIVE_SCHEDULE: OnceLock<RwLock<LiveScheduleIndex>> = OnceLock::new();
+
+fn live_schedule() -> &'static RwLock<LiveScheduleIndex> {
+    LIVE_SCHEDULE.get_or_init(|| RwLock::new(LiveScheduleIndex::default()))
 }
 
 // ============================================================================
@@ -742,9 +793,9 @@ pub fn handle_live_load_schedule_cmd(payload: &[u8]) -> Vec<u8> {
         by_line.insert(line, patterns);
     }
 
-    LIVE_SCHEDULE.with(|s| {
-        s.borrow_mut().by_line = by_line;
-    });
+    if let Ok(mut guard) = live_schedule().write() {
+        guard.by_line = by_line;
+    }
 
     let mut out = Vec::with_capacity(4);
     write_u32(&mut out, line_count as u32);
@@ -780,7 +831,10 @@ pub fn handle_live_match_batch_cmd(payload: &[u8]) -> Vec<u8> {
         });
     }
 
-    let results = LIVE_SCHEDULE.with(|s| s.borrow().match_batch(&rows));
+    let results = live_schedule()
+        .read()
+        .map(|s| s.match_batch(&rows))
+        .unwrap_or_default();
     let mut out = Vec::with_capacity(4 + results.len() * 25);
     write_u32(&mut out, results.len() as u32);
     for r in results {

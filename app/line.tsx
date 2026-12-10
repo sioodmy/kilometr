@@ -31,6 +31,7 @@ import { StopDeparturesSheet } from '../src/components/StopDeparturesSheet';
 import { TimetableDeparturesView } from '../src/components/TimetableDeparturesView';
 import { getLocaleSync, useStrings } from '../src/i18n';
 import { isFareBoundary, parseFareBoundary } from '../src/gtfs/fareBoundary';
+import { warsawNow } from '../src/gtfs/geo';
 import {
   countPhysicalLineStops,
   findNextDeparture,
@@ -307,17 +308,7 @@ const LineStopRow = memo(function LineStopRow({
 
 /** Zwraca aktualny czas dnia w sekundach w strefie Europe/Warsaw (zgodny z GTFS). */
 function nowSecondsInWarsaw(): number {
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Europe/Warsaw',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).formatToParts(new Date());
-  const h = Number(parts.find((p) => p.type === 'hour')?.value ?? 0);
-  const m = Number(parts.find((p) => p.type === 'minute')?.value ?? 0);
-  const s = Number(parts.find((p) => p.type === 'second')?.value ?? 0);
-  return (h % 24) * 3600 + m * 60 + s;
+  return warsawNow().sec;
 }
 
 /** Ekran rozkładu linii spójny wizualnie i ruchowo ze szczegółami połączenia. */

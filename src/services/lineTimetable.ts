@@ -82,14 +82,28 @@ function toLine(row: RouteRow): TransitLine {
   return { routeId: row.route_id, shortName: row.short, longName: row.long_name, mode };
 }
 
+async function queryRoutesByShort(
+  db: Awaited<ReturnType<typeof openGtfsDbHandle>>,
+  short: string,
+): Promise<RouteRow[]> {
+  // IN (?, ?, ?) trafia w binarny indeks idx_routes_short zamiast robić pełny skan COLLATE NOCASE.
+  const variants = Array.from(new Set([short, short.toUpperCase(), short.toLowerCase()]));
+  const indexed = await db.getAllAsync<RouteRow>(
+    `SELECT route_id, short, long_name, type FROM routes WHERE short IN (${variants.map(() => '?').join(',')}) ORDER BY type, route_id`,
+    ...variants,
+  );
+  if (indexed.length > 0 || /^[\u0020-\u007E]+$/.test(short)) return indexed;
+  return db.getAllAsync<RouteRow>(
+    'SELECT route_id, short, long_name, type FROM routes WHERE short = ? COLLATE NOCASE ORDER BY type, route_id',
+    short,
+  );
+}
+
 export async function searchTransitLines(query: string): Promise<TransitLine[]> {
   const q = query.trim();
   if (!q || q.length > 16) return [];
   const db = await openGtfsDbHandle();
-  const rows = await db.getAllAsync<RouteRow>(
-    'SELECT route_id, short, long_name, type FROM routes WHERE short = ? COLLATE NOCASE ORDER BY type, route_id',
-    q,
-  );
+  const rows = await queryRoutesByShort(db, q);
   return rows.map(toLine);
 }
 
@@ -444,9 +458,16 @@ function buildLinePatterns(trips: TimetableTrip[], times: TimetableTime[]): Line
     const stops = byTrip.get(trip.trip_id);
     if (!stops?.length) continue;
     stops.sort((a, b) => a.seq - b.seq);
-    const lastPhys = [...stops].reverse().find((stop) => !isFareBoundary(stop.name)) ?? stops[stops.length - 1];
+    let lastPhys = stops[stops.length - 1];
+    for (let i = stops.length - 1; i >= 0; i--) {
+      if (!isFareBoundary(stops[i].name)) {
+        lastPhys = stops[i];
+        break;
+      }
+    }
     const headsign = trip.headsign.trim() || lastPhys.name;
-    const id = JSON.stringify([trip.direction, headsign, stops.map((stop) => stop.stop_id)]);
+    let id = `${trip.direction}\0${headsign}`;
+    for (let i = 0; i < stops.length; i++) id += `\0${stops[i].stop_id}`;
     let group = patterns.get(id);
     if (!group) {
       group = {
@@ -465,7 +486,10 @@ function buildLinePatterns(trips: TimetableTrip[], times: TimetableTime[]): Line
       patterns.set(id, group);
     }
     group.count++;
-    stops.forEach((stop, index) => group.pattern.stops[index].departures.push(stop.dep_sec));
+    const pStops = group.pattern.stops;
+    for (let index = 0; index < stops.length; index++) {
+      pStops[index].departures.push(stops[index].dep_sec);
+    }
   }
   return [...patterns.values()]
     .sort((a, b) => b.count - a.count || a.pattern.id.localeCompare(b.pattern.id))
@@ -498,10 +522,7 @@ async function resolveRouteRow(
   }
   const short = options?.line?.trim();
   if (short) {
-    const rows = await db.getAllAsync<RouteRow>(
-      'SELECT route_id, short, long_name, type FROM routes WHERE short = ? COLLATE NOCASE ORDER BY type, route_id',
-      short,
-    );
+    const rows = await queryRoutesByShort(db, short);
     if (rows.length > 0) {
       if (options?.mode) {
         const modeMatch = rows.find((row) => toLine(row).mode === options.mode);
@@ -531,20 +552,22 @@ export async function loadLineTimetable(
     `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6, 8)}T12:00:00Z`,
   ).getUTCDay();
   const column = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][weekday];
-  const calendar = await db.getAllAsync<{ service_id: string }>(
-    `SELECT service_id FROM calendar WHERE ${column} > 0 AND (start_date = '' OR start_date <= ?) AND (end_date = '' OR end_date >= ?)`,
-    date,
-    date,
-  );
-  const total = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM calendar');
-  const trips = await db.getAllAsync<TimetableTrip & { service_id: string }>(
-    'SELECT trip_id, service_id, headsign, direction FROM trips WHERE route_id = ?',
-    resolvedRouteId,
-  );
-  const exceptions = await db.getAllAsync<{ service_id: string; exc: number }>(
-    'SELECT service_id, exc FROM calendar_dates WHERE date = ?',
-    date,
-  );
+  const [calendar, total, trips, exceptions] = await Promise.all([
+    db.getAllAsync<{ service_id: string }>(
+      `SELECT service_id FROM calendar WHERE ${column} > 0 AND (start_date = '' OR start_date <= ?) AND (end_date = '' OR end_date >= ?)`,
+      date,
+      date,
+    ),
+    db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM calendar'),
+    db.getAllAsync<TimetableTrip & { service_id: string }>(
+      'SELECT trip_id, service_id, headsign, direction FROM trips WHERE route_id = ?',
+      resolvedRouteId,
+    ),
+    db.getAllAsync<{ service_id: string; exc: number }>(
+      'SELECT service_id, exc FROM calendar_dates WHERE date = ?',
+      date,
+    ),
+  ]);
   const active = new Set(calendar.map((row) => row.service_id));
   if (!total?.n) {
     const dated = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM calendar_dates');

@@ -5,7 +5,7 @@ import { DirectionsWalk } from './DirectionsWalk';
 import { scheme, shape, type } from '../theme/tokens';
 import type { Leg, LegMode } from '../types/models';
 import { resolveLineBadgeIdentity } from '../services/lineIdentity';
-import { getActiveCityIdSync, useActiveCity } from '../services/cityStore';
+import { getActiveCityIdSync, useActiveCityId } from '../services/cityStore';
 import { inferRailAgency, railBadgeLine } from '../services/railIdentity';
 import { RailIcon, isRailAgency } from './RailIcon';
 
@@ -57,7 +57,7 @@ export const LineBadge = memo(function LineBadge({
   size?: 'small' | 'medium' | 'large';
 }) {
   // Miasto tylko dla heurystyki numerów, gdy brak trybu (np. badge newsów).
-  const { cityId } = useActiveCity();
+  const cityId = useActiveCityId();
   const inputMode = leg?.mode ?? mode;
   const displayLine = leg ? railBadgeLine(leg) : line;
   const {

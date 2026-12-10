@@ -160,44 +160,51 @@ function dedupeAndSort(
     out.push(item);
   }
 
-  // Zapytanie z numerem ("grabiszyńska 309") = szukanie adresu:
-  // dokładne adresy najpierw, potem reszta wg odległości.
-  const wantsAddress = normQ ? /\d/.test(normQ) : false;
-  // Rank: jakość dopasowania nazwy PRZED odległością (fuzzy wyniki Nominatim
-  // nie mogą wyprzedzać dokładnych trafień), potem kara za dystans.
+  // Rank: przystanki i stacje kolejowe, następnie adresy, na końcu POI
+  // (w obrębie silnych i słabych dopasowań).
+  const q = normQ ?? '';
   const nameScore = (s: Suggestion): number => {
-    if (!normQ) return 0;
-    const match = fuzzyMatch(normQ, s.title);
-    if (match.matches) return match.score;
+    if (!q) return 50;
+    const match = fuzzyMatch(q, s.title);
+    let best = match.matches ? match.score : 0;
     if (s.address) {
-      const addrMatch = fuzzyMatch(normQ, s.address);
-      if (addrMatch.matches) return Math.max(30, addrMatch.score - 15);
+      const addrMatch = fuzzyMatch(q, s.address);
+      if (addrMatch.matches) {
+        best = Math.max(best, Math.max(30, addrMatch.score - 20));
+      }
     }
-    return 10;
+    return best > 0 ? best : 10;
   };
   const distPenalty = (s: Suggestion): number =>
     hasUserPos ? Math.min(40, (s.distanceM ?? Infinity) / 250) : 0;
+  const kindRank = (s: Suggestion): number =>
+    s.kind === 'stop' ? 0 : s.category === 'train' ? 1 : s.kind === 'address' ? 2 : 3;
+  const weightBonus = (s: Suggestion): number => Math.min(12, (s.weight ?? 0) / 100);
+
+  const meta = new Map(
+    out.map((s) => {
+      const ns = nameScore(s);
+      return [
+        s,
+        {
+          strong: !q || ns >= 80,
+          kind: kindRank(s),
+          exact: !!q && normalizePolish(s.title) === q,
+          score: ns - distPenalty(s) + weightBonus(s),
+        },
+      ];
+    }),
+  );
 
   out.sort((a, b) => {
-    // 1. Absolutny priorytet dla przystanków
-    const aIsStop = a.kind === 'stop' ? 1 : 0;
-    const bIsStop = b.kind === 'stop' ? 1 : 0;
-    if (aIsStop !== bIsStop) return bIsStop - aIsStop; // przystanki na górze
-
-    // 2. Dokładne adresy na górze, jeśli zapytanie wygląda jak adres (z numerem)
-    if (wantsAddress) {
-      const aAddr = a.kind === 'address' ? 0 : 1;
-      const bAddr = b.kind === 'address' ? 0 : 1;
-      if (aAddr !== bAddr) return aAddr - bAddr;
-    }
-
-    // 3. Score wg nazwy (priorytet) - kara za dystans + nagroda za popularność przystanku
-    const weightBonus = (s: Suggestion): number => (s.weight ?? 0) / 100;
-    
-    const scoreA = nameScore(a) - distPenalty(a) + weightBonus(a);
-    const scoreB = nameScore(b) - distPenalty(b) + weightBonus(b);
-    
-    return scoreB - scoreA;
+    const ma = meta.get(a)!;
+    const mb = meta.get(b)!;
+    return (
+      Number(mb.strong) - Number(ma.strong) ||
+      ma.kind - mb.kind ||
+      Number(mb.exact) - Number(ma.exact) ||
+      mb.score - ma.score
+    );
   });
   return out;
 }

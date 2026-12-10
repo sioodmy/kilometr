@@ -1,10 +1,10 @@
 import type { GtfsStopTime } from '../../gtfs/types';
-import { clearRaptorNetworks } from '../../../modules/kilometr-raptor';
+import { clearRaptorNetworks, dropRaptorNetwork } from '../../../modules/kilometr-raptor';
 import type { DayIndex, LocalGtfsStore } from './store';
 import { getActiveCityIdSync } from '../cityStore';
 import { isFareBoundary } from '../../gtfs/fareBoundary';
 import { BUS_ONLY_NO_TRAM } from '../lineIdentity';
-import { UI_YIELD_BUDGET_MS, yieldToUiFrame } from './yieldFrame';
+import { getUiYieldBudgetMs, yieldToUiFrame } from './yieldFrame';
 
 export type TransitKind = 'tram' | 'bus' | 'train' | 'cable' | 'trolleybus' | 'subway';
 
@@ -187,7 +187,7 @@ async function buildBaseAsync(store: LocalGtfsStore): Promise<RaptorBase> {
   let sliceStart = performance.now();
   let next = steps.next();
   while (!next.done) {
-    if (performance.now() - sliceStart >= UI_YIELD_BUDGET_MS) {
+    if (performance.now() - sliceStart >= getUiYieldBudgetMs()) {
       await yieldToUiFrame();
       sliceStart = performance.now();
     }
@@ -445,7 +445,7 @@ async function compileAsync(
   let sliceStart = performance.now();
   let next = steps.next();
   while (!next.done) {
-    if (performance.now() - sliceStart >= UI_YIELD_BUDGET_MS) {
+    if (performance.now() - sliceStart >= getUiYieldBudgetMs()) {
       await yieldToUiFrame();
       sliceStart = performance.now();
     }
@@ -588,7 +588,7 @@ export async function packRaptorNetAsync(net: RaptorNet): Promise<Uint8Array> {
     w += p.dep.length;
     i32.set(p.arr, w);
     w += p.arr.length;
-    if ((i & 63) === 63 && performance.now() - sliceStart >= UI_YIELD_BUDGET_MS) {
+    if ((i & 63) === 63 && performance.now() - sliceStart >= getUiYieldBudgetMs()) {
       await yieldToUiFrame();
       sliceStart = performance.now();
     }
@@ -601,6 +601,15 @@ export async function packRaptorNetAsync(net: RaptorNet): Promise<Uint8Array> {
 
 let netCache = new WeakMap<DayIndex, { net: RaptorNet; base: RaptorBase; key: string }>();
 let netBuilds = new WeakMap<DayIndex, Map<string, Promise<RaptorNet>>>();
+
+export function evictRaptorNet(idx: DayIndex): void {
+  const hit = netCache.get(idx);
+  if (hit) {
+    netCache.delete(idx);
+    dropRaptorNetwork(hit.net.id);
+  }
+  netBuilds.delete(idx);
+}
 
 export function clearRaptorNetCache(): void {
   baseCache = new WeakMap<LocalGtfsStore, RaptorBase>();

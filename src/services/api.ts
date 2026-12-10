@@ -1,5 +1,5 @@
 import * as Location from 'expo-location';
-import { kvGetStrict, kvSetStrict } from './storage';
+import { kvFilterExistingKeys, kvGet, kvGetStrict, kvSet, kvSetStrict } from './storage';
 import { defaultLocationForCity } from '../config';
 
 import { getCity, cityKey, suggestCityForCoords, CITIES } from '../cities';
@@ -87,11 +87,26 @@ function activeCityDef() {
   }
 }
 
+// Przestrzenny cache odwrotnego geokodowania: chroni przed powtarzaniem żądań
+// Nominatim co 15 s dla tej samej pozycji, gdy nie ma lokalnego przystanku.
+let lastReverseGeo: {
+  lat: number;
+  lon: number;
+  at: number;
+  title: string;
+  address: string;
+  city: string | null;
+} | null = null;
+const REVERSE_GEO_TTL_MS = 5 * 60 * 1000;
+const REVERSE_GEO_RADIUS_M = 80;
+
 async function resolveLocation(lat: number, lon: number, accuracyM?: number | null): Promise<LocationResult> {
   const seq = ++cacheWriteSeq;
-  const fallback = defaultLocationForCity(activeCityDef().id);
+  const activeCity = activeCityDef();
+  const fallback = defaultLocationForCity(activeCity.id);
+  const suggestedCity = suggestCityForCoords(lat, lon);
   let result: LocationResult = { title: fallback.title, address: fallback.address, lat, lon, accuracyM };
-  let city: string | null = null;
+  let city: string | null = suggestedCity?.name ?? null;
   let foundStop = false;
   let hadReverse = false;
 
@@ -106,28 +121,72 @@ async function resolveLocation(lat: number, lon: number, accuracyM?: number | nu
     });
   }
 
-  // Miejscowość z reverse-geocode trzymamy od razu, bo karta
-  // „Nieobsługiwane miasto" pokazuje ją bez drugiego zapytania.
-  try {
-    const { reverseNominatimDirect } = await import('./nominatimDirect');
-    const rev = await reverseNominatimDirect(lat, lon);
-    city = rev?.city ?? null;
-    if (rev) {
-      result = { title: rev.title, address: rev.address, lat, lon, city, accuracyM };
-      hadReverse = true;
-    }
-  } catch {}
-
-  // Blisko słupka (< 500 m) tytuł zamieniamy na przystanek.
+  // Najpierw błyskawiczny lokalny SQLite (< 5 ms), bez blokowania startu na sieciowym Nominatim.
   try {
     const { findNearestStops } = await import('./gtfsDatabase');
     const nearest = await findNearestStops(lat, lon, 500, 1);
     if (nearest.length > 0) {
       const n = nearest[0];
-      result = { title: n.name, address: 'Przystanek', lat, lon, stopId: n.stop_id, city, accuracyM };
+      result = {
+        title: n.name,
+        address: 'Przystanek',
+        lat,
+        lon,
+        stopId: n.stop_id,
+        city: city ?? activeCity.name,
+        accuracyM,
+      };
       foundStop = true;
     }
   } catch {}
+
+  // Odwrotny geokoder wołamy tylko wtedy, gdy brak lokalnego przystanku albo pozycja
+  // leży poza strefą obsługiwanych miast (np. karta „Nieobsługiwane miasto”).
+  if (!foundStop || !suggestedCity) {
+    const now = Date.now();
+    if (
+      lastReverseGeo &&
+      now - lastReverseGeo.at < REVERSE_GEO_TTL_MS &&
+      distanceMeters(lat, lon, lastReverseGeo.lat, lastReverseGeo.lon) <= REVERSE_GEO_RADIUS_M
+    ) {
+      city = lastReverseGeo.city ?? city;
+      if (!foundStop) {
+        result = {
+          title: lastReverseGeo.title,
+          address: lastReverseGeo.address,
+          lat,
+          lon,
+          city,
+          accuracyM,
+        };
+        hadReverse = true;
+      } else if (city) {
+        result = { ...result, city };
+      }
+    } else {
+      try {
+        const { reverseNominatimDirect } = await import('./nominatimDirect');
+        const rev = await reverseNominatimDirect(lat, lon);
+        if (rev) {
+          city = rev.city ?? city;
+          lastReverseGeo = {
+            lat,
+            lon,
+            at: now,
+            title: rev.title,
+            address: rev.address,
+            city,
+          };
+          if (!foundStop) {
+            result = { title: rev.title, address: rev.address, lat, lon, city, accuracyM };
+            hadReverse = true;
+          } else {
+            result = { ...result, city };
+          }
+        }
+      } catch {}
+    }
+  }
 
   if (!foundStop && !hadReverse) {
     const last = await loadLastLocation();
@@ -433,12 +492,18 @@ export const RoutingService: IRoutingService = {
     const hit = allSaved.find(r => r.id === id || normalizeConnectionId(r.id) === id)?.connection;
     if (hit) return { connection: hit, source: 'live' };
 
-    // Szukanie w zapisanych trasach innych miast (np. podróż międzymiastowa lub po zmianie aktywnego miasta)
+    // Szukanie w zapisanych trasach innych miast (np. podróż międzymiastowa lub po zmianie aktywnego miasta).
+    // Jedno skanowanie katalogu/IndexedDB odsiewa ~130 pustych miast zamiast 131 osobnych odczytów.
     const activeCity = getActiveCityIdSync();
+    const otherKeys: string[] = [];
     for (const city of CITIES) {
       if (city.id === activeCity) continue;
+      otherKeys.push(savedRoutesKey(city.id));
+    }
+    const existingKeys = await kvFilterExistingKeys(otherKeys);
+    for (const key of existingKeys) {
       try {
-        const otherSaved = await readSavedRoutes(savedRoutesKey(city.id));
+        const otherSaved = savedRoutesCache.get(key) ?? (await readSavedRoutes(key));
         const otherHit = otherSaved.find(r => r.id === id || normalizeConnectionId(r.id) === id)?.connection;
         if (otherHit) return { connection: otherHit, source: 'live' };
       } catch {}
@@ -625,7 +690,10 @@ function ensurePlacesMigrated(): Promise<void> {
   return placesMigration;
 }
 
+const PLACES_MIGRATED_KEY = 'kilometr.places.migrated.v1';
+
 async function migratePlacesToCityBuckets(): Promise<void> {
+  if ((await kvGet(PLACES_MIGRATED_KEY)) === '1') return;
   let legacy: SavedPlace[];
   try {
     legacy = await readPlaces(cityKey(PLACES_BASE_KEY, 'wroclaw'));
@@ -633,7 +701,10 @@ async function migratePlacesToCityBuckets(): Promise<void> {
     console.warn('[FavoritesService] migration read failed:', err);
     return;
   }
-  if (legacy.length === 0) return;
+  if (legacy.length === 0) {
+    void kvSet(PLACES_MIGRATED_KEY, '1');
+    return;
+  }
   const movers = new Map<string, SavedPlace[]>();
   const staying = legacy.filter((p) => {
     const hit = suggestCityForCoords(p?.lat, p?.lon);
@@ -645,7 +716,10 @@ async function migratePlacesToCityBuckets(): Promise<void> {
     }
     return true;
   });
-  if (movers.size === 0) return;
+  if (movers.size === 0) {
+    void kvSet(PLACES_MIGRATED_KEY, '1');
+    return;
+  }
   for (const [cityId, moved] of movers) {
     try {
       const key = cityKey(PLACES_BASE_KEY, getCity(cityId).id);
@@ -659,6 +733,7 @@ async function migratePlacesToCityBuckets(): Promise<void> {
   }
   try {
     await kvSetStrict(cityKey(PLACES_BASE_KEY, 'wroclaw'), JSON.stringify(staying));
+    void kvSet(PLACES_MIGRATED_KEY, '1');
   } catch (err) {
     console.warn('[FavoritesService] migration cleanup failed:', err);
   }

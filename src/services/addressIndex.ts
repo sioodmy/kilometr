@@ -2,7 +2,7 @@ import {
   BinaryReader,
   BinaryWriter,
   CMD_ADDRESSES,
-  invokeRustSync,
+  invokeRustAsync,
 } from '../../modules/kilometr-raptor';
 import type { Suggestion } from '../types/models';
 import { getActiveCityIdSync } from './cityStore';
@@ -46,8 +46,8 @@ export function hasOfflineAddressIndex(): boolean {
   return readyDb !== null && readyCityId === getActiveCityIdSync() && addressCount > 0;
 }
 
-function accepted(writer: BinaryWriter): boolean {
-  const result = invokeRustSync(CMD_ADDRESSES, writer.finish());
+async function accepted(writer: BinaryWriter): Promise<boolean> {
+  const result = await invokeRustAsync(CMD_ADDRESSES, writer.finish());
   return !!result && result.byteLength === 4 && new BinaryReader(result).u32() === 1;
 }
 
@@ -63,7 +63,7 @@ export async function warmupAddressIndex(): Promise<boolean> {
   readyCityId = null;
   const current = () => token === generation && cityId === getActiveCityIdSync();
   const promise = (async () => {
-    if (!accepted(new BinaryWriter().u8Val(0))) return false;
+    if (!(await accepted(new BinaryWriter().u8Val(0)))) return false;
     const { stopCol, weightCol } = await addressColumns(db);
     if (!current()) return false;
     let after = 0;
@@ -95,7 +95,7 @@ export async function warmupAddressIndex(): Promise<boolean> {
           .u32(stopM)
           .u32(stopW);
       }
-      if (!accepted(writer)) return false;
+      if (!(await accepted(writer))) return false;
       after = rows[rows.length - 1].rowid;
       count += rows.length;
       if (rows.length === ADDRESS_BATCH_SIZE) {
@@ -103,7 +103,7 @@ export async function warmupAddressIndex(): Promise<boolean> {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
     }
-    if (!current() || !accepted(new BinaryWriter().u8Val(2))) return false;
+    if (!current() || !(await accepted(new BinaryWriter().u8Val(2)))) return false;
     readyDb = db;
     readyCityId = cityId;
     addressCount = count;
@@ -136,7 +136,7 @@ export async function searchAddresses(
     .f64(userLon ?? 0)
     .u32(Math.min(50, limit))
     .u8Val(fuzzy ? 1 : 0);
-  const result = invokeRustSync(CMD_ADDRESSES, writer.finish());
+  const result = await invokeRustAsync(CMD_ADDRESSES, writer.finish());
   if (!result || result.byteLength < 4) return [];
   const reader = new BinaryReader(result);
   const count = reader.u32();

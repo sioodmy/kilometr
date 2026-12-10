@@ -139,18 +139,29 @@ export async function getOfflineMapInfo(
 export async function listDownloadedMaps(activeCityId?: string): Promise<DownloadedMap[]> {
   if (Platform.OS === 'web') return [];
   const activeId = getCity(activeCityId ?? getActiveCityIdSync()).id;
+  const dir = mapsUri();
+  let existingNames: Set<string> | null = null;
+  try {
+    const entries = await FileSystem.readDirectoryAsync(dir);
+    existingNames = new Set(entries);
+  } catch {
+    // Katalog maps może jeszcze nie istnieć: wtedy żaden pakiet nie jest pobrany.
+    return [];
+  }
+  const candidates = CITIES.filter(
+    (city) => city.id !== activeId && existingNames.has(city.tilePack),
+  );
+  if (candidates.length === 0) return [];
   const found = await Promise.all(
-    CITIES.filter((city) => city.id !== activeId).map(
-      async (city): Promise<DownloadedMap | null> => {
-        const { state, size } = await inspectTilePack(`${mapsUri()}${city.tilePack}`);
-        if (state === 'missing') return null;
-        return {
-          cityId: city.id,
-          sizeMB: Math.round(size / (1024 * 1024)),
-          invalid: state === 'invalid',
-        };
-      },
-    ),
+    candidates.map(async (city): Promise<DownloadedMap | null> => {
+      const { state, size } = await inspectTilePack(`${dir}${city.tilePack}`);
+      if (state === 'missing') return null;
+      return {
+        cityId: city.id,
+        sizeMB: Math.round(size / (1024 * 1024)),
+        invalid: state === 'invalid',
+      };
+    }),
   );
   return found.filter((entry): entry is DownloadedMap => entry !== null);
 }

@@ -819,7 +819,12 @@ impl FullKey {
 
 struct DelayOverlay {
     any_delay: bool,
-    pat_offset: Vec<u32>,
+    /// Głowa listy opóźnionych kursów wzorca `p` w `trip_entries` (`u32::MAX` = brak opóźnień).
+    pat_head: Vec<u32>,
+    /// Wpisy `(trip_j, arena_off, next_entry)` dla opóźnionych kursów.
+    trip_entries: Vec<(u32, u32, u32)>,
+    /// Wzorce dotknięte w bieżącym zapytaniu, do zerowania w O(opóźnione wzorce).
+    touched_pats: Vec<u32>,
     late_max: Vec<i32>,
     early_max: Vec<i32>,
     dep_arena: Vec<i32>,
@@ -830,7 +835,9 @@ impl DelayOverlay {
     fn new() -> Self {
         Self {
             any_delay: false,
-            pat_offset: Vec::new(),
+            pat_head: Vec::new(),
+            trip_entries: Vec::new(),
+            touched_pats: Vec::new(),
             late_max: Vec::new(),
             early_max: Vec::new(),
             dep_arena: Vec::new(),
@@ -841,15 +848,20 @@ impl DelayOverlay {
     fn build(&mut self, net: &CompiledNet, delays: &[(usize, usize, i32)], now_sec: Option<i32>, reverse: bool) {
         let n_pat = net.patterns.len();
         if self.any_delay {
-            self.pat_offset.fill(u32::MAX);
-            self.late_max.fill(0);
-            self.early_max.fill(0);
+            for &p in &self.touched_pats {
+                let pu = p as usize;
+                self.pat_head[pu] = u32::MAX;
+                self.late_max[pu] = 0;
+                self.early_max[pu] = 0;
+            }
+            self.touched_pats.clear();
+            self.trip_entries.clear();
             self.dep_arena.clear();
             self.arr_arena.clear();
             self.any_delay = false;
         }
-        if self.pat_offset.len() < n_pat {
-            self.pat_offset.resize(n_pat, u32::MAX);
+        if self.pat_head.len() < n_pat {
+            self.pat_head.resize(n_pat, u32::MAX);
             self.late_max.resize(n_pat, 0);
             self.early_max.resize(n_pat, 0);
         }
@@ -865,28 +877,34 @@ impl DelayOverlay {
             if j >= pat.n_trips as usize {
                 continue;
             }
-            let base_off = if self.pat_offset[p] == u32::MAX {
-                let off = self.dep_arena.len();
-                self.dep_arena.extend_from_slice(net.pat_dep(p));
-                self.arr_arena.extend_from_slice(net.pat_arr(p));
-                self.pat_offset[p] = off as u32;
-                self.any_delay = true;
-                off
-            } else {
-                self.pat_offset[p] as usize
-            };
-
             let n = pat.n as usize;
             let sched_dep = net.pat_dep(p);
             let sched_arr = net.pat_arr(p);
             let vehicle_at = now_sec.map(|now| now - d0);
 
+            let trip_off = if let Some(existing_off) = self.find_trip_off(p, j) {
+                existing_off
+            } else {
+                let off = self.dep_arena.len();
+                self.dep_arena.resize(off + n, 0);
+                self.arr_arena.resize(off + n, 0);
+                let prev_head = self.pat_head[p];
+                if prev_head == u32::MAX {
+                    self.touched_pats.push(p as u32);
+                }
+                let entry_idx = self.trip_entries.len() as u32;
+                self.trip_entries.push((j as u32, off as u32, prev_head));
+                self.pat_head[p] = entry_idx;
+                self.any_delay = true;
+                off
+            };
+
+            let row = j * n;
+            let sign = if reverse { -1 } else { 1 };
             for i in 0..n {
-                let k = j * n + i;
-                let sd = sched_dep[k];
-                let sa = sched_arr[k];
+                let sd = sched_dep[row + i];
+                let sa = sched_arr[row + i];
                 let (board_time, arrival_time) = if reverse { (-sd, -sa) } else { (sd, sa) };
-                let sign = if reverse { -1 } else { 1 };
                 let db = sign * match vehicle_at {
                     None => d0,
                     Some(va) => predict_delay_for_kind(d0, board_time - va, !reverse, pat.kind),
@@ -895,8 +913,8 @@ impl DelayOverlay {
                     None => d0,
                     Some(va) => predict_delay_for_kind(d0, arrival_time - va, reverse, pat.kind),
                 };
-                self.dep_arena[base_off + k] = sd + db;
-                self.arr_arena[base_off + k] = sa + da;
+                self.dep_arena[trip_off + i] = sd + db;
+                self.arr_arena[trip_off + i] = sa + da;
                 if db > self.late_max[p] {
                     self.late_max[p] = db;
                 }
@@ -909,37 +927,64 @@ impl DelayOverlay {
 
     #[inline]
     fn has_delay(&self, p: usize) -> bool {
-        self.any_delay && self.pat_offset[p] != u32::MAX
+        self.any_delay && self.pat_head[p] != u32::MAX
     }
 
     #[inline]
-    fn dep<'a>(&'a self, net: &'a CompiledNet, p: usize) -> &'a [i32] {
+    fn find_trip_off(&self, p: usize, j: usize) -> Option<usize> {
         if !self.any_delay {
-            return net.pat_dep(p);
+            return None;
         }
-        let off = self.pat_offset[p];
-        if off == u32::MAX {
-            net.pat_dep(p)
-        } else {
-            let meta = &net.patterns[p];
-            let start = off as usize;
-            &self.dep_arena[start..start + meta.n_trips as usize * meta.n as usize]
+        let mut e = self.pat_head[p];
+        let ju = j as u32;
+        while e != u32::MAX {
+            let (dj, off, next) = self.trip_entries[e as usize];
+            if dj == ju {
+                return Some(off as usize);
+            }
+            e = next;
         }
+        None
     }
 
     #[inline]
-    fn arr<'a>(&'a self, net: &'a CompiledNet, p: usize) -> &'a [i32] {
-        if !self.any_delay {
-            return net.pat_arr(p);
+    fn trip_dep_at(&self, net: &CompiledNet, p: usize, j: usize, pos: usize) -> i32 {
+        if let Some(off) = self.find_trip_off(p, j) {
+            return self.dep_arena[off + pos];
         }
-        let off = self.pat_offset[p];
-        if off == u32::MAX {
-            net.pat_arr(p)
-        } else {
-            let meta = &net.patterns[p];
-            let start = off as usize;
-            &self.arr_arena[start..start + meta.n_trips as usize * meta.n as usize]
+        let pat = &net.patterns[p];
+        net.all_dep[pat.times_off as usize + j * pat.n as usize + pos]
+    }
+
+    #[inline]
+    fn trip_arr_at(&self, net: &CompiledNet, p: usize, j: usize, pos: usize) -> i32 {
+        if let Some(off) = self.find_trip_off(p, j) {
+            return self.arr_arena[off + pos];
         }
+        let pat = &net.patterns[p];
+        net.all_arr[pat.times_off as usize + j * pat.n as usize + pos]
+    }
+
+    #[inline]
+    fn trip_dep_slice<'a>(&'a self, net: &'a CompiledNet, p: usize, j: usize) -> &'a [i32] {
+        let pat = &net.patterns[p];
+        let n = pat.n as usize;
+        if let Some(off) = self.find_trip_off(p, j) {
+            return &self.dep_arena[off..off + n];
+        }
+        let start = pat.times_off as usize + j * n;
+        &net.all_dep[start..start + n]
+    }
+
+    #[inline]
+    fn trip_arr_slice<'a>(&'a self, net: &'a CompiledNet, p: usize, j: usize) -> &'a [i32] {
+        let pat = &net.patterns[p];
+        let n = pat.n as usize;
+        if let Some(off) = self.find_trip_off(p, j) {
+            return &self.arr_arena[off..off + n];
+        }
+        let start = pat.times_off as usize + j * n;
+        &net.all_arr[start..start + n]
     }
 }
 
@@ -1336,20 +1381,39 @@ impl RaptorScratch {
     }
 
     #[inline]
-    fn earliest_trip(&self, net: &CompiledNet, p: usize, pos: usize, r: i32, transferring: bool) -> i32 {
+    fn earliest_trip(&self, net: &CompiledNet, p: usize, pos: usize, r: i32, transferring: bool) -> (i32, i32) {
         let pat = &net.patterns[p];
         let n = pat.n as usize;
         let n_trips = pat.n_trips as usize;
-        let rev_tb = self.reverse && transferring && self.has_transfer_buffers;
-        if !self.delays.has_delay(p) && !rev_tb {
-            let dep = net.pat_dep(p);
-            let j = lower_bound_trips(dep, n, n_trips, pos, r);
-            return if j < n_trips { j as i32 } else { -1 };
-        }
         let sched = net.pat_dep(p);
-        let dep = self.delays.dep(net, p);
-        let early = if self.delays.any_delay { self.delays.early_max[p] } else { 0 };
-        let late = if self.delays.any_delay { self.delays.late_max[p] } else { 0 };
+        let rev_tb = self.reverse && transferring && self.has_transfer_buffers;
+        let has_d = self.delays.has_delay(p);
+        if !has_d && !rev_tb {
+            let j = lower_bound_trips(sched, n, n_trips, pos, r);
+            return if j < n_trips { (j as i32, sched[j * n + pos]) } else { (-1, INF) };
+        }
+        if !rev_tb {
+            // Nieopóźnione kursy są monotoniczne (FIFO): binary search + sprawdzenie tylko opóźnionych kursów wzorca.
+            let mut j = lower_bound_trips(sched, n, n_trips, pos, r);
+            while j < n_trips && self.delays.find_trip_off(p, j).is_some() {
+                j += 1;
+            }
+            let mut best: i32 = if j < n_trips { j as i32 } else { -1 };
+            let mut best_t: i32 = if j < n_trips { sched[j * n + pos] } else { INF };
+            let mut e = self.delays.pat_head[p];
+            while e != u32::MAX {
+                let (dj, off, next) = self.delays.trip_entries[e as usize];
+                let t = self.delays.dep_arena[off as usize + pos];
+                if t >= r && (t < best_t || (t == best_t && (best < 0 || (dj as i32) < best))) {
+                    best_t = t;
+                    best = dj as i32;
+                }
+                e = next;
+            }
+            return (best, best_t);
+        }
+        let early = if has_d { self.delays.early_max[p] } else { 0 };
+        let late = if has_d { self.delays.late_max[p] } else { 0 };
         let mut best: i32 = -1;
         let mut best_t: i32 = INF;
         let start = lower_bound_trips(sched, n, n_trips, pos, r - late);
@@ -1357,14 +1421,18 @@ impl RaptorScratch {
             if sched[j * n + pos] - early > best_t {
                 break;
             }
-            let t = dep[j * n + pos];
-            let extra = if rev_tb { self.get_tb(net, p, j) } else { 0 };
+            let t = if has_d {
+                self.delays.trip_dep_at(net, p, j, pos)
+            } else {
+                sched[j * n + pos]
+            };
+            let extra = self.get_tb(net, p, j);
             if t >= r + extra && t < best_t {
                 best_t = t;
                 best = j as i32;
             }
         }
-        best
+        (best, best_t)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1395,32 +1463,24 @@ impl RaptorScratch {
         let n_stops = net.n_stops;
         let kk = k * n_stops;
         let km1 = k - 1;
-        let delay_off = if self.delays.any_delay {
-            self.delays.pat_offset[p]
-        } else {
-            u32::MAX
-        };
-        let pat_has_delay = delay_off != u32::MAX;
-        let times_base = if pat_has_delay {
-            delay_off as usize
-        } else {
-            pat.times_off as usize
-        };
+        let pat_has_delay = self.delays.has_delay(p);
+        let times_base = pat.times_off as usize;
         let fast_fifo = !pat_has_delay && !(self.reverse && km1 > 0 && self.has_transfer_buffers);
         let base_ready_add = if self.reverse && is_train { train_need } else { min_t };
 
         let mut cur: i32 = -1;
-        let mut row: usize = 0;
+        let mut cur_off: usize = 0;
+        let mut cur_delayed: bool = false;
         let mut board_pos: usize = 0;
         let mut cur_extra: i32 = 0;
 
         for i in start..end_pos {
             let s = stops[i] as usize;
             if cur >= 0 {
-                let a = if pat_has_delay {
-                    self.delays.arr_arena[times_base + row + i]
+                let a = if cur_delayed {
+                    self.delays.arr_arena[cur_off + i]
                 } else {
-                    net.all_arr[times_base + row + i]
+                    net.all_arr[cur_off + i]
                 };
                 // Dla a >= *bound_val zachodzi arr_t >= ba oraz base_val >= bv,
                 // więc zarówno check_target, jak i poprawa etykiety zawsze odpadają.
@@ -1483,20 +1543,22 @@ impl RaptorScratch {
                                 let j = lower_bound_trips(dep, n, n_trips, i, r);
                                 if j < n_trips {
                                     cur = j as i32;
-                                    row = j * n;
+                                    cur_off = times_base + j * n;
+                                    cur_delayed = false;
                                     board_pos = i;
                                     cur_extra = if self.reverse { 0 } else { self.get_tb(net, p, j) };
                                 }
                             }
                         } else {
                             let cur_u = cur as usize;
-                            let cur_dep = dep[row + i];
+                            let cur_dep = net.all_dep[cur_off + i];
                             // Szybki test FIFO: bez binary searcha, gdy poprzedni kurs już odjechał.
                             if r <= cur_dep && dep[(cur_u - 1) * n + i] >= r {
                                 let j = lower_bound_trips(dep, n, cur_u, i, r);
                                 if j < cur_u && dep[j * n + i] < cur_dep {
                                     cur = j as i32;
-                                    row = j * n;
+                                    cur_off = times_base + j * n;
+                                    cur_delayed = false;
                                     board_pos = i;
                                     cur_extra = if self.reverse { 0 } else { self.get_tb(net, p, j) };
                                 }
@@ -1506,29 +1568,33 @@ impl RaptorScratch {
                 } else {
                     let r = self.board_ready(net, km1, s, is_train, min_t, train_need);
                     let cur_dep = if cur >= 0 {
-                        if pat_has_delay {
-                            self.delays.dep_arena[times_base + row + i]
+                        if cur_delayed {
+                            self.delays.dep_arena[cur_off + i]
                         } else {
-                            net.all_dep[times_base + row + i]
+                            net.all_dep[cur_off + i]
                         }
                     } else {
                         INF
                     };
                     if cur < 0 || r <= cur_dep {
-                        let j = self.earliest_trip(net, p, i, r, km1 > 0);
-                        if j >= 0 {
+                        let (j, new_dep) = self.earliest_trip(net, p, i, r, km1 > 0);
+                        if j >= 0 && (cur < 0 || new_dep < cur_dep) {
                             let j_usize = j as usize;
-                            let new_dep = if pat_has_delay {
-                                self.delays.dep_arena[times_base + j_usize * n + i]
+                            cur = j;
+                            if pat_has_delay {
+                                if let Some(off) = self.delays.find_trip_off(p, j_usize) {
+                                    cur_off = off;
+                                    cur_delayed = true;
+                                } else {
+                                    cur_off = times_base + j_usize * n;
+                                    cur_delayed = false;
+                                }
                             } else {
-                                net.all_dep[times_base + j_usize * n + i]
-                            };
-                            if cur < 0 || new_dep < cur_dep {
-                                cur = j;
-                                row = j_usize * n;
-                                board_pos = i;
-                                cur_extra = if self.reverse { 0 } else { self.get_tb(net, p, j_usize) };
+                                cur_off = times_base + j_usize * n;
+                                cur_delayed = false;
                             }
+                            board_pos = i;
+                            cur_extra = if self.reverse { 0 } else { self.get_tb(net, p, j_usize) };
                         }
                     }
                 }
@@ -1795,9 +1861,8 @@ impl RaptorScratch {
             let l = &c_legs[li];
             let pat = net.patterns[l.p];
             let n = pat.n as usize;
-            let row = l.j * n;
             let pat_stops = net.pat_stops(l.p);
-            let dep = self.delays.dep(net, l.p);
+            let dep = self.delays.trip_dep_slice(net, l.p, l.j);
             let off = offs[li];
 
             if li == 0 {
@@ -1806,7 +1871,7 @@ impl RaptorScratch {
                     if acc < 0 {
                         continue;
                     }
-                    let d = dep[row + pos];
+                    let d = dep[pos];
                     if d - acc < t0 {
                         continue;
                     }
@@ -1816,9 +1881,8 @@ impl RaptorScratch {
                 let prev = &c_legs[li - 1];
                 let pp = net.patterns[prev.p];
                 let pp_n = pp.n as usize;
-                let prow = prev.j * pp_n;
                 let pp_stops = net.pat_stops(prev.p);
-                let parr = self.delays.arr(net, prev.p);
+                let parr = self.delays.trip_arr_slice(net, prev.p, prev.j);
                 let transfer_kind = if self.reverse { pp.kind } else { pat.kind };
                 let need = if transfer_kind == KIND_TRAIN {
                     train_need
@@ -1847,14 +1911,14 @@ impl RaptorScratch {
                         continue;
                     }
                     let s = pp_stops[a] as usize;
-                    let t = parr[prow + a];
+                    let t = parr[a];
 
                     // Direct transfer at stop s
                     let mut p_idx = self.pos_head[s];
                     let ready_direct = t + need + extra;
                     while p_idx >= 0 {
                         let pos = p_idx as usize;
-                        if dep[row + pos] >= ready_direct && cv < self.ref_b[off + pos] {
+                        if dep[pos] >= ready_direct && cv < self.ref_b[off + pos] {
                             self.ref_b[off + pos] = cv;
                             self.ref_bf[off + pos] = a as i32;
                             self.ref_bw[off + pos] = 0;
@@ -1880,7 +1944,7 @@ impl RaptorScratch {
                             let val_fp = cv + (wr - 1.0) * (w as f64);
                             while fp_pos >= 0 {
                                 let pos = fp_pos as usize;
-                                if dep[row + pos] >= ready_fp && val_fp < self.ref_b[off + pos] {
+                                if dep[pos] >= ready_fp && val_fp < self.ref_b[off + pos] {
                                     self.ref_b[off + pos] = val_fp;
                                     self.ref_bf[off + pos] = a as i32;
                                     self.ref_bw[off + pos] = w;
@@ -1914,9 +1978,8 @@ impl RaptorScratch {
         let last = &c_legs[m - 1];
         let lp = net.patterns[last.p];
         let lp_n = lp.n as usize;
-        let lrow = last.j * lp_n;
         let lp_stops = net.pat_stops(last.p);
-        let larr = self.delays.arr(net, last.p);
+        let larr = self.delays.trip_arr_slice(net, last.p, last.j);
         let arr_cap = latest_arr.min(orig_arr + MAX_REFINE_LATER_SEC);
         let last_off = offs[m - 1];
         let mut best_total = f64::INFINITY;
@@ -1932,7 +1995,7 @@ impl RaptorScratch {
             if e < 0 {
                 continue;
             }
-            let t = larr[lrow + a];
+            let t = larr[a];
             if t + e > arr_cap {
                 continue;
             }
@@ -2246,17 +2309,30 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
                         continue;
                     }
                     let sched_dep = net.pat_dep(p);
-                    let eff_dep = s.delays.dep(net, p);
-                    let late = if s.delays.any_delay { s.delays.late_max[p] } else { 0 };
-                    let early = if s.delays.any_delay { s.delays.early_max[p] } else { 0 };
-                    let from = lower_bound_trips(sched_dep, pat_n, pat_trips, pos, lo + acc - late);
+                    let has_d = s.delays.has_delay(p);
+                    let from = lower_bound_trips(sched_dep, pat_n, pat_trips, pos, lo + acc);
                     for j in from..pat_trips {
-                        if sched_dep[j * pat_n + pos] - early - acc >= hi {
+                        let sd = sched_dep[j * pat_n + pos];
+                        if sd - acc >= hi {
                             break;
                         }
-                        let tau0 = eff_dep[j * pat_n + pos] - acc;
+                        if has_d && s.delays.find_trip_off(p, j).is_some() {
+                            continue;
+                        }
+                        let tau0 = sd - acc;
                         if tau0 >= lo && tau0 < hi {
                             triggers.push((tau0, o));
+                        }
+                    }
+                    if has_d {
+                        let mut de = s.delays.pat_head[p];
+                        while de != u32::MAX {
+                            let (_dj, off, next) = s.delays.trip_entries[de as usize];
+                            let tau0 = s.delays.dep_arena[off as usize + pos] - acc;
+                            if tau0 >= lo && tau0 < hi {
+                                triggers.push((tau0, o));
+                            }
+                            de = next;
                         }
                     }
                 }
@@ -2319,8 +2395,8 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
             let access = s.access_sec[first_stop];
             let egress = s.egress_sec[c.dest];
             let walk_out_sec = c.walk_out.map(|(_, wsec, _)| wsec).unwrap_or(0);
-            let first_dep = s.delays.dep(net, first.p)[first.j * net.patterns[first.p].n as usize + first.b];
-            let last_arr = s.delays.arr(net, last.p)[last.j * net.patterns[last.p].n as usize + last.a];
+            let first_dep = s.delays.trip_dep_at(net, first.p, first.j, first.b);
+            let last_arr = s.delays.trip_arr_at(net, last.p, last.j, last.a);
             let dep = q.t0.max(first_dep - access);
             let arr = last_arr + walk_out_sec + egress;
             let mut walk_sec = access + egress + walk_out_sec;
@@ -2414,8 +2490,6 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
 
             let mut prev_stop: Option<usize> = None;
             for l in refined_legs {
-                let pat = &net.patterns[l.p];
-                let row = l.j * pat.n as usize;
                 let pat_stops = net.pat_stops(l.p);
                 let from = pat_stops[l.b] as usize;
                 let to = pat_stops[l.a] as usize;
@@ -2423,8 +2497,8 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
                     Some(ps) if ps != from => foot_distance_m(net, ps, from, l.walk_in),
                     _ => 0,
                 };
-                let dep_sec = s.delays.dep(net, l.p)[row + l.b];
-                let arr_sec = s.delays.arr(net, l.p)[row + l.a];
+                let dep_sec = s.delays.trip_dep_at(net, l.p, l.j, l.b);
+                let arr_sec = s.delays.trip_arr_at(net, l.p, l.j, l.a);
 
                 out_words.push(l.p as i32);
                 out_words.push(l.j as i32);

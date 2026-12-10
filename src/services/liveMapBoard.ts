@@ -132,6 +132,8 @@ export function buildLiveMapStops(
   const vecByStop = new Map<string, { sinSum: number; cosSum: number; count: number }>();
 
   if (dayIndex) {
+    // Wiele wzorców dzieli ten sam odcinek między dwoma przystankami: liczymy dystans i kierunek raz.
+    const pairVecCache = new Map<string, { sin: number; cos: number } | null>();
     for (const pattern of dayIndex.patterns.values()) {
       const route = store.routes.get(pattern.routeId);
       const rawMode = route
@@ -150,24 +152,38 @@ export function buildLiveMapStops(
         }
 
         if (i < seq.length - 1) {
-          const s1 = store.stops.get(stopId);
-          const s2 = store.stops.get(seq[i + 1]);
-          if (
-            s1 &&
-            s2 &&
-            Number.isFinite(s1.stop_lat) &&
-            Number.isFinite(s1.stop_lon) &&
-            Number.isFinite(s2.stop_lat) &&
-            Number.isFinite(s2.stop_lon) &&
-            distanceMeters(s1.stop_lat, s1.stop_lon, s2.stop_lat, s2.stop_lon) >= 12
-          ) {
-            const deg = bearingDegrees(s1.stop_lat, s1.stop_lon, s2.stop_lat, s2.stop_lon);
-            const rad = (deg * Math.PI) / 180;
-            const acc = vecByStop.get(stopId) ?? { sinSum: 0, cosSum: 0, count: 0 };
-            acc.sinSum += Math.sin(rad);
-            acc.cosSum += Math.cos(rad);
-            acc.count += 1;
-            vecByStop.set(stopId, acc);
+          const nextId = seq[i + 1];
+          const pairKey = `${stopId}\0${nextId}`;
+          let pairVec = pairVecCache.get(pairKey);
+          if (pairVec === undefined) {
+            const s1 = store.stops.get(stopId);
+            const s2 = store.stops.get(nextId);
+            if (
+              s1 &&
+              s2 &&
+              Number.isFinite(s1.stop_lat) &&
+              Number.isFinite(s1.stop_lon) &&
+              Number.isFinite(s2.stop_lat) &&
+              Number.isFinite(s2.stop_lon) &&
+              distanceMeters(s1.stop_lat, s1.stop_lon, s2.stop_lat, s2.stop_lon) >= 12
+            ) {
+              const deg = bearingDegrees(s1.stop_lat, s1.stop_lon, s2.stop_lat, s2.stop_lon);
+              const rad = (deg * Math.PI) / 180;
+              pairVec = { sin: Math.sin(rad), cos: Math.cos(rad) };
+            } else {
+              pairVec = null;
+            }
+            pairVecCache.set(pairKey, pairVec);
+          }
+          if (pairVec) {
+            const acc = vecByStop.get(stopId);
+            if (acc) {
+              acc.sinSum += pairVec.sin;
+              acc.cosSum += pairVec.cos;
+              acc.count += 1;
+            } else {
+              vecByStop.set(stopId, { sinSum: pairVec.sin, cosSum: pairVec.cos, count: 1 });
+            }
           }
         }
       }
@@ -257,7 +273,19 @@ export function getStopDepartureBoard(
       const tIndices = pattern.tripIndices[sIdx];
       if (!deps || !tIndices) continue;
 
-      for (let k = 0; k < deps.length; k++) {
+      // Wyszukiwanie binarne od minSec - 5400 (maksymalne opóźnienie) i wczesne przerwanie po maxSec + 600.
+      const searchLo = minSec - 5400 - offset;
+      const searchHi = maxSec + 600 - offset;
+      let lo = 0;
+      let hi = deps.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (deps[mid] < searchLo) lo = mid + 1;
+        else hi = mid;
+      }
+
+      for (let k = lo; k < deps.length; k++) {
+        if (deps[k] > searchHi) break;
         const trip = pattern.trips[tIndices[k]];
         if (!trip || seenTrips.has(trip.trip_id)) continue;
 
@@ -539,6 +567,16 @@ export async function resolveNationalTrainVehicleRoute(
       }
     }
 
+    type NationalStopRow = {
+      stop_id: string;
+      name: string;
+      lat: number;
+      lon: number;
+      arrival_sec: number;
+      departure_sec: number;
+    };
+    let winningRows: NationalStopRow[] | null = null;
+
     if (!tripId) {
       const numMatch = `${vehicle.line} ${vehicle.vehicleId}`.match(/\b(\d{3,6}(?:\/\d+)?)\b/);
       if (numMatch) {
@@ -547,34 +585,54 @@ export async function resolveNationalTrainVehicleRoute(
           numMatch[1],
           `${numMatch[1]}/%`,
         );
-        const nextHint = vehicle.nextStopName?.trim().toLowerCase();
-        const curHint = vehicle.currentStopName?.trim().toLowerCase();
-        let bestScore = Infinity;
-        for (const cand of candidates) {
-          if (signal?.aborted) return null;
-          const stRows = await db.getAllAsync<{ name: string; lat: number; lon: number }>(
-            'SELECT s.name, s.lat, s.lon FROM stop_times st JOIN stops s ON s.stop_id = st.stop_id WHERE st.trip_id = ? ORDER BY st.seq',
-            cand.trip_id,
+        if (candidates.length > 0 && !signal?.aborted) {
+          // Jedno zapytanie wsadowe dla wszystkich kandydatów zamiast pętli N+1.
+          const candIds = candidates.map((c) => c.trip_id);
+          const allStops = await db.getAllAsync<NationalStopRow & { trip_id: string }>(
+            `SELECT st.trip_id, st.stop_id, s.name, s.lat, s.lon, st.arr_sec AS arrival_sec, st.dep_sec AS departure_sec
+             FROM stop_times st
+             JOIN stops s ON s.stop_id = st.stop_id
+             WHERE st.trip_id IN (${candIds.map(() => '?').join(',')})
+             ORDER BY st.trip_id, st.seq`,
+            ...candIds,
           );
-          if (stRows.length < 2) continue;
-          const proj = projectRoutePoint(
-            stRows.map((r) => [r.lat, r.lon] as [number, number]),
-            vehicle.lat,
-            vehicle.lon,
-          );
-          if (!proj || proj.offsetM > 15000) continue;
-          let score = proj.offsetM;
-          if (nextHint && stRows.some((r) => r.name.toLowerCase().includes(nextHint))) {
-            score -= 2000;
+          const byTrip = new Map<string, NationalStopRow[]>();
+          for (const row of allStops) {
+            let list = byTrip.get(row.trip_id);
+            if (!list) {
+              list = [];
+              byTrip.set(row.trip_id, list);
+            }
+            list.push(row);
           }
-          if (curHint && stRows.some((r) => r.name.toLowerCase().includes(curHint))) {
-            score -= 1000;
-          }
-          if (cand.shape) score -= 200;
-          if (score < bestScore) {
-            bestScore = score;
-            tripId = cand.trip_id;
-            shapeId = cand.shape ? cand.shape.replace(/^pl:/, '') : null;
+
+          const nextHint = vehicle.nextStopName?.trim().toLowerCase();
+          const curHint = vehicle.currentStopName?.trim().toLowerCase();
+          let bestScore = Infinity;
+          for (const cand of candidates) {
+            if (signal?.aborted) return null;
+            const stRows = byTrip.get(cand.trip_id);
+            if (!stRows || stRows.length < 2) continue;
+            const proj = projectRoutePoint(
+              stRows.map((r) => [r.lat, r.lon] as [number, number]),
+              vehicle.lat,
+              vehicle.lon,
+            );
+            if (!proj || proj.offsetM > 15000) continue;
+            let score = proj.offsetM;
+            if (nextHint && stRows.some((r) => r.name.toLowerCase().includes(nextHint))) {
+              score -= 2000;
+            }
+            if (curHint && stRows.some((r) => r.name.toLowerCase().includes(curHint))) {
+              score -= 1000;
+            }
+            if (cand.shape) score -= 200;
+            if (score < bestScore) {
+              bestScore = score;
+              tripId = cand.trip_id;
+              shapeId = cand.shape ? cand.shape.replace(/^pl:/, '') : null;
+              winningRows = stRows;
+            }
           }
         }
       }
@@ -582,21 +640,16 @@ export async function resolveNationalTrainVehicleRoute(
 
     if (!tripId || signal?.aborted) return null;
 
-    const rows = await db.getAllAsync<{
-      stop_id: string;
-      name: string;
-      lat: number;
-      lon: number;
-      arrival_sec: number;
-      departure_sec: number;
-    }>(
-      `SELECT st.stop_id, s.name, s.lat, s.lon, st.arr_sec AS arrival_sec, st.dep_sec AS departure_sec
-       FROM stop_times st
-       JOIN stops s ON s.stop_id = st.stop_id
-       WHERE st.trip_id = ?
-       ORDER BY st.seq`,
-      tripId,
-    );
+    const rows =
+      winningRows ??
+      (await db.getAllAsync<NationalStopRow>(
+        `SELECT st.stop_id, s.name, s.lat, s.lon, st.arr_sec AS arrival_sec, st.dep_sec AS departure_sec
+         FROM stop_times st
+         JOIN stops s ON s.stop_id = st.stop_id
+         WHERE st.trip_id = ?
+         ORDER BY st.seq`,
+        tripId,
+      ));
     if (rows.length < 2 || signal?.aborted) return null;
 
     const rawStops = rows
