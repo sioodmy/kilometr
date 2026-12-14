@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { eachStopTime, parseStopTimesByTrip } from './build-timetable.mjs';
+import { eachStopTime, parseStopTimesByTrip, selectMpkFeeds } from './build-timetable.mjs';
 
 // Szczecin cytuje pola i wrzuca przecinek do trip_id, więc split(',')
 // rozjeżdżał kolumny i wywalał UNIQUE constraint failed.
@@ -28,4 +28,26 @@ test('stop_times deduplikuje (trip_id, stop_sequence) i waliduje kolumny', () =>
     () => parseStopTimesByTrip('trip_id,stop_id,stop_sequence\nT1,101,1\n'),
     /wymaganej kolumny arrival_time/,
   );
+});
+
+test('selectMpkFeeds wybiera bieżący feed i dołącza nadchodzący rozkład MPK Wrocław', () => {
+  const cands = [
+    { id: 172, url: 'https://x/172/', filename: 'OtwartyWroclaw_rozklad_jazdy_GTFS_14122026.zip', eff: Date.UTC(2026, 11, 14) },
+    { id: 170, url: 'https://x/170/', filename: 'OtwartyWroclaw_rozklad_jazdy_GTFS_12122026.zip', eff: Date.UTC(2026, 11, 12) },
+    { id: 168, url: 'https://x/168/', filename: 'OtwartyWroclaw_rozklad_jazdy_GTFS_05122026.zip', eff: Date.UTC(2026, 11, 5) },
+  ];
+  // W niedzielę 2026-12-13 głównym jest 170 (2026-12-12), ale 172 (2026-12-14) wpada jako upcoming.
+  const sun = selectMpkFeeds(cands, Date.UTC(2026, 11, 13, 18, 0));
+  assert.equal(sun.id, 170);
+  assert.equal(sun.effectiveDate, '2026-12-12');
+  assert.deepEqual(
+    sun.upcoming.map((u) => [u.id, u.effectiveDate]),
+    [[172, '2026-12-14']],
+  );
+
+  // W poniedziałek 2026-12-14 (także o 00:05 CET = 23:05 UTC w niedzielę) głównym jest 172.
+  const monEarlyCet = selectMpkFeeds(cands, Date.UTC(2026, 11, 13, 23, 5));
+  assert.equal(monEarlyCet.id, 172);
+  assert.equal(monEarlyCet.effectiveDate, '2026-12-14');
+  assert.deepEqual(monEarlyCet.upcoming, []);
 });

@@ -1501,7 +1501,7 @@ export default function HomeScreen() {
       try {
         await setCity(id, { source });
         if (gen !== switchGenRef.current || getActiveCityIdSync() !== id) return;
-        const st = await ensureActiveCityTimetable().catch(() => null);
+        const st = await ensureActiveCityTimetable({ checkUpdates: true }).catch(() => null);
         if (st && gen === switchGenRef.current && getActiveCityIdSync() === id) {
           setDataStatus(st);
         }
