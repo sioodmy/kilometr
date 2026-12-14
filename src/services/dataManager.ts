@@ -7,6 +7,7 @@
 // stop_times jest ~46 MB - importujemy batched po 5000 rekordów w transakcjach.
 
 import { Platform } from 'react-native';
+import { shiftWarsawDate, warsawNow } from '../gtfs/geo';
 import {
   parseCalendarContent,
   parseCalendarDatesContent,
@@ -144,7 +145,7 @@ export function cancelActiveImport(): void {
   const prev = activeImport;
   activeImport = null;
   importInProgress = false;
-  lastCheckAttempt = 0;
+  lastCheckAttemptByCity.clear();
   if (prev) prev.controller.abort();
   if (deferredWarmupTimer) {
     clearTimeout(deferredWarmupTimer);
@@ -329,21 +330,28 @@ function emitForCity(cityId: string, next: DataStatus): void {
 
 const EXPIRY_MARGIN_DAYS = 3;
 const CHECK_RETRY_MS = 60 * 60 * 1000;
-let lastCheckAttempt = 0;
+const EXPIRED_CHECK_RETRY_MS = 5 * 60 * 1000;
+const EXPIRED_LEGACY_RETRY_MS = 30 * 60 * 1000;
+const lastCheckAttemptByCity = new Map<string, number>();
+const lastExpiredLegacyByCity = new Map<string, number>();
 
 /**
  * Manifest rozkładu sprawdzamy co najwyżej raz na `refreshHours`, a nieudane
- * próby ponawiamy po godzinie. Gdy rozkład kończy się w ciągu 3 dni, nowa baza
- * pobiera się od razu, bo po końcu kalendarza planer nie ma kursów. Poza tym
- * nowszą wersję też pobieramy w tle: użytkownik nie klika baneru, a limit
- * pełnych pobrań z R2 (12 h) nadal obowiązuje (patrz `getTimetableDownloadGate`).
+ * próby ponawiamy po godzinie. Gdy rozkład kończy się w ciągu 3 dni (albo już
+ * wygasł), sprawdzamy serwer bez czekania 24 h na kolejne odświeżenie.
  */
 export async function checkTimetableForUpdates(): Promise<void> {
   const cityId = getActiveCityIdSync();
-  if ((activeImport && activeImport.cityId === cityId) || Date.now() - lastCheckAttempt < CHECK_RETRY_MS) return;
-  lastCheckAttempt = Date.now();
+  if (activeImport && activeImport.cityId === cityId) return;
 
-  const expiring = await isTimetableExpiring();
+  const expired = await isTimetableExpired(cityId);
+  if (getActiveCityIdSync() !== cityId) return;
+  const retryMs = expired ? EXPIRED_CHECK_RETRY_MS : CHECK_RETRY_MS;
+  const lastAttempt = lastCheckAttemptByCity.get(cityId) ?? 0;
+  if (Date.now() - lastAttempt < retryMs) return;
+  lastCheckAttemptByCity.set(cityId, Date.now());
+
+  const expiring = expired || (await isTimetableExpiring(cityId));
   if (getActiveCityIdSync() !== cityId) return;
 
   const lastCheck = await getMeta('gtfs_last_check', cityId).catch(() => null);
@@ -352,7 +360,7 @@ export async function checkTimetableForUpdates(): Promise<void> {
     !!lastCheck &&
     Date.now() - new Date(lastCheck).getTime() < TIMETABLE.refreshHours * 3600 * 1000;
 
-  if (expiring && !checkedRecently) {
+  if (expired || (expiring && !checkedRecently)) {
     await importGtfsFromNetwork(cityId);
     return;
   }
@@ -378,12 +386,16 @@ export async function checkTimetableForUpdates(): Promise<void> {
   await setMeta('gtfs_remote_version', manifest.version, cityId);
 }
 
-async function isTimetableExpiring(): Promise<boolean> {
-  const end = await getTimetableEndDate().catch(() => null);
+async function isTimetableExpired(cityId?: string): Promise<boolean> {
+  const end = await getTimetableEndDate(cityId).catch(() => null);
   if (!end) return false;
-  const soon = new Date();
-  soon.setDate(soon.getDate() + EXPIRY_MARGIN_DAYS);
-  const soonKey = `${soon.getFullYear()}${String(soon.getMonth() + 1).padStart(2, '0')}${String(soon.getDate()).padStart(2, '0')}`;
+  return end < warsawNow().dateStr;
+}
+
+async function isTimetableExpiring(cityId?: string): Promise<boolean> {
+  const end = await getTimetableEndDate(cityId).catch(() => null);
+  if (!end) return false;
+  const soonKey = shiftWarsawDate(warsawNow(), EXPIRY_MARGIN_DAYS).dateStr;
   return end <= soonKey;
 }
 
@@ -477,6 +489,7 @@ export function importGtfsFromNetwork(expectedCityId?: string): Promise<ImportOu
     try {
       // Ścieżka 1 (domyślna po skonfigurowaniu serwera): prebuilt SQLite.
       // Brak parsowania na telefonie: download strumieniem + podmiana pliku.
+      let expiredRemoteVersion: string | null = null;
       if (TIMETABLE.baseUrl) {
         const synced = await tryImportPrebuilt(importCityId, runGen, controller.signal).catch(
           (err) => {
@@ -491,20 +504,31 @@ export function importGtfsFromNetwork(expectedCityId?: string): Promise<ImportOu
         if (isStale()) {
           return 'upToDate';
         }
-        if (synced) {
+        if (synced && synced.outcome !== 'expiredOnRemote') {
           invalidateLocalTimetableCache();
           clearIfCurrent();
           await refreshDataStatus(importCityId);
-          return synced;
+          return synced.outcome;
         }
-        // Nieudany sync, ale baza działa? Nie psujemy jej i nie męczymy
-        // użytkownika importem ZIP na siłę. Pusta baza oznacza fallback do ZIP.
-        const stats = await getGtfsStats(importCityId).catch(() => null);
-        if (isStale()) return 'upToDate';
-        if (stats && stats.stops > 0 && stats.trips > 0 && stats.stopTimes > 0) {
-          clearIfCurrent();
-          await refreshDataStatus(importCityId);
-          return 'keptLocal';
+        if (synced?.outcome === 'expiredOnRemote') {
+          expiredRemoteVersion = synced.manifestVersion;
+          const lastLegacy = lastExpiredLegacyByCity.get(importCityId) ?? 0;
+          if (Date.now() - lastLegacy < EXPIRED_LEGACY_RETRY_MS) {
+            clearIfCurrent();
+            await refreshDataStatus(importCityId);
+            return 'keptLocal';
+          }
+          lastExpiredLegacyByCity.set(importCityId, Date.now());
+        } else {
+          // Nieudany sync, ale baza działa? Nie psujemy jej i nie męczymy
+          // użytkownika importem ZIP na siłę. Pusta baza oznacza fallback do ZIP.
+          const stats = await getGtfsStats(importCityId).catch(() => null);
+          if (isStale()) return 'upToDate';
+          if (stats && stats.stops > 0 && stats.trips > 0 && stats.stopTimes > 0) {
+            clearIfCurrent();
+            await refreshDataStatus(importCityId);
+            return 'keptLocal';
+          }
         }
       }
 
@@ -533,16 +557,29 @@ export function importGtfsFromNetwork(expectedCityId?: string): Promise<ImportOu
         localStats.stops > 0 &&
         localStats.trips > 0 &&
         localStats.stopTimes > 0;
-      if (!gate.allowed && hasLocal) {
+      if (!gate.allowed && hasLocal && !expiredRemoteVersion) {
         clearIfCurrent();
         await refreshDataStatus(importCityId);
         return 'cooldown';
       }
-      const imported = await importGtfsLegacy(importCityId, runGen, controller.signal);
+      let imported = false;
+      try {
+        imported = await importGtfsLegacy(importCityId, runGen, controller.signal);
+      } catch (err) {
+        if (expiredRemoteVersion && hasLocal && !(err instanceof TimetableSyncAbortedError) && !isStale()) {
+          clearIfCurrent();
+          await refreshDataStatus(importCityId);
+          return 'keptLocal';
+        }
+        throw err;
+      }
       if (!imported || isStale()) {
         return 'upToDate';
       }
       await markTimetableDownloaded(importCityId);
+      if (expiredRemoteVersion) {
+        await setMeta('gtfs_legacy_for_remote', expiredRemoteVersion, importCityId);
+      }
       invalidateLocalTimetableCache();
       clearIfCurrent();
       await refreshDataStatus(importCityId);
@@ -591,25 +628,31 @@ export function importGtfsFromNetwork(expectedCityId?: string): Promise<ImportOu
  * 'cooldown' gdy jest nowsza wersja, ale pełne pobranie było za niedawno.
  * Rzuca przy problemach, wtedy caller decyduje o fallbacku do ZIP.
  */
+type PrebuiltResult =
+  | { outcome: 'updated' | 'upToDate' | 'cooldown' }
+  | { outcome: 'expiredOnRemote'; manifestVersion: string };
+
 async function tryImportPrebuilt(
   pinnedCityId: string,
   runGen: number,
   signal: AbortSignal,
-): Promise<'updated' | 'upToDate' | 'cooldown'> {
+): Promise<PrebuiltResult> {
   // Miasto pinujemy na całą operację: pobieranie trwa minuty, a użytkownik
   // może w międzyczasie zmienić miasto. Manifest, plik tymczasowy i cel
   // podmiany muszą dotyczyć tego samego miasta.
   const cityId = pinnedCityId;
   const isStale = () => !isCurrentImportRun(runGen, cityId) || signal.aborted;
   const manifest = await fetchManifest(cityId, signal);
-  if (isStale()) return 'upToDate';
+  if (isStale()) return { outcome: 'upToDate' };
   // Wersja, kompletność i limit to stan pliku tego miasta, więc czytamy je z jego bazy.
-  const [local, hasComplete, gate] = await Promise.all([
+  const [local, hasComplete, gate, expired, legacyForRemote] = await Promise.all([
     getMeta('timetable_version', cityId),
     hasCompleteLocalDb(cityId),
     getTimetableDownloadGate(cityId),
+    isTimetableExpired(cityId),
+    getMeta('gtfs_legacy_for_remote', cityId),
   ]);
-  if (isStale()) return 'upToDate';
+  if (isStale()) return { outcome: 'upToDate' };
   const checkedAt = new Date().toISOString();
 
   const setMetaIfActive = async (key: string, value: string) => {
@@ -619,15 +662,25 @@ async function tryImportPrebuilt(
 
   if (hasComplete && local && local === manifest.version) {
     await setMetaIfActive('gtfs_remote_version', manifest.version);
+    if (expired && cityId === 'wroclaw' && Platform.OS !== 'web') {
+      return { outcome: 'expiredOnRemote', manifestVersion: manifest.version };
+    }
     await setMetaIfActive('gtfs_last_check', checkedAt);
-    return 'upToDate';
+    return { outcome: 'upToDate' };
   }
 
-  // Nowa wersja na serwerze, ale lokalna kompletna baza jest: szanujemy limit R2.
-  // Nie zapisujemy `gtfs_last_check`: kolejny check spróbuje ponownie, gdy limit puści.
-  if (hasComplete && !gate.allowed && local) {
+  if (hasComplete && !local && !expired && legacyForRemote === manifest.version) {
     await setMetaIfActive('gtfs_remote_version', manifest.version);
-    return 'cooldown';
+    await setMetaIfActive('gtfs_last_check', checkedAt);
+    return { outcome: 'upToDate' };
+  }
+
+  // Nowa wersja na serwerze, ale lokalna kompletna baza jest: szanujemy limit R2,
+  // chyba że lokalny rozkład już wygasł i pasażer nie ma wcale kursów na dziś.
+  // Nie zapisujemy `gtfs_last_check`: kolejny check spróbuje ponownie, gdy limit puści.
+  if (hasComplete && !gate.allowed && local && !expired) {
+    await setMetaIfActive('gtfs_remote_version', manifest.version);
+    return { outcome: 'cooldown' };
   }
 
   emitForRun(runGen, cityId, { state: 'downloading', progress: 0 });
@@ -642,14 +695,14 @@ async function tryImportPrebuilt(
     cityId,
     signal,
   );
-  if (isStale()) return 'upToDate';
+  if (isStale()) return { outcome: 'upToDate' };
   const T = dataTr();
   emitForRun(runGen, cityId, { state: 'importing', step: T.stepVerify, progress: 0.97 });
   await setMetaIfActive('gtfs_last_check', new Date().toISOString());
   await setMetaIfActive('gtfs_remote_version', manifest.version);
   if (!isStale()) await markTimetableDownloaded(cityId);
   await resetRoutingStore();
-  return 'updated';
+  return { outcome: 'updated' };
 }
 
 /**

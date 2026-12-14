@@ -916,6 +916,40 @@ function fmtDateUTC(ms) {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
+function fmtWarsawDate(ms) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Warsaw' }).format(new Date(ms));
+}
+
+/**
+ * Wybiera aktywny feed MPK Wrocław oraz nadchodzące paczki na kolejne dni
+ * (np. weekendowy ZIP do niedzieli i nowy rozkład od poniedziałku), żeby
+ * baza na R2 nie wygasała o północy przed porannym cronem.
+ */
+export function selectMpkFeeds(cands, nowMs = Date.now()) {
+  const valid = cands.filter((c) => c && c.url);
+  if (valid.length === 0) return null;
+  const todayStr = fmtWarsawDate(nowMs);
+  const maxUpcomingMs = nowMs + 14 * 86_400_000;
+  const withDate = valid.map((c) => ({
+    ...c,
+    effectiveDate: c.eff ? fmtDateUTC(c.eff) : 'unknown',
+  }));
+  const inForce = withDate
+    .filter((c) => c.eff && c.effectiveDate <= todayStr)
+    .sort((a, b) => b.eff - a.eff || (b.id || 0) - (a.id || 0));
+  const primary = inForce[0] ?? withDate[0];
+  const seenDates = new Set([primary.effectiveDate]);
+  const upcoming = withDate
+    .filter((c) => c.eff && primary.eff && c.eff > primary.eff && c.eff <= maxUpcomingMs)
+    .sort((a, b) => a.eff - b.eff || (b.id || 0) - (a.id || 0))
+    .filter((c) => {
+      if (seenDates.has(c.effectiveDate)) return false;
+      seenDates.add(c.effectiveDate);
+      return true;
+    });
+  return { ...primary, upcoming };
+}
+
 async function discoverMpk() {
   try {
     const cat = await fetchJson(MPK_CATALOGUE, { Accept: 'application/json' }, 15000);
@@ -939,13 +973,12 @@ async function discoverMpk() {
         cands.push({ id, url, filename, eff: parseEffectiveDate(filename) || 0 });
       } catch { /* pojedynczy kandydat może odpaść */ }
     }
-    const inForce = cands.filter((c) => c.eff && c.eff <= now).sort((a, b) => b.eff - a.eff);
-    if (inForce.length > 0) return { ...inForce[0], effectiveDate: fmtDateUTC(inForce[0].eff) };
-    if (cands.length > 0) return { ...cands[0], effectiveDate: cands[0].eff ? fmtDateUTC(cands[0].eff) : 'unknown' };
+    const picked = selectMpkFeeds(cands, now);
+    if (picked) return picked;
   } catch (e) {
     warn('MPK discovery failed, fallback:', String(e));
   }
-  return { id: 136, url: MPK_FALLBACK_URL, filename: '', effectiveDate: 'unknown' };
+  return { id: 136, url: MPK_FALLBACK_URL, filename: '', effectiveDate: 'unknown', upcoming: [] };
 }
 
 /**
@@ -2513,7 +2546,14 @@ async function main() {
     log('IC/PR schedulesVersion:', icprVersion);
   } else {
     mpk = await discoverMpk();
-    log('MPK:', mpk.filename || mpk.url, '| effective:', mpk.effectiveDate);
+    const upcomingDates = (mpk.upcoming || []).map((u) => u.effectiveDate);
+    log(
+      'MPK:',
+      mpk.filename || mpk.url,
+      '| effective:',
+      mpk.effectiveDate,
+      upcomingDates.length ? `| upcoming: ${upcomingDates.join(', ')}` : '',
+    );
     if (PDP_API_KEY) {
       try {
         kdVersion = await pdpDataVersion();
@@ -2524,6 +2564,15 @@ async function main() {
     }
     log('KD schedulesVersion:', kdVersion);
     gtfsSources = [{ label: 'MPK', url: mpk.url, prefix: '', headers: MPK_UA, version: mpk.effectiveDate }];
+    for (const [ui, up] of (mpk.upcoming || []).entries()) {
+      gtfsSources.push({
+        label: `MPK-NEXT-${ui + 1}`,
+        url: up.url,
+        prefix: `NEXT${ui + 1}`,
+        headers: MPK_UA,
+        version: up.effectiveDate,
+      });
+    }
   }
 
   // Odcisk ZTP/KMŁ powstaje z Last-Modified/ETag. Gdy feed ich nie zwraca,
@@ -2767,8 +2816,11 @@ async function main() {
         process.exit(2);
       }
     }
+    const mpkUpcoming = (mpk?.upcoming || []).map((u) => u.effectiveDate);
+    const remoteUpcoming = Array.isArray(remote.sources.mpk?.upcomingDates) ? remote.sources.mpk.upcomingDates : [];
     if (CITY === 'wroclaw'
       && remote.sources.mpk?.effectiveDate === mpk.effectiveDate
+      && JSON.stringify(remoteUpcoming) === JSON.stringify(mpkUpcoming)
       && (remote.sources.kd?.schedulesVersion || 'none') === kdVersion) {
       // Gdy KD jest wymagane, skip tylko jeśli zdalna baza faktycznie je ma.
       // Inaczej wymuszamy przebudowę (stary manifest mógł być MPK-only/mock).
@@ -2936,6 +2988,16 @@ async function main() {
       });
       db.exec('COMMIT');
     }
+    const isNextWroclaw = CITY === 'wroclaw' && fi > 0 && prefix.startsWith('NEXT');
+    const nextStart = isNextWroclaw ? gtfsSources[fi].version.replace(/-/g, '') : '';
+    if (isNextWroclaw && nextStart.length === 8) {
+      const prevEnd = dateToYmd(new Date(ymdToDate(nextStart).getTime() - 86400000));
+      db.prepare(
+        "UPDATE calendar SET end_date = ? WHERE service_id NOT LIKE 'KD:%' AND (end_date = '' OR end_date >= ?) AND (start_date = '' OR start_date < ?)",
+      ).run(prevEnd, nextStart, nextStart);
+      db.prepare("DELETE FROM calendar WHERE service_id NOT LIKE 'KD:%' AND start_date >= ?").run(nextStart);
+      db.prepare("DELETE FROM calendar_dates WHERE service_id NOT LIKE 'KD:%' AND date >= ?").run(nextStart);
+    }
     const calTxt = readTxt('calendar.txt');
     if (calTxt) {
       const ins = db.prepare('INSERT OR REPLACE INTO calendar (service_id, mon, tue, wed, thu, fri, sat, sun, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
@@ -2943,9 +3005,15 @@ async function main() {
       eachRow(calTxt, (c, idx) => {
         const id = (c[idx.service_id] || '').trim();
         if (!id) return;
+        let startDate = (c[idx.start_date] || '').trim();
+        const endDate = (c[idx.end_date] || '').trim();
+        if (isNextWroclaw && nextStart.length === 8) {
+          if (endDate && endDate < nextStart) return;
+          if (!startDate || startDate < nextStart) startDate = nextStart;
+        }
         ins.run(P(id), Number(c[idx.monday]) || 0, Number(c[idx.tuesday]) || 0, Number(c[idx.wednesday]) || 0,
           Number(c[idx.thursday]) || 0, Number(c[idx.friday]) || 0, Number(c[idx.saturday]) || 0, Number(c[idx.sunday]) || 0,
-          (c[idx.start_date] || '').trim(), (c[idx.end_date] || '').trim());
+          startDate, endDate);
       });
       db.exec('COMMIT');
     }
@@ -2962,6 +3030,7 @@ async function main() {
         const id = (c[idx.service_id] || '').trim();
         if (!id) return;
         const date = (c[idx.date] || '').trim();
+        if (isNextWroclaw && nextStart.length === 8 && date < nextStart) return;
         const exc = Number(c[idx.exception_type]) || 0;
         rows.push([P(id), date, exc]);
         if (date.length !== 8 || exc !== 1) return;
@@ -4408,7 +4477,7 @@ async function main() {
               ? `${todayCompact()}-${CITY}${createHash('sha256').update(`${newCityFingerprint}`).digest('hex').slice(0, 8)}`
             : KP_CITY_FEEDS[CITY]
               ? `${todayCompact()}-${CITY}${createHash('sha256').update(`${kpFingerprint}`).digest('hex').slice(0, 8)}`
-              : `${todayCompact()}-mpk${(mpk.effectiveDate || 'unknown').replace(/-/g, '')}-kd${String(kdVersion).slice(0, 8)}`;
+              : `${todayCompact()}-mpk${(mpk.effectiveDate || 'unknown').replace(/-/g, '')}${(mpk.upcoming || []).length ? `-next${mpk.upcoming.map((u) => u.effectiveDate.replace(/-/g, '')).join('_')}` : ''}-kd${String(kdVersion).slice(0, 8)}`;
   const version = `${transitVersion}-addr${addressMetadata?.fingerprint.slice(0, 8) ?? 'none'}-poi${poiMetadata?.fingerprint.slice(0, 8) ?? 'none'}`;
   const meta = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
   meta.run('timetable_version', version);
@@ -4416,7 +4485,7 @@ async function main() {
   meta.run('gtfs_source', 'network');
   meta.run('address_snapshot', JSON.stringify(addressMetadata));
   meta.run('poi_snapshot', JSON.stringify(poiMetadata));
-  meta.run('feeds', JSON.stringify(CITY === 'krakow' ? { ztp: ztpFingerprint, kml: kmlVersion } : CITY === 'gzm' ? { ztm: gtmFingerprint, ks: ksVersion, icpr: icprVersion } : CITY === 'warszawa' ? { wtp: wawFingerprint, km: kmVersion, wkd: wkdVersion } : CITY === 'poznan' ? { ztm: poznanFingerprint, kw: kwVersion } : CITY === 'trojmiasto' ? { gdansk: gdaFingerprint, gdynia: gdyFingerprint, skmt: skmtVersion } : CITY === 'lodz' ? { mpk: lodzFingerprint, lka: lkaVersion } : CITY === 'szczecin' ? { zditm: szczecinFingerprint } : CITY === 'kielce' ? { ztm: kielceFingerprint } : CITY === 'olsztyn' ? { zdzit: olsztynFingerprint } : CITY === 'bialystok' ? { bkm: bialystokFingerprint } : CITY === 'opole' ? { mzk: opoleFingerprint } : CITY === 'rzeszow' ? { ztm: rzeszowFingerprint } : CITY === 'lublin' ? { zditm: lublinFingerprint } : CITY === 'radom' ? { mzdik: radomFingerprint } : CITY === 'kalisz' ? { kalisz: kaliszFingerprint } : NEW_CITY_FEEDS[CITY] ? { [NEW_CITY_FEEDS[CITY].key]: newCityFingerprint } : KP_CITY_FEEDS[CITY] ? { kp: kpFingerprint } : { mpk: mpk.effectiveDate, kd: kdVersion }));
+  meta.run('feeds', JSON.stringify(CITY === 'krakow' ? { ztp: ztpFingerprint, kml: kmlVersion } : CITY === 'gzm' ? { ztm: gtmFingerprint, ks: ksVersion, icpr: icprVersion } : CITY === 'warszawa' ? { wtp: wawFingerprint, km: kmVersion, wkd: wkdVersion } : CITY === 'poznan' ? { ztm: poznanFingerprint, kw: kwVersion } : CITY === 'trojmiasto' ? { gdansk: gdaFingerprint, gdynia: gdyFingerprint, skmt: skmtVersion } : CITY === 'lodz' ? { mpk: lodzFingerprint, lka: lkaVersion } : CITY === 'szczecin' ? { zditm: szczecinFingerprint } : CITY === 'kielce' ? { ztm: kielceFingerprint } : CITY === 'olsztyn' ? { zdzit: olsztynFingerprint } : CITY === 'bialystok' ? { bkm: bialystokFingerprint } : CITY === 'opole' ? { mzk: opoleFingerprint } : CITY === 'rzeszow' ? { ztm: rzeszowFingerprint } : CITY === 'lublin' ? { zditm: lublinFingerprint } : CITY === 'radom' ? { mzdik: radomFingerprint } : CITY === 'kalisz' ? { kalisz: kaliszFingerprint } : NEW_CITY_FEEDS[CITY] ? { [NEW_CITY_FEEDS[CITY].key]: newCityFingerprint } : KP_CITY_FEEDS[CITY] ? { kp: kpFingerprint } : { mpk: mpk.effectiveDate, upcoming: (mpk.upcoming || []).map((u) => u.effectiveDate), kd: kdVersion }));
   db.exec('VACUUM');
   const chk = db.prepare('PRAGMA integrity_check').get();
   const vals = chk ? Object.values(chk) : [];
@@ -4645,6 +4714,7 @@ async function main() {
           mpk: {
             kind: 'gtfs-zip', catalogueUrl: MPK_CATALOGUE, downloadUrl: mpk.url,
             filename: mpk.filename || null, effectiveDate: mpk.effectiveDate,
+            upcomingDates: (mpk.upcoming || []).map((u) => u.effectiveDate),
             stops: counts.stops - counts.kdStations, routes: counts.routes - counts.kdRoutes,
             trips: counts.trips - counts.kdTrips, stopTimes: counts.stopTimes - counts.kdStopTimes,
           },

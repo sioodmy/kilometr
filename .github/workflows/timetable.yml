@@ -28,9 +28,10 @@ name: Timetable build → R2
 
 on:
   schedule:
-    # Codziennie 03:17 UTC - celowo nie o pełnej godzinie (mniejsze kolejki),
-    # rozkłady zmieniają się co kilka dni, KD śledzimy przez /data-version.
+    # Codziennie 03:17 i 09:17 UTC: drugi przebieg łapie poranne publikacje
+    # rozkładów MPK w dniu zmiany bez czekania do następnej nocy.
     - cron: '17 3 * * *'
+    - cron: '17 9 * * *'
   workflow_dispatch:
     inputs:
       city:
