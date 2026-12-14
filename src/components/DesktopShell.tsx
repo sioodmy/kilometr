@@ -144,7 +144,7 @@ function DesktopShellActive({ layout, children }: { layout: WebLayoutInfo; child
       try {
         await setCity(id, { source: 'manual' });
         const { ensureActiveCityTimetable } = await import('../services/dataManager');
-        await ensureActiveCityTimetable().catch(() => {});
+        await ensureActiveCityTimetable({ checkUpdates: true }).catch(() => {});
         setCitySheetOpen(false);
       } finally {
         setSwitchingCity(false);

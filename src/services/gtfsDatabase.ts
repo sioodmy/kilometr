@@ -418,7 +418,7 @@ let nationalSwapGate: Promise<void> | null = null;
 let releaseNationalSwapGate: (() => void) | null = null;
 let nationalDbPresence: { value: boolean; at: number } | null = null;
 const NATIONAL_NEG_CACHE_TTL_MS = 3000;
-const activeServicesCache = new WeakMap<GtfsDbHandle, Map<string, string[]>>();
+let activeServicesCache = new WeakMap<GtfsDbHandle, Map<string, string[]>>();
 
 /** Bramka podmiany pliku bazy krajowej (odpowiednik beginGtfsSwap). */
 export function beginNationalDbSwap(): void {
@@ -507,8 +507,23 @@ async function activeServicesForDb(
         )
       : Promise.resolve([] as { service_id: string; exc: number }[]),
   ]);
-  const weekdayServices = rows.map((r) => r.service_id);
+  let weekdayServices = rows.map((r) => r.service_id);
   const calendarRowCount = total?.n ?? 0;
+  // Gdy kalendarz z flagami dni tygodnia wygasł w całości (np. zmiana rozkładu
+  // przed aktualizacją bazy), w trybie offline ratujemy się ostatnim wariantem
+  // tego samego dnia tygodnia. Feedy date-scoped mają same zera w flagach dni.
+  if (weekdayServices.length === 0 && dateStr && calendarRowCount > 0) {
+    const latest = await db.getFirstAsync<{ d: string | null }>(
+      "SELECT MAX(end_date) AS d FROM calendar WHERE (mon + tue + wed + thu + fri + sat + sun) > 0 AND end_date <> ''",
+    );
+    if (latest?.d && latest.d < dateStr) {
+      const fallbackRows = await db.getAllAsync<{ service_id: string }>(
+        `SELECT service_id FROM calendar WHERE ${col} > 0 AND end_date = ?`,
+        latest.d,
+      );
+      weekdayServices = fallbackRows.map((r) => r.service_id);
+    }
+  }
   const needsEverything = weekdayServices.length === 0 && (calendarRowCount === 0 || !dateStr);
   const allTripServices = needsEverything
     ? (await db.getAllAsync<{ service_id: string }>('SELECT DISTINCT service_id FROM trips')).map(
@@ -842,6 +857,7 @@ export async function prepareForBulkImport(cityId?: string): Promise<void> {
 
 export async function finishBulkImport(cityId?: string): Promise<void> {
   const db = await openGtfsDbHandle(cityId);
+  activeServicesCache.delete(db);
   // Klucz (trip_id, seq) nowych tabel WITHOUT ROWID pokrywa zapytania
   // po kursach. Legacy (rowid) odtwarzamy idx_trip po re-imporcie.
   const t = await db.getFirstAsync<{ sql: string | null }>(
@@ -992,10 +1008,11 @@ export async function importStopTimesBatch(batch: GtfsStopTime[], cityId?: strin
  * ze znacznikiem kompletności. Partial import nie może udawać gotowej bazy.
  */
 export async function clearGtfsTables(cityId?: string): Promise<void> {
+  activeServicesCache = new WeakMap<GtfsDbHandle, Map<string, string[]>>();
   const db = await openGtfsDbHandle(cityId);
   await db.execAsync(
     `DELETE FROM stop_times; DELETE FROM trips; DELETE FROM stops; DELETE FROM routes; DELETE FROM calendar; DELETE FROM calendar_dates;
-     DELETE FROM meta WHERE key IN ('${GTFS_IMPORT_COMPLETE_META}', 'gtfs_imported_at', 'timetable_version', 'gtfs_source');`,
+     DELETE FROM meta WHERE key IN ('${GTFS_IMPORT_COMPLETE_META}', 'gtfs_imported_at', 'timetable_version', 'gtfs_source', 'gtfs_legacy_for_remote');`,
   );
 }
 
@@ -1262,8 +1279,8 @@ export async function getActiveServices(weekday: number, dateStr?: string): Prom
  * Bierzemy wcześniejszy koniec z calendar i calendar_dates: kolej z samych
  * calendar_dates kończy się zwykle przed MPK. Null, gdy baza nie ma dat.
  */
-export async function getTimetableEndDate(): Promise<string | null> {
-  const db = await liveHandle();
+export async function getTimetableEndDate(cityId?: string): Promise<string | null> {
+  const db = await openGtfsDbHandle(cityId);
   const cal = await db.getFirstAsync<{ d: string | null }>(
     "SELECT MAX(end_date) AS d FROM calendar WHERE end_date <> ''",
   );
