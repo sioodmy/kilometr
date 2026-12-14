@@ -416,7 +416,7 @@ export default function SettingsScreen() {
     setOutcome(null);
     try {
       await setCity(id);
-      const st = await ensureActiveCityTimetable();
+      const st = await ensureActiveCityTimetable({ checkUpdates: true });
       setDataStatus(st);
     } finally {
       setSwitchingCity(false);
