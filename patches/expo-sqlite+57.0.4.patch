@@ -23,7 +23,7 @@ index 046fe6f..ee67efa 100644
      }
      return true;
 diff --git a/node_modules/expo-sqlite/web/worker.ts b/node_modules/expo-sqlite/web/worker.ts
-index deaf721..0c332a4 100644
+index deaf721..c33e1db 100644
 --- a/node_modules/expo-sqlite/web/worker.ts
 +++ b/node_modules/expo-sqlite/web/worker.ts
 @@ -52,8 +52,44 @@ const MAX_INT32 = 0x7fffffff;
@@ -72,7 +72,7 @@ index deaf721..0c332a4 100644
  
  const databaseIdMap = new Map<number, DatabaseEntity>();
  const statementIdMap = new Map<number, StatementEntity>();
-@@ -61,27 +97,29 @@ const sessionIdMap = new Map<number, SessionEntity>();
+@@ -61,28 +97,42 @@ const sessionIdMap = new Map<number, SessionEntity>();
  
  class SQLiteErrorException extends Error {}
  
@@ -85,45 +85,68 @@ index deaf721..0c332a4 100644
 -  } catch (e) {
 -    error = e instanceof Error ? e : new Error(String(e));
 -  }
--
++self.onmessage = (event: MessageEvent<SQLiteWorkerMessage>) => {
++  _messageQueue = _messageQueue
++    .then(async () => {
++      let result: ResultType | null = null;
++      let error: Error | null = null;
++      try {
++        const message = event.data as MessageTypeMap[typeof event.data.type];
++        result = await handleMessageImpl(message);
++      } catch (e) {
++        error = e instanceof Error ? e : new Error(String(e));
++      }
+ 
 -  const syncTrait = event.data.isSync
 -    ? {
 -        lockBuffer: event.data.lockBuffer,
 -        resultBuffer: event.data.resultBuffer,
--      }
++      const syncTrait = event.data.isSync
++        ? {
++            lockBuffer: event.data.lockBuffer,
++            resultBuffer: event.data.resultBuffer,
++          }
++        : undefined;
++      try {
++        sendWorkerResult({
++          id: event.data.id,
++          result,
++          error,
++          syncTrait,
++        });
++      } catch (postErr) {
++        // Błąd klonowania wyniku (np. DataCloneError) nie może odrzucić _messageQueue na stałe.
++        sendWorkerResult({
++          id: event.data.id,
++          result: null,
++          error: postErr instanceof Error ? postErr : new Error(String(postErr)),
++          syncTrait,
++        });
+       }
 -    : undefined;
 -  sendWorkerResult({
 -    id: event.data.id,
 -    result,
 -    error,
 -    syncTrait,
-+self.onmessage = (event: MessageEvent<SQLiteWorkerMessage>) => {
-+  _messageQueue = _messageQueue.then(async () => {
-+    let result: ResultType | null = null;
-+    let error: Error | null = null;
-+    try {
-+      const message = event.data as MessageTypeMap[typeof event.data.type];
-+      result = await handleMessageImpl(message);
-+    } catch (e) {
-+      error = e instanceof Error ? e : new Error(String(e));
-+    }
-+
-+    const syncTrait = event.data.isSync
-+      ? {
-+          lockBuffer: event.data.lockBuffer,
-+          resultBuffer: event.data.resultBuffer,
-+        }
-+      : undefined;
-+    sendWorkerResult({
-+      id: event.data.id,
-+      result,
-+      error,
-+      syncTrait,
-+    });
-   });
+-  });
++    })
++    .catch(() => {});
  };
  
-@@ -774,36 +812,49 @@ async function maybeFinalizeAllStatements(nativeDatabaseId: number) {
+ async function handleMessageImpl<T extends SQLiteWorkerMessageType>({
+@@ -707,7 +757,9 @@ function getColumnValue(sqlite3: SQLiteAPI, stmt: StatementPointer, index: numbe
+       break;
+     }
+     case SQLite.SQLITE_BLOB: {
+-      value = sqlite3.column_blob(stmt, index);
++      // column_blob zwraca subarray na pamięci WASM (HEAPU8): bez kopii kolejny step()
++      // nadpisuje bajty, a memory.grow() odpina ArrayBuffer i psuje postMessage.
++      value = sqlite3.column_blob(stmt, index).slice();
+       break;
+     }
+     case SQLite.SQLITE_NULL: {
+@@ -774,36 +826,49 @@ async function maybeFinalizeAllStatements(nativeDatabaseId: number) {
  
  async function maybeInitAsync(): Promise<{
    sqlite3: SQLiteAPI;
