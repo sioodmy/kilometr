@@ -9,6 +9,7 @@ on:
       - 'app/**'
       - 'src/**'
       - 'modules/kilometr-raptor/**'
+      - 'patches/**'
       - 'public/**'
       - 'assets/**'
       - 'scripts/postbuild-web.mjs'
