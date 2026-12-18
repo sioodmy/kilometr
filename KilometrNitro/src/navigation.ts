@@ -1,11 +1,11 @@
 import { useNavigation, useRoute, type StackNavigationProp } from 'nitro-ui-navigation';
-import type { Connection, Leg, RouteQuery } from '../../src/types/models';
+import type { Connection, Leg, RouteQuery, Suggestion } from '../../src/types/models';
 import type { MpkNewsItem } from '../../src/services/mpkNews';
 
 export type Routes = {
   Welcome: undefined;
   City: { onboarding: boolean };
-  Planner: undefined;
+  Planner: { destination: Suggestion } | undefined;
   Connections: RouteQuery;
   Connection: { connection: Connection };
   RailTicket: { connection: Connection };

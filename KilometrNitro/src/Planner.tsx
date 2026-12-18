@@ -205,17 +205,22 @@ export function LocationPicker({
 }
 
 export function Planner() {
+  const { params } = useKilometrRoute<'Planner'>();
   const s = useStrings();
   const navigation = useKilometrNavigation();
   const city = useActiveCityId();
   const [from, setFrom] = useState<Suggestion>();
   const [boarded, setBoarded] = useState<BoardedTripOrigin>();
-  const [to, setTo] = useState<Suggestion>();
+  const [to, setTo] = useState<Suggestion | undefined>(params?.destination);
   const [places, setPlaces] = useState<SavedPlace[]>([]);
   const [smart, setSmart] = useState<SmartDestination[]>([]);
   const [choosingTime, setChoosingTime] = useState(false);
   const { trip } = useTrackedTrip();
   const [gps, setGps] = useState<'idle' | 'locating' | 'failed'>('idle');
+
+  useEffect(() => {
+    if (params?.destination) setTo(params.destination);
+  }, [params?.destination]);
 
   useEffect(() => {
     void ensureActiveCityTimetable({ checkUpdates: true });

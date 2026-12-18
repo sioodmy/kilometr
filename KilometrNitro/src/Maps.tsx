@@ -6,20 +6,26 @@ import { distanceMeters, secondsToTimeString, warsawNow } from '../../src/gtfs/g
 import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
 import { buildNavMapDocument } from '../../src/map/navMapDocument';
 import { buildRouteMapDocument } from '../../src/map/routeMapDocument';
-import { buildLiveVehiclesMapDocument, type LiveMapInMessage, type LiveMapVehicleItem } from '../../src/map/liveVehiclesMapDocument';
+import { buildLiveVehiclesMapDocument, type LiveMapDelaySegmentItem, type LiveMapInMessage, type LiveMapVehicleItem } from '../../src/map/liveVehiclesMapDocument';
 import type { MapInMessage, MapOutMessage, MapRoute, MapStop } from '../../src/map/types';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { setPendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
 import { useCurrentLocation } from '../../src/services/currentLocation';
 import { routeFootLocal } from '../../src/services/footRouter';
+import { fetchBackendDelayHubs } from '../../src/services/kilometrApi';
 import { getLineColors } from '../../src/services/lineIdentity';
 import { buildLiveMapStops, buildSelectedVehicleRoute, getStopDepartureBoard, getVehicleUpcomingBoard, loadLiveMapSchedule } from '../../src/services/liveMapBoard';
+import { buildLiveMapDisruptions } from '../../src/services/liveMapDisruptions';
+import { buildLiveMapDelayCorridors, polylineMidpointLonLat, resolveRoadCorridorGeometry } from '../../src/services/liveMapDelays';
 import { liveTracker } from '../../src/services/liveTracker';
 import { acquireMapServerForRoute, type MapServerLease } from '../../src/services/mapServerLease';
+import { fetchCityNews, loadNewsCache, type MpkNewsItem } from '../../src/services/mpkNews';
 import { navigationTarget, rideNavigation, type NavigationTarget } from '../../src/services/navigationTarget';
 import { computeLegTimeline } from '../../src/services/notifications/tripProgress';
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
 import { buildBoardedOriginFromVehicle } from '../../src/services/onboardDetector';
+import { queryPoisInViewport, type MapPoiItem } from '../../src/services/poiDatabase';
+import { ensureCityPoiDb } from '../../src/services/poiSync';
 import { buildMapRoute, resolveGeometry, type Coord } from '../../src/services/routeGeometry';
 import { gtfsStore } from '../../src/services/routing/store';
 import { useThemeSetting } from '../../src/theme/personalization';
@@ -146,6 +152,17 @@ export function LiveMap() {
   const [failure, setFailure] = useState(false);
   const [vehicleId, setVehicleId] = useState<string | null>(null);
   const [stopId, setStopId] = useState<string | null>(null);
+  const [disruptionId, setDisruptionId] = useState<string | null>(null);
+  const [poiId, setPoiId] = useState<number | null>(null);
+  const [showPois, setShowPois] = useState(false);
+  const [showDisruptions, setShowDisruptions] = useState(true);
+  const [showDelays, setShowDelays] = useState(false);
+  const [delayId, setDelayId] = useState<string | null>(null);
+  const [delayHubs, setDelayHubs] = useState<Awaited<ReturnType<typeof fetchBackendDelayHubs>>>(null);
+  const [delaySegments, setDelaySegments] = useState<LiveMapDelaySegmentItem[]>([]);
+  const [viewport, setViewport] = useState<{ bbox: [number, number, number, number]; zoom: number }>();
+  const [pois, setPois] = useState<MapPoiItem[]>([]);
+  const [news, setNews] = useState<MpkNewsItem[]>([]);
   const [schedule, setSchedule] = useState<Awaited<ReturnType<typeof loadLiveMapSchedule>>>(null);
   const [vehicles, setVehicles] = useState<LiveMapVehicleItem[]>([]);
   const { resources, failed } = useMapResources(null, revision);
@@ -192,9 +209,94 @@ export function LiveMap() {
   const stops = useMemo(() => schedule ? buildLiveMapStops(gtfsStore, schedule.dayIndex, city) : [], [city, schedule]);
   const selectedStop = stops.find((stop) => stop.id === stopId);
 
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    const controller = new AbortController();
+    setNews([]);
+    if (getCity(city).features.news) {
+      void (async () => {
+        const cached = await loadNewsCache(city);
+        if (active && cached) setNews(cached);
+        const next = await fetchCityNews(controller.signal);
+        if (active) setNews(next);
+      })().catch(() => undefined);
+    }
+    return () => { active = false; controller.abort(); };
+  }, [city]));
+
+  useFocusEffect(useCallback(() => {
+    if (!showDelays) return;
+    const controller = new AbortController();
+    setDelayHubs(null);
+    function refresh() {
+      void fetchBackendDelayHubs(city, null, controller.signal).then((value) => {
+        if (!controller.signal.aborted) setDelayHubs(value);
+      }).catch(() => undefined);
+    }
+    refresh();
+    const timer = setInterval(refresh, 60_000);
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [city, showDelays]));
+
+  useEffect(() => {
+    if (!showPois || !viewport || viewport.zoom < 12) {
+      setPois([]);
+      return;
+    }
+    let active = true;
+    const timer = setTimeout(() => {
+      void (async () => {
+        await ensureCityPoiDb(city);
+        if (!active) return;
+        const items = await queryPoisInViewport(viewport.bbox, viewport.zoom, city);
+        if (active) setPois(items);
+      })().catch(() => undefined);
+    }, 140);
+    return () => { active = false; clearTimeout(timer); };
+  }, [city, showPois, viewport]);
+
+  const disruptions = useMemo(() => buildLiveMapDisruptions(news, schedule ? gtfsStore : null, schedule?.dayIndex),
+    [news, schedule]);
+  const disruption = showDisruptions ? disruptions.find((item) => item.id === disruptionId) : undefined;
+  const poi = showPois ? pois.find((item) => item.id === poiId) : undefined;
+  const corridors = useMemo(() => showDelays && schedule && vehicles.length
+    ? buildLiveMapDelayCorridors(liveTracker.snapshot(), gtfsStore, schedule.dayIndex, city, delayHubs)
+    : [], [city, delayHubs, schedule, showDelays, vehicles]);
+  const delay = showDelays ? corridors.find((item) => item.id === delayId) : undefined;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.all(corridors.map(async ({ id, title, mode, waypoints, severity }) => {
+      const coords = await resolveRoadCorridorGeometry(waypoints, mode, controller.signal);
+      if (!coords || coords.length < 2) return [];
+      const { lat, lon } = polylineMidpointLonLat(coords);
+      return [{ id, label: title, coords, severity, anchorLat: lat, anchorLon: lon }];
+    })).then((rows) => { if (!controller.signal.aborted) setDelaySegments(rows.flat()); });
+    return () => controller.abort();
+  }, [corridors]);
+
   useEffect(() => {
     if (ready) mailMap(map, { t: 'stops', stops, selectedStopId: stopId });
   }, [map, ready, stopId, stops]);
+
+  useEffect(() => {
+    if (!ready) return;
+    mailMap(map, {
+      t: 'disruptions', visible: showDisruptions, selectedDisruptionId: disruptionId,
+      disruptions: disruptions.map(({ id, shortLabel, severity, lat, lon, affectedStops }) => ({
+        id, label: shortLabel, severity, lat, lon,
+        stopPoints: affectedStops.map((stop) => [stop.lon, stop.lat]),
+      })),
+    });
+  }, [disruptionId, disruptions, map, ready, showDisruptions]);
+
+  useEffect(() => {
+    if (ready) mailMap(map, { t: 'pois', pois, selectedPoiId: poiId, visible: showPois });
+  }, [map, poiId, pois, ready, showPois]);
+
+  useEffect(() => {
+    if (ready) mailMap(map, { t: 'delaySegments', segments: delaySegments, selectedDelayId: delayId, visible: showDelays });
+  }, [delayId, delaySegments, map, ready, showDelays]);
 
   useEffect(() => {
     if (!resources) return;
@@ -216,18 +318,28 @@ export function LiveMap() {
       const data = JSON.parse(raw);
       if (data.t === 'ready') setReady(true);
       if (data.t === 'error') setFailure(true);
+      if (['select', 'selectStop', 'selectDisruption', 'selectPoi', 'selectDelay', 'clearSelect'].includes(data.t)) {
+        setVehicleId(null);
+        setStopId(null);
+        setDisruptionId(null);
+        setPoiId(null);
+        setDelayId(null);
+      }
       if (data.t === 'select' && typeof data.vehicleId === 'string') {
         setVehicleId(data.vehicleId);
-        setStopId(null);
       }
       if (data.t === 'selectStop' && typeof data.stopId === 'string') {
         setStopId(data.stopId);
-        setVehicleId(null);
       }
-      if (data.t === 'clearSelect') { setStopId(null); setVehicleId(null); }
+      if (data.t === 'selectDisruption' && typeof data.disruptionId === 'string') setDisruptionId(data.disruptionId);
+      if (data.t === 'selectPoi' && typeof data.poiId === 'number') setPoiId(data.poiId);
+      if (data.t === 'selectDelay' && typeof data.delayId === 'string') setDelayId(data.delayId);
       if (data.t === 'viewport' && Array.isArray(data.bbox) && data.bbox.length === 4 &&
         data.bbox.every((value: unknown) => typeof value === 'number' && Number.isFinite(value))) {
         liveTracker.setMapViewport(data.bbox);
+        if (typeof data.zoom === 'number' && Number.isFinite(data.zoom)) {
+          setViewport({ bbox: data.bbox, zoom: data.zoom });
+        }
       }
     } catch { }
   }
@@ -253,6 +365,21 @@ export function LiveMap() {
       style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
       {(failed || failure) && <Action title={s.map.retryMap} detail={s.map.mapLoadFail} onPress={() => setRevision((value) => value + 1)} />}
+      <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        <Action title={s.liveMap.filterPois} selected={showPois} onPress={() => setShowPois(!showPois)} />
+        <Action title={s.liveMap.filterDelays} selected={showDelays} onPress={() => setShowDelays(!showDelays)} />
+        {getCity(city).features.news && <Action title={s.liveMap.filterDisruptions} selected={showDisruptions}
+          onPress={() => setShowDisruptions(!showDisruptions)} />}
+      </View>
+      {disruption && <Action title={disruption.headline} detail={s.liveMap.disruptionOpenArticleCta}
+        onPress={() => nav.push('Article', { item: disruption.newsItem })} />}
+      {delay && <Action title={delay.title} detail={s.liveMap.delayAvgNow(Math.round(delay.avgDelaySec / 60))}
+        onPress={() => setDelayId(null)} />}
+      {poi && <Action title={poi.name} detail={s.liveMap.poiRouteCta} onPress={() => {
+        nav.navigate('Planner', { destination: {
+          id: `poi:${poi.id}`, title: poi.name, address: poi.address, lat: poi.lat, lon: poi.lon, kind: 'place',
+        } });
+      }} />}
       {selectedStop && <Action title={selectedStop.name} detail={s.liveMap.stopBoardTitle}
         onPress={() => nav.push('StopBoard', { id: selectedStop.id, name: selectedStop.name })} />}
       {selected && <Action title={s.map.liveVehiclePill(selected.line)}
