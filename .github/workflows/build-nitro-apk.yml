@@ -44,6 +44,9 @@ jobs:
           bun-version: '1.4.2'
 
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
 
       - name: Przygotuj Android SDK i Rust
         run: |
