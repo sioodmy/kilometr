@@ -1,0 +1,83 @@
+name: Kilometr NitroUI APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - t3/port-apps-to-nitro-ui
+    paths:
+      - .github/workflows/build-nitro-apk.yml
+      - KilometrNitro/**
+      - modules/**
+      - src/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nitro-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+          cache-dependency-path: KilometrNitro/android/**/*.kts
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.2'
+
+      - name: Przygotuj Android SDK i Rust
+        run: |
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;29.0.14206865' 'cmake;3.22.1'
+          rustup target add aarch64-linux-android x86_64-linux-android
+
+      - name: Zainstaluj zależności wspólnego kodu
+        run: npm ci
+
+      - name: Zainstaluj NitroUI i sprawdź typy
+        working-directory: KilometrNitro
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+
+      - name: Zbuduj APK
+        working-directory: KilometrNitro
+        run: bun run nitro-ui android --release --build-only
+
+      - name: Sprawdź podpis i biblioteki natywne
+        working-directory: KilometrNitro
+        run: |
+          mkdir -p "$RUNNER_TEMP/kilometr-nitro-apk"
+          apk="$RUNNER_TEMP/kilometr-nitro-apk/Kilometr-NitroUI.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/kilometr-badging.txt"
+          grep -F "package: name='app.kilometr.nitro'" "$RUNNER_TEMP/kilometr-badging.txt"
+          unzip -Z -1 "$apk" > "$RUNNER_TEMP/kilometr-apk-files.txt"
+          for abi in arm64-v8a x86_64; do
+            grep -Fx "lib/$abi/libkilometr_raptor.so" "$RUNNER_TEMP/kilometr-apk-files.txt"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kilometr-nitro-apk
+          path: ${{ runner.temp }}/kilometr-nitro-apk/Kilometr-NitroUI.apk
+          if-no-files-found: error
+          retention-days: 14
