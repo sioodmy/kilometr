@@ -4,6 +4,10 @@ plugins {
 }
 
 val widgets = rootProject.file("../../modules/kilometr-widgets/android/src/main")
+val sharedWidgetSources by tasks.registering(Sync::class) {
+  from(widgets.resolve("java")) { exclude("**/KilometrWidgetsModule.kt") }
+  into(layout.buildDirectory.dir("generated/sources/widgets"))
+}
 
 android {
   namespace = "app.kilometr.widgets"
@@ -15,8 +19,6 @@ android {
   }
   sourceSets.getByName("main") {
     manifest.srcFile(widgets.resolve("AndroidManifest.xml"))
-    java.setSrcDirs(listOf(widgets.resolve("java")))
-    java.exclude("**/KilometrWidgetsModule.kt")
     res.setSrcDirs(listOf(widgets.resolve("res")))
   }
 }
@@ -24,8 +26,7 @@ android {
 kotlin { jvmToolchain(17) }
 
 kotlin.sourceSets.getByName("main") {
-  kotlin.setSrcDirs(listOf(widgets.resolve("java")))
-  kotlin.exclude("**/KilometrWidgetsModule.kt")
+  kotlin.srcDir(sharedWidgetSources)
 }
 
 dependencies {

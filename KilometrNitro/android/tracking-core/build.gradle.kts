@@ -7,6 +7,10 @@ val tracking = rootProject.file("../../modules/kilometr-tracking/android/src/mai
 val raptor = rootProject.file("../../modules/kilometr-raptor/android/src/main/java")
 val expoModules = listOf("**/KilometrTrackingModule.kt", "**/DepartureAlarmModule.kt",
   "**/PredictiveBackModule.kt", "**/KilometrRaptorModule.kt", "**/ExpoTripAlertScheduler.kt")
+val sharedTrackingSources by tasks.registering(Sync::class) {
+  from(tracking.resolve("java"), raptor) { exclude(expoModules) }
+  into(layout.buildDirectory.dir("generated/sources/tracking"))
+}
 
 android {
   namespace = "app.kilometr.tracking"
@@ -18,8 +22,6 @@ android {
   }
   sourceSets.getByName("main") {
     manifest.srcFile(tracking.resolve("AndroidManifest.xml"))
-    java.setSrcDirs(listOf(tracking.resolve("java"), raptor, "src/main/java"))
-    java.exclude(expoModules)
     res.setSrcDirs(listOf(tracking.resolve("res")))
   }
 }
@@ -27,8 +29,7 @@ android {
 kotlin { jvmToolchain(17) }
 
 kotlin.sourceSets.getByName("main") {
-  kotlin.setSrcDirs(listOf(tracking.resolve("java"), raptor, "src/main/java"))
-  kotlin.exclude(expoModules)
+  kotlin.srcDir(sharedTrackingSources)
 }
 
 dependencies {
