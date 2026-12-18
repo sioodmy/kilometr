@@ -9,6 +9,10 @@ android {
   namespace = "app.kilometr.widgets"
   compileSdk = 36
   defaultConfig { minSdk = 26 }
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+  }
   sourceSets.getByName("main") {
     manifest.srcFile(widgets.resolve("AndroidManifest.xml"))
     java.setSrcDirs(listOf(widgets.resolve("java")))
@@ -16,6 +20,8 @@ android {
     res.setSrcDirs(listOf(widgets.resolve("res")))
   }
 }
+
+kotlin { jvmToolchain(17) }
 
 kotlin.sourceSets.getByName("main") {
   kotlin.setSrcDirs(listOf(widgets.resolve("java")))

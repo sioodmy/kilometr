@@ -51,7 +51,7 @@ jobs:
       - name: Przygotuj Android SDK i Rust
         run: |
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;29.0.14206865' 'cmake;3.22.1'
-          rustup target add aarch64-linux-android x86_64-linux-android
+          rustup target add aarch64-linux-android
 
       - name: Zainstaluj zależności wspólnego kodu
         run: npm ci
@@ -62,9 +62,15 @@ jobs:
           bun install --frozen-lockfile
           bun run typecheck
 
-      - name: Zbuduj APK
+      - name: Skompiluj Kotlin
+        working-directory: KilometrNitro/android
+        run: |
+          ./gradlew :tracking-core:compileReleaseKotlin :widgets-core:compileReleaseKotlin :runtime:compileReleaseKotlin \
+            -PnitroUIAbis=arm64-v8a --console=plain
+
+      - name: Zbuduj APK ARM64
         working-directory: KilometrNitro
-        run: bun run nitro-ui android --release --build-only
+        run: bun run nitro-ui android --release --build-only --abi arm64-v8a
 
       - name: Sprawdź podpis i biblioteki natywne
         working-directory: KilometrNitro
@@ -76,9 +82,7 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/kilometr-badging.txt"
           grep -F "package: name='app.kilometr.nitro'" "$RUNNER_TEMP/kilometr-badging.txt"
           unzip -Z -1 "$apk" > "$RUNNER_TEMP/kilometr-apk-files.txt"
-          for abi in arm64-v8a x86_64; do
-            grep -Fx "lib/$abi/libkilometr_raptor.so" "$RUNNER_TEMP/kilometr-apk-files.txt"
-          done
+          grep -Fx 'lib/arm64-v8a/libkilometr_raptor.so' "$RUNNER_TEMP/kilometr-apk-files.txt"
 
       - uses: actions/upload-artifact@v4
         with:

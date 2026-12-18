@@ -12,6 +12,10 @@ android {
   namespace = "app.kilometr.tracking"
   compileSdk = 36
   defaultConfig { minSdk = 26 }
+  compileOptions {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+  }
   sourceSets.getByName("main") {
     manifest.srcFile(tracking.resolve("AndroidManifest.xml"))
     java.setSrcDirs(listOf(tracking.resolve("java"), raptor, "src/main/java"))
@@ -19,6 +23,8 @@ android {
     res.setSrcDirs(listOf(tracking.resolve("res")))
   }
 }
+
+kotlin { jvmToolchain(17) }
 
 kotlin.sourceSets.getByName("main") {
   kotlin.setSrcDirs(listOf(tracking.resolve("java"), raptor, "src/main/java"))
