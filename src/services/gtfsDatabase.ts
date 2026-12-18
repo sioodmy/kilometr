@@ -202,7 +202,7 @@ function directHandle(db: SQLite.SQLiteDatabase): GtfsDbHandle {
     runAsync: (sql, ...params) => trackDb(db, () => db.runAsync(sql, ...params)),
     execAsync: (sql) => trackDb(db, () => db.execAsync(sql)),
     withTransactionAsync: (task) =>
-      trackDb(db, () => db.withTransactionAsync(() => task(directHandle(db)))),
+      trackDb(db, () => db.withTransactionAsync((tx?: SQLite.SQLiteDatabase) => task(directHandle(tx ?? db)))),
   };
   directHandles.set(db, handle);
   return handle;
@@ -232,7 +232,7 @@ function dbHandle(db: SQLite.SQLiteDatabase, target?: string): GtfsDbHandle {
     execAsync: (sql) => run(() => db.execAsync(sql), (next) => next.execAsync(sql)),
     withTransactionAsync: (task) =>
       run(
-        () => db.withTransactionAsync(() => task(directHandle(db))),
+        () => db.withTransactionAsync((tx?: SQLite.SQLiteDatabase) => task(directHandle(tx ?? db))),
         (next) => next.withTransactionAsync(task),
       ),
   };

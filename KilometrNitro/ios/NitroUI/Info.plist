@@ -6,6 +6,17 @@
 	<true/>
 	<key>CFBundleDisplayName</key>
 	<string>Kilometr Nitro</string>
+	<key>KilometrWidgetAppGroup</key>
+	<string>group.app.kilometr.nitro</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array><string>kilometr</string></array>
+		</dict>
+	</array>
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
 	<key>NSAppTransportSecurity</key>
@@ -19,6 +30,8 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find NitroUI dev servers on your network.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Pokazuje pobliskie przystanki i pomaga znaleźć trasę z bieżącej pozycji.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

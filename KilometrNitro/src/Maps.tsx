@@ -1,0 +1,471 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TransitMap } from 'app-transitmap';
+import { registerView, Text, View, viewPropsSetters, useSafeAreaInsets, type SharedViewProps } from 'nitro-ui-renderer';
+import { getCity } from '../../src/cities';
+import { distanceMeters, secondsToTimeString, warsawNow } from '../../src/gtfs/geo';
+import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
+import { buildNavMapDocument } from '../../src/map/navMapDocument';
+import { buildRouteMapDocument } from '../../src/map/routeMapDocument';
+import { buildLiveVehiclesMapDocument, type LiveMapInMessage, type LiveMapVehicleItem } from '../../src/map/liveVehiclesMapDocument';
+import type { MapInMessage, MapOutMessage, MapRoute, MapStop } from '../../src/map/types';
+import { useActiveCityId } from '../../src/services/cityStore';
+import { setPendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
+import { useCurrentLocation } from '../../src/services/currentLocation';
+import { routeFootLocal } from '../../src/services/footRouter';
+import { getLineColors } from '../../src/services/lineIdentity';
+import { buildLiveMapStops, buildSelectedVehicleRoute, getStopDepartureBoard, getVehicleUpcomingBoard, loadLiveMapSchedule } from '../../src/services/liveMapBoard';
+import { liveTracker } from '../../src/services/liveTracker';
+import { acquireMapServerForRoute, type MapServerLease } from '../../src/services/mapServerLease';
+import { navigationTarget, rideNavigation, type NavigationTarget } from '../../src/services/navigationTarget';
+import { computeLegTimeline } from '../../src/services/notifications/tripProgress';
+import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
+import { buildBoardedOriginFromVehicle } from '../../src/services/onboardDetector';
+import { buildMapRoute, resolveGeometry, type Coord } from '../../src/services/routeGeometry';
+import { gtfsStore } from '../../src/services/routing/store';
+import { useThemeSetting } from '../../src/theme/personalization';
+import { scheme } from '../../src/theme/scheme';
+import type { VehiclePosition } from '../../src/types/models';
+import { Action, Page } from './layout';
+import { useStrings } from './locale';
+import { useKilometrNavigation, useKilometrRoute } from './navigation';
+import { useFocusEffect } from './platform/focus';
+import { Linking } from './platform/runtime';
+
+type MapHostProps = SharedViewProps & { map: TransitMap; onMessage: (message: string) => void };
+
+declare module 'nitro-ui-renderer' {
+  interface ViewDefinitionMap {
+    KilometrMap: { view: TransitMap; props: MapHostProps };
+  }
+}
+
+const MapHost = registerView('KilometrMap', ({ map }) => map, {
+  ...viewPropsSetters,
+  onMessage: (map, listener) => { map.onMessage = listener; },
+});
+
+function useMapResources(route: MapRoute | null, revision: number) {
+  const [resources, setResources] = useState<{ head: string; base: string | null }>();
+  const [failed, setFailed] = useState(false);
+  const city = useActiveCityId();
+  useEffect(() => {
+    let active = true;
+    let lease: MapServerLease | undefined;
+    setResources(undefined);
+    setFailed(false);
+    void (async () => {
+      const head = await loadBundledMapLibreHead();
+      lease = await acquireMapServerForRoute(route);
+      if (!active) {
+        lease.release();
+        return;
+      }
+      setResources({ head, base: lease.base });
+    })().catch(() => { if (active) setFailed(true); });
+    return () => {
+      active = false;
+      lease?.release();
+    };
+  }, [route, city, revision]);
+  return { resources, failed };
+}
+
+function mailMap(map: TransitMap, value: MapInMessage | LiveMapInMessage) {
+  const payload = JSON.stringify(JSON.stringify(value));
+  map.evaluate(`window.dispatchEvent(new MessageEvent('message',{data:${payload}}));true;`);
+}
+
+function mapMessage(raw: string): MapOutMessage | undefined {
+  try {
+    return JSON.parse(raw) as MapOutMessage;
+  } catch {
+    return undefined;
+  }
+}
+
+export function TripMap() {
+  const s = useStrings();
+  const { params } = useKilometrRoute<'TripMap'>();
+  const route = useMemo(() => buildMapRoute(params.connection), [params.connection]);
+  const insets = useSafeAreaInsets();
+  const [map] = useState(() => new TransitMap());
+  const [revision, setRevision] = useState(0);
+  const [selected, setSelected] = useState<MapStop>();
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const { resources, failed: resourceError } = useMapResources(route, revision);
+
+  useEffect(() => {
+    if (!resources) return;
+    setReady(false);
+    setFailed(false);
+    const html = buildRouteMapDocument({ route, mapLibreHead: resources.head, offlineBase: resources.base });
+    map.load(html, resources.base ?? undefined);
+  }, [map, resources, route]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const controller = new AbortController();
+    void resolveGeometry(route, (legId, coords) => {
+      mailMap(map, { t: 'geometry', legId, coords, approx: false });
+    }, controller.signal).catch(() => undefined);
+    return () => controller.abort();
+  }, [map, ready, route]);
+
+  const receive = useCallback((raw: string) => {
+    const message = mapMessage(raw);
+    if (!message) return;
+    if (message.t === 'ready') setReady(true);
+    if (message.t === 'error') setFailed(true);
+    if (message.t === 'stopTap') {
+      setSelected(route.legs.flatMap(({ stops }) => stops).find((stop) => stop.id === message.stopId));
+    }
+  }, [route]);
+
+  return (
+    <View layout={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}
+      style={{ background: scheme.surface }}>
+      <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
+      {(!resources && !resourceError) && <Text layout={{ padding: 16 }} color={scheme.onSurface}>{s.map.assembling}</Text>}
+      {(failed || resourceError) && <Action title={s.map.retryMap} detail={s.map.mapLoadFail} onPress={() => setRevision((value) => value + 1)} />}
+      {selected && <Action title={selected.name} detail={s.map.closeStopA11y} onPress={() => setSelected(undefined)} />}
+      {ready && <Action title={s.map.showWholeRoute} onPress={() => mailMap(map, { t: 'fit' })} />}
+    </View>
+  );
+}
+
+export function LiveMap() {
+  const s = useStrings();
+  const city = useActiveCityId();
+  const center = getCity(city).center;
+  const nav = useKilometrNavigation();
+  const insets = useSafeAreaInsets();
+  const [map] = useState(() => new TransitMap());
+  const [revision, setRevision] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [failure, setFailure] = useState(false);
+  const [vehicleId, setVehicleId] = useState<string | null>(null);
+  const [stopId, setStopId] = useState<string | null>(null);
+  const [schedule, setSchedule] = useState<Awaited<ReturnType<typeof loadLiveMapSchedule>>>(null);
+  const [vehicles, setVehicles] = useState<LiveMapVehicleItem[]>([]);
+  const { resources, failed } = useMapResources(null, revision);
+  const focused = useRef(false);
+
+  useEffect(() => {
+    function refresh() {
+      if (!focused.current) return;
+      setVehicles(liveTracker.snapshot().map((vehicle) => ({
+        id: vehicle.vehicleId, line: vehicle.line, mode: vehicle.type, lat: vehicle.lat, lon: vehicle.lon,
+        delaySec: vehicle.delaySec, bearing: vehicle.bearing, updatedAt: vehicle.updatedAt,
+        ...getLineColors(vehicle.line, vehicle.type, city),
+      })));
+    }
+    function focus() {
+      if (focused.current) return;
+      focused.current = true;
+      liveTracker.acquire(true);
+      refresh();
+    }
+    function blur() {
+      if (!focused.current) return;
+      focused.current = false;
+      liveTracker.setMapViewport(null);
+      liveTracker.release(true);
+    }
+    if (nav.isFocused()) focus();
+    const unfocus = nav.addListener('focus', focus);
+    const unblur = nav.addListener('blur', blur);
+    const unsubscribe = liveTracker.subscribe(refresh);
+    return () => { blur(); unfocus(); unblur(); unsubscribe(); };
+  }, [city, nav]);
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    function refresh() {
+      void loadLiveMapSchedule().then((value) => { if (active) setSchedule(value); }).catch(() => undefined);
+    }
+    refresh();
+    const timer = setInterval(refresh, 120_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [city]));
+
+  const stops = useMemo(() => schedule ? buildLiveMapStops(gtfsStore, schedule.dayIndex, city) : [], [city, schedule]);
+  const selectedStop = stops.find((stop) => stop.id === stopId);
+
+  useEffect(() => {
+    if (ready) mailMap(map, { t: 'stops', stops, selectedStopId: stopId });
+  }, [map, ready, stopId, stops]);
+
+  useEffect(() => {
+    if (!resources) return;
+    setReady(false);
+    setFailure(false);
+    const html = buildLiveVehiclesMapDocument({
+      center: [center.lon, center.lat], offlineBase: resources.base, mapLibreHead: resources.head,
+      vehicles: [], stops: [], selectedId: null, selectedStopId: null, userPos: null,
+    });
+    map.load(html, resources.base ?? undefined);
+  }, [center, map, resources]);
+
+  useEffect(() => {
+    if (ready) mailMap(map, { t: 'vehicles', vehicles, selectedId: vehicleId });
+  }, [map, ready, vehicles, vehicleId]);
+
+  function receive(raw: string) {
+    try {
+      const data = JSON.parse(raw);
+      if (data.t === 'ready') setReady(true);
+      if (data.t === 'error') setFailure(true);
+      if (data.t === 'select' && typeof data.vehicleId === 'string') {
+        setVehicleId(data.vehicleId);
+        setStopId(null);
+      }
+      if (data.t === 'selectStop' && typeof data.stopId === 'string') {
+        setStopId(data.stopId);
+        setVehicleId(null);
+      }
+      if (data.t === 'clearSelect') { setStopId(null); setVehicleId(null); }
+      if (data.t === 'viewport' && Array.isArray(data.bbox) && data.bbox.length === 4 &&
+        data.bbox.every((value: unknown) => typeof value === 'number' && Number.isFinite(value))) {
+        liveTracker.setMapViewport(data.bbox);
+      }
+    } catch { }
+  }
+
+  const selected = vehicleId ? liveTracker.snapshot().find((vehicle) => vehicle.vehicleId === vehicleId) : undefined;
+  const vehicleRoute = useMemo(() => selected && schedule
+    ? buildSelectedVehicleRoute(selected, gtfsStore, schedule.dayIndex, city, selected.bearing)
+    : null, [city, schedule, selected]);
+  const nextStop = selected && getVehicleUpcomingBoard(selected, gtfsStore, warsawNow().sec)[0];
+  const boarded = selected && schedule ? buildBoardedOriginFromVehicle(selected, gtfsStore) : null;
+
+  useEffect(() => {
+    if (!ready) return;
+    mailMap(map, { t: 'selectedRoute', route: vehicleRoute ? {
+      color: vehicleRoute.color, coords: vehicleRoute.coords,
+      stops: vehicleRoute.stops.map(({ stopId: id, stopName: name, lat, lon, passed, isNext }) =>
+        ({ id, name, lat, lon, passed, isNext })),
+    } : null });
+  }, [map, ready, vehicleRoute]);
+
+  return (
+    <View layout={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}
+      style={{ background: scheme.surface }}>
+      <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
+      {(failed || failure) && <Action title={s.map.retryMap} detail={s.map.mapLoadFail} onPress={() => setRevision((value) => value + 1)} />}
+      {selectedStop && <Action title={selectedStop.name} detail={s.liveMap.stopBoardTitle}
+        onPress={() => nav.push('StopBoard', { id: selectedStop.id, name: selectedStop.name })} />}
+      {selected && <Action title={s.map.liveVehiclePill(selected.line)}
+        detail={nextStop ? s.liveMap.nextStop(nextStop.stopName) : s.liveMap.vehicleNoStops}
+        onPress={() => {
+          if (boarded?.routeId) nav.push('Line', { routeId: boarded.routeId, line: selected.line });
+          else setVehicleId(null);
+        }} />}
+      {boarded && <Action title={s.liveMap.boardCta} onPress={() => {
+        setPendingBoardedOrigin({ origin: boarded, target: 'home', openDestination: true });
+        nav.goBack();
+      }} />}
+    </View>
+  );
+}
+
+export function StopBoard() {
+  const s = useStrings();
+  const city = useActiveCityId();
+  const navigation = useKilometrNavigation();
+  const { params } = useKilometrRoute<'StopBoard'>();
+  const [schedule, setSchedule] = useState<Awaited<ReturnType<typeof loadLiveMapSchedule>>>();
+  const [current, setCurrent] = useState(() => warsawNow().sec);
+  const [, refreshLive] = useState(0);
+
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    liveTracker.acquire();
+    function refreshSchedule() {
+      void loadLiveMapSchedule().then((value) => { if (active) setSchedule(value); }).catch(() => {
+        if (active) setSchedule(null);
+      });
+    }
+    refreshSchedule();
+    const timer = setInterval(() => setCurrent(warsawNow().sec), 15_000);
+    const reload = setInterval(refreshSchedule, 120_000);
+    const unsubscribe = liveTracker.subscribe(() => refreshLive((value) => value + 1));
+    return () => {
+      active = false;
+      clearInterval(timer);
+      clearInterval(reload);
+      unsubscribe();
+      liveTracker.release();
+    };
+  }, []));
+
+  const departures = schedule ? getStopDepartureBoard(
+    params.id, gtfsStore, schedule.dayIndex, schedule.offsets, liveTracker.snapshot(),
+    liveTracker.getTripDelays(), current, city,
+  ) : [];
+  return (
+    <Page>
+      <Text color={scheme.onSurface}>{params.name}</Text>
+      {schedule === undefined && <Text color={scheme.onSurfaceVariant}>{s.lineTimetable.loading}</Text>}
+      {schedule === null && <Action title={s.routes.downloadAction} detail={s.liveMap.stopBoardUnavailable}
+        onPress={() => navigation.push('Timetable')} />}
+      {schedule && !departures.length && <Text color={scheme.onSurfaceVariant}>{s.liveMap.stopNoDepartures}</Text>}
+      {departures.map((item) => (
+        <Action key={item.tripId} title={`${item.line} · ${item.headsign}`}
+          detail={[secondsToTimeString(item.expectedSec), item.live
+            ? s.liveMap.departInMin(Math.max(0, Math.ceil((item.expectedSec - current) / 60))) : s.liveMap.scheduledOnly].join(' · ')}
+          onPress={() => navigation.push('Line', { routeId: item.routeId, line: item.line })} />
+      ))}
+    </Page>
+  );
+}
+
+function mapCoord(lat: number | null | undefined, lon: number | null | undefined): Coord | null {
+  return lat == null || lon == null || !Number.isFinite(lat) || !Number.isFinite(lon) ? null : [lat, lon];
+}
+
+export function Guide() {
+  const s = useStrings();
+  const theme = useThemeSetting();
+  const { params } = useKilometrRoute<'Guide'>();
+  const { trip } = useTrackedTrip();
+  const tracked = trip?.id === params.connection.id ? trip : null;
+  const connection = tracked?.connection ?? params.connection;
+  const [map] = useState(() => new TransitMap());
+  const [revision, setRevision] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [vehicles, setVehicles] = useState<VehiclePosition[]>([]);
+  const [now, setNow] = useState(Date.now);
+  const [reference] = useState(() => new Date());
+  const [boarded, setBoarded] = useState<number>();
+  const [completed, setCompleted] = useState<number>();
+  const previous = useRef<NavigationTarget | null>(null);
+  const [walkStart, setWalkStart] = useState<Coord | null>(null);
+  const [walkPath, setWalkPath] = useState<{ to: string; coords: Coord[] }>();
+  const insets = useSafeAreaInsets();
+  const { location, state } = useCurrentLocation(focused, true);
+  const route = useMemo(() => buildMapRoute(params.connection), [params.connection]);
+  const startingStop = route.legs[0]?.stops[0];
+  const centerLat = startingStop?.lat;
+  const centerLon = startingStop?.lon;
+  const { resources, failed: resourceError } = useMapResources(route, revision);
+  const timeline = computeLegTimeline(connection, reference);
+  const departure = tracked?.plannedDepartureMs
+    ?? (timeline.find(({ leg }) => leg.mode !== 'walk') ?? timeline[0])?.departMs ?? now;
+  const target = navigationTarget(connection, departure, now, {
+    location, vehicles, previous: previous.current, transfer: tracked?.transfer,
+    boardedLegIndex: boarded, completedLegIndex: completed,
+  });
+  const riding = target?.phase === 'riding';
+  const arrived = target?.phase === 'arrived';
+  const stop = target ? target.end ? mapCoord(target.leg.toLat, target.leg.toLon)
+    : mapCoord(target.leg.fromLat, target.leg.fromLon) : null;
+  const stopLat = stop?.[0];
+  const stopLon = stop?.[1];
+  const stopKey = `${stopLat}:${stopLon}`;
+
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    setNow(Date.now());
+    liveTracker.acquire();
+    const refresh = () => setVehicles(liveTracker.snapshot());
+    refresh();
+    const unsubscribe = liveTracker.subscribe(refresh);
+    const timer = setInterval(() => setNow(Date.now()), 5000);
+    return () => {
+      setFocused(false);
+      clearInterval(timer);
+      unsubscribe();
+      liveTracker.release();
+    };
+  }, []));
+
+  useEffect(() => { previous.current = target; }, [target]);
+
+  useEffect(() => {
+    if (!resources) return;
+    setReady(false);
+    setFailed(false);
+    map.load(buildNavMapDocument({
+      mapLibreHead: resources.head, offlineBase: resources.base,
+      center: centerLat == null || centerLon == null ? null : [centerLon, centerLat],
+    }), resources.base ?? undefined);
+  }, [centerLat, centerLon, map, resources, theme]);
+
+  useEffect(() => {
+    if (!location) return;
+    if (!walkStart || distanceMeters(...walkStart, location.lat, location.lon) > 40) {
+      setWalkStart([location.lat, location.lon]);
+    }
+  }, [location, walkStart]);
+
+  useEffect(() => {
+    if (!focused || riding || arrived || !walkStart || stopLat == null || stopLon == null) return;
+    const controller = new AbortController();
+    void routeFootLocal([walkStart, [stopLat, stopLon]], controller.signal).then((coords) => {
+      if (!controller.signal.aborted) setWalkPath(coords ? { to: stopKey, coords } : undefined);
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [arrived, focused, riding, stopKey, stopLat, stopLon, walkStart]);
+
+  const ride = target && riding ? rideNavigation(target, now, vehicles, location) : null;
+  useEffect(() => {
+    if (!ready || !target) return;
+    const colors = getLineColors(target.leg.line ?? '', target.leg.mode);
+    map.evaluate(`window.__navRoute(${JSON.stringify({
+      id: `${target.leg.id}:${target.phase}`, stop, riding,
+      path: ride?.remainingPath ?? (walkPath?.to === stopKey ? walkPath.coords : []),
+      traveled: ride?.traveledPath,
+      stops: ride?.stops,
+      accent: riding ? colors.bg : scheme.primary,
+      badgeBackground: colors.bg,
+      badgeForeground: colors.fg,
+      label: target.leg.line,
+    })});`);
+    map.evaluate(`window.__navCamera(${JSON.stringify({
+      user: location ? [location.lat, location.lon] : null,
+      userHeading: location?.heading,
+      vehicle: ride?.position,
+      heading: ride?.heading ?? location?.heading,
+    })});`);
+  }, [location, map, ready, ride, riding, stop, stopKey, target, walkPath]);
+
+  const stopName = target?.end ? target.leg.toStop : target?.leg.fromStop;
+  const title = arrived ? s.notification.arrivedTitle
+    : riding ? s.compass.alightAt(stopName ?? '') : s.compass.boardAt(stopName ?? '');
+  const distance = location && stop ? Math.round(distanceMeters(location.lat, location.lon, ...stop)) : null;
+
+  function receive(raw: string) {
+    try {
+      const message = JSON.parse(raw);
+      if (message.t === 'ready') setReady(true);
+      if (message.t === 'tiles' && message.state === 'error') setFailed(true);
+    } catch { }
+  }
+
+  return (
+    <View layout={{ flex: 1, paddingBottom: insets.bottom }} style={{ background: scheme.surface }}>
+      <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
+      <View layout={{ padding: 12, gap: 6 }}>
+        {target && <Text color={scheme.onSurface}>{title}</Text>}
+        {ride?.nextStop && <Text color={scheme.onSurfaceVariant}>{`${s.compass.nextStop} · ${ride.nextStop}`}</Text>}
+        {!riding && !arrived && distance != null && (
+          <Text color={scheme.onSurfaceVariant}>{`${s.compass.distanceText(distance)} · ${s.compass.straight}`}</Text>
+        )}
+        {state === 'denied' && <Action title={s.compass.openSettingsA11y} onPress={() => { void Linking.openSettings(); }} />}
+        {(failed || resourceError) && <Action title={s.compass.mapRetry} detail={s.compass.mapFailed}
+          onPress={() => setRevision((value) => value + 1)} />}
+        {ready && <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          <Action title={s.compass.recenter} onPress={() => map.evaluate("window.__navControl('follow')")} />
+          {!riding && <Action title={s.compass.northUp} onPress={() => map.evaluate("window.__navControl('north')")} />}
+        </View>}
+        {target && (target.phase === 'approach' || target.phase === 'waiting' || target.phase === 'transfer')
+          && <Action title={s.compass.boarded} onPress={() => setBoarded(target.legIndex)} />}
+        {target && riding && <Action title={s.compass.alighted}
+          onPress={() => { setCompleted(target.legIndex); setBoarded(undefined); }} />}
+      </View>
+    </View>
+  );
+}

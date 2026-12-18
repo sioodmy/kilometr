@@ -1,0 +1,99 @@
+internal import CoreLocation
+internal import Foundation
+internal import NitroModules
+
+private func makeFix(_ location: CLLocation) -> LocationFix {
+  LocationFix(
+    latitude: location.coordinate.latitude,
+    longitude: location.coordinate.longitude,
+    accuracy: location.horizontalAccuracy,
+    speed: location.speed >= 0 ? location.speed : nil,
+    heading: location.course >= 0 ? location.course : nil,
+    timestamp: location.timestamp.timeIntervalSince1970 * 1000
+  )
+}
+
+private final class LocationPermission: NSObject, CLLocationManagerDelegate {
+  let manager = CLLocationManager()
+  var request: (any Promise<String>)?
+
+  override init() {
+    super.init()
+    manager.delegate = self
+  }
+
+  var status: String {
+    switch manager.authorizationStatus {
+    case .authorizedAlways, .authorizedWhenInUse: return "granted"
+    case .notDetermined: return "undetermined"
+    default: return "denied"
+    }
+  }
+
+  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    if status != "undetermined" {
+      let pending = request
+      request = nil
+      pending?.resolve(result: status)
+    }
+  }
+}
+
+private final class LocationWatch: NSObject, CLLocationManagerDelegate {
+  let manager = CLLocationManager()
+  let listener: any Callback<LocationFix, Void>
+
+  init(highAccuracy: Bool, distanceM: Double, listener: any Callback<LocationFix, Void>) {
+    self.listener = listener
+    super.init()
+    manager.delegate = self
+    manager.desiredAccuracy = highAccuracy ? kCLLocationAccuracyBest : kCLLocationAccuracyHundredMeters
+    manager.distanceFilter = distanceM > 0 ? distanceM : kCLDistanceFilterNone
+    manager.startUpdatingLocation()
+  }
+
+  func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    if let location = locations.last, location.horizontalAccuracy >= 0 {
+      HybridLocationAccess.latest = location
+      listener(makeFix(location))
+    }
+  }
+
+  func stop() { manager.stopUpdatingLocation() }
+}
+
+final class HybridLocationAccess: HybridLocationAccessSpec {
+  private static let permission = LocationPermission()
+  fileprivate static var latest: CLLocation?
+
+  static func getPermission() throws -> String { permission.status }
+  static func hasPrecisePermission() throws -> Bool {
+    permission.status == "granted" && permission.manager.accuracyAuthorization == .fullAccuracy
+  }
+
+  static func requestPermission() throws -> any Promise<String> {
+    let status = permission.status
+    if status != "undetermined" { return .resolved(with: status) }
+    if let pending = permission.request { return pending }
+    let pending: any Promise<String> = .pending()
+    permission.request = pending
+    permission.manager.requestWhenInUseAuthorization()
+    return pending
+  }
+
+  static func isEnabled() throws -> any Promise<Bool> {
+    .parallel { CLLocationManager.locationServicesEnabled() }
+  }
+
+  static func lastKnown() throws -> LocationFix? {
+    guard permission.status == "granted" else { return nil }
+    return (latest ?? permission.manager.location).map(makeFix)
+  }
+
+  static func watch(highAccuracy: Bool, intervalMs: Double, distanceM: Double,
+    listener: any Callback<LocationFix, Void>) throws -> any Callback<(), Void> {
+    guard permission.status == "granted" else { throw CLError(.denied) }
+    let watcher = LocationWatch(highAccuracy: highAccuracy, distanceM: distanceM, listener: listener)
+    return .native { watcher.stop() }
+  }
+}

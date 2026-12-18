@@ -1,13 +1,22 @@
 {
   "dependencies": {
-    "nitro-ui-renderer": "0.6.1",
-    "nitro-ui-navigation": "0.6.1",
-    "nitro-links": "0.6.1",
-    "nitro-ui-cli": "0.6.1",
-    "react": "19.3.0",
+    "app-offlinefiles": "workspace:*",
+    "app-raptorruntime": "workspace:*",
     "app-systempreferences": "workspace:*",
+    "fflate": "0.8.2",
+    "nitro-links": "0.6.1",
     "nitro-mmkv": "0.6.1",
-    "nitro-ui-layout-yoga": "0.6.1"
+    "nitro-sqlite": "11.0.0-alpha.2",
+    "nitro-ui-cli": "0.6.1",
+    "nitro-ui-layout-yoga": "0.6.1",
+    "nitro-ui-core": "0.6.1",
+    "nitro-ui-navigation": "0.6.1",
+    "nitro-ui-renderer": "0.6.1",
+    "react": "19.3.0",
+    "app-locationaccess": "workspace:*",
+    "app-transitmap": "workspace:*",
+    "app-journeylinks": "workspace:*",
+    "app-tripruntime": "workspace:*"
   },
   "workspaces": [
     "Modules/*"
@@ -16,7 +25,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "postinstall": "nitro-ui prepare",
+    "postinstall": "bash scripts/prepare-native.sh",
     "start": "nitro-ui start",
     "ios": "nitro-ui ios",
     "android": "nitro-ui android",

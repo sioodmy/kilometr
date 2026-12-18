@@ -1,5 +1,5 @@
 import { buildMapStyle, ROUTE_SOURCE_ID } from './mapStyle';
-import { scheme } from '../theme/tokens';
+import { scheme } from '../theme/scheme';
 
 export interface NavMapDocumentOptions {
   offlineBase: string | null;

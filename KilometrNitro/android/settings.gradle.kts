@@ -18,7 +18,7 @@ val nitro = java.util.Properties()
 val paths = file("../.nitro/android/paths.properties")
 val reader = paths.reader(Charsets.UTF_8)
 reader.use { nitro.load(it) }
-include(":app", ":runtime")
+include(":app", ":runtime", ":tracking-core", ":widgets-core")
 val runtimePath = nitro.getProperty("runtimeDirectory")
 val runtimeDirectory = file(runtimePath)
 project(":runtime").projectDir = runtimeDirectory

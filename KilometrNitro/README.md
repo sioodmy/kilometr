@@ -1,26 +1,23 @@
 # Kilometr na NitroUI
 
-Osobny target migracyjny dla iOS i Androida. Punktem odniesienia jest Kilometr z rewizji `44349655fc261127a930219be6a8d65db29b8d0a` i głównym `package-lock.json`. Ten target używa NitroUI 0.6.1, Yoga i własnego `bun.lock`.
+Target iOS i Android używa NitroUI 0.6.1, Yogi i osobnego `bun.lock`. Rewizja referencyjna aplikacji Expo to `44349655fc261127a930219be6a8d65db29b8d0a`. Identyfikator `app.kilometr.nitro` pozwala zainstalować obie aplikacje obok siebie. Dane testowe można przenieść przez eksport i import kopii zapasowej w aplikacji.
 
-Identyfikator `app.kilometr.nitro` pozwala zainstalować target obok aplikacji Expo. Expo nadal obsługuje wydania mobilne oraz PWA. Target NitroUI startuje w przeniesionej części ustawień.
+## Ścieżki aplikacji
 
-## Zakres
-
-| Ścieżka w Expo | Stan w NitroUI na Androidzie i iOS |
+| Ścieżka w Expo | Implementacja w NitroUI |
 | --- | --- |
-| `app/settings.tsx` → Aplikacja → Język | Wybór systemowy lub jeden z czterech języków. Ustawienie trafia do MMKV. |
-| `app/settings.tsx` → `app/data-sources.tsx` | Te same sekcje, katalog miast i adresy. Otwieranie linków przez system. Sekcja aktywnego miasta korzysta z domyślnego miasta Kilometra do czasu portu wyboru miasta. |
-| `app/settings.tsx` → `app/privacy.tsx` | Te same tłumaczenia polityki, odnośnik kontaktowy i komunikat błędu otwarcia. |
-| `app/_layout.tsx`, `app/onboarding.tsx`, `app/index.tsx` | Do przeniesienia są start aplikacji, onboarding, wybór miasta, wyszukiwarka i zapisane miejsca. |
-| `app/routes/`, `app/line.tsx`, `app/line-departures.tsx` | Do przeniesienia są routing RAPTOR, harmonogramy i szczegóły podróży. Natywne dane offline wymagają odpowiedników warstwy plikowej i SQLite używanej przez Expo. |
-| `app/map.tsx`, `app/live-map.tsx`, `app/news.tsx`, `app/article.tsx` | Do przeniesienia są widok MapLibre, pozycje na żywo, śledzenie podróży i komunikaty. |
-| `app/+native-intent.tsx`, `app/shared.tsx`, moduły powiadomień i widgetów | Do przeniesienia są przekierowania systemowe, udostępnianie, powiadomienia i widgety. Pozostałe sekcje ustawień i kopie zapasowe też wymagają portu. |
+| `app/onboarding.tsx`, `app/index.tsx` | Wybór miasta, pozycja GPS, wyszukiwanie, zapisane miejsca i ostatnie cele. |
+| `app/routes/`, `app/line.tsx`, `app/line-departures.tsx` | Planer RAPTOR, GTFS offline, wyszukiwanie odjazdu i przyjazdu, zapis tras, rozkłady linii i przystanków. |
+| `app/map.tsx`, `app/live-map.tsx`, nawigacja podróży | MapLibre, pobieranie paczek offline, pojazdy na żywo i nawigacja z GPS. |
+| `app/news.tsx`, `app/article.tsx`, `app/shared.tsx` | Komunikaty miejskie, artykuły, otwieranie i udostępnianie linków podróży. |
+| Powiadomienia i widgety | Wspólny monitor podróży, ochrona przesiadek, Live Updates na Androidzie, Live Activities na iOS i budzik odjazdu. |
+| `app/settings.tsx` i bilety w szczegółach trasy | Ustawienia trasowania, język, motywy, statystyki, grafika podsumowania, kopie zapasowe i bilety PDF. |
 
-Brakuje jeszcze odtworzenia ról dostępności przycisków, zaznaczania tekstu polityki prywatności i odświeżenia języka systemowego przy powrocie z tła. Trzeba sprawdzić zapis i powrót na obu platformach oraz migrację danych z istniejącej instalacji.
+PWA korzysta z istniejącego targetu Expo. Sprawdzenie aktualizacji w miejscu wymaga wersji NitroUI ze zgodnym identyfikatorem, podpisem i dostępem do danych instalacji Expo. Dla widgetów iOS oba targety Xcode wymagają profilu z grupą `group.app.kilometr.nitro`. Przypisanie linków HTTPS do aplikacji wymaga powiązania tej tożsamości z domeną.
 
-## Weryfikacja
+## Przygotowanie i weryfikacja
 
-Instalację z generowaniem projektów natywnych uruchamiaj na hoście obsługiwanym przez SDK. W przypadku Androida użyj środowiska CI zgodnie z zasadami repozytorium.
+Uruchom polecenia w `KilometrNitro/` na hoście obsługiwanym przez kompilatory Hermes z SDK. Skrypt instalacji generuje powiązania natywne. Na macOS buduje także XCFramework RAPTOR. Android kompiluje RAPTOR ze wspólnej paczki Rust przez CMake i wymaga targetów Rust `aarch64-linux-android` i `x86_64-linux-android`.
 
 ```sh
 bun install --frozen-lockfile
@@ -29,4 +26,4 @@ bun run nitro-ui bundle --platform ios --output /tmp/kilometr-nitro-ios.js
 bun run nitro-ui bundle --platform android --output /tmp/kilometr-nitro-android.js
 ```
 
-Weryfikacja na urządzeniu obejmuje zmianę języka i ponowne uruchomienie, rozwinięcie listy źródeł, otwarcie adresu operatora i powrót z przeglądarki do tej samej listy oraz otwarcie kontaktu z polityki prywatności. Porównanie należy wykonać z buildem Expo z rewizji referencyjnej.
+Weryfikacja na Androidzie i iOS powinna objąć pobranie rozkładu, ponowne wyszukanie tej samej trasy bez sieci, zapis trasy, otwarcie mapy i powrót do wyników. Na zgodnych urządzeniach sprawdź też śledzenie w tle, widżet, akcje powiadomień oraz ponowne uruchomienie z podpiętym PDF. Kompilacja bundli JavaScript na dwie platformy i testy wspólnych usług nie sprawdzają tych zachowań systemowych.

@@ -1,0 +1,44 @@
+import { useNavigation, useRoute, type StackNavigationProp } from 'nitro-ui-navigation';
+import type { Connection, Leg, RouteQuery } from '../../src/types/models';
+import type { MpkNewsItem } from '../../src/services/mpkNews';
+
+export type Routes = {
+  Welcome: undefined;
+  City: { onboarding: boolean };
+  Planner: undefined;
+  Connections: RouteQuery;
+  Connection: { connection: Connection };
+  RailTicket: { connection: Connection };
+  Timetable: undefined;
+  SavedTrips: undefined;
+  Places: undefined;
+  Place: { id?: string };
+  Lines: undefined;
+  Line: { routeId: string; line: string; leg?: Leg };
+  Departures: { line: string; stop: string; departures: number[] };
+  News: undefined;
+  Article: { item: MpkNewsItem };
+  TripMap: { connection: Connection };
+  Guide: { connection: Connection };
+  LiveMap: undefined;
+  StopBoard: { id: string; name: string };
+  Shared: { token: string };
+  NativeRoute: { url: string };
+  Settings: undefined;
+  RoutingSettings: undefined;
+  AppSettings: undefined;
+  Backup: undefined;
+  TravelStats: undefined;
+  Notifications: undefined;
+  DataSources: undefined;
+  Privacy: undefined;
+  LinkError: { title: string; message: string };
+};
+
+export function useKilometrNavigation() {
+  return useNavigation<StackNavigationProp<Routes>>();
+}
+
+export function useKilometrRoute<Name extends keyof Routes>() {
+  return useRoute<{ key: string; name: Name; params: Routes[Name] }>();
+}

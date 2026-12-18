@@ -269,6 +269,8 @@ export async function pickBackupFile(): Promise<BackupParseResult | null> {
   } catch (err) {
     console.warn('[Backup] read failed:', err);
     return { ok: false, reason: 'unreadable' };
+  } finally {
+    await FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined);
   }
 }
 

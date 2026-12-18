@@ -1,6 +1,7 @@
 node_modules/
 .nitro/
 Modules/*/nitrogen/
+Modules/RaptorRuntime/Artifacts/
 .DS_Store
 *.tsbuildinfo
 **/xcuserdata/

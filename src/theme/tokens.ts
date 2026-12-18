@@ -7,11 +7,12 @@
 // a nie dekoracja.
 import { Platform, StyleSheet } from 'react-native';
 
-import { defaultScheme, type SchemeKey } from './material';
+import type { SchemeKey } from './material';
+import { onSchemeChanged, scheme } from './scheme';
 
 export { defaultScheme, shape, type, type SchemeKey } from './material';
 
-export const scheme: Record<SchemeKey, string> = { ...defaultScheme };
+export { colors, scheme } from './scheme';
 
 // Kopia zachowuje kolory źródłowe także po wielokrotnej zmianie palety.
 type StyleSheetLike = Record<string, Record<string, unknown> | undefined>;
@@ -137,84 +138,7 @@ function repaintStyles(next: Record<SchemeKey, string>): void {
   }
 }
 
-// ─── Back-compat aliases ─────────────────────────────────────────────
-type ColorKey =
-  | 'bg'
-  | 'card'
-  | 'ink'
-  | 'muted'
-  | 'faint'
-  | 'line'
-  | 'primary'
-  | 'primaryDark'
-  | 'primarySoft'
-  | 'accent'
-  | 'accentSoft'
-  | 'success'
-  | 'successSoft'
-  | 'danger'
-  | 'dangerSoft'
-  | 'warning'
-  | 'warningSoft'
-  | 'lineTram'
-  | 'lineBus'
-  | 'lineNight'
-  | 'walk';
-
-export const colors: Record<ColorKey, string> = {
-  bg: scheme.surface,
-  card: scheme.surfaceContainer,
-  ink: scheme.onSurface,
-  muted: scheme.onSurfaceVariant,
-  faint: '#6E7875',
-  line: scheme.outlineVariant,
-  primary: scheme.primary,
-  primaryDark: '#005047',
-  primarySoft: scheme.secondaryContainer,
-  accent: scheme.tertiary,
-  accentSoft: scheme.tertiaryContainer,
-  success: scheme.success,
-  successSoft: scheme.successContainer,
-  danger: scheme.error,
-  dangerSoft: scheme.errorContainer,
-  warning: scheme.warning,
-  warningSoft: scheme.warningContainer,
-  // Functional transit line coding (high legibility on dark surfaces)
-  lineTram: '#71D8C2',
-  lineBus: '#96CCFF',
-  lineNight: '#DAB9FF',
-  walk: scheme.onSurfaceVariant,
-};
-
-/** Podmienia role i arkusze stylów; odświeżeniem ekranów zajmuje się layout. */
-export function applyScheme(next: Partial<Record<SchemeKey, string>>): void {
-  let changed = false;
-  for (const key of Object.keys(next) as SchemeKey[]) {
-    const value = next[key];
-    if (typeof value === 'string' && value && scheme[key] !== value) {
-      scheme[key] = value;
-      changed = true;
-    }
-  }
-  if (!changed) return;
-  colors.bg = scheme.surface;
-  colors.card = scheme.surfaceContainer;
-  colors.ink = scheme.onSurface;
-  colors.muted = scheme.onSurfaceVariant;
-  colors.faint = scheme.outline;
-  colors.line = scheme.outlineVariant;
-  colors.primary = scheme.primary;
-  colors.primaryDark = scheme.primaryContainer;
-  colors.primarySoft = scheme.secondaryContainer;
-  colors.accent = scheme.tertiary;
-  colors.accentSoft = scheme.tertiaryContainer;
-  colors.success = scheme.success;
-  colors.successSoft = scheme.successContainer;
-  colors.danger = scheme.error;
-  colors.dangerSoft = scheme.errorContainer;
-  colors.warning = scheme.warning;
-  colors.warningSoft = scheme.warningContainer;
-  colors.walk = scheme.onSurfaceVariant;
+onSchemeChanged(() => {
   repaintStyles(scheme);
   currentPaletteSnapshot = { ...scheme };
   if (typeof document !== 'undefined') {
@@ -223,7 +147,7 @@ export function applyScheme(next: Partial<Record<SchemeKey, string>>): void {
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', scheme.surface);
   }
-}
+});
 
 export const spacing = { xs: 6, sm: 10, md: 14, lg: 18, xl: 24, xxl: 32 } as const;
 

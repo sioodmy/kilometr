@@ -1,4 +1,6 @@
 import NitroUIApp
+import JourneyLinks
+import TripRuntime
 import NitroUIDev
 import NitroUIRuntime
 import UIKit
@@ -10,6 +12,7 @@ final class AppDelegate: NitroUIAppDelegate {
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
     nitroUIRegisterAppModules()
+    TripNotificationDelegate.install(receive: JourneyUrlInbox.receive)
     registerDevLoader()
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+if [ "$(uname -s)" = Darwin ]; then
+  ../scripts/build-rust-ios.sh
+  mkdir -p Modules/RaptorRuntime/Artifacts
+  ln -sfn "$(cd ../modules/kilometr-raptor/ios/build && pwd)/KilometrRust.xcframework" \
+    Modules/RaptorRuntime/Artifacts/KilometrRust.xcframework
+fi
+
+exec bun run nitro-ui prepare

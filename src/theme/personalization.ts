@@ -2,7 +2,8 @@ import { useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import { kvGet, kvSetStrict } from '../services/storage';
 import { readDynamicColors } from './dynamic';
-import { applyScheme, defaultScheme, type SchemeKey } from './tokens';
+import { defaultScheme, type SchemeKey } from './material';
+import { applyScheme } from './scheme';
 
 export const THEME_SEEDS = {
   teal: '#006A60',

@@ -1,10 +1,32 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <uses-permission android:name="android.permission.INTERNET" />
-  <application android:allowBackup="false" android:label="@string/app_name" android:theme="@style/NitroUITheme">
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+  <application android:allowBackup="false" android:label="@string/app_name" android:theme="@style/NitroUITheme"
+    android:networkSecurityConfig="@xml/network_security_config">
+    <receiver android:name="app.kilometr.notifications.TripNotificationReceiver" android:exported="false" />
+    <provider android:name="androidx.core.content.FileProvider"
+      android:authorities="${applicationId}.exports" android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/export_paths" />
+    </provider>
     <activity android:name=".MainActivity" android:enableOnBackInvokedCallback="true" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
         <category android:name="android.intent.category.LAUNCHER" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="kilometr" />
+      </intent-filter>
+      <intent-filter android:autoVerify="true">
+        <action android:name="android.intent.action.VIEW" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <category android:name="android.intent.category.BROWSABLE" />
+        <data android:scheme="https" android:host="kilometr.app" android:pathPrefix="/t" />
+        <data android:scheme="https" android:host="web.kilometr.app" android:pathPrefix="/shared" />
       </intent-filter>
     </activity>
   </application>

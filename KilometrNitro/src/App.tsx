@@ -1,38 +1,50 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { JourneyLinks } from 'app-journeylinks';
 import { Linking } from 'nitro-links';
 import {
   createStackNavigator,
   NavigationContainer,
-  useNavigation,
-  useRoute,
-  type StackNavigationProp,
 } from 'nitro-ui-navigation';
 import { Text, View } from 'nitro-ui-renderer';
-import { DEFAULT_CITY_ID } from '../../src/cities';
 import { LANGUAGE_OPTIONS } from '../../src/i18n/locale';
 import { PRIVACY_CONTACT_URL, PRIVACY_SECTIONS } from '../../src/privacy';
-import { defaultScheme as scheme, type } from '../../src/theme/material';
+import { loadActiveCity, useActiveCityId } from '../../src/services/cityStore';
+import { hasSeenOnboarding } from '../../src/services/onboarding';
+import { loadSettings } from '../../src/services/settings';
+import { loadNotificationPreferences, useNotificationPreferences } from '../../src/services/notifications/preferences';
+import { ensureNotificationPermission, openNotificationSettings } from '../../src/services/notifications/permissions';
+import { useCurrentLocation } from '../../src/services/currentLocation';
+import { usesNativeTransferProtection } from '../../src/services/notifications/module';
+import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
+import { setupNotifications } from '../../src/services/notifications/setup';
+import { restoreTrackedTrip, startTrackedTripListener, stopTracking } from '../../src/services/notifications/tripMonitor';
+import { getThemePresets, initTheme, setThemeSetting, THEME_SEEDS, useThemeSetting } from '../../src/theme/personalization';
+import { sharedTripPath } from '../../src/sharing/links';
+import { scheme } from '../../src/theme/scheme';
+import { type } from '../../src/theme/material';
 import { DataSources } from './DataSources';
 import { Action, Page } from './layout';
 import { initializeLocale, selectLocale, useSelectedLocale, useStrings } from './locale';
+import { useKilometrNavigation, useKilometrRoute, type Routes } from './navigation';
+import { CityPicker, ConnectionDetails, Connections, Planner, SavedTrips, Timetable, Welcome } from './Planner';
+import { Departures, Lines, LineTimetable } from './Timetables';
+import { Article, News } from './News';
+import { EditPlace, Places } from './Places';
+import { TripMap, LiveMap, Guide, StopBoard } from './Maps';
+import { SharedJourney } from './SharedJourney';
+import { RoutingPreferences } from './RoutingSettings';
+import { registerTrackedTripCleanup } from './platform/tracking';
+import { NativeRoute } from './NativeRoute';
+import { Backup } from './Backup';
+import { RailTicket } from './RailTicket';
+import { TravelStats } from './TravelStats';
 
-type LinkError = { title: string; message: string };
-type Routes = {
-  Settings: undefined;
-  AppSettings: undefined;
-  DataSources: undefined;
-  Privacy: undefined;
-  LinkError: LinkError;
-};
+type LinkError = Routes['LinkError'];
 
 const Stack = createStackNavigator<Routes>();
 
-function useSettingsNavigation() {
-  return useNavigation<StackNavigationProp<Routes>>();
-}
-
 function useOpenLink() {
-  const navigation = useSettingsNavigation();
+  const navigation = useKilometrNavigation();
   return useCallback((url: string, error: LinkError) => {
     void Linking.openURL(url).catch(() => navigation.navigate('LinkError', error));
   }, [navigation]);
@@ -40,16 +52,21 @@ function useOpenLink() {
 
 function Settings() {
   const s = useStrings();
-  const navigation = useSettingsNavigation();
+  const navigation = useKilometrNavigation();
+  const city = useActiveCityId();
   const setting = useSelectedLocale();
   const language = LANGUAGE_OPTIONS.find((option) => option.value === setting)?.label ?? 'langSystem';
 
   return (
     <Page>
+      <Action title={s.settings.planningTitle} onPress={() => navigation.push('RoutingSettings')} />
       <Action title={s.settings.sectionApp} detail={s.settings[language]}
         onPress={() => navigation.push('AppSettings')} />
+      <Action title={s.settings.offlineTitle} onPress={() => navigation.push('Timetable')} />
+      <Action title={s.settings.backupTitle} detail={s.settings.backupSummary} onPress={() => navigation.push('TravelStats')} />
+      <Action title={s.notificationPrefs.title} onPress={() => navigation.push('Notifications')} />
       <Action title={s.dataSources.title}
-        detail={`${s.dataSources.menuDetail} · ${s.city.portal(DEFAULT_CITY_ID)}`}
+        detail={`${s.dataSources.menuDetail} · ${s.city.portal(city)}`}
         onPress={() => navigation.push('DataSources')} />
       <Action title={s.landing.privacy.linkLabel} detail={s.landing.privacy.locationTitle}
         onPress={() => navigation.push('Privacy')} />
@@ -57,9 +74,40 @@ function Settings() {
   );
 }
 
+function Notifications() {
+  const s = useStrings().notificationPrefs;
+  const { prefs: preferences, update } = useNotificationPreferences();
+  return (
+    <Page>
+      <Action title={s.trackTitle} detail={s.trackHint} selected={preferences.trackingEnabled}
+        onPress={() => {
+          void (async () => {
+            if (!preferences.trackingEnabled && !(await ensureNotificationPermission())) {
+              await openNotificationSettings();
+              return;
+            }
+            await update({ trackingEnabled: !preferences.trackingEnabled });
+          })().catch(console.error);
+        }} />
+      <Action title={s.liveTitle} detail={s.liveHint} selected={preferences.liveProgressEnabled}
+        onPress={() => { void update({ liveProgressEnabled: !preferences.liveProgressEnabled }); }} />
+      <Action title={s.disruptionTitle} detail={s.disruptionHint} selected={preferences.disruptionAlertsEnabled}
+        onPress={() => { void update({ disruptionAlertsEnabled: !preferences.disruptionAlertsEnabled }); }} />
+      <Action title={s.openNotificationSettings} onPress={() => { void openNotificationSettings(); }} />
+    </Page>
+  );
+}
+
+function TripLocation() {
+  const { trip } = useTrackedTrip();
+  useCurrentLocation(Boolean(trip?.protectionEnabled) && !usesNativeTransferProtection(), true);
+  return null;
+}
+
 function AppSettings() {
   const s = useStrings();
   const setting = useSelectedLocale();
+  const theme = useThemeSetting();
   return (
     <Page>
       <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>{s.settings.langTitle}</Text>
@@ -73,6 +121,14 @@ function AppSettings() {
               if (option.value !== setting) void selectLocale(option.value);
             }}
           />
+        ))}
+      </View>
+      <View layout={{ gap: 8 }}>
+        <Action title={s.personalization.system} selected={theme === 'system'}
+          onPress={() => { void setThemeSetting('system').catch(console.error); }} />
+        {(Object.keys(getThemePresets()) as (keyof typeof THEME_SEEDS)[]).map((preset) => (
+          <Action key={preset} title={s.personalization[preset]} selected={theme === preset}
+            onPress={() => { void setThemeSetting(preset).catch(console.error); }} />
         ))}
       </View>
     </Page>
@@ -108,17 +164,17 @@ function Privacy() {
 
 function Sources() {
   const d = useStrings().dataSources;
+  const city = useActiveCityId();
   const openLink = useOpenLink();
   const open = useCallback((url: string) => {
     openLink(url, { title: d.openErrorTitle, message: d.openErrorBody });
   }, [d, openLink]);
-  return <DataSources cityId={DEFAULT_CITY_ID} onOpen={open} />;
+  return <DataSources cityId={city} onOpen={open} />;
 }
 
 function LinkErrorScreen() {
-  const { params } = useRoute();
-  const { title, message } = params as LinkError;
-  const navigation = useSettingsNavigation();
+  const { params: { title, message } } = useKilometrRoute<'LinkError'>();
+  const navigation = useKilometrNavigation();
   const s = useStrings();
   return (
     <Page>
@@ -130,25 +186,92 @@ function LinkErrorScreen() {
 }
 
 export function App() {
-  const [ready, setReady] = useState(false);
+  const [initialRoute, setInitialRoute] = useState<'Welcome' | 'Planner'>();
+  const [navigatorReady, setNavigatorReady] = useState(false);
+  const navigator = useRef<ComponentRef<typeof NavigationContainer>>(null);
   const s = useStrings();
 
   useEffect(() => {
     let active = true;
-    void initializeLocale()
-      .catch((error: unknown) => console.error(error))
-      .finally(() => {
-        if (active) setReady(true);
-      });
-    return () => { active = false; };
+    void Promise.allSettled([
+      hasSeenOnboarding(),
+      loadActiveCity({ skipStoreSwap: true }),
+      initializeLocale(),
+      loadSettings(),
+      initTheme(),
+      loadNotificationPreferences(),
+    ]).then(([onboarding]) => {
+      if (active) setInitialRoute(onboarding.status === 'fulfilled' && onboarding.value ? 'Planner' : 'Welcome');
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  if (!ready) return <View layout={{ flex: 1 }} style={{ background: scheme.surface }} />;
+  useEffect(() => {
+    if (!initialRoute) return;
+    registerTrackedTripCleanup(stopTracking);
+    startTrackedTripListener();
+    void setupNotifications().catch(console.error);
+    void restoreTrackedTrip().catch(console.error);
+  }, [initialRoute]);
+
+  useEffect(() => {
+    if (!navigatorReady || !initialRoute) return;
+    return JourneyLinks.observe((url) => {
+      const path = sharedTripPath(url);
+      if (path) {
+        const token = new URL(path, 'https://kilometr.app').searchParams.get('trip') ?? '';
+        navigator.current?.resetRoot({
+          index: 1,
+          routes: [{ name: initialRoute }, { name: 'Shared', params: { token } }],
+        });
+        return;
+      }
+      try {
+        const link = new URL(url);
+        if (link.protocol !== 'kilometr:') return;
+        if (link.hostname === 'routes') navigator.current?.navigate('NativeRoute', { url });
+        else if (link.searchParams.get('places') === '1') navigator.current?.navigate('Places');
+        else if (link.searchParams.get('search') === '1') navigator.current?.navigate('Planner');
+      } catch {
+        // System może przekazać URI o schemacie nieobsługiwanym przez aplikację.
+      }
+    });
+  }, [initialRoute, navigatorReady]);
+
+  if (!initialRoute) return <View layout={{ flex: 1 }} style={{ background: scheme.surface }} />;
   return (
-    <NavigationContainer>
-      <Stack.Navigator initialRouteName="Settings">
+    <NavigationContainer ref={navigator} onReady={() => setNavigatorReady(true)}>
+      <TripLocation />
+      <Stack.Navigator initialRouteName={initialRoute}>
+        <Stack.Screen name="Welcome" component={Welcome} options={{ headerShown: false }} />
+        <Stack.Screen name="City" component={CityPicker} options={{ title: s.onboarding.cityTitle }} />
+        <Stack.Screen name="Planner" component={Planner} options={{ title: s.home.title }} />
+        <Stack.Screen name="Connections" component={Connections} options={{ title: s.routes.title }} />
+        <Stack.Screen name="Connection" component={ConnectionDetails} options={{ title: s.routeDetails.title }} />
+        <Stack.Screen name="RailTicket" component={RailTicket} options={{ title: s.railTickets.attachedTitle }} />
+        <Stack.Screen name="Timetable" component={Timetable} options={{ title: s.settings.offlineTitle }} />
+        <Stack.Screen name="SavedTrips" component={SavedTrips} options={{ title: s.home.tabSaved }} />
+        <Stack.Screen name="Places" component={Places} options={{ title: s.places.manageTitle }} />
+        <Stack.Screen name="Place" component={EditPlace} options={{ title: s.places.manageTitle }} />
+        <Stack.Screen name="Lines" component={Lines} options={{ title: s.lineTimetable.title }} />
+        <Stack.Screen name="Line" component={LineTimetable} options={{ title: s.lineTimetable.title }} />
+        <Stack.Screen name="Departures" component={Departures} options={{ title: s.lineTimetable.departures }} />
+        <Stack.Screen name="News" component={News} options={{ title: s.news.title }} />
+        <Stack.Screen name="Article" component={Article} options={{ title: s.news.title }} />
+        <Stack.Screen name="TripMap" component={TripMap} options={{ title: s.map.title }} />
+        <Stack.Screen name="Guide" component={Guide} options={{ title: s.compass.journeyTitle }} />
+        <Stack.Screen name="LiveMap" component={LiveMap} options={{ title: s.home.liveMapA11y }} />
+        <Stack.Screen name="StopBoard" component={StopBoard} options={{ title: s.liveMap.stopBoardTitle }} />
+        <Stack.Screen name="Shared" component={SharedJourney} options={{ title: s.share.itinerary }} />
+        <Stack.Screen name="NativeRoute" component={NativeRoute} options={{ title: s.routes.title }} />
         <Stack.Screen name="Settings" component={Settings} options={{ title: s.settings.title }} />
+        <Stack.Screen name="RoutingSettings" component={RoutingPreferences} options={{ title: s.settings.planningTitle }} />
         <Stack.Screen name="AppSettings" component={AppSettings} options={{ title: s.settings.sectionApp }} />
+        <Stack.Screen name="Backup" component={Backup} options={{ title: s.settings.backupTitle }} />
+        <Stack.Screen name="TravelStats" component={TravelStats} options={{ title: s.settings.backupTitle }} />
+        <Stack.Screen name="Notifications" component={Notifications} options={{ title: s.notificationPrefs.title }} />
         <Stack.Screen name="DataSources" component={Sources} options={{ title: s.dataSources.title }} />
         <Stack.Screen name="Privacy" component={Privacy} options={{ title: s.landing.privacy.linkLabel }} />
         <Stack.Screen name="LinkError" component={LinkErrorScreen}

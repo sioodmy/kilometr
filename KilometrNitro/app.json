@@ -1,4 +1,5 @@
 {
   "name": "KilometrNitro",
-  "layoutEngine": "nitro-ui-layout-yoga"
+  "layoutEngine": "nitro-ui-layout-yoga",
+  "bundler": { "plugins": ["./scripts/platform-modules.ts"] }
 }

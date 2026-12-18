@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { List, ListDataSource, Text, View, useSafeAreaInsets, type ListRenderers } from 'nitro-ui-renderer';
 import { CITIES, type CityId } from '../../src/cities';
 import { cityDataSource, getDataSourceSections, type DataSource } from '../../src/dataSources';
-import { defaultScheme as scheme, type } from '../../src/theme/material';
+import { scheme } from '../../src/theme/scheme';
+import { type } from '../../src/theme/material';
 import { Action } from './layout';
 import { useStrings } from './locale';
 

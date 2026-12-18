@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "transitmap"
+  ],
+  "apple": {
+    "moduleName": "TransitMap"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "transitmap"
+    ],
+    "cxxLibName": "TransitMap"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

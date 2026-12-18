@@ -10,6 +10,7 @@
 		B8A55E013070000000000002 /* NitroUIFramework.c in Sources */ = {isa = PBXBuildFile; fileRef = B8A55E023070000000000002 /* NitroUIFramework.c */; settings = {COMPILER_FLAGS = "-w -fno-modules -DSTATIC_HERMES -DNDEBUG -fno-strict-aliasing -fno-strict-overflow -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/nitro-hermes/Generated/include\" -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/nitro-hermes/hermes/include\" -I\"$(NITRO_PROJECT_ROOT)/.nitro/native/nitro-ui-runtime/Sources/NitroUIRuntimeCxx/include\""; }; };
 		B8A55E013070000000000001 /* NitroUIImages.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B8A55E023070000000000001 /* NitroUIImages.xcassets */; };
 		B85AAA02305B23CA002C8DF6 /* NitroUIApp in Frameworks */ = {isa = PBXBuildFile; productRef = B85AAA01305B23CA002C8DF6 /* NitroUIApp */; };
+		D73B2A912B98000000000006 = {isa = PBXBuildFile; fileRef = D73B2A912B98000000000004; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -17,6 +18,7 @@
 		B8A55E023070000000000001 /* NitroUIImages.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = NitroUIImages.xcassets; sourceTree = DERIVED_FILE_DIR; };
 		AABBCCDD0000000000000001 = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "../.nitro/NitroUI.xcconfig"; sourceTree = "<group>"; };
 		B85AA9E8305B1D50002C8DF6 /* NitroUI.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "NitroUI.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		D73B2A912B98000000000004 = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = "KilometrWidgets.appex"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -24,9 +26,11 @@
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Info.plist,
+				Kilometr.entitlements,
 			);
 			target = B85AA9E7305B1D50002C8DF6 /* NitroUI */;
 		};
+		D73B2A912B98000000000003 = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (Info.plist, KilometrWidgets.entitlements, ); target = D73B2A912B98000000000001; };
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -38,6 +42,7 @@
 			path = "NitroUI";
 			sourceTree = "<group>";
 		};
+		D73B2A912B98000000000002 = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (D73B2A912B98000000000003, ); path = KilometrWidgets; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -47,7 +52,12 @@
 				B85AAA02305B23CA002C8DF6 /* NitroUIApp in Frameworks */,
 			);
 		};
+		D73B2A912B9800000000000B = {isa = PBXFrameworksBuildPhase; files = (); };
 /* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		D73B2A912B98000000000005 = {isa = PBXCopyFilesBuildPhase; dstPath = ""; dstSubfolderSpec = 13; files = (D73B2A912B98000000000006, ); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXGroup section */
 		B85AA9DF305B1D50002C8DF6 = {
@@ -56,6 +66,7 @@
 				B8A55E023070000000000002 /* NitroUIFramework.c */,
 				B8A55E023070000000000001 /* NitroUIImages.xcassets */,
 				B85AA9EA305B1D50002C8DF6 /* NitroUI */,
+				D73B2A912B98000000000002,
 				B85AA9E9305B1D50002C8DF6 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -63,12 +74,21 @@
 		B85AA9E9305B1D50002C8DF6 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				D73B2A912B98000000000004,
 				B85AA9E8305B1D50002C8DF6 /* NitroUI.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
+
+/* Begin PBXContainerItemProxy section */
+		D73B2A912B98000000000007 = {isa = PBXContainerItemProxy; containerPortal = B85AA9E0305B1D50002C8DF6; proxyType = 1; remoteGlobalIDString = D73B2A912B98000000000001; remoteInfo = KilometrWidgets; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		D73B2A912B98000000000008 = {isa = PBXTargetDependency; target = D73B2A912B98000000000001; targetProxy = D73B2A912B98000000000007; };
+/* End PBXTargetDependency section */
 
 /* Begin PBXNativeTarget section */
 		B85AA9E7305B1D50002C8DF6 /* NitroUI */ = {
@@ -78,6 +98,7 @@
 				B8F1E2D3307A1B2C00C4D5E6 /* Bundle JavaScript */,
 				B85AA9E4305B1D50002C8DF6 /* Sources */,
 				B85AA9E5305B1D50002C8DF6 /* Frameworks */,
+				D73B2A912B98000000000005,
 				B85AA9E6305B1D50002C8DF6 /* Resources */,
 			);
 			buildRules = (
@@ -85,6 +106,7 @@
 			fileSystemSynchronizedGroups = (
 				B85AA9EA305B1D50002C8DF6 /* NitroUI */,
 			);
+			dependencies = (D73B2A912B98000000000008, );
 			name = "NitroUI";
 			packageProductDependencies = (
 				B85AAA01305B23CA002C8DF6 /* NitroUIApp */,
@@ -92,6 +114,18 @@
 			productName = "NitroUI";
 			productReference = B85AA9E8305B1D50002C8DF6 /* NitroUI.app */;
 			productType = "com.apple.product-type.application";
+		};
+		D73B2A912B98000000000001 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D73B2A912B9800000000000C;
+			buildPhases = (D73B2A912B98000000000009, D73B2A912B9800000000000B, D73B2A912B9800000000000A, );
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (D73B2A912B98000000000002, );
+			name = KilometrWidgets;
+			productName = KilometrWidgets;
+			productReference = D73B2A912B98000000000004;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -113,6 +147,9 @@
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
+				pl,
+				de,
+				uk,
 				Base,
 			);
 			mainGroup = B85AA9DF305B1D50002C8DF6;
@@ -126,6 +163,7 @@
 			projectRoot = "";
 			targets = (
 				B85AA9E7305B1D50002C8DF6 /* NitroUI */,
+				D73B2A912B98000000000001 /* KilometrWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -137,6 +175,7 @@
 				B8A55E013070000000000001 /* NitroUIImages.xcassets in Resources */,
 			);
 		};
+		D73B2A912B9800000000000A = {isa = PBXResourcesBuildPhase; files = (); };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
@@ -170,6 +209,7 @@
 				B8A55E013070000000000002 /* NitroUIFramework.c in Sources */,
 			);
 		};
+		D73B2A912B98000000000009 = {isa = PBXSourcesBuildPhase; files = (); };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
@@ -178,6 +218,7 @@
 			baseConfigurationReference = AABBCCDD0000000000000001;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
+				CODE_SIGN_ENTITLEMENTS = NitroUI/Kilometr.entitlements;
 				PRODUCT_BUNDLE_IDENTIFIER = app.kilometr.nitro;
 				MARKETING_VERSION = 1.0.0;
 				CURRENT_PROJECT_VERSION = 1;
@@ -208,6 +249,7 @@
 			baseConfigurationReference = AABBCCDD0000000000000001;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
+				CODE_SIGN_ENTITLEMENTS = NitroUI/Kilometr.entitlements;
 				PRODUCT_BUNDLE_IDENTIFIER = app.kilometr.nitro;
 				MARKETING_VERSION = 1.0.0;
 				CURRENT_PROJECT_VERSION = 1;
@@ -286,7 +328,7 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
@@ -344,13 +386,51 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
 				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		D73B2A912B9800000000000D = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KilometrWidgets/KilometrWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = KilometrWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.kilometr.nitro.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		D73B2A912B9800000000000E = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = KilometrWidgets/KilometrWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = KilometrWidgets/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.4;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks", );
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.kilometr.nitro.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -373,6 +453,7 @@
 			);
 			defaultConfigurationName = Release;
 		};
+		D73B2A912B9800000000000C = {isa = XCConfigurationList; buildConfigurations = (D73B2A912B9800000000000D, D73B2A912B9800000000000E, ); defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
