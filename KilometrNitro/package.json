@@ -1,0 +1,29 @@
+{
+  "dependencies": {
+    "nitro-ui-renderer": "0.6.1",
+    "nitro-ui-navigation": "0.6.1",
+    "nitro-links": "0.6.1",
+    "nitro-ui-cli": "0.6.1",
+    "react": "19.3.0",
+    "app-systempreferences": "workspace:*",
+    "nitro-mmkv": "0.6.1",
+    "nitro-ui-layout-yoga": "0.6.1"
+  },
+  "workspaces": [
+    "Modules/*"
+  ],
+  "name": "kilometr-nitro",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "postinstall": "nitro-ui prepare",
+    "start": "nitro-ui start",
+    "ios": "nitro-ui ios",
+    "android": "nitro-ui android",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "typescript": "7.0.2"
+  }
+}

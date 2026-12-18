@@ -11,6 +11,31 @@ export type Locale = 'pl' | 'en' | 'de' | 'uk';
 export type LocaleSetting = Locale | 'system';
 export type { Strings };
 
+export const LOCALE_STORE_KEY = 'kilometr.locale.v1';
+
+export const LANGUAGE_OPTIONS = [
+  { value: 'system', label: 'langSystem' },
+  { value: 'pl', label: 'langPolish' },
+  { value: 'en', label: 'langEnglish' },
+  { value: 'de', label: 'langGerman' },
+  { value: 'uk', label: 'langUkrainian' },
+] as const satisfies readonly { value: LocaleSetting; label: keyof Strings['settings'] }[];
+
+export function parseLocaleSetting(value: string | null | undefined): LocaleSetting {
+  return LANGUAGE_OPTIONS.find((option) => option.value === value)?.value ?? 'system';
+}
+
+export function resolveDeviceLocale(languageTags: Iterable<string>): Locale {
+  for (const tag of languageTags) {
+    const code = tag.toLowerCase();
+    if (code.startsWith('pl')) return 'pl';
+    if (code.startsWith('en')) return 'en';
+    if (code.startsWith('de')) return 'de';
+    if (code.startsWith('uk') || code.startsWith('ua')) return 'uk';
+  }
+  return 'pl';
+}
+
 const loadedDicts: Partial<Record<Locale, Strings>> = { pl };
 const dictLoads = new Map<Locale, Promise<Strings>>();
 
