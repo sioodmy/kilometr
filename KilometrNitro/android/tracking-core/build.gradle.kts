@@ -8,7 +8,8 @@ val raptor = rootProject.file("../../modules/kilometr-raptor/android/src/main/ja
 val expoModules = listOf("**/KilometrTrackingModule.kt", "**/DepartureAlarmModule.kt",
   "**/PredictiveBackModule.kt", "**/KilometrRaptorModule.kt", "**/ExpoTripAlertScheduler.kt")
 val sharedTrackingSources by tasks.registering(Sync::class) {
-  from(tracking.resolve("java"), raptor) { exclude(expoModules) }
+  from(tracking.resolve("java"), raptor)
+  exclude(expoModules)
   into(layout.buildDirectory.dir("generated/sources/tracking"))
 }
 
