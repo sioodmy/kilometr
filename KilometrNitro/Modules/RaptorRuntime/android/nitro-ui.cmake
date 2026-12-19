@@ -27,6 +27,7 @@ add_custom_command(
   OUTPUT "${RAPTOR_LIBRARY}"
   COMMAND "${CMAKE_COMMAND}" -E env
     "CARGO_TARGET_${RAPTOR_CARGO_ENV}_LINKER=${RAPTOR_LINKER}"
+    "CARGO_TARGET_${RAPTOR_CARGO_ENV}_RUSTFLAGS=-C link-arg=-Wl,-soname,libkilometr_raptor.so"
     "${RAPTOR_CARGO}" build --lib --locked --release --target "${RAPTOR_TARGET}"
     --target-dir "${RAPTOR_BUILD}" --manifest-path "${RAPTOR_CRATE}/Cargo.toml"
   DEPENDS ${RAPTOR_SOURCES} "${RAPTOR_CRATE}/Cargo.lock" "${RAPTOR_CRATE}/Cargo.toml"
@@ -34,6 +35,6 @@ add_custom_command(
 )
 add_custom_target(KilometrRustBuild DEPENDS "${RAPTOR_LIBRARY}")
 add_library(KilometrRust SHARED IMPORTED)
-set_target_properties(KilometrRust PROPERTIES IMPORTED_LOCATION "${RAPTOR_LIBRARY}")
+set_target_properties(KilometrRust PROPERTIES IMPORTED_LOCATION "${RAPTOR_LIBRARY}" IMPORTED_SONAME "libkilometr_raptor.so")
 add_dependencies(RaptorRuntime KilometrRustBuild)
 target_link_libraries(RaptorRuntime KilometrRust log dl m)
