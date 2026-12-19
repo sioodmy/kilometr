@@ -18,11 +18,16 @@ import { useStrings } from './locale';
 import { requestForegroundPermissionsAsync } from './platform/location';
 import { Linking } from './platform/runtime';
 
-export function TripTracking({ connection, trackedId = connection.id }: { connection: Connection; trackedId?: string }) {
+export function TripTracking({ connection, trackedId = connection.id, shared = false }: {
+  connection: Connection;
+  trackedId?: string;
+  shared?: boolean;
+}) {
   const s = useStrings();
   const { trip, progress } = useTrackedTrip();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<'notification' | 'location' | 'failed'>();
+  const [confirmShared, setConfirmShared] = useState(false);
   const active = trip?.id === trackedId;
   const alternative = active ? trip.transfer?.alternative : undefined;
 
@@ -76,10 +81,21 @@ export function TripTracking({ connection, trackedId = connection.id }: { connec
   return (
     <>
       <Action icon={active ? 'notifications-off' : 'notifications-active'}
-        title={active ? s.routes.stopTrackingTripA11y : s.routes.trackTripA11y}
-        detail={active && progress ? progress.nextStop ?? progress.stopName : undefined}
-        selected={active} onPress={() => { void changeTracking(false); }} />
-      {hasTransfer(connection) && !(active && trip.protectionEnabled) && (
+        title={shared ? active ? s.share.followActiveTitle : s.share.follow
+          : active ? s.routes.stopTrackingTripA11y : s.routes.trackTripA11y}
+        detail={active && progress ? progress.nextStop ?? progress.stopName : shared ? s.share.followHint : undefined}
+        selected={active} disabled={busy} onPress={() => {
+          if (shared && trip && !active) setConfirmShared(true);
+          else void changeTracking(false);
+        }} />
+      {confirmShared && shared && trip && !active && (
+        <>
+          <Action icon="notifications-active" title={s.share.replaceTitle} detail={s.share.replaceBody}
+            selected onPress={() => { setConfirmShared(false); void changeTracking(false); }} />
+          <Action title={s.common.cancel} onPress={() => setConfirmShared(false)} />
+        </>
+      )}
+      {!shared && hasTransfer(connection) && !(active && trip.protectionEnabled) && (
         <Action icon="verified-user" title={s.transferGuard.start} detail={s.transferGuard.startBody}
           onPress={() => { void changeTracking(true); }} />
       )}

@@ -290,7 +290,7 @@ export function App() {
         <Stack.Screen name="Guide" component={Guide} options={{ title: s.compass.journeyTitle }} />
         <Stack.Screen name="LiveMap" component={LiveMap} options={{ title: s.home.liveMapA11y }} />
         <Stack.Screen name="StopBoard" component={StopBoard} options={{ title: s.liveMap.stopBoardTitle }} />
-        <Stack.Screen name="Shared" component={SharedJourney} options={{ title: s.share.itinerary }} />
+        <Stack.Screen name="Shared" component={SharedJourney} options={{ headerShown: false }} />
         <Stack.Screen name="NativeRoute" component={NativeRoute} options={{ title: s.routes.title }} />
         <Stack.Screen name="Settings" component={Settings} options={{ headerShown: false }} />
         <Stack.Screen name="RoutingSettings" component={RoutingPreferences} options={{ title: s.settings.planningTitle }} />

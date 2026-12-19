@@ -452,29 +452,29 @@ export function Planner() {
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <Page standalone gap={12}>
-      <HomeTopBar city={city} onCity={() => navigation.push('City', { onboarding: false })}
-        onMap={() => navigation.push('LiveMap')} onNews={() => navigation.push('News')}
-        onSettings={() => navigation.push('Settings')} />
-      <Text fontSize={36} lineHeight={42} fontWeight="bold" color={scheme.onSurface}>{s.home.title}</Text>
-      {trip && (
-        <Action icon="near-me" title={s.widgets.trackingTitle} detail={trip.toTitle} selected
-          onPress={() => navigation.push('Connection', { connection: trip.connection })} />
-      )}
-      {data.state !== 'ready' && !updating && <TimetableStatus />}
-      {gps === 'failed' && <Action icon="my-location" title={s.routes.gpsFailTitle} detail={s.routes.gpsFailBody}
-        onPress={() => navigation.push('PlannerSearch', { field: 'from' })} />}
-      <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')}
-        onAdd={() => navigation.push('Place', {})} onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })} />
-      <HomeTabs saved={savedTab} count={savedRoutes.length} onChange={setSavedTab} />
-      {savedTab ? (
-        savedRoutes.length ? savedRoutes.map(({ id, connection }) => (
-          <ConnectionCard key={id} connection={connection} onPress={() => navigation.push('Connection', { connection })} />
-        )) : <HomeEmpty title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
-      ) : (
-        recent.length ? recent.map((item) => (
-          <Action icon="history" key={item.id} title={item.title} onPress={() => selectDestination({ ...item, kind: 'place' })} />
-        )) : <HomeEmpty title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
-      )}
+        <HomeTopBar city={city} onCity={() => navigation.push('City', { onboarding: false })}
+          onMap={() => navigation.push('LiveMap')} onNews={() => navigation.push('News')}
+          onSettings={() => navigation.push('Settings')} />
+        <Text fontSize={36} lineHeight={42} fontWeight="bold" color={scheme.onSurface}>{s.home.title}</Text>
+        {trip && (
+          <Action icon="near-me" title={s.widgets.trackingTitle} detail={trip.toTitle} selected
+            onPress={() => navigation.push('Connection', { connection: trip.connection })} />
+        )}
+        {data.state !== 'ready' && !updating && <TimetableStatus />}
+        {gps === 'failed' && <Action icon="my-location" title={s.routes.gpsFailTitle} detail={s.routes.gpsFailBody}
+          onPress={() => navigation.push('PlannerSearch', { field: 'from' })} />}
+        <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')}
+          onAdd={() => navigation.push('Place', {})} onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })} />
+        <HomeTabs saved={savedTab} count={savedRoutes.length} onChange={setSavedTab} />
+        {savedTab ? (
+          savedRoutes.length ? savedRoutes.map(({ id, connection }) => (
+            <ConnectionCard key={id} connection={connection} onPress={() => navigation.push('Connection', { connection })} />
+          )) : <HomeEmpty title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
+        ) : (
+          recent.length ? recent.map((item) => (
+            <Action icon="history" key={item.id} title={item.title} onPress={() => selectDestination({ ...item, kind: 'place' })} />
+          )) : <HomeEmpty title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
+        )}
       </Page>
       <HomeDock origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
         customOrigin={from?.source === 'manual'} needsOrigin={gps === 'failed'} updating={updating}
@@ -720,53 +720,53 @@ export function Connections() {
         <IconButton icon="tune" label={s.routesFilters.title} selected={filters} onPress={() => setFilters(!filters)} />
       </ScreenHeader>
       <Page horizontal={14} gap={10}>
-      <View layout={{ padding: 14, gap: 7 }}
-        style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
-        <Caption text={route.current.fromTitle} />
-        <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{route.current.toTitle}</Text>
-      </View>
-      {choosingTime && <TripTime onCancel={() => setChoosingTime(false)} onConfirm={({ mode, seconds }) => {
-        setChoosingTime(false);
-        changeQuery({ departureTimeSec: mode === 'departure' ? seconds : undefined,
-          arriveBySec: mode === 'arrival' ? seconds : undefined });
-      }} />}
-      {filters && (
-        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {(['all', 'tram', 'bus'] as const).map((modes) => (
-            <Action key={modes} title={modes === 'all' ? s.routesFilters.allVehicles : modes === 'tram' ? s.routesBar.modeTram : s.routesBar.modeBus}
-              selected={(route.current.modes ?? 'all') === modes} onPress={() => changeQuery({ modes })} />
-          ))}
-          <Action title={s.routesFilters.directOnly} selected={route.current.maxTransfers === 0}
-            onPress={() => changeQuery({ maxTransfers: route.current.maxTransfers === 0 ? params.maxTransfers : 0 })} />
-          <Action title={s.routesFilters.liveOnly} selected={liveOnly} onPress={() => setLiveOnly(!liveOnly)} />
+        <View layout={{ padding: 14, gap: 7 }}
+          style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
+          <Caption text={route.current.fromTitle} />
+          <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{route.current.toTitle}</Text>
         </View>
-      )}
-      {result.loading && <Caption text={s.routes.searching} />}
-      {result.issue === 'failed' && <Action title={s.common.retry} detail={s.routes.calcFail} onPress={() => setRetry(retry + 1)} />}
-      {(result.issue === 'local' || result.issue === 'rail') && (
-        <Action title={s.routes.downloadAction}
-          detail={result.issue === 'rail' ? s.settings.railTitle : s.routes.noTimetable}
-          onPress={() => navigation.push('Timetable')} />
-      )}
-      {!result.loading && !result.issue && !result.connections.length && <Caption text={s.routes.emptyNone} />}
-      {liveOnly && result.connections.length > 0 && !groups.length && <Caption text={s.routes.emptyFiltered} />}
-      {result.connections.length > 0 && !result.loading && route.current.arriveBySec === undefined && older !== 'empty' && (
-        <Action title={older === 'loading' ? s.routes.earlierLoading : s.routes.earlierAction}
-          detail={older === 'failed' ? s.routes.earlierRetry : undefined}
-          disabled={older === 'loading' || more === 'loading'} onPress={() => { void loadMore(true); }} />
-      )}
-      {groups.map((group) => (
-        <View key={group.key} layout={{ gap: 3 }}>
-          <ConnectionCard connection={group.primary} onPress={() => openConnection(group, group.primary)} />
-          {group.alternatives.length > 0 &&
-            <ConnectionVariants options={group.alternatives} onSelect={(connection) => openConnection(group, connection)} />}
-        </View>
-      ))}
-      {result.connections.length > 0 && !result.loading && more !== 'empty' && (
-        <Action title={more === 'loading' ? s.routes.loadingMore : route.current.arriveBySec === undefined ? s.leg.swapLater : s.routes.earlierAction}
-          detail={more === 'failed' ? s.routes.moreFail : undefined}
-          disabled={more === 'loading' || older === 'loading'} onPress={() => { void loadMore(false); }} />
-      )}
+        {choosingTime && <TripTime onCancel={() => setChoosingTime(false)} onConfirm={({ mode, seconds }) => {
+          setChoosingTime(false);
+          changeQuery({ departureTimeSec: mode === 'departure' ? seconds : undefined,
+            arriveBySec: mode === 'arrival' ? seconds : undefined });
+        }} />}
+        {filters && (
+          <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {(['all', 'tram', 'bus'] as const).map((modes) => (
+              <Action key={modes} title={modes === 'all' ? s.routesFilters.allVehicles : modes === 'tram' ? s.routesBar.modeTram : s.routesBar.modeBus}
+                selected={(route.current.modes ?? 'all') === modes} onPress={() => changeQuery({ modes })} />
+            ))}
+            <Action title={s.routesFilters.directOnly} selected={route.current.maxTransfers === 0}
+              onPress={() => changeQuery({ maxTransfers: route.current.maxTransfers === 0 ? params.maxTransfers : 0 })} />
+            <Action title={s.routesFilters.liveOnly} selected={liveOnly} onPress={() => setLiveOnly(!liveOnly)} />
+          </View>
+        )}
+        {result.loading && <Caption text={s.routes.searching} />}
+        {result.issue === 'failed' && <Action title={s.common.retry} detail={s.routes.calcFail} onPress={() => setRetry(retry + 1)} />}
+        {(result.issue === 'local' || result.issue === 'rail') && (
+          <Action title={s.routes.downloadAction}
+            detail={result.issue === 'rail' ? s.settings.railTitle : s.routes.noTimetable}
+            onPress={() => navigation.push('Timetable')} />
+        )}
+        {!result.loading && !result.issue && !result.connections.length && <Caption text={s.routes.emptyNone} />}
+        {liveOnly && result.connections.length > 0 && !groups.length && <Caption text={s.routes.emptyFiltered} />}
+        {result.connections.length > 0 && !result.loading && route.current.arriveBySec === undefined && older !== 'empty' && (
+          <Action title={older === 'loading' ? s.routes.earlierLoading : s.routes.earlierAction}
+            detail={older === 'failed' ? s.routes.earlierRetry : undefined}
+            disabled={older === 'loading' || more === 'loading'} onPress={() => { void loadMore(true); }} />
+        )}
+        {groups.map((group) => (
+          <View key={group.key} layout={{ gap: 3 }}>
+            <ConnectionCard connection={group.primary} onPress={() => openConnection(group, group.primary)} />
+            {group.alternatives.length > 0 &&
+              <ConnectionVariants options={group.alternatives} onSelect={(connection) => openConnection(group, connection)} />}
+          </View>
+        ))}
+        {result.connections.length > 0 && !result.loading && more !== 'empty' && (
+          <Action title={more === 'loading' ? s.routes.loadingMore : route.current.arriveBySec === undefined ? s.leg.swapLater : s.routes.earlierAction}
+            detail={more === 'failed' ? s.routes.moreFail : undefined}
+            disabled={more === 'loading' || older === 'loading'} onPress={() => { void loadMore(false); }} />
+        )}
       </Page>
     </View>
   );
@@ -815,7 +815,7 @@ export function ConnectionDetails() {
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <ScreenHeader title={s.routeDetails.title} back={nav.goBack}>
-        <ShareTrip connection={connection} city={city} iconOnly />
+        <ShareTrip connection={connection} city={city} />
         {connection.legs.some((leg) => leg.mode !== 'walk') &&
           <IconButton icon="alarm" label={s.alarm.set} selected={alarmOpen} onPress={() => setAlarmOpen(!alarmOpen)} />}
         <IconButton icon="push-pin" label={saved ? s.home.unpinRouteA11y(connection.toTitle) : s.home.pinRouteA11y(connection.toTitle)}
@@ -825,39 +825,39 @@ export function ConnectionDetails() {
           }} />
       </ScreenHeader>
       <Page horizontal={14} gap={14}>
-      <ConnectionSummary connection={connection} />
-      {alarmOpen && <DepartureAlarm connection={connection} onClose={() => setAlarmOpen(false)} />}
-      {params.options && params.options.length > 1 && <ConnectionVariants options={params.options} selectedId={selected.id}
-        onSelect={(next) => {
-          if (normalizeConnectionId(next.id) === normalizeConnectionId(selected.id)) return;
-          rememberPlannedConnection(next);
-          setAlarmOpen(false);
-          setSwapped(undefined);
-          setSelected(next);
-        }} />}
-      <TripTracking connection={connection} trackedId={isTracked ? trip.id : undefined} />
-      {connection.legs.some(isTrainLeg) &&
-        <Action icon="confirmation-number" title={s.railTickets.attachedTitle}
-          onPress={() => nav.push('RailTicket', { connection })} />}
-      {connection.legs.map((leg) => (
-        <LegCard key={leg.id} leg={leg}>
-          {leg.platformCode && isTrainLeg(leg) && (
-            <Caption text={leg.trackCode ? s.leg.platformPeronTrack(leg.platformCode, leg.trackCode)
-              : s.leg.platformPeron(leg.platformCode)} />
-          )}
-          {leg.line && leg.routeId && (
-            <Action icon="schedule" title={s.lineTimetable.plannedDeparture}
-              onPress={() => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg })} />
-          )}
-          <LegAlternatives slot={swapStates.get(leg.id)}
-            onSwap={(direction) => swapLeg(leg.id, direction)} retry={() => retryLeg(leg.id)} />
-        </LegCard>
-      ))}
-      <View layout={{ overflow: 'hidden', gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
-        {focused && <RouteMapSurface connection={connection} preview />}
-        <Action icon="map" title={s.map.title} onPress={() => nav.push('TripMap', { connection })} />
-        <Action icon="explore" title={s.compass.journeyTitle} onPress={() => nav.push('Guide', { connection })} />
-      </View>
+        <ConnectionSummary connection={connection} />
+        {alarmOpen && <DepartureAlarm connection={connection} onClose={() => setAlarmOpen(false)} />}
+        {params.options && params.options.length > 1 && <ConnectionVariants options={params.options} selectedId={selected.id}
+          onSelect={(next) => {
+            if (normalizeConnectionId(next.id) === normalizeConnectionId(selected.id)) return;
+            rememberPlannedConnection(next);
+            setAlarmOpen(false);
+            setSwapped(undefined);
+            setSelected(next);
+          }} />}
+        <TripTracking connection={connection} trackedId={isTracked ? trip.id : undefined} />
+        {connection.legs.some(isTrainLeg) &&
+          <Action icon="confirmation-number" title={s.railTickets.attachedTitle}
+            onPress={() => nav.push('RailTicket', { connection })} />}
+        {connection.legs.map((leg) => (
+          <LegCard key={leg.id} leg={leg}>
+            {leg.platformCode && isTrainLeg(leg) && (
+              <Caption text={leg.trackCode ? s.leg.platformPeronTrack(leg.platformCode, leg.trackCode)
+                : s.leg.platformPeron(leg.platformCode)} />
+            )}
+            {leg.line && leg.routeId && (
+              <Action icon="schedule" title={s.lineTimetable.plannedDeparture}
+                onPress={() => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg })} />
+            )}
+            <LegAlternatives slot={swapStates.get(leg.id)}
+              onSwap={(direction) => swapLeg(leg.id, direction)} retry={() => retryLeg(leg.id)} />
+          </LegCard>
+        ))}
+        <View layout={{ overflow: 'hidden', gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
+          {focused && <RouteMapSurface connection={connection} preview />}
+          <Action icon="map" title={s.map.title} onPress={() => nav.push('TripMap', { connection })} />
+          <Action icon="explore" title={s.compass.journeyTitle} onPress={() => nav.push('Guide', { connection })} />
+        </View>
       </Page>
     </View>
   );
