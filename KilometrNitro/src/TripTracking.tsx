@@ -75,11 +75,12 @@ export function TripTracking({ connection, trackedId = connection.id }: { connec
 
   return (
     <>
-      <Action title={active ? s.routes.stopTrackingTripA11y : s.routes.trackTripA11y}
+      <Action icon={active ? 'notifications-off' : 'notifications-active'}
+        title={active ? s.routes.stopTrackingTripA11y : s.routes.trackTripA11y}
         detail={active && progress ? progress.nextStop ?? progress.stopName : undefined}
         selected={active} onPress={() => { void changeTracking(false); }} />
       {hasTransfer(connection) && !(active && trip.protectionEnabled) && (
-        <Action title={s.transferGuard.start} detail={s.transferGuard.startBody}
+        <Action icon="verified-user" title={s.transferGuard.start} detail={s.transferGuard.startBody}
           onPress={() => { void changeTracking(true); }} />
       )}
       {active && trip.protectionEnabled && (

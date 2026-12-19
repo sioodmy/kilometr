@@ -26,7 +26,7 @@ import { DataSources } from './DataSources';
 import { Action, Page } from './layout';
 import { initializeLocale, selectLocale, useSelectedLocale, useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute, type Routes } from './navigation';
-import { CityPicker, ConnectionDetails, Connections, Planner, PlannerSearch, SavedTrips, Timetable, Welcome } from './Planner';
+import { CityPicker, ConnectionDetails, Connections, OnboardingPermissions, Planner, PlannerSearch, SavedTrips, Timetable, Welcome } from './Planner';
 import { Departures, Lines, LineTimetable } from './Timetables';
 import { Article, News } from './News';
 import { EditPlace, Places } from './Places';
@@ -268,7 +268,10 @@ export function App() {
       <TripLocation />
       <Stack.Navigator initialRouteName={initialRoute}>
         <Stack.Screen name="Welcome" component={Welcome} options={{ headerShown: false }} />
-        <Stack.Screen name="City" component={CityPicker} options={{ title: s.onboarding.cityTitle }} />
+        <Stack.Screen name="City" component={CityPicker} options={({ route }) => ({
+          title: s.onboarding.cityTitle, headerShown: !route.params.onboarding,
+        })} />
+        <Stack.Screen name="OnboardingPermissions" component={OnboardingPermissions} options={{ headerShown: false }} />
         <Stack.Screen name="Planner" component={Planner} options={{ headerShown: false }} />
         <Stack.Screen name="PlannerSearch" component={PlannerSearch} options={{ title: s.home.searchLabel, presentation: 'modal' }} />
         <Stack.Screen name="Connections" component={Connections} options={{ headerShown: false }} />
@@ -279,8 +282,8 @@ export function App() {
         <Stack.Screen name="Places" component={Places} options={{ title: s.places.manageTitle }} />
         <Stack.Screen name="Place" component={EditPlace} options={{ title: s.places.manageTitle }} />
         <Stack.Screen name="Lines" component={Lines} options={{ title: s.lineTimetable.title }} />
-        <Stack.Screen name="Line" component={LineTimetable} options={{ title: s.lineTimetable.title }} />
-        <Stack.Screen name="Departures" component={Departures} options={{ title: s.lineTimetable.departures }} />
+        <Stack.Screen name="Line" component={LineTimetable} options={{ headerShown: false }} />
+        <Stack.Screen name="Departures" component={Departures} options={{ headerShown: false }} />
         <Stack.Screen name="News" component={News} options={{ headerShown: false }} />
         <Stack.Screen name="Article" component={Article} options={{ title: s.news.title }} />
         <Stack.Screen name="TripMap" component={TripMap} options={{ title: s.map.title }} />

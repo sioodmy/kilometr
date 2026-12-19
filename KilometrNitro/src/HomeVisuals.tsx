@@ -33,19 +33,21 @@ export function HomeTopBar({ city, onCity, onNews, onMap, onSettings }: {
           corners={['topLeft', 'bottomLeft']} />}
         <IconButton icon="map" label={s.home.liveMapA11y} onPress={onMap}
           corners={hasNews ? [] : ['topLeft', 'bottomLeft']} />
-        <IconButton icon="settings" label={s.settings.title} onPress={onSettings}
+        <IconButton icon="tune" label={s.settings.title} onPress={onSettings}
           corners={['topRight', 'bottomRight']} />
       </View>
     </View>
   );
 }
 
-export function HomeDock({ origin, destination, updating, onSearch, onOrigin }: {
+export function HomeDock({ origin, customOrigin, needsOrigin, updating, onSearch, onOrigin, onReset }: {
   origin: string;
-  destination?: string;
+  customOrigin: boolean;
+  needsOrigin: boolean;
   updating?: string;
   onSearch: () => void;
   onOrigin: () => void;
+  onReset: () => void;
 }) {
   const s = useStrings();
   const insets = useSafeAreaInsets();
@@ -60,18 +62,25 @@ export function HomeDock({ origin, destination, updating, onSearch, onOrigin }: 
         style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
         <IconWell icon={updating ? 'download' : 'search'} size={38} iconSize={23} />
         <Text fontSize={type.bodyLarge.fontSize} fontWeight="bold" numberOfLines={1}
-          layout={{ flex: 1, minWidth: 0 }} color={scheme.onSurface}>{updating || destination || s.home.searchPlaceholderTo}</Text>
+          layout={{ flex: 1, minWidth: 0 }} color={scheme.onSurface}>{updating || s.home.searchLabel}</Text>
         <Icon name="arrow-forward" size={20} />
       </Pressable>
-      <Pressable label={s.home.startCustomA11y(origin)} onPress={onOrigin}
-        layout={{ alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44,
-          paddingHorizontal: 7, borderWidth: 0.5, maxWidth: '100%' }}
-        style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.full, borderColor: scheme.outlineVariant }}>
-        <IconWell icon="my-location" size={27} iconSize={15} />
-        <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" numberOfLines={1}
-          layout={{ flexShrink: 1 }} color={scheme.onSurface}>{s.home.startFrom(origin)}</Text>
-        <Icon name="expand-more" size={15} />
-      </Pressable>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Pressable label={customOrigin ? s.home.startCustomA11y(origin) : s.home.startGpsA11y(origin)} onPress={onOrigin}
+          layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46,
+            paddingLeft: 8, paddingRight: 14, paddingVertical: 6, borderWidth: 1.5 }}
+          style={{ background: needsOrigin ? scheme.warningContainer : scheme.surfaceContainerLow, cornerRadius: shape.full,
+            borderColor: needsOrigin ? scheme.warning : scheme.outlineVariant }}>
+          <IconWell icon={customOrigin ? 'location-on' : needsOrigin ? 'location-off' : 'my-location'}
+            size={28} iconSize={15} neutral={!customOrigin} />
+          <Text fontSize={type.bodyMedium.fontSize} fontWeight="semibold" numberOfLines={1}
+            layout={{ flex: 1 }} color={needsOrigin ? scheme.onWarningContainer : scheme.onSurfaceVariant}>
+            {needsOrigin ? s.home.pickStart : s.home.startFrom(origin)}
+          </Text>
+          <Icon name="chevron-right" size={16} color={needsOrigin ? scheme.onWarningContainer : scheme.onSurfaceVariant} />
+        </Pressable>
+        {customOrigin && <IconButton icon="close" label={s.home.resetStartA11y} onPress={onReset} />}
+      </View>
     </View>
   );
 }
@@ -135,11 +144,11 @@ export function HomeTabs({ saved, count, onChange }: { saved: boolean; count: nu
   );
 }
 
-function IconWell({ icon, size, iconSize }: { icon: IconName; size: number; iconSize: number }) {
+function IconWell({ icon, size, iconSize, neutral = false }: { icon: IconName; size: number; iconSize: number; neutral?: boolean }) {
   return (
     <View layout={{ width: size, height: size, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}
-      style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-      <Icon name={icon} size={iconSize} color={scheme.onPrimaryContainer} />
+      style={{ background: neutral ? scheme.surfaceContainerHigh : scheme.primaryContainer, cornerRadius: shape.full }}>
+      <Icon name={icon} size={iconSize} color={neutral ? scheme.primary : scheme.onPrimaryContainer} />
     </View>
   );
 }

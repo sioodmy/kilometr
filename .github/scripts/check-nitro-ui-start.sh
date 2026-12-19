@@ -8,23 +8,9 @@ adb shell settings put global sysui_demo_allowed 1
 adb shell am broadcast -a com.android.systemui.demo --es command enter
 adb shell am broadcast -a com.android.systemui.demo --es command clock --es hhmm 1331
 adb shell am broadcast -a com.android.systemui.demo --es command notifications --es visible false
+adb shell cmd uimode night yes
 
-capture() {
-  local apk="$1"
-  local package="$2"
-  local label="$3"
-  adb install "$apk"
-  local activity
-  activity="$(adb shell cmd package resolve-activity --brief "$package" | tail -1 | tr -d '\r')"
-  adb shell am start -W -n "$activity"
-  for attempt in 1 2 3 4; do
-    adb shell uiautomator dump "/sdcard/kilometr-$label.xml" >/dev/null || true
-    adb pull "/sdcard/kilometr-$label.xml" "$results/$label.xml" >/dev/null || true
-    if grep -Fq 'Kilometr' "$results/$label.xml" 2>/dev/null; then
-      break
-    fi
-    sleep 2
-  done
+snapshot() {
   adb exec-out screencap -p | node --input-type=module -e '
     import sharp from "sharp";
     const chunks = [];
@@ -32,20 +18,104 @@ capture() {
     const png = Buffer.concat(chunks);
     const { width, height } = await sharp(png).metadata();
     const top = Math.ceil(height * 0.06);
-    await sharp(png).extract({ left: 0, top, width, height: height - top }).png().toFile(process.argv[1]);
-  ' "$results/$label.png"
-  adb logcat -d -s AndroidRuntime > "$results/$label-crash.log"
-  adb shell am force-stop "$package"
-  grep -Fq 'Kilometr' "$results/$label.xml"
-  if grep -Fq "Process: $package," "$results/$label-crash.log"; then
-    exit 1
-  fi
+    const clipped = sharp(png).extract({ left: 0, top, width, height: height - top });
+    await clipped.clone().png().toFile(process.argv[1]);
+    const { data, info } = await clipped.removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    let red = 0;
+    for (let i = 0; i < data.length; i += info.channels) {
+      if (data[i] > 245 && data[i + 1] < 15 && data[i + 2] < 15) red++;
+    }
+    if (red > info.width * info.height / 2) throw new Error("Czerwone tło zajmuje ponad połowę ekranu");
+  ' "$results/$1.png"
 }
 
-capture "$RUNNER_TEMP/kilometr-nitro-apk/Kilometr-NitroUI.apk" app.kilometr.nitro nitro
+find_control() {
+  local stage="$1" pattern="$2" seconds="${3:-30}"
+  local deadline=$((SECONDS + seconds))
+  local coords
+  while (( SECONDS < deadline )); do
+    adb shell uiautomator dump /sdcard/kilometr-ui.xml >/dev/null || continue
+    adb pull /sdcard/kilometr-ui.xml "$results/$stage.xml" >/dev/null
+    if coords="$(python3 - "$results/$stage.xml" "$pattern" <<'PY'
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+for node in ET.parse(sys.argv[1]).iter("node"):
+    matches = any(re.search(sys.argv[2], node.get(key, ""), re.I) for key in ("text", "content-desc"))
+    if matches and node.get("enabled") == "true":
+        bounds = re.findall(r"\d+", node.get("bounds", ""))
+        if len(bounds) == 4:
+            x1, y1, x2, y2 = map(int, bounds)
+            if x2 > x1 and y2 > y1:
+                print((x1 + x2) // 2, (y1 + y2) // 2)
+                sys.exit(0)
+sys.exit(1)
+PY
+    )"; then
+      printf '%s\n' "$coords"
+      return
+    fi
+  done
+  snapshot "$stage-failed"
+  printf 'Brak kontrolki %s na ekranie %s\n' "$pattern" "$stage" >&2
+  return 1
+}
+
+tap_control() {
+  local coords x y
+  coords="$(find_control "$@")" || return
+  read -r x y <<< "$coords"
+  adb shell input tap "$x" "$y"
+}
+
+capture() {
+  local package="$1" label="$2"
+  local activity
+  activity="$(adb shell cmd package resolve-activity --brief "$package" | tail -1 | tr -d '\r')"
+  adb shell am start -W -n "$activity" || return
+  find_control "$label-welcome" '^(get started|zaczynamy|rozpocznij)' >/dev/null || return
+  snapshot "$label-welcome" || return
+  tap_control "$label-welcome" '^(get started|zaczynamy|rozpocznij)' || return
+  tap_control "$label-city" '^(choose city: |wybierz miasto: )?wrocław($|\.)' || return
+  tap_control "$label-city" '^(continue|dalej)\s*·\s*wrocław' || return
+  tap_control "$label-permissions" '^(start using kilometr|zacznij korzystać)$' || return
+  find_control "$label-home" '^(settings|ustawienia)$' >/dev/null || return
+  snapshot "$label-home" || return
+  tap_control "$label-home" '^(settings|ustawienia)$' || return
+  find_control "$label-settings" '^(data sources|źródła danych|journey planning|planowanie podróży)' >/dev/null || return
+  snapshot "$label-settings" || return
+  adb shell input keyevent BACK || return
+  find_control "$label-home" '^(search for an address, stop or place|szukaj adresu, przystanku lub miejsca)' 150 >/dev/null || return
+  snapshot "$label-home" || return
+
+  local route='kilometr://routes?fromTitle=Wroc%C5%82aw%20G%C5%82%C3%B3wny&fromLat=51.0989&fromLon=17.0365&toTitle=Rynek&toLat=51.1079&toLon=17.0385'
+  adb shell am start -W -a android.intent.action.VIEW -d "'$route'" -p "$package" || return
+  local card='[0-9]{1,2}:[0-9]{2}.*[0-9]{1,2}:[0-9]{2}'
+  find_control "$label-results" "$card" 90 >/dev/null || return
+  snapshot "$label-results" || return
+  tap_control "$label-results" "$card" || return
+  find_control "$label-details" '^(connection details|szczegóły połączenia)$' >/dev/null || return
+  snapshot "$label-details" || return
+  adb shell am force-stop "$package"
+}
+
+adb logcat -c
+trap 'adb logcat -d -s AndroidRuntime > "$results/crash.log"' EXIT
+
+adb install "$RUNNER_TEMP/kilometr-nitro-apk/Kilometr-NitroUI.apk"
+nitro_status=0
+capture app.kilometr.nitro nitro || nitro_status=$?
 
 reference="$RUNNER_TEMP/kilometr-expo-reference.apk"
 curl --silent --show-error --fail --location --retry 2 \
   https://github.com/sioodmy/kilometr/releases/download/v1.21.3/kilometr-prod.apk --output "$reference"
 reference_id="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$reference" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
-capture "$reference" "$reference_id" expo
+adb install "$reference"
+expo_status=0
+capture "$reference_id" expo || expo_status=$?
+adb logcat -d -s AndroidRuntime > "$results/crash.log"
+if grep -F -e 'Process: app.kilometr.nitro,' -e "Process: $reference_id," "$results/crash.log"; then
+  exit 1
+fi
+(( nitro_status == 0 && expo_status == 0 ))
