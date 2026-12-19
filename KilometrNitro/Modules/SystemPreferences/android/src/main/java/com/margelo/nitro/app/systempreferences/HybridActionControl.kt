@@ -1,8 +1,11 @@
 package com.margelo.nitro.app.systempreferences
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.Button
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
@@ -13,6 +16,24 @@ import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 
 private class AccessibleControl(context: Context) : NitroViewGroup(context) {
+  override fun setPressed(pressed: Boolean) {
+    val changed = isPressed != pressed
+    super.setPressed(pressed)
+    if (!changed || !isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled()) return
+    val scale = if (pressed) 0.975f else 1f
+    animate().scaleX(scale).scaleY(scale)
+      .setDuration(if (pressed) 95L else 180L)
+      .setInterpolator(if (pressed) DecelerateInterpolator() else OvershootInterpolator(0.7f))
+      .start()
+  }
+
+  override fun onDetachedFromWindow() {
+    animate().cancel()
+    scaleX = 1f
+    scaleY = 1f
+    super.onDetachedFromWindow()
+  }
+
   override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
     super.onInitializeAccessibilityNodeInfo(info)
     info.className = Button::class.java.name

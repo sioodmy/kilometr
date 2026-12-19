@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import { Text, View } from 'nitro-ui-renderer';
 import { FavoritesService } from '../../src/services/api';
 import { useActiveCityId } from '../../src/services/cityStore';
+import { PLACE_ICON_CATALOG, PLACE_ICON_CATEGORY_KEYS, type PlaceIconCategory } from '../../src/services/placeIcons';
 import type { SavedPlace, SavedPlaceIcon, Suggestion } from '../../src/types/models';
 import { scheme } from '../../src/theme/scheme';
-import { Action, IconButton, Page } from './layout';
+import { Action, IconButton, Page, Pressable } from './layout';
 import { placeIcon } from './icons';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
@@ -32,8 +33,6 @@ export function Places() {
   );
 }
 
-const ICONS: readonly SavedPlaceIcon[] = ['home', 'work', 'school', 'train', 'tram', 'bus', 'mapPin'];
-
 export function EditPlace() {
   const { params } = useKilometrRoute<'Place'>();
   const nav = useKilometrNavigation();
@@ -41,6 +40,7 @@ export function EditPlace() {
   const cityId = useActiveCityId();
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<SavedPlaceIcon>('mapPin');
+  const [category, setCategory] = useState<PlaceIconCategory>('frequent');
   const [selected, setSelected] = useState<Suggestion>();
   const [loaded, setLoaded] = useState(!params.id);
   const [error, setError] = useState(false);
@@ -55,6 +55,7 @@ export function EditPlace() {
       if (place) {
         setName(place.name);
         setIcon(place.icon);
+        setCategory(PLACE_ICON_CATALOG.find(({ key }) => key === place.icon)?.category ?? 'all');
         setSelected({ ...place, title: place.name, kind: 'place' });
         setLoaded(true);
       } else {
@@ -88,8 +89,20 @@ export function EditPlace() {
           <SearchField label={s.places.nameLabel} value={name} onChange={setName} />
           <LocationPicker label={s.search.defaultPlaceholder(s.city.name(cityId))} cityId={cityId}
             selected={selected} scope="nitro-saved-place" onSelect={setSelected} />
+          <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {PLACE_ICON_CATEGORY_KEYS.map((value) => {
+              const label = s.places.iconCategories[value];
+              return (
+                <Pressable key={value} label={label} selected={value === category} onPress={() => setCategory(value)}
+                  layout={{ justifyContent: 'center', minHeight: 44, paddingHorizontal: 12 }}
+                  style={{ background: value === category ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: 16 }}>
+                  <Text color={value === category ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{label}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
           <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {ICONS.map((value) => (
+            {PLACE_ICON_CATALOG.filter((item) => category === 'all' || item.category === category).map(({ key: value }) => (
               <IconButton key={value} icon={placeIcon(value)}
                 label={s.places.iconName[value as keyof typeof s.places.iconName] ?? s.places.nameLabel}
                 selected={value === icon} onPress={() => setIcon(value)} />

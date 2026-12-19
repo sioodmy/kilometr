@@ -5,6 +5,22 @@ internal import UIKit
 private final class AccessibleControl: UIControl {
   var press: (any Callback<(), Void>)?
 
+  override var isHighlighted: Bool {
+    didSet {
+      guard oldValue != isHighlighted, !UIAccessibility.isReduceMotionEnabled else { return }
+      let scale: CGFloat = isHighlighted ? 0.975 : 1
+      UIView.animate(
+        withDuration: isHighlighted ? 0.095 : 0.18,
+        delay: 0,
+        usingSpringWithDamping: isHighlighted ? 1 : 0.7,
+        initialSpringVelocity: 0,
+        options: [.beginFromCurrentState, .allowUserInteraction]
+      ) {
+        self.transform = CGAffineTransform(scaleX: scale, y: scale)
+      }
+    }
+  }
+
   override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
     super.hitTest(point, with: event).map { _ in self }
   }

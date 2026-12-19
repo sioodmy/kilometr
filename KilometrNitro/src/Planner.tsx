@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
 import { Image, List, ListDataSource, Text, TextInput, View, useKeyboardInset, useSafeAreaInsets, type ListRenderers } from 'nitro-ui-renderer';
-import { CITIES, suggestCityForCoords, type CityId } from '../../src/cities';
-import { normalizePolish, secondsToTimeString } from '../../src/gtfs/geo';
+import { suggestCityForCoords, type CityId } from '../../src/cities';
+import { secondsToTimeString } from '../../src/gtfs/geo';
 import { useLegAlternatives, type LegSwapSlotState, type SwapDirection } from '../../src/hooks/useLegAlternatives';
 import { useActiveCityId, setActiveCityId } from '../../src/services/cityStore';
 import { checkTimetableForUpdates, ensureActiveCityTimetable, getDataStatus, importGtfsFromNetwork, subscribeDataStatus } from '../../src/services/dataManager';
 import { setOnboardingSeen } from '../../src/services/onboarding';
+import { filterCityEntries, getCityEntries, POPULAR_CITY_IDS } from '../../src/services/citySearch';
 import { consumePendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
 import { hasNationalDb } from '../../src/services/gtfsDatabase';
 import { liveTracker } from '../../src/services/liveTracker';
@@ -25,7 +26,7 @@ import { FavoritesService, RoutingService, SearchService, isIntercityRouteQuery,
 import type { SavedPlace, SavedRoute, SmartDestination } from '../../src/types/models';
 import type { BoardedTripOrigin, Connection, RouteQuery, Suggestion } from '../../src/types/models';
 import { scheme } from '../../src/theme/scheme';
-import { shape, type } from '../../src/theme/material';
+import { defaultScheme, shape, type } from '../../src/theme/material';
 import { Action, IconButton, Page, Pressable } from './layout';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
@@ -39,8 +40,9 @@ import { TripTime } from './TripTime';
 import { ConnectionCard, ConnectionSummary, ConnectionVariants, LegCard, ScreenHeader } from './ConnectionVisuals';
 import { RouteMapSurface } from './Maps';
 import { HomeDock, HomeTabs, HomeTopBar, SavedPlacesStrip } from './HomeVisuals';
-import { Icon } from './icons';
+import { Icon, type IconName } from './icons';
 import brand from '../../assets/android-icon-monochrome.png';
+import routeArrow from './assets/route-arrow.svg';
 
 function Caption({ text }: { text: string }) {
   return <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurfaceVariant}>{text}</Text>;
@@ -80,44 +82,53 @@ export function SearchField({
   );
 }
 
-function OnboardingProgress({ step }: { step: number }) {
+function OnboardingProgress({ step, branded = false }: { step: number; branded?: boolean }) {
   const s = useStrings();
   const nav = useKilometrNavigation();
+  const colors = branded ? defaultScheme : scheme;
   return (
-    <View layout={{ height: 56, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+    <View layout={{ height: 56, flexDirection: 'row', alignItems: 'center', paddingTop: 8, paddingBottom: 4, gap: 12 }}>
       <View layout={{ width: 44 }}>
         {step > 0 && <IconButton icon="chevron-left" label={s.onboarding.backA11y} onPress={nav.goBack} />}
       </View>
-      <View layout={{ flex: 1, flexDirection: 'row', gap: 4 }}>
-        {s.onboarding.steps.map((name, index) => <View key={name} layout={{ flex: 1, height: 4 }}
-          style={{ background: index === step ? scheme.primary : index < step ? scheme.primaryContainer
-            : scheme.surfaceContainerHighest, cornerRadius: shape.full }} />)}
+      <View layout={{ flex: 1, alignItems: 'center' }}>
+        <View layout={{ width: '100%', maxWidth: 112, flexDirection: 'row', gap: 6 }}>
+          {s.onboarding.steps.map((name, index) => <View key={name} layout={{ flex: index === step ? 2.2 : 1, height: 4 }}
+            style={{ background: index === step ? colors.primary : index < step ? colors.primaryContainer
+              : colors.surfaceContainerHighest, cornerRadius: shape.full }} />)}
+        </View>
       </View>
       <View layout={{ width: 44 }} />
     </View>
   );
 }
 
-function OnboardingButton({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
+function OnboardingButton({ label, onPress, disabled, branded = false }: {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  branded?: boolean;
+}) {
+  const colors = branded ? defaultScheme : scheme;
   return (
     <Pressable label={label} onPress={onPress} disabled={disabled}
       layout={{ minHeight: 56, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 8, paddingHorizontal: 24 }}
-      style={{ background: disabled ? scheme.surfaceContainerHigh : scheme.primary, cornerRadius: shape.full }}>
+      style={{ background: disabled ? colors.surfaceContainerHigh : colors.primary, cornerRadius: shape.full }}>
       <Text fontSize={16} fontWeight="bold" layout={{ flexShrink: 1 }}
-        color={disabled ? scheme.onSurfaceVariant : scheme.onPrimary} textAlign="center">{label}</Text>
-      {!disabled && <Icon name="arrow-forward" size={18} color={scheme.onPrimary} />}
+        color={disabled ? colors.onSurfaceVariant : colors.onPrimary} textAlign="center">{label}</Text>
+      {!disabled && <Image image={routeArrow} layout={{ width: 24, height: 18 }} style={{ tintColor: colors.onPrimary }} />}
     </Pressable>
   );
 }
 
-function OnboardingPrivacy() {
+function OnboardingPrivacy({ branded = false }: { branded?: boolean }) {
   const s = useStrings();
   const nav = useKilometrNavigation();
   const label = s.landing.privacy.linkLabel;
   return (
     <Pressable label={label} onPress={() => nav.push('Privacy')}
       layout={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
-      <Text fontSize={type.labelMedium.fontSize} color={scheme.onSurfaceVariant}>{label}</Text>
+      <Text fontSize={type.labelMedium.fontSize} color={(branded ? defaultScheme : scheme).onSurfaceVariant}>{label}</Text>
     </Pressable>
   );
 }
@@ -127,26 +138,26 @@ export function Welcome() {
   const navigation = useKilometrNavigation();
   const insets = useSafeAreaInsets();
   return (
-    <View layout={{ flex: 1, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16,
-      paddingHorizontal: 20, gap: 10 }} style={{ background: scheme.surface }}>
-      <OnboardingProgress step={0} />
+    <View layout={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom + 14,
+      paddingHorizontal: 20, gap: 10 }} style={{ background: defaultScheme.surface }}>
+      <OnboardingProgress step={0} branded />
       <View layout={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 28 }}>
         <View layout={{ width: 132, height: 132, alignItems: 'center', justifyContent: 'center', borderWidth: 0.5 }}
-          style={{ background: scheme.surfaceContainerLow, cornerRadius: 36, borderColor: scheme.outlineVariant }}>
+          style={{ background: defaultScheme.surfaceContainerLow, cornerRadius: 36, borderColor: defaultScheme.outlineVariant }}>
           <View layout={{ width: 104, height: 104, alignItems: 'center', justifyContent: 'center' }}
-            style={{ background: scheme.primary, cornerRadius: 28 }}>
-            <Image image={brand} layout={{ width: 90, height: 90 }} style={{ tintColor: scheme.onPrimary }} />
+            style={{ background: defaultScheme.primary, cornerRadius: 28 }}>
+            <Image image={brand} layout={{ width: 90, height: 90 }} style={{ tintColor: defaultScheme.onPrimary }} />
           </View>
         </View>
         <View layout={{ alignItems: 'center', gap: 6 }}>
-          <Text fontSize={42} fontWeight="bold" textAlign="center" color={scheme.onSurface}>{s.onboarding.brand}</Text>
-          <Text fontSize={19} lineHeight={26} fontWeight="semibold" textAlign="center" color={scheme.primary}>{s.onboarding.tagline}</Text>
+          <Text fontSize={40} lineHeight={56} fontWeight="bold" textAlign="center" color={defaultScheme.onSurface}>{s.onboarding.brand}</Text>
+          <Text fontSize={19} lineHeight={26} fontWeight="semibold" textAlign="center" color={defaultScheme.primary}>{s.onboarding.tagline}</Text>
           <Text fontSize={15} lineHeight={22} layout={{ maxWidth: 320, marginTop: 6 }}
-            textAlign="center" color={scheme.onSurfaceVariant}>{s.onboarding.intro}</Text>
+            textAlign="center" color={defaultScheme.onSurfaceVariant}>{s.onboarding.intro}</Text>
         </View>
       </View>
-      <OnboardingButton label={s.onboarding.start} onPress={() => navigation.push('City', { onboarding: true })} />
-      <OnboardingPrivacy />
+      <OnboardingButton branded label={s.onboarding.start} onPress={() => navigation.push('City', { onboarding: true })} />
+      <OnboardingPrivacy branded />
     </View>
   );
 }
@@ -204,7 +215,7 @@ export function OnboardingPermissions() {
   );
 }
 
-type CityRows = { city: { id: CityId; name: string; operator: string } };
+type CityRows = { city: { id: CityId; name: string; feeds: string }; popular: readonly CityId[] };
 
 export function CityPicker() {
   const { params } = useKilometrRoute<'City'>();
@@ -219,23 +230,57 @@ export function CityPicker() {
   const [gps, setGps] = useState<'idle' | 'locating' | 'denied' | 'missing'>('idle');
   const [rows] = useState(() => new ListDataSource<CityRows>());
 
+  const search = query.trim();
+  const entries = useMemo(() => filterCityEntries(getCityEntries(s), search, [active]), [active, s, search]);
+  const showPopular = params.onboarding && !search;
   useEffect(() => {
-    const term = normalizePolish(query.trim());
-    rows.replaceData(CITIES.flatMap(({ id }) => {
-      const name = s.city.name(id);
-      const operator = s.city.operator(id);
-      if (term && !normalizePolish(`${name} ${operator}`).includes(term)) return [];
-      return [{ type: 'city', key: id, data: { id, name, operator } }];
-    }));
-  }, [query, rows, s]);
+    const cityRows = entries
+      .filter(({ city }) => !showPopular || !POPULAR_CITY_IDS.includes(city.id))
+      .map(({ city, name, feeds }) => ({ type: 'city' as const, key: city.id, data: { id: city.id, name, feeds } }));
+    rows.replaceData(showPopular ? [{ type: 'popular', key: 'popular', data: POPULAR_CITY_IDS }, ...cityRows] : cityRows);
+  }, [entries, rows, showPopular]);
 
   const renderers: ListRenderers<CityRows> = {
-    city: ({ item }) => (
-      <View layout={{ paddingBottom: 4 }}>
-        <Action title={item.data.name} detail={item.data.operator} selected={picked === item.data.id}
-          onPress={() => setPicked(item.data.id)} />
+    popular: ({ item }) => (
+      <View layout={{ gap: 10, paddingBottom: 8 }}>
+        <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>{s.onboarding.cityPopularSection}</Text>
+        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {item.data.map((id) => {
+            const selected = picked === id;
+            const name = s.city.name(id);
+            return (
+              <Pressable key={id} label={s.onboarding.cityPickA11y(name)} selected={selected} onPress={() => setPicked(id)}
+                layout={{ width: '48%', flexGrow: 1, minHeight: 52, paddingHorizontal: 16, paddingVertical: 8,
+                  gap: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1.5 }}
+                style={{ background: selected ? scheme.primaryContainer : scheme.surfaceContainerLow, cornerRadius: 16,
+                  borderColor: selected ? scheme.primary : 'transparent' }}>
+                <Text fontSize={15} fontWeight={selected ? 'bold' : 'semibold'} numberOfLines={1} layout={{ flexShrink: 1 }}
+                  color={selected ? scheme.onPrimaryContainer : scheme.onSurface}>{name}</Text>
+                {selected && <Icon name="check" size={16} color={scheme.onPrimaryContainer} />}
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>{s.onboarding.cityAllSection}</Text>
       </View>
     ),
+    city: ({ item }) => {
+      const { id, name, feeds } = item.data;
+      const selected = picked === id;
+      return (
+        <Pressable label={s.onboarding.cityPickA11y(name)} selected={selected} onPress={() => setPicked(id)}
+          layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 52, gap: 12, padding: 14, marginBottom: 1 }}
+          style={{ background: selected ? scheme.primaryContainer : scheme.surfaceContainerLow, cornerRadius: 12 }}>
+          <View layout={{ flex: 1, gap: 2 }}>
+            <Text fontSize={15} fontWeight={selected ? 'bold' : 'medium'}
+              color={selected ? scheme.onPrimaryContainer : scheme.onSurface}>{name}</Text>
+            {feeds && <Text fontSize={type.bodySmall.fontSize}
+              color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{feeds}</Text>}
+          </View>
+          {selected && <Icon name="check" size={16} color={scheme.onPrimaryContainer} />}
+        </Pressable>
+      );
+    },
   };
 
   async function choose(id: CityId) {
@@ -277,8 +322,9 @@ export function CityPicker() {
       <Action icon="my-location" title={gps === 'locating' ? s.onboarding.cityLocating : s.onboarding.detectGpsAction}
         detail={gps === 'denied' ? s.onboarding.cityNoGps : gps === 'missing' ? s.onboarding.cityNoMatch : undefined}
         onPress={() => { if (gps !== 'locating') void locateCity(); }} />
-      <SearchField label={s.onboarding.citySearchPlaceholder} onChange={setQuery} />
-      <List layout={{ flex: 1 }} dataSource={rows} renderers={renderers} estimatedItemSize={70} />
+      <SearchField label={s.onboarding.citySearchPlaceholder} onChange={setQuery} value={query} />
+      {entries.length === 0 && <Caption text={s.onboarding.cityNoSearchMatch(search)} />}
+      <List layout={{ flex: 1 }} dataSource={rows} renderers={renderers} estimatedItemSize={60} />
       {params.onboarding ? (
         <OnboardingButton label={picked ? s.onboarding.cityNextWith(s.city.name(picked)) : s.onboarding.cityPickPrompt}
           disabled={!picked || busy} onPress={confirm} />
@@ -505,11 +551,11 @@ export function Planner() {
         {savedTab ? (
           savedRoutes.length ? savedRoutes.map(({ id, connection }) => (
             <ConnectionCard key={id} connection={connection} onPress={() => navigation.push('Connection', { connection })} />
-          )) : <HomeEmpty title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
+          )) : <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
         ) : (
           recent.length ? recent.map((item) => (
             <Action icon="history" key={item.id} title={item.title} onPress={() => selectDestination({ ...item, kind: 'place' })} />
-          )) : <HomeEmpty title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
+          )) : <HomeEmpty icon="history" title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
         )}
       </Page>
       <HomeDock origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
@@ -521,11 +567,18 @@ export function Planner() {
   );
 }
 
-function HomeEmpty({ title, body }: { title: string; body: string }) {
+function HomeEmpty({ icon, title, body }: { icon: IconName; title: string; body: string }) {
   return (
-    <View layout={{ padding: 18, gap: 5 }} style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge }}>
-      <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{title}</Text>
-      <Caption text={body} />
+    <View layout={{ flexDirection: 'row', alignItems: 'center', padding: 18, gap: 14, borderWidth: 0.5 }}
+      style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+      <View layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
+        style={{ background: scheme.secondaryContainer, cornerRadius: 22, maskedCorners: ['topLeft', 'bottomRight'] }}>
+        <Icon name={icon} size={22} color={scheme.onSecondaryContainer} />
+      </View>
+      <View layout={{ flex: 1, gap: 4 }}>
+        <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{title}</Text>
+        <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{body}</Text>
+      </View>
     </View>
   );
 }

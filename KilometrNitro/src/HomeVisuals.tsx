@@ -1,5 +1,6 @@
 import { ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getCity, type CityId } from '../../src/cities';
+import { placeIconTone } from '../../src/services/placeIcons';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import type { SavedPlace } from '../../src/types/models';
@@ -23,7 +24,7 @@ export function HomeTopBar({ city, onCity, onNews, onMap, onSettings }: {
         layout={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 7, paddingRight: 13,
           minHeight: 44, borderWidth: 0.5, gap: 8, flexShrink: 1 }}
         style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
-        <IconWell icon="location-on" size={30} iconSize={15} />
+        <IconWell icon="place" size={30} iconSize={15} />
         <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" numberOfLines={1}
           layout={{ flexShrink: 1 }} color={scheme.onSurface}>{s.city.name(city)}</Text>
         <Icon name="expand-more" size={16} />
@@ -92,30 +93,76 @@ export function SavedPlacesStrip({ places, onOpen, onAdd, onManage }: {
   onManage: () => void;
 }) {
   const s = useStrings();
+  const tiles = places.map((place) => (
+    <PlaceTile key={place.id} place={place} onPress={() => onOpen(place)} fixed={places.length > 2} />
+  ));
   return (
-    <View layout={{ gap: 8, marginTop: 8 }}>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-        <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{s.home.savedTitle}</Text>
-        <IconButton icon="edit" label={s.places.manageTitle} onPress={onManage} />
+    <View layout={{ gap: 8, marginTop: 14, marginBottom: 10 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}>
+        <Text fontSize={18} fontWeight="bold" color={scheme.onSurface}>{s.home.savedTitle}</Text>
+        {places.length > 0 && <Pressable label={s.home.editSavedA11y} onPress={onManage}
+          layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}>
+          <Text fontSize={type.labelMedium.fontSize} fontWeight="bold" color={scheme.primary}>{s.home.editCard}</Text>
+        </Pressable>}
       </View>
-      <ScrollView layout={{ height: 82, flex: 0 }} showsHorizontalScrollIndicator={false}>
-        <ScrollViewContent layout={{ flexDirection: 'row', gap: 9, width: (places.length + 1) * 89 - 9 }}>
-          {places.map((place) => <PlaceTile key={place.id} title={place.name} icon={placeIcon(place.icon)} onPress={() => onOpen(place)} />)}
-          <PlaceTile title={s.places.addNew} icon="add" onPress={onAdd} />
-        </ScrollViewContent>
-      </ScrollView>
+      {places.length === 0 ? (
+        <Pressable label={s.places.addNew} onPress={onAdd}
+          layout={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderWidth: 0.5 }}
+          style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge, borderColor: scheme.outlineVariant }}>
+          <PlaceTileIcon icon="add" background={scheme.primaryContainer} color={scheme.onPrimaryContainer} />
+          <View layout={{ flex: 1, minWidth: 0, gap: 3 }}>
+            <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{s.places.addNew}</Text>
+            <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{s.places.emptyBody}</Text>
+          </View>
+          <View layout={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+            <Icon name="chevron-right" size={18} />
+          </View>
+        </Pressable>
+      ) : places.length <= 2 ? (
+        <View layout={{ flexDirection: 'row', gap: 10 }}>
+          {tiles}
+          {places.length === 1 && <PlaceTile onPress={onAdd} />}
+        </View>
+      ) : (
+        <ScrollView layout={{ height: 138, flex: 0 }} showsHorizontalScrollIndicator={false}>
+          <ScrollViewContent layout={{ flexDirection: 'row', gap: 10, width: (places.length + 1) * 182 - 10 }}>
+            {tiles}
+            <PlaceTile onPress={onAdd} fixed />
+          </ScrollViewContent>
+        </ScrollView>
+      )}
     </View>
   );
 }
 
-function PlaceTile({ title, icon, onPress }: { title: string; icon: IconName; onPress: () => void }) {
+function PlaceTileIcon({ icon, background, color }: { icon: IconName; background: string; color: string }) {
+  return (
+    <View layout={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}
+      style={{ background, cornerRadius: 22, maskedCorners: ['topLeft', 'bottomRight'] }}>
+      <Icon name={icon} size={22} color={color} />
+    </View>
+  );
+}
+
+function PlaceTile({ place, fixed, onPress }: { place?: SavedPlace; fixed?: boolean; onPress: () => void }) {
+  const s = useStrings();
+  const title = place?.name ?? s.places.addNew;
+  const tone = place ? placeIconTone(place.icon) : { bg: 'secondaryContainer', fg: 'onSecondaryContainer' } as const;
   return (
     <Pressable label={title} onPress={onPress}
-      layout={{ width: 80, height: 80, alignItems: 'center', justifyContent: 'center', gap: 5, padding: 5, borderWidth: 0.5 }}
-      style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.large }}>
-      <IconWell icon={icon} size={38} iconSize={20} />
-      <Text fontSize={type.labelSmall.fontSize} fontWeight="semibold" numberOfLines={1}
-        textAlign="center" color={scheme.onSurface}>{title}</Text>
+      layout={{ ...(fixed ? { width: 172 } : { flex: 1, minWidth: 0 }), height: 138, justifyContent: 'space-between',
+        padding: 15, borderWidth: place ? 0.5 : 1.5 }}
+      style={{ background: place ? scheme.surfaceContainer : scheme.surfaceContainerLow,
+        borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+      <PlaceTileIcon icon={place ? placeIcon(place.icon) : 'add'} background={scheme[tone.bg]} color={scheme[tone.fg]} />
+      <View layout={{ gap: 7 }}>
+        <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" numberOfLines={1}
+          color={place ? scheme.onSurface : scheme.onSurfaceVariant}>{title}</Text>
+        <View layout={{ height: 28, justifyContent: 'center' }}>
+          {place && <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>{place.address}</Text>}
+        </View>
+      </View>
     </Pressable>
   );
 }
@@ -123,20 +170,24 @@ function PlaceTile({ title, icon, onPress }: { title: string; icon: IconName; on
 export function HomeTabs({ saved, count, onChange }: { saved: boolean; count: number; onChange: (saved: boolean) => void }) {
   const s = useStrings();
   return (
-    <View layout={{ flexDirection: 'row', padding: 4, gap: 4, borderWidth: 0.5 }}
-      style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
+    <View layout={{ flexDirection: 'row', padding: 5, gap: 4, borderWidth: 0.5 }}
+      style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
       {[false, true].map((value) => {
         const selected = value === saved;
         const title = value ? s.home.tabSaved : s.home.tabRecent;
         const color = selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
         return (
           <Pressable key={title} label={title} selected={selected} onPress={() => onChange(value)}
-            layout={{ flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 4 }}
+            layout={{ flex: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 8 }}
             style={{ background: selected ? scheme.primaryContainer : undefined, cornerRadius: shape.full }}>
             <Icon name={value ? 'map' : 'history'} size={17} color={color} />
-            <Text fontSize={type.labelMedium.fontSize} fontWeight="bold" numberOfLines={1} layout={{ flexShrink: 1 }}
+            <Text fontSize={type.labelLarge.fontSize} fontWeight={selected ? 'bold' : 'semibold'} numberOfLines={1} layout={{ flexShrink: 1 }}
               color={color}>{title}</Text>
-            {value && count > 0 && <Text fontSize={type.labelSmall.fontSize} color={color}>{String(count)}</Text>}
+            {value && count > 0 &&
+              <View layout={{ minWidth: 22, height: 22, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}
+                style={{ background: selected ? scheme.surfaceContainerLow : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+                <Text fontSize={type.labelSmall.fontSize} color={selected ? scheme.onSurface : scheme.onSurfaceVariant}>{String(count)}</Text>
+              </View>}
           </Pressable>
         );
       })}

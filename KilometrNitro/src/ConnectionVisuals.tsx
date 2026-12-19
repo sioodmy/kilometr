@@ -286,7 +286,7 @@ function IntermediateStops({ leg }: { leg: Leg }) {
   const stops = loaded ?? leg.intermediateStops ?? [];
   const { start, end } = findUserSegment(stops, leg);
   const intermediate = stops.slice(start + 1, end);
-  const available = Boolean(loaded || leg.intermediateStops?.length);
+  const available = stops.length >= 2;
   const count = available ? intermediate.length : Math.max(0, leg.stopsCount - 1);
   if (!count && !expanded) return null;
 
@@ -294,7 +294,10 @@ function IntermediateStops({ leg }: { leg: Leg }) {
     if (!leg.tripId || loading) return;
     setFailed(false);
     setLoading(true);
-    void RoutingService.getTripStops(leg.tripId).then(setLoaded, () => setFailed(true))
+    void RoutingService.getTripStops(leg.tripId).then((fetched) => {
+      if (fetched.length >= 2) setLoaded(fetched);
+      else setFailed(true);
+    }, () => setFailed(true))
       .finally(() => setLoading(false));
   }
 

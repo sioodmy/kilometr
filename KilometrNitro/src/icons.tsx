@@ -29,12 +29,20 @@ export const modeIcons: Record<LegMode, IconName> = {
   walk: 'directions-walk',
 };
 
-const placeIcons: Partial<Record<SavedPlaceIcon, IconName>> = {
-  home: 'home', work: 'work', school: 'school', train: 'train', tram: 'tram', bus: 'directions-bus',
-  gym: 'fitness-center', park: 'park', shopping: 'shopping-cart', coffee: 'local-cafe',
-  hospital: 'local-hospital', restaurant: 'restaurant', star: 'star', heart: 'favorite',
+const placeIcons: Record<SavedPlaceIcon, IconName> = {
+  home: 'home', work: 'work', school: 'school', university: 'account-balance', gym: 'fitness-center',
+  star: 'star', heart: 'favorite', coffee: 'local-cafe', shopping: 'shopping-bag', train: 'train',
+  mapPin: 'place', plus: 'add', restaurant: 'restaurant', pharmacy: 'medication', park: 'forest',
+  cinema: 'theaters', culture: 'account-balance', library: 'local-library', friends: 'people', church: 'church',
+  car: 'directions-car', bike: 'directions-bike', plane: 'flight', market: 'storefront', tram: 'tram',
+  bus: 'directions-bus', fuel: 'local-gas-station', ship: 'directions-boat', compass: 'explore',
+  pizza: 'local-pizza', sandwich: 'lunch-dining', beer: 'sports-bar', wine: 'wine-bar', cart: 'shopping-cart',
+  hospital: 'local-hospital', doctor: 'medical-services', scissors: 'content-cut', sparkles: 'auto-awesome',
+  theater: 'theater-comedy', music: 'music-note', ticket: 'confirmation-number', gamepad: 'sports-esports',
+  mountain: 'terrain', tent: 'cottage', trophy: 'emoji-events', swimming: 'waves', baby: 'child-care',
+  pet: 'pets', hotel: 'hotel', bank: 'credit-card', post: 'inventory-2', laptop: 'laptop',
 };
 
 export function placeIcon(icon: SavedPlaceIcon): IconName {
-  return placeIcons[icon] ?? 'location-on';
+  return placeIcons[icon] ?? placeIcons.mapPin;
 }
