@@ -450,17 +450,17 @@ export function App() {
         <Stack.Screen name="RailTicket" component={RailTicket} options={{ headerShown: false }} />
         <Stack.Screen name="Timetable" component={Timetable} options={{ headerShown: false }} />
         <Stack.Screen name="SavedTrips" component={SavedTrips} options={{ headerShown: false }} />
-        <Stack.Screen name="Places" component={Places} options={{ title: s.places.manageTitle }} />
+        <Stack.Screen name="Places" component={Places} options={{ headerShown: false }} />
         <Stack.Screen name="Place" component={EditPlace} options={{ headerShown: false }} />
         <Stack.Screen name="Lines" component={Lines} options={{ headerShown: false }} />
         <Stack.Screen name="Line" component={LineTimetable} options={{ headerShown: false }} />
         <Stack.Screen name="Departures" component={Departures} options={{ headerShown: false }} />
         <Stack.Screen name="News" component={News} options={{ headerShown: false }} />
         <Stack.Screen name="Article" component={Article} options={{ headerShown: false }} />
-        <Stack.Screen name="TripMap" component={TripMap} options={{ title: s.map.title }} />
-        <Stack.Screen name="Guide" component={Guide} options={{ title: s.compass.journeyTitle }} />
-        <Stack.Screen name="LiveMap" component={LiveMap} options={{ title: s.home.liveMapA11y }} />
-        <Stack.Screen name="StopBoard" component={StopBoard} options={{ title: s.liveMap.stopBoardTitle }} />
+        <Stack.Screen name="TripMap" component={TripMap} options={{ headerShown: false }} />
+        <Stack.Screen name="Guide" component={Guide} options={{ headerShown: false }} />
+        <Stack.Screen name="LiveMap" component={LiveMap} options={{ headerShown: false }} />
+        <Stack.Screen name="StopBoard" component={StopBoard} options={{ headerShown: false }} />
         <Stack.Screen name="Shared" component={SharedJourney} options={{ headerShown: false }} />
         <Stack.Screen name="NativeRoute" component={NativeRoute} options={{ title: s.routes.title }} />
         <Stack.Screen name="Settings" component={Settings} options={{ headerShown: false }} />

@@ -32,7 +32,8 @@ import { useThemeSetting } from '../../src/theme/personalization';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import type { Connection, VehiclePosition } from '../../src/types/models';
-import { Action, Page, Pressable } from './layout';
+import { Action, IconButton, Page, Pressable } from './layout';
+import { ScreenHeader } from './ConnectionVisuals';
 import { Icon, type IconName } from './icons';
 import { Button } from './Controls';
 import { useStrings } from './locale';
@@ -101,6 +102,7 @@ export function RouteMapSurface({ connection, preview = false }: { connection: C
   const s = useStrings();
   const route = useMemo(() => buildMapRoute(connection), [connection]);
   const insets = useSafeAreaInsets();
+  const nav = useKilometrNavigation();
   const [map] = useState(() => new TransitMap());
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<MapStop>();
@@ -135,15 +137,47 @@ export function RouteMapSurface({ connection, preview = false }: { connection: C
     }
   }, [route]);
 
+  if (preview) {
+    return (
+      <View layout={{ height: 224, overflow: 'hidden' }} style={{ background: scheme.surface }}>
+        <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} isUserInteractionEnabled={false} />
+        {(failed || resourceError) && <Action title={s.map.retryMap} detail={s.map.mapLoadFail} onPress={() => setRevision((value) => value + 1)} />}
+      </View>
+    );
+  }
   return (
-    <View layout={preview ? { height: 224, overflow: 'hidden' }
-      : { flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}
-      style={{ background: scheme.surface }}>
-      <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} isUserInteractionEnabled={!preview} />
-      {(!resources && !resourceError) && <Text layout={{ padding: 16 }} color={scheme.onSurface}>{s.map.assembling}</Text>}
-      {(failed || resourceError) && <Action title={s.map.retryMap} detail={s.map.mapLoadFail} onPress={() => setRevision((value) => value + 1)} />}
-      {!preview && selected && <Action title={selected.name} detail={s.map.closeStopA11y} onPress={() => setSelected(undefined)} />}
-      {!preview && ready && <Action title={s.map.showWholeRoute} onPress={() => mailMap(map, { t: 'fit' })} />}
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
+      <View layout={{ position: 'absolute', top: insets.top + 10, left: insets.left + 12 }}>
+        <IconButton icon="chevron-left" label={s.map.backA11y} onPress={nav.goBack} />
+      </View>
+      {(!resources && !resourceError) && (
+        <View layout={{ position: 'absolute', top: insets.top + 20, left: 0, right: 0, alignItems: 'center' }}>
+          <View layout={{ paddingHorizontal: 14, paddingVertical: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
+            <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurface}>{s.map.assembling}</Text>
+          </View>
+        </View>
+      )}
+      <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
+        {(failed || resourceError) && (
+          <View layout={{ padding: 12, gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}>
+            <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.map.mapLoadFail}</Text>
+            <Button variant="tonal" icon="refresh" title={s.map.retryMap} onPress={() => setRevision((value) => value + 1)} />
+          </View>
+        )}
+        {selected && (
+          <Pressable label={selected.name} onPress={() => setSelected(undefined)}
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}
+            style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
+            <Icon name="place" size={20} color={scheme.primary} />
+            <View layout={{ flex: 1, gap: 2 }}>
+              <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{selected.name}</Text>
+              <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.map.closeStopA11y}</Text>
+            </View>
+          </Pressable>
+        )}
+        {ready && <Button variant="tonal" icon="map" title={s.map.showWholeRoute} onPress={() => mailMap(map, { t: 'fit' })} />}
+      </View>
     </View>
   );
 }
@@ -383,7 +417,8 @@ export function LiveMap() {
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
       <View layout={{ position: 'absolute', top: insets.top + 10, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
-        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+          <IconButton icon="chevron-left" label={s.liveMap.backA11y} onPress={nav.goBack} />
           {filterChip('place', s.liveMap.filterPois, showPois, () => setShowPois(!showPois))}
           {filterChip('traffic', s.liveMap.filterDelays, showDelays, () => setShowDelays(!showDelays))}
           {getCity(city).features.news && filterChip('warning', s.liveMap.filterDisruptions, showDisruptions,
@@ -507,6 +542,8 @@ export function StopBoard() {
     liveTracker.getTripDelays(), current, city,
   ) : [];
   return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.liveMap.stopBoardTitle} back={navigation.goBack} />
     <Page horizontal={14} gap={10}>
       <Text fontSize={type.headlineSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{params.name}</Text>
       {schedule === undefined && <Text color={scheme.onSurfaceVariant}>{s.lineTimetable.loading}</Text>}
@@ -544,6 +581,7 @@ export function StopBoard() {
         </View>
       )}
     </Page>
+    </View>
   );
 }
 
@@ -554,6 +592,7 @@ function mapCoord(lat: number | null | undefined, lon: number | null | undefined
 export function Guide() {
   const s = useStrings();
   const theme = useThemeSetting();
+  const guideNav = useKilometrNavigation();
   const { params } = useKilometrRoute<'Guide'>();
   const { trip } = useTrackedTrip();
   const tracked = trip?.id === params.connection.id ? trip : null;
@@ -675,6 +714,9 @@ export function Guide() {
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
+      <View layout={{ position: 'absolute', top: insets.top + 10, left: 12 }}>
+        <IconButton icon="chevron-left" label={s.map.backA11y} onPress={guideNav.goBack} />
+      </View>
       <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: 12, right: 12, gap: 10, padding: 16, borderWidth: 0.5 }}
         style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
         {target && <Text fontSize={type.titleLarge.fontSize} fontWeight="bold" color={scheme.onSurface}>{title}</Text>}

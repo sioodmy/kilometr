@@ -28,6 +28,8 @@ export function Places() {
   }, [nav, city]);
 
   return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.places.manageTitle} back={nav.goBack} />
     <Page horizontal={16} gap={12}>
       <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurfaceVariant}>{s.places.manageSub}</Text>
       {!places.length && (
@@ -89,6 +91,7 @@ export function Places() {
       })}
       <Button variant="filled" icon="add" title={s.places.addNew} onPress={() => nav.push('Place', {})} />
     </Page>
+    </View>
   );
 }
 
