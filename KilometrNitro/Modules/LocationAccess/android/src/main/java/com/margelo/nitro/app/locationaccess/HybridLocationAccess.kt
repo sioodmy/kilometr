@@ -13,6 +13,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
@@ -81,6 +88,9 @@ class HybridLocationAccess : HybridLocationAccessSpec() {
       manager.getProviders(true).any { it == LocationManager.GPS_PROVIDER || it == LocationManager.NETWORK_PROVIDER }
     }
 
+    private fun fusedAvailable(): Boolean =
+      GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
+
     private fun fix(location: Location) = LocationFix(
       location.latitude, location.longitude, if (location.hasAccuracy()) location.accuracy.toDouble() else -1.0,
       if (location.hasSpeed()) location.speed.toDouble() else null,
@@ -100,13 +110,44 @@ class HybridLocationAccess : HybridLocationAccessSpec() {
     override fun watch(highAccuracy: Boolean, intervalMs: Double, distanceM: Double,
       listener: Callback<(LocationFix) -> Unit>): Callback<() -> Unit> {
       check(getPermission() == "granted")
+      lastKnown()?.let { listener.callAndForget(it) }
+      if (fusedAvailable()) {
+        return watchFused(highAccuracy, intervalMs, distanceM, listener)
+      }
+      return watchManager(highAccuracy, intervalMs, distanceM, listener)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun watchFused(highAccuracy: Boolean, intervalMs: Double, distanceM: Double,
+      listener: Callback<(LocationFix) -> Unit>): Callback<() -> Unit> {
+      val client = LocationServices.getFusedLocationProviderClient(context)
+      val priority = if (highAccuracy) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY
+      val request = LocationRequest.Builder(priority, intervalMs.toLong().coerceAtLeast(500L))
+        .setMinUpdateDistanceMeters(distanceM.toFloat().coerceAtLeast(0f))
+        .setWaitForAccurateLocation(false)
+        .build()
+      val callback = object : LocationCallback() {
+        override fun onLocationResult(result: LocationResult) {
+          result.lastLocation?.let { listener.callAndForget(fix(it)) }
+        }
+      }
+      client.lastLocation.addOnSuccessListener { location ->
+        if (location != null) listener.callAndForget(fix(location))
+      }
+      client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+      return Callback.native { client.removeLocationUpdates(callback) }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun watchManager(highAccuracy: Boolean, intervalMs: Double, distanceM: Double,
+      listener: Callback<(LocationFix) -> Unit>): Callback<() -> Unit> {
       val locationManager = manager
-      val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+      val fine = hasPrecisePermission()
       val allowed = locationManager.getProviders(true).filter {
         it == LocationManager.NETWORK_PROVIDER || (fine && it == LocationManager.GPS_PROVIDER)
       }
       check(allowed.isNotEmpty())
-      val providers = if (highAccuracy) allowed else allowed.sortedBy { it != LocationManager.NETWORK_PROVIDER }.take(1)
+      val providers = if (highAccuracy) allowed else allowed.sortedBy { it != LocationManager.NETWORK_PROVIDER }
       val updates = LocationListener { position -> listener.callAndForget(fix(position)) }
       try {
         for (provider in providers) {

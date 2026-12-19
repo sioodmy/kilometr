@@ -49,6 +49,10 @@ private final class LocationWatch: NSObject, CLLocationManagerDelegate {
     manager.delegate = self
     manager.desiredAccuracy = highAccuracy ? kCLLocationAccuracyBest : kCLLocationAccuracyHundredMeters
     manager.distanceFilter = distanceM > 0 ? distanceM : kCLDistanceFilterNone
+    if let location = manager.location, location.horizontalAccuracy >= 0 {
+      HybridLocationAccess.latest = location
+      listener(makeFix(location))
+    }
     manager.startUpdatingLocation()
   }
 

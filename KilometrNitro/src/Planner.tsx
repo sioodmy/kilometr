@@ -23,7 +23,7 @@ import { useTransferThresholds, useWalkSpeedMps } from '../../src/services/setti
 import { useRailLiveConnections } from '../../src/services/useRailLiveConnections';
 import { buildRoutesLink, mergeWidgetSnapshot } from '../../src/services/widgetSnapshot';
 import { deleteOfflineMap, downloadOfflineMap, getOfflineMapState } from '../../src/services/offlineMap';
-import { FavoritesService, RoutingService, SearchService, isIntercityRouteQuery, rememberPlannedConnection, resolveLocation } from '../../src/services/api';
+import { FavoritesService, LocationService, RoutingService, SearchService, isIntercityRouteQuery, rememberPlannedConnection } from '../../src/services/api';
 import type { SavedPlace, SavedRoute, SmartDestination } from '../../src/types/models';
 import type { BoardedTripOrigin, Connection, RouteQuery, Suggestion } from '../../src/types/models';
 import { scheme } from '../../src/theme/scheme';
@@ -41,8 +41,9 @@ import { routeQuery } from './routeQuery';
 import { TripTime } from './TripTime';
 import { RouteReliability } from './RouteReliability';
 import { ConnectionCard, ConnectionSummary, ConnectionVariants, LegCard, RouteControls, ScreenHeader } from './ConnectionVisuals';
-import { RouteMapSurface } from './Maps';
-import { HomeDock, HomeTabs, HomeTopBar, SavedPlacesStrip } from './HomeVisuals';
+import { RouteMapCard } from './Maps';
+import { HomeDock, HomeTabs, HomeTopBar, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
+import { SearchSheet } from './SearchSheet';
 import { Icon, modeIcons, type IconName } from './icons';
 import brand from '../../assets/android-icon-monochrome.png';
 import routeArrow from './assets/route-arrow.svg';
@@ -424,6 +425,13 @@ export function Planner() {
   const [smart, setSmart] = useState<SmartDestination[]>([]);
   const { trip } = useTrackedTrip();
   const [gps, setGps] = useState<'idle' | 'locating' | 'failed'>('idle');
+  const [sheet, setSheet] = useState<'from' | 'to' | null>(null);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<Suggestion[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState(false);
+  const [history, setHistory] = useState<Suggestion[]>([]);
+  const customStart = useRef(false);
   const data = useSyncExternalStore(subscribeDataStatus, getDataStatus);
   const consumed = useRef<typeof params>(undefined);
 
@@ -465,6 +473,65 @@ export function Planner() {
   }, [city, from, navigation]);
 
   useEffect(() => {
+    let cancelled = false;
+    const apply = (fix: { title: string; lat: number; lon: number; stopId?: string | null }) => {
+      if (cancelled || customStart.current) return;
+      setFrom({
+        id: fix.stopId ? `stop-${fix.stopId}` : 'gps', title: fix.title, address: '', kind: 'place',
+        lat: fix.lat, lon: fix.lon, source: 'gps',
+      });
+      setGps('idle');
+    };
+    if (!customStart.current) {
+      setGps('locating');
+      void LocationService.getCurrentLocation().then(apply).catch(() => { if (!cancelled) setGps('failed'); });
+    }
+    const unsubscribe = LocationService.subscribe(apply);
+    return () => { cancelled = true; unsubscribe(); };
+  }, [city]);
+
+  useEffect(() => {
+    if (!sheet) return;
+    void SearchService.recent().then(setHistory).catch(() => undefined);
+  }, [sheet, city]);
+
+  useEffect(() => {
+    if (!sheet) return;
+    const seq = query.trim();
+    if (!seq) {
+      setResults([]);
+      setSearching(false);
+      setSearchError(false);
+      return;
+    }
+    let active = true;
+    setSearching(true);
+    setSearchError(false);
+    const coords = from ? { lat: from.lat, lon: from.lon } : undefined;
+    void SearchService.search(seq, coords, 'nitro-home-sheet', (partial) => {
+      if (active && partial.length) setResults(partial);
+    }).then((items) => {
+      if (!active) return;
+      setResults(items);
+      setSearching(false);
+    }).catch(() => {
+      if (!active) return;
+      setSearchError(true);
+      setSearching(false);
+    });
+    return () => {
+      active = false;
+      SearchService.cancel('nitro-home-sheet');
+    };
+  }, [sheet, query, from, city]);
+
+  useEffect(() => {
+    navigation.setOptions({
+      onAndroidBackPress: sheet ? () => { setSheet(null); setQuery(''); } : undefined,
+    });
+  }, [navigation, sheet]);
+
+  useEffect(() => {
     const origin = from ? { fromTitle: from.title, fromLat: from.lat, fromLon: from.lon } : { fromGps: true };
     const widgetPlaces = places.slice(0, 12).map(({ id, name, icon, placeId, lat, lon }) => ({
       id, name, icon,
@@ -481,17 +548,19 @@ export function Planner() {
   }, [from, places, s, smart]);
 
   async function setStartFromGps(destination?: Suggestion) {
+    customStart.current = false;
     setGps('locating');
     setBoarded(undefined);
-    setFrom(undefined);
     try {
       if (!(await requestForegroundPermissionsAsync()).granted) {
         setGps('failed');
         return;
       }
-      const { coords } = await getCurrentPositionAsync();
-      const fix = await resolveLocation(coords.latitude, coords.longitude, coords.accuracy);
-      const start: Suggestion = { ...fix, id: fix.stopId ? `stop-${fix.stopId}` : 'gps', kind: 'place' };
+      const loc = await LocationService.getCurrentLocation({ force: true });
+      const start: Suggestion = {
+        id: loc.stopId ? `stop-${loc.stopId}` : 'gps', title: loc.title, address: '', kind: 'place',
+        lat: loc.lat, lon: loc.lon,
+      };
       setFrom({ ...start, source: 'gps' });
       setGps('idle');
       if (destination) openRoutes(start, destination);
@@ -510,8 +579,16 @@ export function Planner() {
 
   function selectDestination(destination: Suggestion) {
     setTo(destination);
+    setSheet(null);
+    setQuery('');
     if (from) openRoutes(from, destination);
-    else navigation.push('PlannerSearch', { field: 'from' });
+    else setSheet('from');
+  }
+
+  function openSheet(field: 'from' | 'to') {
+    setQuery('');
+    setResults([]);
+    setSheet(field);
   }
 
   useEffect(() => {
@@ -523,6 +600,7 @@ export function Planner() {
     } else if (selection.field === 'to') {
       selectDestination(selection.place);
     } else {
+      customStart.current = true;
       setBoarded(undefined);
       setFrom({ ...selection.place, source: 'manual' });
       setGps('idle');
@@ -547,7 +625,7 @@ export function Planner() {
         )}
         {data.state !== 'ready' && !updating && <TimetableStatus />}
         {gps === 'failed' && <Action icon="my-location" title={s.routes.gpsFailTitle} detail={s.routes.gpsFailBody}
-          onPress={() => navigation.push('PlannerSearch', { field: 'from' })} />}
+          onPress={() => openSheet('from')} />}
         <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')}
           onAdd={() => navigation.push('Place', {})} onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })} />
         <HomeTabs saved={savedTab} count={savedRoutes.length} onChange={setSavedTab} />
@@ -556,16 +634,59 @@ export function Planner() {
             <ConnectionCard key={id} connection={connection} onPress={() => navigation.push('Connection', { connection })} />
           )) : <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
         ) : (
-          recent.length ? recent.map((item) => (
-            <Action icon="history" key={item.id} title={item.title} onPress={() => selectDestination({ ...item, kind: 'place' })} />
-          )) : <HomeEmpty icon="history" title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
+          recent.length ? <RecentPlacesList items={recent} places={places}
+            onSelect={(item) => selectDestination({ ...item, kind: 'place' })} />
+            : <HomeEmpty icon="history" title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
         )}
       </Page>
       <HomeDock origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
         customOrigin={from?.source === 'manual'} needsOrigin={gps === 'failed'} updating={updating}
-        onSearch={() => navigation.push('PlannerSearch', { field: 'to' })}
-        onOrigin={() => navigation.push('PlannerSearch', { field: 'from' })}
+        onSearch={() => openSheet('to')}
+        onOrigin={() => openSheet('from')}
         onReset={() => { void setStartFromGps(); }} />
+      {sheet && (
+        <SearchSheet
+          query={query}
+          loading={searching}
+          error={searchError}
+          results={results}
+          recent={sheet === 'from'
+            ? [{ id: '__gps', title: s.home.gpsTitle, address: s.home.gpsAddressHome, kind: 'history', lat: 0, lon: 0 }, ...history]
+            : history}
+          savedQuick={places.map((place) => ({
+            id: place.placeId || `saved:${place.id}`, title: place.name, address: place.address, kind: 'place' as const,
+            savedIcon: place.icon, lat: place.lat, lon: place.lon,
+          }))}
+          placeholder={sheet === 'from' ? s.home.searchPlaceholderFrom : s.home.searchPlaceholderTo}
+          originTitle={sheet === 'to' ? from?.title : undefined}
+          onChangeOrigin={sheet === 'to' ? () => openSheet('from') : undefined}
+          onOpenLiveMap={sheet === 'from' ? () => { setSheet(null); navigation.push('LiveMap'); } : undefined}
+          onSelectLine={(line) => { setSheet(null); navigation.push('Line', { routeId: line.routeId, line: line.shortName }); }}
+          onQuery={setQuery}
+          onClose={() => { setSheet(null); setQuery(''); }}
+          onSelect={(place) => {
+            void SearchService.recordRecent(place).catch(() => undefined);
+            if (place.id === '__gps') {
+              setSheet(null);
+              void setStartFromGps(to);
+              return;
+            }
+            if (sheet === 'from') {
+              customStart.current = true;
+              setBoarded(undefined);
+              setFrom({ ...place, source: 'manual' });
+              setGps('idle');
+              setQuery('');
+              if (to) {
+                setSheet(null);
+                openRoutes(place, to);
+              } else setSheet('to');
+              return;
+            }
+            selectDestination(place);
+          }}
+        />
+      )}
     </View>
   );
 }
@@ -716,7 +837,6 @@ export function Connections() {
   const route = useRef<RouteQuery>(params);
   const s = useStrings();
   const navigation = useKilometrNavigation();
-  const city = useActiveCityId();
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<ResultState>({ connections: [], loading: true });
   const [more, setMore] = useState<'idle' | 'loading' | 'failed' | 'empty'>('idle');
@@ -724,9 +844,41 @@ export function Connections() {
   const [filters, setFilters] = useState(false);
   const [choosingTime, setChoosingTime] = useState(false);
   const [editing, setEditing] = useState<'from' | 'to'>();
+  const [editQuery, setEditQuery] = useState('');
+  const [editResults, setEditResults] = useState<Suggestion[]>([]);
+  const [editLoading, setEditLoading] = useState(false);
+  const [editRecent, setEditRecent] = useState<Suggestion[]>([]);
   const [liveOnly, setLiveOnly] = useState(false);
   const revision = useRef(0);
   const recorded = useRef(false);
+
+  useEffect(() => {
+    if (!editing) return;
+    void SearchService.recent().then(setEditRecent).catch(() => undefined);
+  }, [editing]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const seq = editQuery.trim();
+    if (!seq) {
+      setEditResults([]);
+      setEditLoading(false);
+      return;
+    }
+    let active = true;
+    setEditLoading(true);
+    void SearchService.search(seq, { lat: route.current.fromLat, lon: route.current.fromLon }, 'nitro-route-sheet', (partial) => {
+      if (active && partial.length) setEditResults(partial);
+    }).then((items) => {
+      if (!active) return;
+      setEditResults(items);
+      setEditLoading(false);
+    }).catch(() => { if (active) setEditLoading(false); });
+    return () => {
+      active = false;
+      SearchService.cancel('nitro-route-sheet');
+    };
+  }, [editing, editQuery]);
 
   useEffect(() => {
     let active = true;
@@ -841,6 +993,8 @@ export function Connections() {
           onEdit={(field) => {
             setChoosingTime(false);
             setFilters(false);
+            setEditQuery('');
+            setEditResults([]);
             setEditing(editing === field ? undefined : field);
           }}
           onTime={() => {
@@ -853,15 +1007,6 @@ export function Connections() {
             setChoosingTime(false);
             setFilters(!filters);
           }} />
-        {editing && <LocationPicker key={editing} cityId={city} scope={`nitro-route-${editing}`} selected={undefined} autoFocus
-          label={editing === 'from' ? s.home.searchPlaceholderFrom : s.home.searchPlaceholderTo} onSelect={(place) => {
-            if (!place) return;
-            recorded.current = false;
-            changeQuery(editing === 'from'
-              ? { fromId: place.id, fromTitle: place.title, fromLat: place.lat, fromLon: place.lon, boardedTrip: undefined }
-              : { toId: place.id, toTitle: place.title, toLat: place.lat, toLon: place.lon });
-            setEditing(undefined);
-          }} />}
         {choosingTime && <TripTime onCancel={() => setChoosingTime(false)}
           selected={query.arriveBySec !== undefined ? { mode: 'arrival', seconds: query.arriveBySec }
             : query.departureTimeSec !== undefined ? { mode: 'departure', seconds: query.departureTimeSec } : undefined}
@@ -908,6 +1053,29 @@ export function Connections() {
             disabled={more === 'loading' || older === 'loading'} onPress={() => { void loadMore(false); }} />
         )}
       </Page>
+      {editing && (
+        <SearchSheet
+          query={editQuery}
+          loading={editLoading}
+          results={editResults}
+          recent={editRecent}
+          savedQuick={[]}
+          placeholder={editing === 'from' ? s.home.searchPlaceholderFrom : s.home.searchPlaceholderTo}
+          originTitle={editing === 'to' ? query.fromTitle : undefined}
+          onQuery={setEditQuery}
+          onClose={() => { setEditing(undefined); setEditQuery(''); setEditResults([]); }}
+          onSelect={(place) => {
+            recorded.current = false;
+            void SearchService.recordRecent(place).catch(() => undefined);
+            changeQuery(editing === 'from'
+              ? { fromId: place.id, fromTitle: place.title, fromLat: place.lat, fromLon: place.lon, boardedTrip: undefined }
+              : { toId: place.id, toTitle: place.title, toLat: place.lat, toLon: place.lon });
+            setEditing(undefined);
+            setEditQuery('');
+            setEditResults([]);
+          }}
+        />
+      )}
     </View>
   );
 }
@@ -1093,11 +1261,7 @@ export function ConnectionDetails() {
               onSwap={(direction) => swapLeg(leg.id, direction)} retry={() => retryLeg(leg.id)} />
           </LegCard>
         ))}
-        <View layout={{ overflow: 'hidden', gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
-          {focused && <RouteMapSurface connection={connection} preview />}
-          <Action icon="map" title={s.map.title} onPress={() => nav.push('TripMap', { connection })} />
-          <Action icon="explore" title={s.compass.journeyTitle} onPress={() => nav.push('Guide', { connection })} />
-        </View>
+        {focused && <RouteMapCard connection={connection} onOpenMap={() => nav.push('TripMap', { connection })} />}
         <TripTracking connection={connection} trackedId={isTracked ? trip.id : undefined} />
         {focused && <RouteReliability connection={connection} city={city} />}
       </Page>
@@ -1112,43 +1276,46 @@ function LegAlternatives({ slot, onSwap, retry }: {
 }) {
   const s = useStrings();
   const t = s.leg;
-  if (slot?.status === 'error') return <Button variant="tonal" title={t.swapRetry} onPress={retry} />;
-  if (slot?.status !== 'ready') return null;
-  const earlier = slot.hasEarlier || slot.canLoadMoreEarlier;
-  const later = slot.hasLater || slot.canLoadMoreLater;
-  if (!earlier && !later) return null;
+  if (slot?.status === 'error') {
+    return (
+      <View>
+        <View layout={{ height: 1 }} style={{ background: scheme.outlineVariant }} />
+        <View layout={{ paddingHorizontal: 14, paddingVertical: 10 }}
+          style={{ background: scheme.surfaceContainerLow }}>
+          <Pressable label={t.swapRetry} onPress={retry} layout={{ minHeight: 44, justifyContent: 'center' }}>
+            <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.primary}>{t.swapRetry}</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+  if (slot?.status !== 'ready' && slot?.status !== 'loading') return null;
+  const earlier = Boolean(slot?.hasEarlier || slot?.canLoadMoreEarlier);
+  const later = Boolean(slot?.hasLater || slot?.canLoadMoreLater);
+  if (slot?.status === 'ready' && !earlier && !later) return null;
+  const earlierTime = slot?.earlierAlt ? secondsToTimeString(slot.earlierAlt.effectiveDepartureSec) : undefined;
+  const laterTime = slot?.laterAlt ? secondsToTimeString(slot.laterAlt.effectiveDepartureSec) : undefined;
   return (
-    <View layout={{ flexDirection: 'row', gap: 8, paddingTop: 10 }}>
-      {earlier && (
-        <Pressable label={t.swapEarlier} disabled={Boolean(slot.loadingDirection)} onPress={() => onSwap('earlier')}
-          layout={{ flex: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 10, borderWidth: 0.5 }}
-          style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.outlineVariant, cornerRadius: shape.full, opacity: slot.loadingDirection ? 0.5 : 1 }}>
-          <Icon name="chevron-left" size={18} color={scheme.onSurface} />
-          <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.onSurface}>{t.swapEarlier}</Text>
-          {slot.earlierAlt && (
-            <View layout={{ paddingHorizontal: 7, paddingVertical: 2 }} style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-              <Text fontSize={type.labelSmall.fontSize} fontWeight="bold" color={scheme.onPrimaryContainer}>
-                {secondsToTimeString(slot.earlierAlt.effectiveDepartureSec)}
-              </Text>
-            </View>
-          )}
+    <View>
+      <View layout={{ height: 1 }} style={{ background: scheme.outlineVariant }} />
+      <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 8 }}
+        style={{ background: scheme.surfaceContainerLow }}>
+        <Pressable label={t.swapEarlier} disabled={!earlier || Boolean(slot?.loadingDirection)} onPress={() => onSwap('earlier')}
+          layout={{ flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 6 }}
+          style={{ opacity: earlier ? 1 : 0.36 }}>
+          <Icon name="chevron-left" size={15} color={scheme.onSurfaceVariant} />
+          <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>{t.swapEarlier}</Text>
+          {earlierTime && <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{earlierTime}</Text>}
         </Pressable>
-      )}
-      {later && (
-        <Pressable label={t.swapLater} disabled={Boolean(slot.loadingDirection)} onPress={() => onSwap('later')}
-          layout={{ flex: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 10, borderWidth: 0.5 }}
-          style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.outlineVariant, cornerRadius: shape.full, opacity: slot.loadingDirection ? 0.5 : 1 }}>
-          {slot.laterAlt && (
-            <View layout={{ paddingHorizontal: 7, paddingVertical: 2 }} style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
-              <Text fontSize={type.labelSmall.fontSize} fontWeight="bold" color={scheme.onSecondaryContainer}>
-                {secondsToTimeString(slot.laterAlt.effectiveDepartureSec)}
-              </Text>
-            </View>
-          )}
-          <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.onSurface}>{t.swapLater}</Text>
-          <Icon name="chevron-right" size={18} color={scheme.onSurface} />
+        <View layout={{ width: 1, height: 18 }} style={{ background: scheme.outlineVariant }} />
+        <Pressable label={t.swapLater} disabled={!later || Boolean(slot?.loadingDirection)} onPress={() => onSwap('later')}
+          layout={{ flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 5, paddingHorizontal: 6 }}
+          style={{ opacity: later ? 1 : 0.36 }}>
+          {laterTime && <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{laterTime}</Text>}
+          <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>{t.swapLater}</Text>
+          <Icon name="chevron-right" size={15} color={scheme.onSurfaceVariant} />
         </Pressable>
-      )}
+      </View>
     </View>
   );
 }

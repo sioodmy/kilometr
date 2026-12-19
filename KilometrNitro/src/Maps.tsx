@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TransitMap } from 'app-transitmap';
-import { registerView, Text, View, viewPropsSetters, useSafeAreaInsets, type SharedViewProps } from 'nitro-ui-renderer';
+import { registerView, ScrollView, ScrollViewContent, Text, View, viewPropsSetters, useSafeAreaInsets, type SharedViewProps } from 'nitro-ui-renderer';
 import { getCity } from '../../src/cities';
 import { distanceMeters, secondsToTimeString, warsawNow } from '../../src/gtfs/geo';
-import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
+import { MAPLIBRE_CSS, MAPLIBRE_JS, MAPLIBRE_WORKER } from '../../src/map/maplibreAssets.generated';
 import { buildNavMapDocument } from '../../src/map/navMapDocument';
 import { buildRouteMapDocument } from '../../src/map/routeMapDocument';
 import { buildLiveVehiclesMapDocument, type LiveMapDelaySegmentItem, type LiveMapInMessage, type LiveMapVehicleItem } from '../../src/map/liveVehiclesMapDocument';
@@ -27,6 +27,9 @@ import { buildBoardedOriginFromVehicle } from '../../src/services/onboardDetecto
 import { queryPoisInViewport, type MapPoiItem } from '../../src/services/poiDatabase';
 import { ensureCityPoiDb } from '../../src/services/poiSync';
 import { buildMapRoute, resolveGeometry, type Coord } from '../../src/services/routeGeometry';
+import { buildMapStages } from '../../src/map/stages';
+import { formatWalkDistance } from '../../src/services/settings';
+import { RouteLineBadge } from './ConnectionVisuals';
 import { gtfsStore } from '../../src/services/routing/store';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { scheme } from '../../src/theme/scheme';
@@ -54,6 +57,19 @@ const MapHost = registerView('KilometrMap', ({ map }) => map, {
   onMessage: (map, listener) => { map.onMessage = listener; },
 });
 
+function bundledMapLibreHead() {
+  const escapeScript = (source: string) => source.replace(/<\/script/gi, '<\\/script');
+  const worker = escapeScript(JSON.stringify(MAPLIBRE_WORKER));
+  return (
+    `<style data-maplibre>${MAPLIBRE_CSS.replace(/<\/style/gi, '<\\/style')}</style>` +
+    `<script data-maplibre>${escapeScript(MAPLIBRE_JS)}</script>` +
+    `<script data-maplibre>(function(){` +
+    `var url=URL.createObjectURL(new Blob([${worker}],{type:'text/javascript'}));` +
+    `maplibregl.setWorkerUrl(url+'#maplibre-worker.cjs');` +
+    `})();</script>`
+  );
+}
+
 function useMapResources(route: MapRoute | null, revision: number) {
   const [resources, setResources] = useState<{ head: string; base: string | null }>();
   const [failed, setFailed] = useState(false);
@@ -64,7 +80,7 @@ function useMapResources(route: MapRoute | null, revision: number) {
     setResources(undefined);
     setFailed(false);
     void (async () => {
-      const head = await loadBundledMapLibreHead();
+      const head = bundledMapLibreHead();
       lease = await acquireMapServerForRoute(route);
       if (!active) {
         lease.release();
@@ -98,7 +114,9 @@ export function TripMap() {
   return <RouteMapSurface connection={params.connection} />;
 }
 
-export function RouteMapSurface({ connection, preview = false }: { connection: Connection; preview?: boolean }) {
+export function RouteMapSurface({ connection, preview = false, selectedLegId = null }: {
+  connection: Connection; preview?: boolean; selectedLegId?: string | null;
+}) {
   const s = useStrings();
   const route = useMemo(() => buildMapRoute(connection), [connection]);
   const insets = useSafeAreaInsets();
@@ -127,6 +145,12 @@ export function RouteMapSurface({ connection, preview = false }: { connection: C
     return () => controller.abort();
   }, [map, ready, route]);
 
+  useEffect(() => {
+    if (!ready) return;
+    mailMap(map, { t: 'select', legId: selectedLegId });
+    if (!selectedLegId) mailMap(map, { t: 'fit' });
+  }, [map, ready, selectedLegId]);
+
   const receive = useCallback((raw: string) => {
     const message = mapMessage(raw);
     if (!message) return;
@@ -139,7 +163,7 @@ export function RouteMapSurface({ connection, preview = false }: { connection: C
 
   if (preview) {
     return (
-      <View layout={{ height: 224, overflow: 'hidden' }} style={{ background: scheme.surface }}>
+      <View layout={{ height: 256, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
         <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} isUserInteractionEnabled={false} />
         {(failed || resourceError) && <Action title={s.map.retryMap} detail={s.map.mapLoadFail} onPress={() => setRevision((value) => value + 1)} />}
       </View>
@@ -178,6 +202,85 @@ export function RouteMapSurface({ connection, preview = false }: { connection: C
         )}
         {ready && <Button variant="tonal" icon="map" title={s.map.showWholeRoute} onPress={() => mailMap(map, { t: 'fit' })} />}
       </View>
+    </View>
+  );
+}
+
+export function RouteMapCard({ connection, onOpenMap }: { connection: Connection; onOpenMap: () => void }) {
+  const s = useStrings();
+  const route = useMemo(() => buildMapRoute(connection), [connection]);
+  const stages = useMemo(() => buildMapStages(route), [route]);
+  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+  const selected = stages.find((stage) => stage.id === selectedStageId) ?? null;
+  const subtitle = `${connection.departAt} → ${connection.arriveAt} • ${s.common.durMin(connection.durationMin)}`;
+  return (
+    <View layout={{ padding: 14, gap: 12, borderWidth: 0.5 }}
+      style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+          <View layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: scheme.primaryContainer, cornerRadius: 14 }}>
+            <Icon name="map" size={19} color={scheme.onPrimaryContainer} />
+          </View>
+          <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
+            <Text fontSize={16} lineHeight={20} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{s.map.title}</Text>
+            <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>{subtitle}</Text>
+          </View>
+        </View>
+        <Pressable label={s.map.openFullscreen} onPress={onOpenMap}
+          layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14, borderWidth: 0.5 }}
+          style={{ background: scheme.secondaryContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
+          <Icon name="fullscreen" size={16} color={scheme.onSecondaryContainer} />
+          <Text fontSize={type.labelMedium.fontSize} fontWeight="bold" color={scheme.onSecondaryContainer}>{s.map.openFullscreen}</Text>
+        </Pressable>
+      </View>
+      <View layout={{ overflow: 'hidden', borderWidth: 0.5 }}
+        style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: 22 }}>
+        <RouteMapSurface connection={connection} preview selectedLegId={selected?.legId ?? null} />
+      </View>
+      {stages.length > 1 && (
+        <ScrollView layout={{ height: 48, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
+          <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Pressable label={s.map.showWholeRoute} selected={!selected} onPress={() => setSelectedStageId(null)}
+              layout={{ minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', borderWidth: selected ? 0.5 : 1.5 }}
+              style={{ background: selected ? scheme.surfaceContainerLow : scheme.primaryContainer,
+                borderColor: selected ? scheme.outlineVariant : scheme.primary, cornerRadius: selected ? 16 : shape.full }}>
+              <Text fontSize={type.labelMedium.fontSize} fontWeight="bold"
+                color={selected ? scheme.onSurfaceVariant : scheme.onPrimaryContainer}>{s.map.showWholeRoute}</Text>
+            </Pressable>
+            {stages.map((stage) => {
+              const active = selected?.id === stage.id;
+              const walk = stage.leg.mode === 'walk';
+              return (
+                <Pressable key={stage.id} label={`${stage.stageNumber}. ${stage.toStop}`} selected={active}
+                  onPress={() => setSelectedStageId(active ? null : stage.id)}
+                  layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14,
+                    borderWidth: active ? 1.5 : 0.5, maxWidth: 236 }}
+                  style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerLow,
+                    borderColor: active ? scheme.primary : scheme.outlineVariant, cornerRadius: active ? shape.full : 16 }}>
+                  <Text fontSize={type.labelSmall.fontSize} fontWeight="bold"
+                    color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{`${stage.stageNumber}.`}</Text>
+                  {walk ? (
+                    <>
+                      <Icon name="directions-walk" size={14} color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />
+                      <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" numberOfLines={1}
+                        color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
+                        {formatWalkDistance(stage.walkM ?? 0)}
+                      </Text>
+                    </>
+                  ) : (
+                    <>
+                      <RouteLineBadge compact leg={{ mode: stage.leg.mode, line: stage.leg.line }} />
+                      <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" numberOfLines={1}
+                        color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{stage.toStop}</Text>
+                    </>
+                  )}
+                </Pressable>
+              );
+            })}
+          </ScrollViewContent>
+        </ScrollView>
+      )}
     </View>
   );
 }

@@ -3,7 +3,7 @@ import { getCity, type CityId } from '../../src/cities';
 import { placeIconTone } from '../../src/services/placeIcons';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import type { SavedPlace } from '../../src/types/models';
+import type { SavedPlace, SmartDestination } from '../../src/types/models';
 import { Icon, placeIcon, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
@@ -64,7 +64,6 @@ export function HomeDock({ origin, customOrigin, needsOrigin, updating, onSearch
         <IconWell icon={updating ? 'download' : 'search'} size={38} iconSize={23} />
         <Text fontSize={type.bodyLarge.fontSize} fontWeight="bold" numberOfLines={1}
           layout={{ flex: 1, minWidth: 0 }} color={scheme.onSurface}>{updating || s.home.searchLabel}</Text>
-        <Icon name="arrow-forward" size={20} />
       </Pressable>
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Pressable label={customOrigin ? s.home.startCustomA11y(origin) : s.home.startGpsA11y(origin)} onPress={onOrigin}
@@ -188,6 +187,48 @@ export function HomeTabs({ saved, count, onChange }: { saved: boolean; count: nu
                 style={{ background: selected ? scheme.surfaceContainerLow : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
                 <Text fontSize={type.labelSmall.fontSize} color={selected ? scheme.onSurface : scheme.onSurfaceVariant}>{String(count)}</Text>
               </View>}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export function RecentPlacesList({ items, places, onSelect }: {
+  items: SmartDestination[];
+  places: SavedPlace[];
+  onSelect: (item: SmartDestination) => void;
+}) {
+  return (
+    <View layout={{ gap: 3 }}>
+      {items.map((item, index) => {
+        const saved = places.find((place) => place.placeId === item.id);
+        const first = index === 0;
+        const last = index === items.length - 1;
+        const icon = saved ? placeIcon(saved.icon) : 'history';
+        const tone = saved ? placeIconTone(saved.icon) : { bg: 'secondaryContainer', fg: 'onSecondaryContainer' } as const;
+        return (
+          <Pressable key={item.id} label={item.title} onPress={() => onSelect(item)}
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 13, minHeight: 76, paddingHorizontal: 14, paddingVertical: 14,
+              borderWidth: 0.5 }}
+            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant,
+              cornerRadius: first || last ? shape.extraLarge : 8,
+              maskedCorners: first && last ? undefined
+                : first ? ['bottomLeft', 'bottomRight']
+                  : last ? ['topLeft', 'topRight']
+                    : ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'] }}>
+            <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+              style={{ background: scheme[tone.bg], cornerRadius: shape.full }}>
+              <Icon name={icon} size={20} color={scheme[tone.fg]} />
+            </View>
+            <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{item.title}</Text>
+              <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>{item.address}</Text>
+            </View>
+            <View layout={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center' }}
+              style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.full }}>
+              <Icon name="chevron-right" size={17} color={scheme.onSurfaceVariant} />
+            </View>
           </Pressable>
         );
       })}

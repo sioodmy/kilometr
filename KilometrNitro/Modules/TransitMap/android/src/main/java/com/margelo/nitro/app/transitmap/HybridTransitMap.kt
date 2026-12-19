@@ -1,9 +1,11 @@
 package com.margelo.nitro.app.transitmap
 
 import android.annotation.SuppressLint
+import android.graphics.Color
 import android.net.Uri
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import app.kilometr.maps.MapRequestHandler
@@ -23,11 +25,21 @@ class HybridTransitMap private constructor(
 ) : HybridTransitMapSpec(), NativeView, ViewOperations by nativeState {
   @Volatile
   override var onMessage: Callback<(String) -> Unit>? = null
+  private var loaded = false
 
   init {
     nativeState.bind(this)
     webView.webViewClient = object : WebViewClient() {
-      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.isForMainFrame
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        if (!request.isForMainFrame) return false
+        if (!loaded) {
+          loaded = true
+          return false
+        }
+        val url = request.url
+        val host = url.host
+        return !(url.scheme == "https" && host == "kilometr.app") && host != "127.0.0.1" && host != "localhost"
+      }
     }
     webView.addJavascriptInterface(MapBridge(), "ReactNativeWebView")
   }
@@ -42,6 +54,7 @@ class HybridTransitMap private constructor(
   override fun load(html: String, localOrigin: String?) {
     val url = localOrigin?.let(Uri::parse)
     require(url == null || (url.scheme == "http" && url.host == "127.0.0.1"))
+    loaded = false
     webView.loadDataWithBaseURL(localOrigin ?: "https://kilometr.app/", html, "text/html", "UTF-8", null)
   }
 
@@ -57,9 +70,17 @@ class HybridTransitMap private constructor(
     @SuppressLint("SetJavaScriptEnabled")
     override fun constructor(): HybridTransitMap {
       val view = WebView(AndroidHost.context)
+      view.setBackgroundColor(Color.TRANSPARENT)
       view.settings.javaScriptEnabled = true
+      view.settings.domStorageEnabled = true
+      view.settings.databaseEnabled = true
       view.settings.allowFileAccess = false
       view.settings.allowContentAccess = false
+      view.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+      view.settings.cacheMode = WebSettings.LOAD_DEFAULT
+      view.settings.mediaPlaybackRequiresUserGesture = false
+      view.settings.useWideViewPort = true
+      view.settings.loadWithOverviewMode = true
       return HybridTransitMap(view, ViewState(view))
     }
 

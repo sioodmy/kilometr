@@ -44,7 +44,9 @@ export async function watchPositionAsync(options: LocationOptions, listener: (fi
   return { remove };
 }
 
-export function getCurrentPositionAsync(options: LocationOptions = {}): Promise<LocationObject> {
+export async function getCurrentPositionAsync(options: LocationOptions = {}): Promise<LocationObject> {
+  const cached = await getLastKnownPositionAsync({ maxAge: 90_000, requiredAccuracy: 180 });
+  if (cached) return cached;
   return new Promise((resolve, reject) => {
     let remove: (() => void) | undefined;
     let finished = false;
@@ -52,7 +54,7 @@ export function getCurrentPositionAsync(options: LocationOptions = {}): Promise<
       finished = true;
       remove?.();
       reject(new Error('Location request timed out'));
-    }, 12_000);
+    }, 8_000);
     void watchPositionAsync(options, (fix) => {
       if (finished) return;
       finished = true;
