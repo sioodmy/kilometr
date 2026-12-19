@@ -41,7 +41,7 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-allow = re.compile(r"^(While using the app|Podczas korzystania z aplikacji|Allow|Pozwól)$", re.I)
+allow = re.compile(r"^(While using the app|Podczas korzystania z aplikacji|Allow|Pozwól|Wait|Czekaj|Close app|Zamknij aplikację)$", re.I)
 nodes = list(ET.parse(sys.argv[1]).iter("node"))
 for node in nodes:
     if allow.search((node.get("text") or "").strip()) and node.get("enabled") == "true":
