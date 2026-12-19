@@ -4,7 +4,8 @@ import { FavoritesService } from '../../src/services/api';
 import { useActiveCityId } from '../../src/services/cityStore';
 import type { SavedPlace, SavedPlaceIcon, Suggestion } from '../../src/types/models';
 import { scheme } from '../../src/theme/scheme';
-import { Action, Page } from './layout';
+import { Action, IconButton, Page } from './layout';
+import { placeIcon } from './icons';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { LocationPicker, SearchField } from './Planner';
@@ -23,9 +24,10 @@ export function Places() {
     <Page>
       {!places.length && <Text color={scheme.onSurfaceVariant}>{s.places.emptyTitle}</Text>}
       {places.map((place) => (
-        <Action key={place.id} title={place.name} detail={place.address} onPress={() => nav.push('Place', { id: place.id })} />
+        <Action key={place.id} icon={placeIcon(place.icon)} title={place.name} detail={place.address}
+          onPress={() => nav.push('Place', { id: place.id })} />
       ))}
-      <Action title={s.places.addNew} onPress={() => nav.push('Place', {})} />
+      <Action icon="add" title={s.places.addNew} onPress={() => nav.push('Place', {})} />
     </Page>
   );
 }
@@ -88,7 +90,8 @@ export function EditPlace() {
             selected={selected} scope="nitro-saved-place" onSelect={setSelected} />
           <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {ICONS.map((value) => (
-              <Action key={value} title={s.places.iconName[value as keyof typeof s.places.iconName] ?? s.places.nameLabel}
+              <IconButton key={value} icon={placeIcon(value)}
+                label={s.places.iconName[value as keyof typeof s.places.iconName] ?? s.places.nameLabel}
                 selected={value === icon} onPress={() => setIcon(value)} />
             ))}
           </View>

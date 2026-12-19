@@ -30,7 +30,7 @@ import { buildMapRoute, resolveGeometry, type Coord } from '../../src/services/r
 import { gtfsStore } from '../../src/services/routing/store';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { scheme } from '../../src/theme/scheme';
-import type { VehiclePosition } from '../../src/types/models';
+import type { Connection, VehiclePosition } from '../../src/types/models';
 import { Action, Page } from './layout';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
@@ -90,9 +90,13 @@ function mapMessage(raw: string): MapOutMessage | undefined {
 }
 
 export function TripMap() {
-  const s = useStrings();
   const { params } = useKilometrRoute<'TripMap'>();
-  const route = useMemo(() => buildMapRoute(params.connection), [params.connection]);
+  return <RouteMapSurface connection={params.connection} />;
+}
+
+export function RouteMapSurface({ connection, preview = false }: { connection: Connection; preview?: boolean }) {
+  const s = useStrings();
+  const route = useMemo(() => buildMapRoute(connection), [connection]);
   const insets = useSafeAreaInsets();
   const [map] = useState(() => new TransitMap());
   const [revision, setRevision] = useState(0);
@@ -129,13 +133,14 @@ export function TripMap() {
   }, [route]);
 
   return (
-    <View layout={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}
+    <View layout={preview ? { height: 224, overflow: 'hidden' }
+      : { flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}
       style={{ background: scheme.surface }}>
-      <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
+      <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} isUserInteractionEnabled={!preview} />
       {(!resources && !resourceError) && <Text layout={{ padding: 16 }} color={scheme.onSurface}>{s.map.assembling}</Text>}
       {(failed || resourceError) && <Action title={s.map.retryMap} detail={s.map.mapLoadFail} onPress={() => setRevision((value) => value + 1)} />}
-      {selected && <Action title={selected.name} detail={s.map.closeStopA11y} onPress={() => setSelected(undefined)} />}
-      {ready && <Action title={s.map.showWholeRoute} onPress={() => mailMap(map, { t: 'fit' })} />}
+      {!preview && selected && <Action title={selected.name} detail={s.map.closeStopA11y} onPress={() => setSelected(undefined)} />}
+      {!preview && ready && <Action title={s.map.showWholeRoute} onPress={() => mailMap(map, { t: 'fit' })} />}
     </View>
   );
 }

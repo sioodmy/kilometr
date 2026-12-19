@@ -18,36 +18,25 @@ import type { Connection } from '../../src/types/models';
 import { Action } from './layout';
 import { useStrings } from './locale';
 
-export function DepartureAlarm({ connection }: { connection: Connection }) {
+export function DepartureAlarm({ connection, onClose }: { connection: Connection; onClose?: () => void }) {
   const s = useStrings();
   const alarm = useDepartureAlarm();
   const current = alarm?.connectionId === connection.id ? alarm : null;
-  const [editing, setEditing] = useState(false);
-  const [minutes, setMinutes] = useState(10);
-  const [reference, setReference] = useState(() => new Date());
+  const [reference] = useState(() => new Date(current?.referenceAt ?? Date.now()));
+  const [minutes, setMinutes] = useState(() => {
+    const timing = departureAlarmTiming(connection, 1, reference);
+    const available = Math.floor(((timing?.journeyAt ?? 0) - Date.now()) / 60_000);
+    return current?.leadMin ?? Math.max(1, Math.min(10, available));
+  });
   const [permissions, setPermissions] = useState<AlarmPermissions | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (editing) void getAlarmPermissions().then(setPermissions).catch(() => undefined);
-  }, [editing]);
+    void getAlarmPermissions().then(setPermissions).catch(() => undefined);
+  }, []);
 
   if (!isDepartureAlarmSupported() || !connection.legs.some((leg) => leg.mode !== 'walk')) return null;
-  if (!editing) {
-    return <Action title={current ? s.alarm.edit : s.alarm.set}
-      detail={current ? s.alarm.ringsAt(current.time) : undefined}
-      onPress={() => {
-        const now = new Date(current?.referenceAt ?? Date.now());
-        const timing = departureAlarmTiming(connection, 1, now);
-        const available = Math.floor(((timing?.journeyAt ?? 0) - Date.now()) / 60_000);
-        setMinutes(current?.leadMin ?? Math.max(1, Math.min(10, available)));
-        setReference(now);
-        setMessage('');
-        setEditing(true);
-      }} />;
-  }
-
   const timing = departureAlarmTiming(connection, minutes, reference);
   const missing = (['notifications', 'exact', 'fullScreen', 'channel'] as const).find(
     (key) => permissions && !permissions[key],
@@ -73,7 +62,7 @@ export function DepartureAlarm({ connection }: { connection: Connection }) {
       } else if (!timing || timing.at <= Date.now()) {
         setMessage(s.alarm.tooLate);
       } else if (await setDepartureAlarm(connection, minutes, reference)) {
-        setEditing(false);
+        onClose?.();
       } else {
         setMessage(s.alarm.error);
       }
@@ -96,9 +85,9 @@ export function DepartureAlarm({ connection }: { connection: Connection }) {
       <Action title={busy ? s.alarm.saving : missing ? permissionLabel : s.alarm.save} selected
         onPress={() => { void submit(); }} />
       {current && <Action title={s.alarm.remove} onPress={() => {
-        void cancelDepartureAlarm().then(() => setEditing(false)).catch(() => setMessage(s.alarm.error));
+        void cancelDepartureAlarm().then(onClose).catch(() => setMessage(s.alarm.error));
       }} />}
-      <Action title={s.common.cancel} onPress={() => setEditing(false)} />
+      {onClose && <Action title={s.common.cancel} onPress={onClose} />}
       {message && <Text color={scheme.error}>{message}</Text>}
     </View>
   );

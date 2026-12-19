@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { List, ListDataSource, Text, TextInput, View, useKeyboardInset, useSafeAreaInsets, type ListRenderers } from 'nitro-ui-renderer';
+import { Image, List, ListDataSource, Text, TextInput, View, useKeyboardInset, useSafeAreaInsets, type ListRenderers } from 'nitro-ui-renderer';
 import { CITIES, suggestCityForCoords, type CityId } from '../../src/cities';
 import { normalizePolish, secondsToTimeString } from '../../src/gtfs/geo';
 import { useLegAlternatives, type LegSwapSlotState, type SwapDirection } from '../../src/hooks/useLegAlternatives';
@@ -23,7 +23,7 @@ import type { SavedPlace, SavedRoute, SmartDestination } from '../../src/types/m
 import type { BoardedTripOrigin, Connection, RouteQuery, Suggestion } from '../../src/types/models';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import { Action, Page } from './layout';
+import { Action, IconButton, Page } from './layout';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { getCurrentPositionAsync, requestForegroundPermissionsAsync } from './platform/location';
@@ -32,7 +32,12 @@ import { ShareTrip } from './SharedJourney';
 import { TripTracking } from './TripTracking';
 import { DepartureAlarm } from './DepartureAlarm';
 import { routeQuery } from './routeQuery';
-import { TripTime, type TripTimeSelection } from './TripTime';
+import { TripTime } from './TripTime';
+import { ConnectionCard, ConnectionSummary, LegCard, ScreenHeader } from './ConnectionVisuals';
+import { RouteMapSurface } from './Maps';
+import { HomeDock, HomeTabs, HomeTopBar, SavedPlacesStrip } from './HomeVisuals';
+import { Icon } from './icons';
+import brand from '../../assets/logo.svg';
 
 function Caption({ text }: { text: string }) {
   return <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurfaceVariant}>{text}</Text>;
@@ -48,25 +53,40 @@ export function SearchField({
   onChange: (text: string) => void;
 }) {
   return (
-    <TextInput
-      defaultValue={value}
-      placeholder={label}
-      onTextChanged={({ text }) => onChange(text)}
-      layout={{ minHeight: 52, paddingHorizontal: 16 }}
-      style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}
-    />
+    <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, borderWidth: 0.5, gap: 8 }}
+      style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
+      <Icon name="search" color={scheme.primary} />
+      <TextInput defaultValue={value} placeholder={label} onTextChanged={({ text }) => onChange(text)}
+        layout={{ minHeight: 52, flex: 1 }} />
+    </View>
   );
 }
 
 export function Welcome() {
   const s = useStrings();
   const navigation = useKilometrNavigation();
+  const insets = useSafeAreaInsets();
   return (
-    <Page>
-      <Text fontSize={type.displaySmall.fontSize} color={scheme.onSurface}>{s.onboarding.brand}</Text>
-      <Caption text={s.onboarding.fast} />
-      <Action title={s.onboarding.start} onPress={() => navigation.push('City', { onboarding: true })} />
-    </Page>
+    <View layout={{ flex: 1, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16,
+      paddingHorizontal: 20, gap: 12 }} style={{ background: scheme.surface }}>
+      <View layout={{ flexDirection: 'row', gap: 4 }}>
+        {[0, 1, 2, 3].map((step) => <View key={step} layout={{ flex: 1, height: 4 }}
+          style={{ background: step === 0 ? scheme.primary : scheme.surfaceContainerHighest, cornerRadius: shape.full }} />)}
+      </View>
+      <View layout={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16 }}>
+        <View layout={{ width: 124, height: 124, alignItems: 'center', justifyContent: 'center' }}
+          style={{ background: scheme.primaryContainer, cornerRadius: 36 }}>
+          <View layout={{ width: 104, height: 104, alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: scheme.primary, cornerRadius: 30 }}>
+            <Image image={brand} layout={{ width: 90, height: 90 }} style={{ tintColor: scheme.onPrimary }} />
+          </View>
+        </View>
+        <Text fontSize={52} lineHeight={58} fontWeight="bold" textAlign="center" color={scheme.onSurface}>{s.onboarding.brand}</Text>
+        <Text fontSize={type.titleLarge.fontSize} fontWeight="semibold" textAlign="center" color={scheme.primary}>{s.onboarding.tagline}</Text>
+        <Text fontSize={type.bodyLarge.fontSize} textAlign="center" color={scheme.onSurfaceVariant}>{s.onboarding.intro}</Text>
+      </View>
+      <Action icon="arrow-forward" title={s.onboarding.start} selected onPress={() => navigation.push('City', { onboarding: true })} />
+    </View>
   );
 }
 
@@ -137,7 +157,7 @@ export function CityPicker() {
       paddingRight: insets.right + 16, paddingBottom: Math.max(insets.bottom, keyboardInset) + 8, gap: 8,
     }} style={{ background: scheme.surface }}>
       <Caption text={s.onboarding.citySubtitleAuto} />
-      <Action title={gps === 'locating' ? s.onboarding.cityLocating : s.onboarding.detectGpsAction}
+      <Action icon="my-location" title={gps === 'locating' ? s.onboarding.cityLocating : s.onboarding.detectGpsAction}
         detail={gps === 'denied' ? s.onboarding.cityNoGps : gps === 'missing' ? s.onboarding.cityNoMatch : undefined}
         onPress={() => { if (gps !== 'locating') void locateCity(); }} />
       <SearchField label={s.onboarding.citySearchPlaceholder} onChange={setQuery} />
@@ -195,7 +215,8 @@ export function LocationPicker({
       <SearchField label={label} value={query} onChange={setQuery} />
       {state.failed && <Caption text={s.search.errorTitle} />}
       {state.items.slice(0, 6).map((item) => (
-        <Action key={item.id} title={item.title} detail={item.address} onPress={() => {
+        <Action key={item.id} icon={item.kind === 'stop' ? 'directions-bus' : item.kind === 'history' ? 'history' : 'location-on'}
+          title={item.title} detail={item.address} onPress={() => {
           void SearchService.recordRecent(item).catch(() => undefined);
           onSelect(item);
         }} />
@@ -213,10 +234,13 @@ export function Planner() {
   const [boarded, setBoarded] = useState<BoardedTripOrigin>();
   const [to, setTo] = useState<Suggestion | undefined>(params?.destination);
   const [places, setPlaces] = useState<SavedPlace[]>([]);
+  const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
+  const [savedTab, setSavedTab] = useState(false);
   const [smart, setSmart] = useState<SmartDestination[]>([]);
-  const [choosingTime, setChoosingTime] = useState(false);
   const { trip } = useTrackedTrip();
   const [gps, setGps] = useState<'idle' | 'locating' | 'failed'>('idle');
+  const data = useSyncExternalStore(subscribeDataStatus, getDataStatus);
+  const consumed = useRef<typeof params>(undefined);
 
   useEffect(() => {
     if (params?.destination) setTo(params.destination);
@@ -226,6 +250,7 @@ export function Planner() {
     void ensureActiveCityTimetable({ checkUpdates: true });
     const refresh = () => {
       void FavoritesService.list().then(setPlaces).catch(() => undefined);
+      void RoutingService.getSavedRoutes().then(setSavedRoutes).catch(() => undefined);
       const origin = consumePendingBoardedOrigin('home')?.origin;
       if (origin && origin.currentLat != null && origin.currentLon != null) {
         setBoarded(origin);
@@ -270,7 +295,7 @@ export function Planner() {
     });
   }, [from, places, s, smart]);
 
-  async function setStartFromGps() {
+  async function setStartFromGps(destination?: Suggestion) {
     setGps('locating');
     try {
       if (!(await requestForegroundPermissionsAsync()).granted) {
@@ -280,60 +305,106 @@ export function Planner() {
       const { coords } = await getCurrentPositionAsync();
       const fix = await resolveLocation(coords.latitude, coords.longitude, coords.accuracy);
       setBoarded(undefined);
-      setFrom({ ...fix, id: fix.stopId ? `stop-${fix.stopId}` : 'gps', kind: 'place' });
+      const start: Suggestion = { ...fix, id: fix.stopId ? `stop-${fix.stopId}` : 'gps', kind: 'place' };
+      setFrom(start);
       setGps('idle');
+      if (destination) openRoutes(start, destination);
     } catch {
       setGps('failed');
     }
   }
 
-  function openRoutes(origin: Suggestion, destination: Suggestion, time?: TripTimeSelection) {
+  function openRoutes(origin: Suggestion, destination: Suggestion) {
     const query = routeQuery(origin, destination);
     navigation.push('Connections', {
       ...query,
-      boardedTrip: boarded,
-      departureTimeSec: time?.mode === 'departure' ? time.seconds : undefined,
-      arriveBySec: time?.mode === 'arrival' ? time.seconds : undefined,
+      boardedTrip: origin.id === boarded?.tripId ? boarded : undefined,
     });
   }
 
+  function selectDestination(destination: Suggestion) {
+    setTo(destination);
+    if (from) openRoutes(from, destination);
+    else navigation.push('PlannerSearch', { field: 'from' });
+  }
+
+  useEffect(() => {
+    if (!params?.selection || consumed.current === params) return;
+    consumed.current = params;
+    const selection = params.selection;
+    if ('gps' in selection) {
+      void setStartFromGps(to);
+    } else if (selection.field === 'to') {
+      selectDestination(selection.place);
+    } else {
+      setBoarded(undefined);
+      setFrom(selection.place);
+      if (to) openRoutes(selection.place, to);
+    }
+  }, [params, from, to]);
+
+  const recent = smart.filter((item) => !places.some((place) => place.placeId === item.id));
+  const updating = data.state === 'downloading' || data.state === 'importing'
+    ? s.settings.dataDownloading(Math.round(data.progress * 100)) : undefined;
+
   return (
-    <Page>
-      <Action title={s.city.name(city)} onPress={() => navigation.push('City', { onboarding: false })} />
-      <LocationPicker label={s.home.searchPlaceholderFrom} cityId={city} scope="nitro-origin" selected={from}
-        onSelect={(value) => { setBoarded(undefined); setFrom(value); }} />
-      <Action title={gps === 'locating' ? s.onboarding.cityLocating : s.routes.gpsAddress}
-        detail={gps === 'failed' ? s.routes.gpsFailBody : undefined}
-        onPress={() => { if (gps !== 'locating') void setStartFromGps(); }} />
-      <LocationPicker label={s.home.searchPlaceholderTo} cityId={city} scope="nitro-destination" selected={to} onSelect={setTo} />
-      {from && to && (
-        <>
-          {!boarded && <Action title={s.routesBar.reverse} onPress={() => { setFrom(to); setTo(from); }} />}
-          {choosingTime ? <TripTime onCancel={() => setChoosingTime(false)}
-            onConfirm={(time) => { setChoosingTime(false); openRoutes(from, to, time); }} />
-            : <Action title={s.timeSheet.title} onPress={() => setChoosingTime(true)} />}
-          <Action title={s.timeSheet.confirmAction} selected onPress={() => openRoutes(from, to)} />
-        </>
-      )}
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <Page standalone gap={12}>
+      <HomeTopBar city={city} onCity={() => navigation.push('City', { onboarding: false })}
+        onMap={() => navigation.push('LiveMap')} onNews={() => navigation.push('News')}
+        onSettings={() => navigation.push('Settings')} />
+      <Text fontSize={36} lineHeight={42} fontWeight="bold" color={scheme.onSurface}>{s.home.title}</Text>
       {trip && (
-        <Action title={s.widgets.trackingTitle} detail={trip.toTitle} selected
+        <Action icon="near-me" title={s.widgets.trackingTitle} detail={trip.toTitle} selected
           onPress={() => navigation.push('Connection', { connection: trip.connection })} />
       )}
-      <TimetableStatus />
-      {smart.filter((item) => !places.some((place) => place.placeId === item.id)).map((item) => (
-        <Action key={item.id} title={item.title} onPress={() => setTo({ ...item, kind: 'place' })} />
-      ))}
-      {places.map((place) => (
-        <Action key={place.id} title={place.name} detail={place.address} onPress={() => {
-          setTo({ ...place, title: place.name, kind: 'place' });
+      {data.state !== 'ready' && !updating && <TimetableStatus />}
+      {gps === 'failed' && <Action icon="my-location" title={s.routes.gpsFailTitle} detail={s.routes.gpsFailBody}
+        onPress={() => navigation.push('PlannerSearch', { field: 'from' })} />}
+      <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')}
+        onAdd={() => navigation.push('Place', {})} onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })} />
+      <HomeTabs saved={savedTab} count={savedRoutes.length} onChange={setSavedTab} />
+      {savedTab ? (
+        savedRoutes.length ? savedRoutes.map(({ id, connection }) => (
+          <ConnectionCard key={id} connection={connection} onPress={() => navigation.push('Connection', { connection })} />
+        )) : <HomeEmpty title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
+      ) : (
+        recent.length ? recent.map((item) => (
+          <Action icon="history" key={item.id} title={item.title} onPress={() => selectDestination({ ...item, kind: 'place' })} />
+        )) : <HomeEmpty title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
+      )}
+      </Page>
+      <HomeDock origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
+        destination={to?.title} updating={updating}
+        onSearch={() => navigation.push('PlannerSearch', { field: 'to' })}
+        onOrigin={() => navigation.push('PlannerSearch', { field: 'from' })} />
+    </View>
+  );
+}
+
+function HomeEmpty({ title, body }: { title: string; body: string }) {
+  return (
+    <View layout={{ padding: 18, gap: 5 }} style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge }}>
+      <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{title}</Text>
+      <Caption text={body} />
+    </View>
+  );
+}
+
+export function PlannerSearch() {
+  const { params: { field } } = useKilometrRoute<'PlannerSearch'>();
+  const navigation = useKilometrNavigation();
+  const s = useStrings();
+  const city = useActiveCityId();
+  return (
+    <Page>
+      <LocationPicker label={field === 'from' ? s.home.searchPlaceholderFrom : s.home.searchPlaceholderTo}
+        cityId={city} scope={`nitro-${field}`} selected={undefined} onSelect={(place) => {
+          if (place) navigation.popTo('Planner', { selection: { field, place } });
         }} />
-      ))}
-      <Action title={s.home.savedTitle} onPress={() => navigation.push('Places')} />
-      <Action title={s.home.tabSaved} onPress={() => navigation.push('SavedTrips')} />
-      <Action title={s.lineTimetable.title} onPress={() => navigation.push('Lines')} />
-      <Action title={s.home.liveMapA11y} onPress={() => navigation.push('LiveMap')} />
-      <Action title={s.news.title} onPress={() => navigation.push('News')} />
-      <Action title={s.settings.title} onPress={() => navigation.push('Settings')} />
+      {field === 'from' && <Action icon="my-location" title={s.routes.gpsAddress}
+        onPress={() => navigation.popTo('Planner', { selection: { field: 'from', gps: true } })} />}
+      <Action icon="departure-board" title={s.lineTimetable.title} onPress={() => navigation.push('Lines')} />
     </Page>
   );
 }
@@ -452,6 +523,7 @@ export function Connections() {
   const [more, setMore] = useState<'idle' | 'loading' | 'failed' | 'empty'>('idle');
   const [older, setOlder] = useState<'idle' | 'loading' | 'failed' | 'empty'>('idle');
   const [filters, setFilters] = useState(false);
+  const [choosingTime, setChoosingTime] = useState(false);
   const [liveOnly, setLiveOnly] = useState(false);
   const revision = useRef(0);
   const recorded = useRef(false);
@@ -530,11 +602,22 @@ export function Connections() {
 
   const connections = result.connections.filter((connection) => !liveOnly || connection.live);
   return (
-    <Page>
-      <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>
-        {`${params.fromTitle} → ${params.toTitle}`}
-      </Text>
-      <Action title={s.routesFilters.title} selected={filters} onPress={() => setFilters(!filters)} />
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader title={s.routes.title} back={navigation.goBack}>
+        <IconButton icon="schedule" label={s.timeSheet.title} selected={choosingTime} onPress={() => setChoosingTime(!choosingTime)} />
+        <IconButton icon="tune" label={s.routesFilters.title} selected={filters} onPress={() => setFilters(!filters)} />
+      </ScreenHeader>
+      <Page horizontal={14} gap={10}>
+      <View layout={{ padding: 14, gap: 7 }}
+        style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
+        <Caption text={route.current.fromTitle} />
+        <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{route.current.toTitle}</Text>
+      </View>
+      {choosingTime && <TripTime onCancel={() => setChoosingTime(false)} onConfirm={({ mode, seconds }) => {
+        setChoosingTime(false);
+        changeQuery({ departureTimeSec: mode === 'departure' ? seconds : undefined,
+          arriveBySec: mode === 'arrival' ? seconds : undefined });
+      }} />}
       {filters && (
         <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {(['all', 'tram', 'bus'] as const).map((modes) => (
@@ -561,9 +644,7 @@ export function Connections() {
           disabled={older === 'loading' || more === 'loading'} onPress={() => { void loadMore(true); }} />
       )}
       {connections.map((connection) => (
-        <Action key={connection.id}
-          title={`${connection.departAt} → ${connection.arriveAt}`}
-          detail={[s.common.durMin(connection.durationMin), ...connection.legs.flatMap(({ line }) => line ? [line] : [])].join(' · ')}
+        <ConnectionCard key={connection.id} connection={connection}
           onPress={() => navigation.push('Connection', { connection })} />
       ))}
       {result.connections.length > 0 && !result.loading && more !== 'empty' && (
@@ -571,7 +652,8 @@ export function Connections() {
           detail={more === 'failed' ? s.routes.moreFail : undefined}
           disabled={more === 'loading' || older === 'loading'} onPress={() => { void loadMore(false); }} />
       )}
-    </Page>
+      </Page>
+    </View>
   );
 }
 
@@ -597,6 +679,7 @@ export function ConnectionDetails() {
   const nav = useKilometrNavigation();
   const city = useActiveCityId();
   const [saved, setSaved] = useState(false);
+  const [alarmOpen, setAlarmOpen] = useState(false);
   useFocusEffect(useCallback(() => {
     setFocused(true);
     liveTracker.acquire();
@@ -607,45 +690,45 @@ export function ConnectionDetails() {
   }, []));
   useEffect(() => { void RoutingService.isRouteSaved(connection.id).then(setSaved); }, [connection.id]);
   return (
-    <Page>
-      <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>
-        {`${connection.departAt} → ${connection.arriveAt}`}
-      </Text>
-      <Caption text={s.common.durMin(connection.durationMin)} />
-      <Action title={s.map.title} onPress={() => nav.push('TripMap', { connection })} />
-      <Action title={s.compass.journeyTitle} onPress={() => nav.push('Guide', { connection })} />
-      <ShareTrip connection={connection} city={city} />
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader title={s.routeDetails.title} back={nav.goBack}>
+        <ShareTrip connection={connection} city={city} iconOnly />
+        {connection.legs.some((leg) => leg.mode !== 'walk') &&
+          <IconButton icon="alarm" label={s.alarm.set} selected={alarmOpen} onPress={() => setAlarmOpen(!alarmOpen)} />}
+        <IconButton icon="push-pin" label={saved ? s.home.unpinRouteA11y(connection.toTitle) : s.home.pinRouteA11y(connection.toTitle)}
+          selected={saved} onPress={() => {
+            const toggle = saved ? RoutingService.deleteSavedRoute(connection.id) : RoutingService.saveRoute(connection);
+            void toggle.then(() => setSaved(!saved)).catch(() => undefined);
+          }} />
+      </ScreenHeader>
+      <Page horizontal={14} gap={14}>
+      <ConnectionSummary connection={connection} />
+      {alarmOpen && <DepartureAlarm connection={connection} onClose={() => setAlarmOpen(false)} />}
       <TripTracking connection={connection} trackedId={isTracked ? trip.id : undefined} />
-      <DepartureAlarm connection={connection} />
-      {connection.legs.some(isTrainLeg) && (
-        <Action title={s.railTickets.attachedTitle} onPress={() => nav.push('RailTicket', { connection })} />
-      )}
-      <Action title={saved ? s.home.unpinRouteA11y(connection.toTitle) : s.home.pinRouteA11y(connection.toTitle)}
-        selected={saved} onPress={() => {
-          const toggle = saved ? RoutingService.deleteSavedRoute(connection.id) : RoutingService.saveRoute(connection);
-          void toggle.then(() => setSaved(!saved)).catch(() => undefined);
-        }} />
+      {connection.legs.some(isTrainLeg) &&
+        <Action icon="confirmation-number" title={s.railTickets.attachedTitle}
+          onPress={() => nav.push('RailTicket', { connection })} />}
       {connection.legs.map((leg) => (
-        <View key={leg.id} layout={{ gap: 6, padding: 16 }}
-          style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}>
-          <Text fontSize={type.titleMedium.fontSize} color={scheme.primary}>
-            {leg.line ? s.lineTimetable.line(leg.line) : s.notification.modeWalk}
-          </Text>
-          <Caption text={`${leg.departAt}  ${leg.fromStop}`} />
-          <Caption text={`${leg.arriveAt}  ${leg.toStop}`} />
+        <LegCard key={leg.id} leg={leg}>
           {leg.platformCode && isTrainLeg(leg) && (
             <Caption text={leg.trackCode ? s.leg.platformPeronTrack(leg.platformCode, leg.trackCode)
               : s.leg.platformPeron(leg.platformCode)} />
           )}
           {leg.line && leg.routeId && (
-            <Action title={s.lineTimetable.plannedDeparture}
+            <Action icon="schedule" title={s.lineTimetable.plannedDeparture}
               onPress={() => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg })} />
           )}
           <LegAlternatives slot={swapStates.get(leg.id)}
             onSwap={(direction) => swapLeg(leg.id, direction)} retry={() => retryLeg(leg.id)} />
-        </View>
+        </LegCard>
       ))}
-    </Page>
+      <View layout={{ overflow: 'hidden', gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
+        {focused && <RouteMapSurface connection={connection} preview />}
+        <Action icon="map" title={s.map.title} onPress={() => nav.push('TripMap', { connection })} />
+        <Action icon="explore" title={s.compass.journeyTitle} onPress={() => nav.push('Guide', { connection })} />
+      </View>
+      </Page>
+    </View>
   );
 }
 

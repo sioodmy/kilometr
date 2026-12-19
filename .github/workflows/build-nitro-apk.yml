@@ -7,6 +7,7 @@ on:
       - t3/port-apps-to-nitro-ui
     paths:
       - .github/workflows/build-nitro-apk.yml
+      - .github/scripts/check-nitro-ui-start.sh
       - KilometrNitro/**
       - modules/**
       - src/**
@@ -22,6 +23,16 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            rust: aarch64-linux-android
+            artifact: kilometr-nitro-apk
+          - abi: x86_64
+            rust: x86_64-linux-android
+            artifact: kilometr-nitro-apk-x86_64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,9 +60,11 @@ jobs:
           log-accepted-android-sdk-licenses: false
 
       - name: Przygotuj Android SDK i Rust
+        env:
+          RUST_TRIPLE: ${{ matrix.rust }}
         run: |
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;29.0.14206865' 'cmake;3.22.1'
-          rustup target add aarch64-linux-android
+          rustup target add "$RUST_TRIPLE"
 
       - name: Zainstaluj zależności wspólnego kodu
         run: npm ci
@@ -64,16 +77,22 @@ jobs:
 
       - name: Skompiluj Kotlin
         working-directory: KilometrNitro/android
+        env:
+          APK_ABI: ${{ matrix.abi }}
         run: |
           ./gradlew :tracking-core:compileReleaseKotlin :widgets-core:compileReleaseKotlin :runtime:compileReleaseKotlin \
-            -PnitroUIAbis=arm64-v8a --console=plain
+            "-PnitroUIAbis=$APK_ABI" --console=plain
 
-      - name: Zbuduj APK ARM64
+      - name: Zbuduj APK
         working-directory: KilometrNitro
-        run: bun run nitro-ui android --release --build-only --abi arm64-v8a
+        env:
+          APK_ABI: ${{ matrix.abi }}
+        run: bun run nitro-ui android --release --build-only --abi "$APK_ABI"
 
       - name: Sprawdź podpis i biblioteki natywne
         working-directory: KilometrNitro
+        env:
+          APK_ABI: ${{ matrix.abi }}
         run: |
           mkdir -p "$RUNNER_TEMP/kilometr-nitro-apk"
           apk="$RUNNER_TEMP/kilometr-nitro-apk/Kilometr-NitroUI.apk"
@@ -82,11 +101,35 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/kilometr-badging.txt"
           grep -F "package: name='app.kilometr.nitro'" "$RUNNER_TEMP/kilometr-badging.txt"
           unzip -Z -1 "$apk" > "$RUNNER_TEMP/kilometr-apk-files.txt"
-          grep -Fx 'lib/arm64-v8a/libkilometr_raptor.so' "$RUNNER_TEMP/kilometr-apk-files.txt"
+          grep -Fx "lib/$APK_ABI/libkilometr_raptor.so" "$RUNNER_TEMP/kilometr-apk-files.txt"
+          grep -E '^res/.+\.ttf$' "$RUNNER_TEMP/kilometr-apk-files.txt"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: kilometr-nitro-apk
+          name: ${{ matrix.artifact }}
           path: ${{ runner.temp }}/kilometr-nitro-apk/Kilometr-NitroUI.apk
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Włącz akcelerację emulatora
+        if: matrix.abi == 'x86_64'
+        run: sudo chmod a+rw /dev/kvm
+
+      - name: Porównaj start z referencją Expo
+        if: matrix.abi == 'x86_64'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          disable-animations: true
+          script: bash .github/scripts/check-nitro-ui-start.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.abi == 'x86_64'
+        with:
+          name: kilometr-porownanie-android
+          path: ${{ runner.temp }}/kilometr-ui-comparison/
+          if-no-files-found: warn
           retention-days: 14

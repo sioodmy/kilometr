@@ -10,7 +10,7 @@ import { LANGUAGE_OPTIONS } from '../../src/i18n/locale';
 import { PRIVACY_CONTACT_URL, PRIVACY_SECTIONS } from '../../src/privacy';
 import { loadActiveCity, useActiveCityId } from '../../src/services/cityStore';
 import { hasSeenOnboarding } from '../../src/services/onboarding';
-import { loadSettings } from '../../src/services/settings';
+import { loadSettings, useRoutingSettings } from '../../src/services/settings';
 import { loadNotificationPreferences, useNotificationPreferences } from '../../src/services/notifications/preferences';
 import { ensureNotificationPermission, openNotificationSettings } from '../../src/services/notifications/permissions';
 import { useCurrentLocation } from '../../src/services/currentLocation';
@@ -18,7 +18,7 @@ import { usesNativeTransferProtection } from '../../src/services/notifications/m
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
 import { setupNotifications } from '../../src/services/notifications/setup';
 import { restoreTrackedTrip, startTrackedTripListener, stopTracking } from '../../src/services/notifications/tripMonitor';
-import { getThemePresets, initTheme, setThemeSetting, THEME_SEEDS, useThemeSetting } from '../../src/theme/personalization';
+import { getThemePresets, getWallpaperScheme, initTheme, setThemeSetting, THEME_SEEDS, useThemeSetting } from '../../src/theme/personalization';
 import { sharedTripPath } from '../../src/sharing/links';
 import { scheme } from '../../src/theme/scheme';
 import { type } from '../../src/theme/material';
@@ -26,7 +26,7 @@ import { DataSources } from './DataSources';
 import { Action, Page } from './layout';
 import { initializeLocale, selectLocale, useSelectedLocale, useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute, type Routes } from './navigation';
-import { CityPicker, ConnectionDetails, Connections, Planner, SavedTrips, Timetable, Welcome } from './Planner';
+import { CityPicker, ConnectionDetails, Connections, Planner, PlannerSearch, SavedTrips, Timetable, Welcome } from './Planner';
 import { Departures, Lines, LineTimetable } from './Timetables';
 import { Article, News } from './News';
 import { EditPlace, Places } from './Places';
@@ -38,6 +38,8 @@ import { NativeRoute } from './NativeRoute';
 import { Backup } from './Backup';
 import { RailTicket } from './RailTicket';
 import { TravelStats } from './TravelStats';
+import { SettingsGroup, SupportCard, SwatchOption } from './SettingsVisuals';
+import { ScreenHeader } from './ConnectionVisuals';
 
 type LinkError = Routes['LinkError'];
 
@@ -55,22 +57,38 @@ function Settings() {
   const navigation = useKilometrNavigation();
   const city = useActiveCityId();
   const setting = useSelectedLocale();
+  const theme = useThemeSetting();
+  const { settings } = useRoutingSettings();
   const language = LANGUAGE_OPTIONS.find((option) => option.value === setting)?.label ?? 'langSystem';
+  const pace = { slow: s.settings.paceSlow, normal: s.settings.paceNormal, fast: s.settings.paceFast };
+  const open = useOpenLink();
 
   return (
-    <Page>
-      <Action title={s.settings.planningTitle} onPress={() => navigation.push('RoutingSettings')} />
-      <Action title={s.settings.sectionApp} detail={s.settings[language]}
-        onPress={() => navigation.push('AppSettings')} />
-      <Action title={s.settings.offlineTitle} onPress={() => navigation.push('Timetable')} />
-      <Action title={s.settings.backupTitle} detail={s.settings.backupSummary} onPress={() => navigation.push('TravelStats')} />
-      <Action title={s.notificationPrefs.title} onPress={() => navigation.push('Notifications')} />
-      <Action title={s.dataSources.title}
-        detail={`${s.dataSources.menuDetail} · ${s.city.portal(city)}`}
-        onPress={() => navigation.push('DataSources')} />
-      <Action title={s.landing.privacy.linkLabel} detail={s.landing.privacy.locationTitle}
-        onPress={() => navigation.push('Privacy')} />
-    </Page>
+    <View layout={{ flex: 1 }}>
+      <ScreenHeader title={s.settings.title} back={navigation.goBack} />
+      <Page>
+        <Action icon="location-on" title={s.city.name(city)} detail={s.city.operator(city)}
+          onPress={() => navigation.push('City', { onboarding: false })} />
+        <SupportCard title={s.settings.supportTitle} detail={s.settings.supportHint}
+          onPress={() => open('https://buycoffee.to/sioodmy', { title: s.settings.supportTitle, message: s.dataSources.openErrorBody })} />
+        <SettingsGroup rows={[
+          { icon: 'navigation', title: s.settings.planningTitle, detail: s.settings.planningSummary(pace[settings.walkPace]),
+            onPress: () => navigation.push('RoutingSettings') },
+          { icon: 'notifications-active', title: s.notificationPrefs.title, detail: s.settings.notificationsSummary,
+            onPress: () => navigation.push('Notifications') },
+          { icon: 'tune', title: s.settings.sectionApp, detail: s.settings.appSummary(s.settings[language], s.personalization[theme]),
+            onPress: () => navigation.push('AppSettings') },
+        ]} />
+        <SettingsGroup rows={[
+          { icon: 'download', title: s.settings.offlineTitle, onPress: () => navigation.push('Timetable') },
+          { icon: 'backup', title: s.settings.backupTitle, detail: s.settings.backupSummary, onPress: () => navigation.push('TravelStats') },
+          { icon: 'account-balance', title: s.dataSources.title, detail: `${s.dataSources.menuDetail} · ${s.city.portal(city)}`,
+            onPress: () => navigation.push('DataSources') },
+          { icon: 'verified-user', title: s.landing.privacy.linkLabel, detail: s.landing.privacy.locationTitle,
+            onPress: () => navigation.push('Privacy') },
+        ]} />
+      </Page>
+    </View>
   );
 }
 
@@ -108,6 +126,8 @@ function AppSettings() {
   const s = useStrings();
   const setting = useSelectedLocale();
   const theme = useThemeSetting();
+  const presets = getThemePresets();
+  const wallpaper = getWallpaperScheme();
   return (
     <Page>
       <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>{s.settings.langTitle}</Text>
@@ -124,10 +144,12 @@ function AppSettings() {
         ))}
       </View>
       <View layout={{ gap: 8 }}>
-        <Action title={s.personalization.system} selected={theme === 'system'}
+        <SwatchOption title={s.personalization.system} selected={theme === 'system'}
+          colors={[wallpaper.primary, wallpaper.secondary, wallpaper.surfaceContainerHigh]}
           onPress={() => { void setThemeSetting('system').catch(console.error); }} />
-        {(Object.keys(getThemePresets()) as (keyof typeof THEME_SEEDS)[]).map((preset) => (
-          <Action key={preset} title={s.personalization[preset]} selected={theme === preset}
+        {(Object.keys(presets) as (keyof typeof THEME_SEEDS)[]).map((preset) => (
+          <SwatchOption key={preset} title={s.personalization[preset]} selected={theme === preset}
+            colors={[presets[preset].primary, presets[preset].secondary, presets[preset].surfaceContainerHigh]}
             onPress={() => { void setThemeSetting(preset).catch(console.error); }} />
         ))}
       </View>
@@ -247,9 +269,10 @@ export function App() {
       <Stack.Navigator initialRouteName={initialRoute}>
         <Stack.Screen name="Welcome" component={Welcome} options={{ headerShown: false }} />
         <Stack.Screen name="City" component={CityPicker} options={{ title: s.onboarding.cityTitle }} />
-        <Stack.Screen name="Planner" component={Planner} options={{ title: s.home.title }} />
-        <Stack.Screen name="Connections" component={Connections} options={{ title: s.routes.title }} />
-        <Stack.Screen name="Connection" component={ConnectionDetails} options={{ title: s.routeDetails.title }} />
+        <Stack.Screen name="Planner" component={Planner} options={{ headerShown: false }} />
+        <Stack.Screen name="PlannerSearch" component={PlannerSearch} options={{ title: s.home.searchLabel, presentation: 'modal' }} />
+        <Stack.Screen name="Connections" component={Connections} options={{ headerShown: false }} />
+        <Stack.Screen name="Connection" component={ConnectionDetails} options={{ headerShown: false }} />
         <Stack.Screen name="RailTicket" component={RailTicket} options={{ title: s.railTickets.attachedTitle }} />
         <Stack.Screen name="Timetable" component={Timetable} options={{ title: s.settings.offlineTitle }} />
         <Stack.Screen name="SavedTrips" component={SavedTrips} options={{ title: s.home.tabSaved }} />
@@ -258,7 +281,7 @@ export function App() {
         <Stack.Screen name="Lines" component={Lines} options={{ title: s.lineTimetable.title }} />
         <Stack.Screen name="Line" component={LineTimetable} options={{ title: s.lineTimetable.title }} />
         <Stack.Screen name="Departures" component={Departures} options={{ title: s.lineTimetable.departures }} />
-        <Stack.Screen name="News" component={News} options={{ title: s.news.title }} />
+        <Stack.Screen name="News" component={News} options={{ headerShown: false }} />
         <Stack.Screen name="Article" component={Article} options={{ title: s.news.title }} />
         <Stack.Screen name="TripMap" component={TripMap} options={{ title: s.map.title }} />
         <Stack.Screen name="Guide" component={Guide} options={{ title: s.compass.journeyTitle }} />
@@ -266,7 +289,7 @@ export function App() {
         <Stack.Screen name="StopBoard" component={StopBoard} options={{ title: s.liveMap.stopBoardTitle }} />
         <Stack.Screen name="Shared" component={SharedJourney} options={{ title: s.share.itinerary }} />
         <Stack.Screen name="NativeRoute" component={NativeRoute} options={{ title: s.routes.title }} />
-        <Stack.Screen name="Settings" component={Settings} options={{ title: s.settings.title }} />
+        <Stack.Screen name="Settings" component={Settings} options={{ headerShown: false }} />
         <Stack.Screen name="RoutingSettings" component={RoutingPreferences} options={{ title: s.settings.planningTitle }} />
         <Stack.Screen name="AppSettings" component={AppSettings} options={{ title: s.settings.sectionApp }} />
         <Stack.Screen name="Backup" component={Backup} options={{ title: s.settings.backupTitle }} />

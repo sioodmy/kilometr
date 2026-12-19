@@ -8,10 +8,10 @@ import type { Connection } from '../../src/types/models';
 import { scheme } from '../../src/theme/scheme';
 import { type } from '../../src/theme/material';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
-import { Action, Page } from './layout';
+import { Action, IconButton, Page } from './layout';
 import { useStrings } from './locale';
 
-export function ShareTrip({ connection, city }: { connection: Connection; city: CityId }) {
+export function ShareTrip({ connection, city, iconOnly = false }: { connection: Connection; city: CityId; iconOnly?: boolean }) {
   const s = useStrings();
   const nav = useKilometrNavigation();
   const share = () => {
@@ -21,7 +21,8 @@ export function ShareTrip({ connection, city }: { connection: Connection; city: 
       nav.navigate('LinkError', { title: s.share.share, message: s.share.invalidBody });
     });
   };
-  return <Action title={s.share.share} onPress={share} />;
+  return iconOnly ? <IconButton icon="share" label={s.share.title} onPress={share} />
+    : <Action icon="share" title={s.share.share} onPress={share} />;
 }
 
 export function SharedJourney() {

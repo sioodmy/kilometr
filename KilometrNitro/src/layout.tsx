@@ -4,6 +4,7 @@ import {
   ScrollView,
   ScrollViewContent,
   Text,
+  View,
   registerView,
   useKeyboardInset,
   useSafeAreaInsets,
@@ -13,8 +14,14 @@ import {
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { useThemeSetting } from '../../src/theme/personalization';
+import { Icon, type IconName } from './icons';
 
-export function Page({ children }: { children: ReactNode }) {
+export function Page({ children, standalone = false, horizontal = 16, gap = 14 }: {
+  children: ReactNode;
+  standalone?: boolean;
+  horizontal?: number;
+  gap?: number;
+}) {
   useThemeSetting();
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardInset();
@@ -23,11 +30,11 @@ export function Page({ children }: { children: ReactNode }) {
       contentInsetAdjustmentBehavior="never">
       <ScrollViewContent
         layout={{
-          paddingTop: insets.top + 16,
+          paddingTop: (standalone ? insets.top : 0) + 10,
           paddingBottom: Math.max(insets.bottom, keyboard) + 32,
-          paddingLeft: insets.left + 24,
-          paddingRight: insets.right + 24,
-          gap: 16,
+          paddingLeft: insets.left + horizontal,
+          paddingRight: insets.right + horizontal,
+          gap,
         }}
       >
         {children}
@@ -40,6 +47,7 @@ type ActionProps = {
   title: string;
   url?: string;
   detail?: string;
+  icon?: IconName;
   selected?: boolean;
   disabled?: boolean;
   onPress: () => void;
@@ -50,6 +58,11 @@ type NativeActionProps = SharedViewProps & {
   selected: boolean;
   enabled: boolean;
   onPress: () => void;
+};
+
+type PressableProps = SharedViewProps & Pick<NativeActionProps, 'label' | 'onPress'> & {
+  selected?: boolean;
+  disabled?: boolean;
 };
 
 declare module 'nitro-ui-renderer' {
@@ -66,26 +79,48 @@ const NativeAction = registerView('KilometrAction', () => new ActionControl(), {
   onPress: (view, value) => { view.onPress = value; },
 });
 
-export function Action({ title, url, detail, selected = false, disabled = false, onPress }: ActionProps) {
+export function Pressable({ selected = false, disabled = false, ...props }: PressableProps) {
+  return <NativeAction {...props} enabled={!disabled} selected={selected} />;
+}
+
+export function IconButton({ icon, label, onPress, selected = false, disabled = false, corners }: {
+  icon: IconName;
+  label: string;
+  selected?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+  corners?: NonNullable<SharedViewProps['style']>['maskedCorners'];
+}) {
+  return (
+    <Pressable label={label} onPress={onPress} selected={selected} disabled={disabled}
+      layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 0.5 }}
+      style={{ background: selected ? scheme.primaryContainer : scheme.surfaceContainer, borderColor: scheme.outlineVariant,
+        cornerRadius: corners?.length === 0 ? 8 : shape.full, maskedCorners: corners, opacity: disabled ? 0.6 : 1 }}>
+      <Icon name={icon} color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />
+    </Pressable>
+  );
+}
+
+export function Action({ title, url, detail, icon, selected = false, disabled = false, onPress }: ActionProps) {
   useThemeSetting();
   return (
-    <NativeAction
+    <Pressable
       label={[title, detail, url].filter(Boolean).join('. ')}
-      enabled={!disabled}
+      disabled={disabled}
       selected={selected}
       onPress={onPress}
-      layout={{ minHeight: 52, justifyContent: 'center', paddingHorizontal: 16, paddingVertical: 12, gap: 4 }}
+      layout={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16,
+        paddingVertical: 12, borderWidth: 0.5, gap: 12 }}
       style={{ background: selected ? scheme.primaryContainer : scheme.surfaceContainer,
-        cornerRadius: shape.large, opacity: disabled ? 0.6 : 1 }}
+        borderColor: scheme.outlineVariant, cornerRadius: shape.large, opacity: disabled ? 0.6 : 1 }}
     >
-      <Text fontSize={type.bodyLarge.fontSize} fontWeight="medium"
-        color={selected ? scheme.onPrimaryContainer : scheme.onSurface}>
-        {title}
-      </Text>
-      {url ? <Text fontSize={type.bodySmall.fontSize} color={scheme.primary}>{url}</Text> : null}
-      {detail ? (
-        <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{detail}</Text>
-      ) : null}
-    </NativeAction>
+      {icon && <Icon name={icon} color={selected ? scheme.onPrimaryContainer : scheme.primary} />}
+      <View layout={{ flex: 1, gap: 4 }}>
+        <Text fontSize={type.bodyLarge.fontSize} fontWeight="medium"
+          color={selected ? scheme.onPrimaryContainer : scheme.onSurface}>{title}</Text>
+        {url && <Text fontSize={type.bodySmall.fontSize} color={scheme.primary}>{url}</Text>}
+        {detail && <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{detail}</Text>}
+      </View>
+    </Pressable>
   );
 }

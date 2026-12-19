@@ -9,7 +9,8 @@ import {
 import { loadRecentRouteLines, newsTouchesLines } from '../../src/services/recentRouteLines';
 import { scheme } from '../../src/theme/scheme';
 import { type } from '../../src/theme/material';
-import { Action, Page } from './layout';
+import { Action, IconButton, Page } from './layout';
+import { ScreenHeader } from './ConnectionVisuals';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 
@@ -74,7 +75,7 @@ export function News() {
     text: ({ item }) => <Text layout={{ paddingVertical: 8 }} color={scheme.primary}>{item.data}</Text>,
     item: ({ item }) => (
       <View layout={{ paddingBottom: 8 }}>
-        <Action title={item.data.title}
+        <Action icon={item.data.urgent ? 'warning' : 'campaign'} title={item.data.title}
           detail={[item.data.pubDate ? formatNewsDate(item.data.pubDate) : item.data.dateLabel,
             item.data.disruption?.is_resolved ? s.news.resolved : item.data.urgent ? s.news.urgentChip : '',
             item.data.lines.join(' · '), item.data.disruption?.glance.problem || item.data.description,
@@ -85,20 +86,23 @@ export function News() {
   }), [onOpen, s]);
 
   return (
-    <View layout={{
-      flex: 1, paddingTop: insets.top + 8, paddingLeft: insets.left + 16,
-      paddingRight: insets.right + 16, paddingBottom: insets.bottom + 8, gap: 8,
-    }} style={{ background: scheme.surface }}>
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader title={s.city.name(city)} back={nav.goBack}>
+        <IconButton icon="refresh" label={s.news.refreshA11y} onPress={() => setRevision((value) => value + 1)} />
+      </ScreenHeader>
+      <View layout={{ flex: 1, paddingLeft: insets.left + 20, paddingRight: insets.right + 20,
+        paddingBottom: insets.bottom + 8, gap: 8 }}>
+      <Text layout={{ paddingVertical: 8 }} fontSize={34} lineHeight={40} fontWeight="semibold" color={scheme.onSurface}>{s.news.title}</Text>
       <View layout={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
         <Action title={s.news.filterAll} selected={!onlyMine} onPress={() => setOnlyMine(false)} />
         <Action title={s.news.filterMyLines} selected={onlyMine} onPress={() => setOnlyMine(true)} />
       </View>
-      <Action title={s.news.refreshA11y} onPress={() => setRevision((value) => value + 1)} />
       {loading && <Text color={scheme.onSurfaceVariant}>{s.news.loading}</Text>}
       {error && <Text color={scheme.error}>{s.news.fetchFail}</Text>}
       {!loading && !items.length && !error && <Text color={scheme.onSurfaceVariant}>{s.news.emptyTitle}</Text>}
       {onlyMine && !lines.length && <Text color={scheme.onSurfaceVariant}>{s.news.filterNoHistoryBody}</Text>}
       <List layout={{ flex: 1 }} dataSource={feed} renderers={renderers} estimatedItemSize={100} />
+      </View>
     </View>
   );
 }

@@ -5,7 +5,8 @@ import type { MpkNewsItem } from '../../src/services/mpkNews';
 export type Routes = {
   Welcome: undefined;
   City: { onboarding: boolean };
-  Planner: { destination: Suggestion } | undefined;
+  Planner: { destination?: Suggestion; selection?: PlannerSelection } | undefined;
+  PlannerSearch: { field: 'from' | 'to' };
   Connections: RouteQuery;
   Connection: { connection: Connection };
   RailTicket: { connection: Connection };
@@ -34,6 +35,10 @@ export type Routes = {
   Privacy: undefined;
   LinkError: { title: string; message: string };
 };
+
+type PlannerSelection =
+  | { field: 'from' | 'to'; place: Suggestion }
+  | { field: 'from'; gps: true };
 
 export function useKilometrNavigation() {
   return useNavigation<StackNavigationProp<Routes>>();
