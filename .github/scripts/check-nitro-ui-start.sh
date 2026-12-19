@@ -36,13 +36,23 @@ find_control() {
   while (( SECONDS < deadline )); do
     adb shell uiautomator dump /sdcard/kilometr-ui.xml >/dev/null || continue
     adb pull /sdcard/kilometr-ui.xml "$results/$stage.xml" >/dev/null
-    if coords="$(python3 - "$results/$stage.xml" "$pattern" <<'PY'
+    coords="$(python3 - "$results/$stage.xml" "$pattern" <<'PY'
 import re
 import sys
 import xml.etree.ElementTree as ET
 
-for node in ET.parse(sys.argv[1]).iter("node"):
-    matches = any(re.search(sys.argv[2], node.get(key, ""), re.I) for key in ("text", "content-desc"))
+allow = re.compile(r"^(While using the app|Podczas korzystania z aplikacji|Allow|Pozwól)$", re.I)
+nodes = list(ET.parse(sys.argv[1]).iter("node"))
+for node in nodes:
+    if allow.search((node.get("text") or "").strip()) and node.get("enabled") == "true":
+        bounds = re.findall(r"\d+", node.get("bounds", ""))
+        if len(bounds) == 4:
+            x1, y1, x2, y2 = map(int, bounds)
+            if x2 > x1 and y2 > y1:
+                print("ALLOW", (x1 + x2) // 2, (y1 + y2) // 2)
+                sys.exit(0)
+for node in nodes:
+    matches = any(re.search(sys.argv[2], node.get(key, "") or "", re.I) for key in ("text", "content-desc"))
     if matches and node.get("enabled") == "true":
         bounds = re.findall(r"\d+", node.get("bounds", ""))
         if len(bounds) == 4:
@@ -52,7 +62,14 @@ for node in ET.parse(sys.argv[1]).iter("node"):
                 sys.exit(0)
 sys.exit(1)
 PY
-    )"; then
+    )" || true
+    if [[ "$coords" == ALLOW* ]]; then
+      read -r _ x y <<< "$coords"
+      adb shell input tap "$x" "$y"
+      sleep 1
+      continue
+    fi
+    if [[ -n "$coords" ]]; then
       printf '%s\n' "$coords"
       return
     fi

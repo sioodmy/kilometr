@@ -11,6 +11,7 @@ export type Routes = {
   PlannerSearch: { field: 'from' | 'to' };
   Connections: RouteQuery;
   Connection: { connection: Connection; options?: ConnectionGroupOption[] };
+  DepartureAlarm: { connection: Connection };
   RailTicket: { connection: Connection };
   Timetable: undefined;
   SavedTrips: undefined;

@@ -8,6 +8,7 @@ import { checkTimetableForUpdates, ensureActiveCityTimetable, getDataStatus, imp
 import { setOnboardingSeen } from '../../src/services/onboarding';
 import { filterCityEntries, getCityEntries, POPULAR_CITY_IDS } from '../../src/services/citySearch';
 import { consumePendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
+import { isDepartureAlarmSupported, useDepartureAlarm } from '../../src/services/departureAlarm';
 import { hasNationalDb } from '../../src/services/gtfsDatabase';
 import { liveTracker } from '../../src/services/liveTracker';
 import { ensureNotificationPermission, hasNotificationPermission } from '../../src/services/notifications/permissions';
@@ -34,10 +35,10 @@ import { getCurrentPositionAsync, getForegroundPermissionsAsync, requestForegrou
 import { useFocusEffect } from './platform/focus';
 import { ShareTrip } from './SharedJourney';
 import { TripTracking } from './TripTracking';
-import { DepartureAlarm } from './DepartureAlarm';
 import { routeQuery } from './routeQuery';
 import { TripTime } from './TripTime';
-import { ConnectionCard, ConnectionSummary, ConnectionVariants, LegCard, ScreenHeader } from './ConnectionVisuals';
+import { RouteReliability } from './RouteReliability';
+import { ConnectionCard, ConnectionSummary, ConnectionVariants, LegCard, RouteControls, ScreenHeader } from './ConnectionVisuals';
 import { RouteMapSurface } from './Maps';
 import { HomeDock, HomeTabs, HomeTopBar, SavedPlacesStrip } from './HomeVisuals';
 import { Icon, type IconName } from './icons';
@@ -713,12 +714,14 @@ export function Connections() {
   const route = useRef<RouteQuery>(params);
   const s = useStrings();
   const navigation = useKilometrNavigation();
+  const city = useActiveCityId();
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<ResultState>({ connections: [], loading: true });
   const [more, setMore] = useState<'idle' | 'loading' | 'failed' | 'empty'>('idle');
   const [older, setOlder] = useState<'idle' | 'loading' | 'failed' | 'empty'>('idle');
   const [filters, setFilters] = useState(false);
   const [choosingTime, setChoosingTime] = useState(false);
+  const [editing, setEditing] = useState<'from' | 'to'>();
   const [liveOnly, setLiveOnly] = useState(false);
   const revision = useRef(0);
   const recorded = useRef(false);
@@ -805,23 +808,58 @@ export function Connections() {
     rememberPlannedConnection(connection);
     navigation.push('Connection', { connection, options: group.options });
   }
+
+  const query = route.current;
+  const filterCount = Number(query.modes !== undefined && query.modes !== 'all') +
+    Number(query.maxTransfers === 0) + Number(liveOnly);
+
+  function reverse() {
+    recorded.current = false;
+    setEditing(undefined);
+    changeQuery({
+      fromId: query.toId, fromTitle: query.toTitle, fromLat: query.toLat, fromLon: query.toLon,
+      toId: query.fromId, toTitle: query.fromTitle, toLat: query.fromLat, toLon: query.fromLon,
+      boardedTrip: undefined,
+    });
+  }
+
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader title={s.routes.title} back={navigation.goBack}>
-        <IconButton icon="schedule" label={s.timeSheet.title} selected={choosingTime} onPress={() => setChoosingTime(!choosingTime)} />
-        <IconButton icon="tune" label={s.routesFilters.title} selected={filters} onPress={() => setFilters(!filters)} />
-      </ScreenHeader>
+      <ScreenHeader title={s.routes.title} back={navigation.goBack} />
       <Page horizontal={14} gap={10}>
-        <View layout={{ padding: 14, gap: 7 }}
-          style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
-          <Caption text={route.current.fromTitle} />
-          <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{route.current.toTitle}</Text>
-        </View>
-        {choosingTime && <TripTime onCancel={() => setChoosingTime(false)} onConfirm={({ mode, seconds }) => {
-          setChoosingTime(false);
-          changeQuery({ departureTimeSec: mode === 'departure' ? seconds : undefined,
-            arriveBySec: mode === 'arrival' ? seconds : undefined });
-        }} />}
+        <RouteControls query={query} filterCount={filterCount} onReverse={reverse}
+          onEdit={(field) => {
+            setChoosingTime(false);
+            setFilters(false);
+            setEditing(editing === field ? undefined : field);
+          }}
+          onTime={() => {
+            setEditing(undefined);
+            setFilters(false);
+            setChoosingTime(!choosingTime);
+          }}
+          onFilters={() => {
+            setEditing(undefined);
+            setChoosingTime(false);
+            setFilters(!filters);
+          }} />
+        {editing && <LocationPicker key={editing} cityId={city} scope={`nitro-route-${editing}`} selected={undefined} autoFocus
+          label={editing === 'from' ? s.home.searchPlaceholderFrom : s.home.searchPlaceholderTo} onSelect={(place) => {
+            if (!place) return;
+            recorded.current = false;
+            changeQuery(editing === 'from'
+              ? { fromId: place.id, fromTitle: place.title, fromLat: place.lat, fromLon: place.lon, boardedTrip: undefined }
+              : { toId: place.id, toTitle: place.title, toLat: place.lat, toLon: place.lon });
+            setEditing(undefined);
+          }} />}
+        {choosingTime && <TripTime onCancel={() => setChoosingTime(false)}
+          selected={query.arriveBySec !== undefined ? { mode: 'arrival', seconds: query.arriveBySec }
+            : query.departureTimeSec !== undefined ? { mode: 'departure', seconds: query.departureTimeSec } : undefined}
+          onConfirm={({ mode, seconds }) => {
+            setChoosingTime(false);
+            changeQuery({ departureTimeSec: mode === 'departure' ? seconds : undefined,
+              arriveBySec: mode === 'arrival' ? seconds : undefined });
+          }} />}
         {filters && (
           <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
             {(['all', 'tram', 'bus'] as const).map((modes) => (
@@ -887,7 +925,8 @@ export function ConnectionDetails() {
   const nav = useKilometrNavigation();
   const city = useActiveCityId();
   const [saved, setSaved] = useState(false);
-  const [alarmOpen, setAlarmOpen] = useState(false);
+  const alarm = useDepartureAlarm();
+  const currentAlarm = alarm?.connectionId === connection.id ? alarm : null;
   useFocusEffect(useCallback(() => {
     setFocused(true);
     liveTracker.acquire();
@@ -908,8 +947,9 @@ export function ConnectionDetails() {
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <ScreenHeader title={s.routeDetails.title} back={nav.goBack}>
         <ShareTrip connection={connection} city={city} />
-        {connection.legs.some((leg) => leg.mode !== 'walk') &&
-          <IconButton icon="alarm" label={s.alarm.set} selected={alarmOpen} onPress={() => setAlarmOpen(!alarmOpen)} />}
+        {isDepartureAlarmSupported() && connection.legs.some((leg) => leg.mode !== 'walk') &&
+          <IconButton icon="alarm" label={currentAlarm ? s.alarm.edit : s.alarm.set} selected={Boolean(currentAlarm)}
+            onPress={() => nav.push('DepartureAlarm', { connection })} />}
         <IconButton icon="push-pin" label={saved ? s.home.unpinRouteA11y(connection.toTitle) : s.home.pinRouteA11y(connection.toTitle)}
           selected={saved} onPress={() => {
             const toggle = saved ? RoutingService.deleteSavedRoute(connection.id) : RoutingService.saveRoute(connection);
@@ -918,12 +958,12 @@ export function ConnectionDetails() {
       </ScreenHeader>
       <Page horizontal={14} gap={14}>
         <ConnectionSummary connection={connection} />
-        {alarmOpen && <DepartureAlarm connection={connection} onClose={() => setAlarmOpen(false)} />}
+        {currentAlarm && <Action icon="alarm" title={s.alarm.title} detail={s.alarm.ringsAt(currentAlarm.time)} selected
+          onPress={() => nav.push('DepartureAlarm', { connection })} />}
         {params.options && params.options.length > 1 && <ConnectionVariants options={params.options} selectedId={selected.id}
           onSelect={(next) => {
             if (normalizeConnectionId(next.id) === normalizeConnectionId(selected.id)) return;
             rememberPlannedConnection(next);
-            setAlarmOpen(false);
             setSwapped(undefined);
             setSelected(next);
           }} />}
@@ -950,6 +990,7 @@ export function ConnectionDetails() {
           <Action icon="map" title={s.map.title} onPress={() => nav.push('TripMap', { connection })} />
           <Action icon="explore" title={s.compass.journeyTitle} onPress={() => nav.push('Guide', { connection })} />
         </View>
+        {focused && <RouteReliability connection={connection} city={city} />}
       </Page>
     </View>
   );

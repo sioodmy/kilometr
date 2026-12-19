@@ -10,7 +10,7 @@ import { boardingDepartureMs, boardingDepartureSec, legDurationMin } from '../..
 import { findUserSegment } from '../../src/services/vehiclePosition';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import type { Connection, Leg, LegStop } from '../../src/types/models';
+import type { Connection, Leg, LegStop, RouteQuery } from '../../src/types/models';
 import routeArrow from './assets/route-arrow.svg';
 import { Icon, modeIcons, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
@@ -31,6 +31,86 @@ export function ScreenHeader({ title, back, children }: { title: string; back: (
         {children}
       </View>}
     </View>
+  );
+}
+
+export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, onFilters }: {
+  query: RouteQuery;
+  filterCount: number;
+  onEdit: (field: 'from' | 'to') => void;
+  onReverse: () => void;
+  onTime: () => void;
+  onFilters: () => void;
+}) {
+  const s = useStrings();
+  const timeSec = query.arriveBySec ?? query.departureTimeSec;
+  const time = timeSec === undefined ? s.routes.now : query.arriveBySec !== undefined
+    ? s.routesBar.arrivalShort(secondsToTimeString(timeSec)) : secondsToTimeString(timeSec);
+  return (
+    <View layout={{ gap: 8 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10, gap: 10, borderWidth: 0.5 }}
+        style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+        <View layout={{ width: 14, alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+          <View layout={{ width: 10, height: 10, borderWidth: 2.5 }}
+            style={{ borderColor: query.boardedTrip ? scheme.tertiary : scheme.primary, cornerRadius: 5 }} />
+          {[0, 1, 2].map((dot) => <View key={dot} layout={{ width: 3, height: 3 }}
+            style={{ background: scheme.outline, cornerRadius: 1.5 }} />)}
+          <View layout={{ width: 10, height: 10 }} style={{ background: scheme.primary, cornerRadius: 5 }} />
+        </View>
+        <View layout={{ flex: 1, minWidth: 0, gap: 4 }}>
+          <Pressable label={s.routes.changeFromA11y(query.fromTitle)} onPress={() => onEdit('from')}
+            layout={{ minHeight: 46, justifyContent: 'center', paddingHorizontal: 4, paddingVertical: 3, gap: 2 }}>
+            <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{s.routeDetails.origin}</Text>
+            {query.boardedTrip ? <View layout={{ flexDirection: 'row' }}>
+              <RouteLineBadge leg={{ line: query.boardedTrip.line, mode: query.boardedTrip.mode ?? 'bus' }} compact />
+            </View> : <Text fontSize={type.titleMedium.fontSize} fontWeight="semibold" numberOfLines={1}
+              color={scheme.onSurface}>{query.fromTitle}</Text>}
+          </Pressable>
+          <View layout={{ height: 0.5, marginHorizontal: 4 }} style={{ background: scheme.outlineVariant }} />
+          <Pressable label={s.routes.changeToA11y(query.toTitle)} onPress={() => onEdit('to')}
+            layout={{ minHeight: 46, justifyContent: 'center', paddingHorizontal: 4, paddingVertical: 3, gap: 2 }}>
+            <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{s.routeDetails.destination}</Text>
+            <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{query.toTitle}</Text>
+          </Pressable>
+        </View>
+        <Pressable label={s.routes.swapA11y} onPress={onReverse}
+          layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 0.5 }}
+          style={{ background: scheme.secondaryContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
+          <Icon name="swap-vert" color={scheme.onSecondaryContainer} />
+        </Pressable>
+      </View>
+      <View layout={{ flexDirection: 'row', gap: 8 }}>
+        <RouteControl icon={query.arriveBySec === undefined ? 'schedule' : 'flag'} title={time}
+          label={s.routesBar.timeA11y(time)} onPress={onTime} active={timeSec !== undefined} />
+        <RouteControl icon="filter-list" title={s.routesFilters.filterButton} label={s.routesFilters.filterA11y}
+          onPress={onFilters} active={filterCount > 0} count={filterCount} />
+      </View>
+    </View>
+  );
+}
+
+function RouteControl({ icon, title, label, onPress, active, count }: {
+  icon: IconName;
+  title: string;
+  label: string;
+  onPress: () => void;
+  active: boolean;
+  count?: number;
+}) {
+  const background = active ? count ? scheme.secondaryContainer : scheme.primaryContainer : scheme.surfaceContainerLow;
+  const foreground = active ? count ? scheme.onSecondaryContainer : scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+  return (
+    <Pressable label={label} onPress={onPress} selected={active}
+      layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 12, gap: 8, borderWidth: 0.5 }}
+      style={{ background, borderColor: scheme.outlineVariant, cornerRadius: shape.large }}>
+      <Icon name={icon} size={17} color={foreground} />
+      <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" numberOfLines={1} layout={{ flex: 1 }} color={foreground}>{title}</Text>
+      {count === undefined ? <Icon name="expand-more" size={16} color={foreground} /> : count > 0 &&
+        <View layout={{ minWidth: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}
+          style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.full }}>
+          <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurface}>{String(count)}</Text>
+        </View>}
+    </Pressable>
   );
 }
 

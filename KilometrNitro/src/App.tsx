@@ -28,6 +28,7 @@ import { initializeLocale, selectLocale, useSelectedLocale, useStrings } from '.
 import { useKilometrNavigation, useKilometrRoute, type Routes } from './navigation';
 import { CityPicker, ConnectionDetails, Connections, OnboardingPermissions, Planner, PlannerSearch, SavedTrips, Timetable, Welcome } from './Planner';
 import { Departures, Lines, LineTimetable } from './Timetables';
+import { DepartureAlarm } from './DepartureAlarm';
 import { Article, News } from './News';
 import { EditPlace, Places } from './Places';
 import { TripMap, LiveMap, Guide, StopBoard } from './Maps';
@@ -276,6 +277,9 @@ export function App() {
         <Stack.Screen name="PlannerSearch" component={PlannerSearch} options={{ headerShown: false, presentation: 'modal' }} />
         <Stack.Screen name="Connections" component={Connections} options={{ headerShown: false }} />
         <Stack.Screen name="Connection" component={ConnectionDetails} options={{ headerShown: false }} />
+        <Stack.Screen name="DepartureAlarm" component={DepartureAlarm} options={{
+          headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.9], sheetGrabberVisible: true, sheetCornerRadius: 28,
+        }} />
         <Stack.Screen name="RailTicket" component={RailTicket} options={{ title: s.railTickets.attachedTitle }} />
         <Stack.Screen name="Timetable" component={Timetable} options={{ title: s.settings.offlineTitle }} />
         <Stack.Screen name="SavedTrips" component={SavedTrips} options={{ title: s.home.tabSaved }} />
