@@ -1120,12 +1120,10 @@ export function SavedTrips() {
     return nav.addListener('focus', refresh);
   }, [nav]);
   return (
-    <Page>
-      {!items.length && <Caption text={s.home.savedRoutesEmptyTitle} />}
+    <Page horizontal={14} gap={10}>
+      {!items.length && <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />}
       {items.map(({ id, connection }) => (
-        <Action key={id} title={connection.toTitle}
-          detail={`${connection.departAt} → ${connection.arriveAt}`}
-          onPress={() => nav.push('Connection', { connection })} />
+        <ConnectionCard key={id} connection={connection} onPress={() => nav.push('Connection', { connection })} />
       ))}
     </Page>
   );

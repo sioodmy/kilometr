@@ -507,18 +507,42 @@ export function StopBoard() {
     liveTracker.getTripDelays(), current, city,
   ) : [];
   return (
-    <Page>
-      <Text color={scheme.onSurface}>{params.name}</Text>
+    <Page horizontal={14} gap={10}>
+      <Text fontSize={type.headlineSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{params.name}</Text>
       {schedule === undefined && <Text color={scheme.onSurfaceVariant}>{s.lineTimetable.loading}</Text>}
-      {schedule === null && <Action title={s.routes.downloadAction} detail={s.liveMap.stopBoardUnavailable}
+      {schedule === null && <Button variant="tonal" icon="download" title={s.routes.downloadAction}
         onPress={() => navigation.push('Timetable')} />}
+      {schedule === null && <Text color={scheme.onSurfaceVariant}>{s.liveMap.stopBoardUnavailable}</Text>}
       {schedule && !departures.length && <Text color={scheme.onSurfaceVariant}>{s.liveMap.stopNoDepartures}</Text>}
-      {departures.map((item) => (
-        <Action key={item.tripId} title={`${item.line} · ${item.headsign}`}
-          detail={[secondsToTimeString(item.expectedSec), item.live
-            ? s.liveMap.departInMin(Math.max(0, Math.ceil((item.expectedSec - current) / 60))) : s.liveMap.scheduledOnly].join(' · ')}
-          onPress={() => navigation.push('Line', { routeId: item.routeId, line: item.line })} />
-      ))}
+      {departures.length > 0 && (
+        <View style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge }} layout={{ paddingHorizontal: 14 }}>
+          {departures.map((item, index) => (
+            <View key={item.tripId}>
+              {index > 0 && <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant }} />}
+              <Pressable label={`${item.line} · ${item.headsign}`}
+                onPress={() => navigation.push('Line', { routeId: item.routeId, line: item.line })}
+                layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 10 }}>
+                <View layout={{ minWidth: 54, minHeight: 34, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 }}
+                  style={{ background: scheme.surfaceContainerHigh, cornerRadius: 10 }}>
+                  <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{item.line}</Text>
+                </View>
+                <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text fontSize={type.bodyLarge.fontSize} fontWeight="medium" numberOfLines={1} color={scheme.onSurface}>{item.headsign}</Text>
+                  <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>
+                    {item.live ? s.liveMap.departInMin(Math.max(0, Math.ceil((item.expectedSec - current) / 60))) : s.liveMap.scheduledOnly}
+                  </Text>
+                </View>
+                <View layout={{ alignItems: 'flex-end', gap: 1 }}>
+                  <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={item.live ? scheme.primary : scheme.onSurface}>
+                    {secondsToTimeString(item.expectedSec)}
+                  </Text>
+                </View>
+                <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      )}
     </Page>
   );
 }
