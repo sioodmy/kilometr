@@ -673,24 +673,35 @@ export function Guide() {
   }
 
   return (
-    <View layout={{ flex: 1, paddingBottom: insets.bottom }} style={{ background: scheme.surface }}>
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
-      <View layout={{ padding: 12, gap: 6 }}>
-        {target && <Text color={scheme.onSurface}>{title}</Text>}
-        {ride?.nextStop && <Text color={scheme.onSurfaceVariant}>{`${s.compass.nextStop} · ${ride.nextStop}`}</Text>}
+      <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: 12, right: 12, gap: 10, padding: 16, borderWidth: 0.5 }}
+        style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+        {target && <Text fontSize={type.titleLarge.fontSize} fontWeight="bold" color={scheme.onSurface}>{title}</Text>}
+        {ride?.nextStop && <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurfaceVariant}>{`${s.compass.nextStop} · ${ride.nextStop}`}</Text>}
         {!riding && !arrived && distance != null && (
-          <Text color={scheme.onSurfaceVariant}>{`${s.compass.distanceText(distance)} · ${s.compass.straight}`}</Text>
+          <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurfaceVariant}>{`${s.compass.distanceText(distance)} · ${s.compass.straight}`}</Text>
         )}
-        {state === 'denied' && <Action title={s.compass.openSettingsA11y} onPress={() => { void Linking.openSettings(); }} />}
-        {(failed || resourceError) && <Action title={s.compass.mapRetry} detail={s.compass.mapFailed}
+        {state === 'denied' && <Button variant="tonal" title={s.compass.openSettingsA11y} onPress={() => { void Linking.openSettings(); }} />}
+        {(failed || resourceError) && <Button variant="tonal" icon="refresh" title={s.compass.mapRetry}
           onPress={() => setRevision((value) => value + 1)} />}
-        {ready && <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-          <Action title={s.compass.recenter} onPress={() => map.evaluate("window.__navControl('follow')")} />
-          {!riding && <Action title={s.compass.northUp} onPress={() => map.evaluate("window.__navControl('north')")} />}
-        </View>}
+        {ready && (
+          <View layout={{ flexDirection: 'row', gap: 8 }}>
+            <View layout={{ flex: 1 }}>
+              <Button variant="outlined" icon="my-location" title={s.compass.recenter}
+                onPress={() => map.evaluate("window.__navControl('follow')")} />
+            </View>
+            {!riding && (
+              <View layout={{ flex: 1 }}>
+                <Button variant="outlined" icon="explore" title={s.compass.northUp}
+                  onPress={() => map.evaluate("window.__navControl('north')")} />
+              </View>
+            )}
+          </View>
+        )}
         {target && (target.phase === 'approach' || target.phase === 'waiting' || target.phase === 'transfer')
-          && <Action title={s.compass.boarded} onPress={() => setBoarded(target.legIndex)} />}
-        {target && riding && <Action title={s.compass.alighted}
+          && <Button variant="filled" icon="directions-bus" title={s.compass.boarded} onPress={() => setBoarded(target.legIndex)} />}
+        {target && riding && <Button variant="filled" icon="flag" title={s.compass.alighted}
           onPress={() => { setCompleted(target.legIndex); setBoarded(undefined); }} />}
       </View>
     </View>
