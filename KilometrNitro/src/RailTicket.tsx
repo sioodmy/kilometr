@@ -10,10 +10,12 @@ import { Button, Card, IconWell } from './Controls';
 import { Icon } from './icons';
 import { Page, Pressable } from './layout';
 import { useStrings } from './locale';
-import { useKilometrRoute } from './navigation';
+import { useKilometrNavigation, useKilometrRoute } from './navigation';
+import { ScreenHeader } from './ConnectionVisuals';
 
 export function RailTicket() {
   const { params: { connection } } = useKilometrRoute<'RailTicket'>();
+  const nav = useKilometrNavigation();
   const strings = useStrings();
   const s = strings.railTickets;
   const [ticket, setTicket] = useState<AttachedRailTicket>();
@@ -49,6 +51,8 @@ export function RailTicket() {
   ].filter(Boolean).join(' · ') : '';
 
   return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.attachedTitle} back={nav.goBack} />
     <Page horizontal={16} gap={14}>
       <Pressable label={s.buyKoleo} onPress={() => {
         void openKoleoRoute(connection).then((opened) => { if (!opened) setMessage(s.koleoOpenFailBody); });
@@ -158,6 +162,7 @@ export function RailTicket() {
         </View>
       )}
     </Page>
+    </View>
   );
 }
 

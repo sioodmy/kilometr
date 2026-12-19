@@ -22,6 +22,8 @@ import { Button, Card, CardTitle, IconWell, ProgressBar, SectionLabel } from './
 import { Icon, type IconName } from './icons';
 import { Page, Pressable } from './layout';
 import { useStrings } from './locale';
+import { ScreenHeader } from './ConnectionVisuals';
+import { useKilometrNavigation } from './navigation';
 
 function dataStatusLabel(status: DataStatus, s: ReturnType<typeof useStrings>['settings']): string {
   switch (status.state) {
@@ -175,8 +177,8 @@ function PoiDatabaseCard() {
               }
             }}
             layout={{ width: 52, height: 52, alignItems: 'center', justifyContent: 'center' }}
-            style={{ background: scheme.errorContainer, cornerRadius: 12 }}>
-            <Icon name="delete" size={20} color={scheme.onErrorContainer} />
+            style={{ background: scheme.surfaceContainerHighest, cornerRadius: 12 }}>
+            <Icon name="delete" size={20} color={scheme.error} />
           </Pressable>
         )}
       </View>
@@ -331,6 +333,8 @@ function DiagnosticsCard() {
       await importGtfsFromNetwork();
       await refreshDataStatus().catch(() => undefined);
       setResult(await runDiagnostics());
+    } catch {
+      // Brak sieci albo przerwane pobieranie: wynik diagnostyki zostaje bez zmian.
     } finally { setFixing(false); }
   }
 
@@ -375,15 +379,20 @@ function DiagnosticsCard() {
 }
 
 export function Timetable() {
-  const s = useStrings().settings;
+  const strings = useStrings();
+  const s = strings.settings;
+  const nav = useKilometrNavigation();
   return (
-    <Page horizontal={16} gap={14}>
-      <SectionLabel>{s.sectionOffline}</SectionLabel>
-      <CityTimetableCard />
-      <NationalRailCard />
-      <PoiDatabaseCard />
-      <OfflineMapCard />
-      <DiagnosticsCard />
-    </Page>
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.offlineTitle} back={nav.goBack} />
+      <Page horizontal={16} gap={14}>
+        <SectionLabel>{s.sectionOffline}</SectionLabel>
+        <CityTimetableCard />
+        <NationalRailCard />
+        <PoiDatabaseCard />
+        <OfflineMapCard />
+        <DiagnosticsCard />
+      </Page>
+    </View>
   );
 }

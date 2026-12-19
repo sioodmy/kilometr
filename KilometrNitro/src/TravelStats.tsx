@@ -14,6 +14,8 @@ import { Icon, modeIcons, type IconName } from './icons';
 import { Page, Pressable } from './layout';
 import { useStrings } from './locale';
 import { useFocusEffect } from './platform/focus';
+import { ScreenHeader } from './ConnectionVisuals';
+import { useKilometrNavigation } from './navigation';
 
 const MODE_COLORS: Record<LegMode, string> = {
   tram: '#71D8C2', bus: '#96CCFF', train: '#FFB957', subway: '#CBBEFF',
@@ -24,6 +26,7 @@ export function TravelStats() {
   const strings = useStrings();
   const s = strings.settings;
   const y = strings.yourData;
+  const nav = useKilometrNavigation();
   const card = useRef<ViewRef>(null);
   const [stats, setStats] = useState<UserDataStats>();
   const [showCard, setShowCard] = useState(false);
@@ -55,9 +58,16 @@ export function TravelStats() {
     }
   }
 
-  if (!stats) return <Page horizontal={16}><View /></Page>;
+  if (!stats) return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.backupTitle} back={nav.goBack} />
+      <Page horizontal={16}><View /></Page>
+    </View>
+  );
 
   return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.backupTitle} back={nav.goBack} />
     <Page horizontal={16} gap={14}>
       {stats.hasAnyData ? (
         <>
@@ -246,18 +256,19 @@ export function TravelStats() {
       ) : (
         <Card gap={14} padding={24}>
           <View layout={{ alignItems: 'center', gap: 10 }}>
-            <IconWell icon="tram" size={64} iconSize={28} background={scheme.surfaceContainerHigh} color={scheme.primary} radius={shape.full} />
+            <IconWell icon="tram" size={64} iconSize={28} background={scheme.primaryContainer} color={scheme.primary} radius={shape.full} />
             <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" textAlign="center" color={scheme.onSurface}>{y.emptyTitle}</Text>
             <Text fontSize={type.bodyMedium.fontSize} lineHeight={21} textAlign="center" color={scheme.onSurfaceVariant}>{y.emptyBody}</Text>
           </View>
         </Card>
       )}
       <BackupCard onDataChanged={refresh} />
-      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 4 }}>
         <Icon name="verified-user" size={15} color={scheme.onSurfaceVariant} />
-        <Text fontSize={type.bodySmall.fontSize} layout={{ flex: 1 }} color={scheme.onSurfaceVariant}>{y.localOnlyNote}</Text>
+        <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{y.localOnlyNote}</Text>
       </View>
     </Page>
+    </View>
   );
 }
 

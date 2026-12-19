@@ -3,9 +3,11 @@ import { Text, View } from 'nitro-ui-renderer';
 import { applyBackup, exportBackupToFile, pickBackupFile, previewBackupCounts, type BackupCounts, type BackupData } from '../../src/services/backup';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import { Button, Card, Divider } from './Controls';
+import { Button, Card } from './Controls';
 import { Page } from './layout';
 import { useStrings } from './locale';
+import { ScreenHeader } from './ConnectionVisuals';
+import { useKilometrNavigation } from './navigation';
 
 function summarize(counts: BackupCounts, summary: (places: number, routes: number, trips: number) => string) {
   return summary(counts.places, counts.savedRoutes, counts.tripHistory);
@@ -111,19 +113,14 @@ export function BackupCard({ onDataChanged }: { onDataChanged?: () => void }) {
           </View>
         </View>
       ) : (
-        <View layout={{ flexDirection: 'row', gap: 10 }}>
-          <View layout={{ flex: 1 }}>
-            <Button variant="tonal" icon="download" title={s.backupExport} disabled={busy !== null}
-              label={s.backupExportA11y} onPress={() => { void doExport(); }} />
-          </View>
-          <View layout={{ flex: 1 }}>
-            <Button variant="outlined" icon="upload" title={s.backupImport} disabled={busy !== null}
-              label={s.backupImportA11y} onPress={() => { void doImport(); }} />
-          </View>
+        <View layout={{ gap: 10 }}>
+          <Button variant="tonal" icon="download" title={s.backupExport} disabled={busy !== null}
+            label={s.backupExportA11y} onPress={() => { void doExport(); }} />
+          <Button variant="outlined" icon="upload" title={s.backupImport} disabled={busy !== null}
+            label={s.backupImportA11y} onPress={() => { void doImport(); }} />
         </View>
       )}
       {message && <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{message}</Text>}
-      <Divider />
       <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{s.backupExcludeHint}</Text>
     </Card>
   );
@@ -140,9 +137,14 @@ function CountChip({ value, label }: { value: number; label: string }) {
 }
 
 export function Backup() {
+  const s = useStrings().settings;
+  const nav = useKilometrNavigation();
   return (
-    <Page horizontal={16}>
-      <BackupCard />
-    </Page>
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.backupTitle} back={nav.goBack} />
+      <Page horizontal={16}>
+        <BackupCard />
+      </Page>
+    </View>
   );
 }

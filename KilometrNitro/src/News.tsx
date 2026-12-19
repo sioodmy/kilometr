@@ -131,7 +131,7 @@ export function News() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader title={s.city.name(city)} back={nav.goBack}>
+      <ScreenHeader plain title={s.city.name(city)} back={nav.goBack}>
         <IconButton icon="refresh" label={s.news.refreshA11y} onPress={() => setRevision((value) => value + 1)} />
       </ScreenHeader>
       <View layout={{ flex: 1, paddingLeft: insets.left + 16, paddingRight: insets.right + 16, gap: 8 }}>
@@ -197,7 +197,7 @@ export function Article() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader title={sourceLabel} back={navigation.goBack} />
+      <ScreenHeader plain title={sourceLabel} back={navigation.goBack} />
       <Page horizontal={20} gap={16}>
         <Text fontSize={28} lineHeight={35} fontWeight="bold" color={scheme.onSurface}>{item.title}</Text>
         <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>

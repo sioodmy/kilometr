@@ -12,14 +12,16 @@ import { Button, Card, CardTitle, Divider, SectionLabel, Stepper } from './Contr
 import { Icon, modeIcons, type IconName } from './icons';
 import { Page, Pressable } from './layout';
 import { useStrings } from './locale';
+import { ScreenHeader } from './ConnectionVisuals';
+import { useKilometrNavigation } from './navigation';
 
 type PaceLabelKey = 'paceSlow' | 'paceNormal' | 'paceFast';
 type PaceDescKey = 'paceSlowDesc' | 'paceNormalDesc' | 'paceFastDesc';
 
 const paceOptions: { value: Settings['walkPace']; icon: IconName; label: PaceLabelKey; desc: PaceDescKey }[] = [
-  { value: 'slow', icon: 'directions-walk', label: 'paceSlow', desc: 'paceSlowDesc' },
+  { value: 'slow', icon: 'hourglass-empty', label: 'paceSlow', desc: 'paceSlowDesc' },
   { value: 'normal', icon: 'directions-walk', label: 'paceNormal', desc: 'paceNormalDesc' },
-  { value: 'fast', icon: 'directions-walk', label: 'paceFast', desc: 'paceFastDesc' },
+  { value: 'fast', icon: 'directions-run', label: 'paceFast', desc: 'paceFastDesc' },
 ];
 
 const modeKeys = {
@@ -42,6 +44,7 @@ function SettingRow({ title, hint, children }: { title: string; hint?: string; c
 export function RoutingPreferences() {
   const strings = useStrings();
   const s = strings.settings;
+  const nav = useKilometrNavigation();
   const { settings, update, reset } = useRoutingSettings();
   const walkMps = useWalkSpeedMps();
   const [advanced, setAdvanced] = useState(false);
@@ -57,13 +60,15 @@ export function RoutingPreferences() {
   const clamp = (key: keyof typeof limits, value: number) => Math.min(limits[key].max, Math.max(limits[key].min, value));
 
   return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.planningTitle} back={nav.goBack} />
     <Page horizontal={16} gap={14}>
       <SectionLabel>{s.sectionRoute}</SectionLabel>
       <Card gap={18}>
         <SettingRow title={s.transfersTitle} hint={s.transfersHintShort}>
           <Stepper label={s.transfersTitle}
             value={settings.maxTransfers === 0 ? s.directValue
-              : String(settings.maxTransfers)}
+              : strings.connection.transfers(settings.maxTransfers)}
             onMinus={() => { void update({ maxTransfers: clamp('maxTransfers', settings.maxTransfers - limits.maxTransfers.step) }); }}
             onPlus={() => { void update({ maxTransfers: clamp('maxTransfers', settings.maxTransfers + limits.maxTransfers.step) }); }}
             minusDisabled={settings.maxTransfers <= limits.maxTransfers.min}
@@ -187,5 +192,6 @@ export function RoutingPreferences() {
         </Pressable>
       )}
     </Page>
+    </View>
   );
 }

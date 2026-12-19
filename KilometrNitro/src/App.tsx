@@ -87,7 +87,7 @@ function Settings() {
 
   return (
     <View layout={{ flex: 1 }}>
-      <ScreenHeader title={s.settings.title} back={navigation.goBack} />
+      <ScreenHeader plain title={s.settings.title} back={navigation.goBack} />
       <Page>
         <Pressable label={`${s.city.name(city)}, ${s.city.changeAction}`}
           onPress={() => navigation.push('City', { onboarding: false })}
@@ -167,18 +167,23 @@ function Notifications() {
   const liveHint = Platform.OS === 'ios' ? ios.liveHint : s.liveHint;
   const livePromote = Platform.OS === 'ios' ? ios.liveDisabled : s.livePromoteHint;
 
+  const nav = useKilometrNavigation();
   return (
-    <Page horizontal={16} gap={14}>
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.title} back={nav.goBack} />
+      <Page horizontal={16} gap={14}>
       <Card gap={12}>
         {!supported && <Text fontSize={type.bodyMedium.fontSize} color={scheme.warning}>{s.devBuildWarn}</Text>}
         <ToggleRow icon="navigation" title={s.trackTitle} hint={s.trackHint}
           value={preferences.trackingEnabled} disabled={!supported}
           onChange={(next) => { void toggle((value) => ({ trackingEnabled: value }), next).catch(console.error); }} />
         {nativeTracking ? (
-          <ToggleRow icon="sensors" title={liveTitle} hint={liveHint}
-            value={preferences.liveProgressEnabled}
-            disabled={!supported || !preferences.trackingEnabled}
-            onChange={(next) => { void toggle((value) => ({ liveProgressEnabled: value }), next).catch(console.error); }} />
+          <View layout={{ padding: 10 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.medium }}>
+            <ToggleRow icon="sensors" title={liveTitle} hint={liveHint}
+              value={preferences.liveProgressEnabled}
+              disabled={!supported || !preferences.trackingEnabled}
+              onChange={(next) => { void toggle((value) => ({ liveProgressEnabled: value }), next).catch(console.error); }} />
+          </View>
         ) : (
           <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}>
             <IconWell icon="sensors" background={scheme.surfaceContainerHigh} color={scheme.onSurfaceVariant} />
@@ -204,9 +209,8 @@ function Notifications() {
           onChange={(next) => { void toggle((value) => ({ disruptionAlertsEnabled: value }), next).catch(console.error); }} />
       </Card>
       {message && <Text fontSize={type.bodyMedium.fontSize} color={scheme.error}>{message}</Text>}
-      <Button title={s.openNotificationSettings} icon="settings" variant="outlined"
-        onPress={() => { void openNotificationSettings(); }} />
-    </Page>
+      </Page>
+    </View>
   );
 }
 
@@ -223,6 +227,7 @@ function AppSettings() {
   const presets = getThemePresets();
   const wallpaper = getWallpaperScheme();
   const [error, setError] = useState(false);
+  const nav = useKilometrNavigation();
   async function choose(next: Parameters<typeof setThemeSetting>[0]) {
     if (next === theme) return;
     setError(false);
@@ -233,6 +238,8 @@ function AppSettings() {
     }
   }
   return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.settings.sectionApp} back={nav.goBack} />
     <Page horizontal={16} gap={14}>
       <Card gap={16}>
         <Text fontSize={type.titleMedium.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.personalization.colors}</Text>
@@ -295,13 +302,18 @@ function AppSettings() {
         </View>
       </Card>
     </Page>
+    </View>
   );
 }
 
 function Privacy() {
-  const privacy = useStrings().landing.privacy;
+  const strings = useStrings();
+  const privacy = strings.landing.privacy;
   const openLink = useOpenLink();
+  const nav = useKilometrNavigation();
   return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={privacy.linkLabel} back={nav.goBack} />
     <Page horizontal={24} gap={28}>
       <Text fontSize={32} lineHeight={40} fontWeight="semibold" color={scheme.onSurface}>
         {privacy.title}
@@ -330,6 +342,7 @@ function Privacy() {
         <Icon name="open-in-new" size={20} color={scheme.onSecondaryContainer} />
       </Pressable>
     </Page>
+    </View>
   );
 }
 
@@ -337,10 +350,16 @@ function Sources() {
   const d = useStrings().dataSources;
   const city = useActiveCityId();
   const openLink = useOpenLink();
+  const nav = useKilometrNavigation();
   const open = useCallback((url: string) => {
     openLink(url, { title: d.openErrorTitle, message: d.openErrorBody });
   }, [d, openLink]);
-  return <DataSources cityId={city} onOpen={open} />;
+  return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={d.title} back={nav.goBack} />
+      <DataSources cityId={city} onOpen={open} />
+    </View>
+  );
 }
 
 function LinkErrorScreen() {
@@ -428,12 +447,12 @@ export function App() {
         <Stack.Screen name="DepartureAlarm" component={DepartureAlarm} options={{
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.9], sheetGrabberVisible: true, sheetCornerRadius: 28,
         }} />
-        <Stack.Screen name="RailTicket" component={RailTicket} options={{ title: s.railTickets.attachedTitle }} />
-        <Stack.Screen name="Timetable" component={Timetable} options={{ title: s.settings.offlineTitle }} />
-        <Stack.Screen name="SavedTrips" component={SavedTrips} options={{ title: s.home.tabSaved }} />
+        <Stack.Screen name="RailTicket" component={RailTicket} options={{ headerShown: false }} />
+        <Stack.Screen name="Timetable" component={Timetable} options={{ headerShown: false }} />
+        <Stack.Screen name="SavedTrips" component={SavedTrips} options={{ headerShown: false }} />
         <Stack.Screen name="Places" component={Places} options={{ title: s.places.manageTitle }} />
         <Stack.Screen name="Place" component={EditPlace} options={{ headerShown: false }} />
-        <Stack.Screen name="Lines" component={Lines} options={{ title: s.lineTimetable.title }} />
+        <Stack.Screen name="Lines" component={Lines} options={{ headerShown: false }} />
         <Stack.Screen name="Line" component={LineTimetable} options={{ headerShown: false }} />
         <Stack.Screen name="Departures" component={Departures} options={{ headerShown: false }} />
         <Stack.Screen name="News" component={News} options={{ headerShown: false }} />
@@ -445,13 +464,13 @@ export function App() {
         <Stack.Screen name="Shared" component={SharedJourney} options={{ headerShown: false }} />
         <Stack.Screen name="NativeRoute" component={NativeRoute} options={{ title: s.routes.title }} />
         <Stack.Screen name="Settings" component={Settings} options={{ headerShown: false }} />
-        <Stack.Screen name="RoutingSettings" component={RoutingPreferences} options={{ title: s.settings.planningTitle }} />
-        <Stack.Screen name="AppSettings" component={AppSettings} options={{ title: s.settings.sectionApp }} />
-        <Stack.Screen name="Backup" component={Backup} options={{ title: s.settings.backupTitle }} />
-        <Stack.Screen name="TravelStats" component={TravelStats} options={{ title: s.settings.backupTitle }} />
-        <Stack.Screen name="Notifications" component={Notifications} options={{ title: s.notificationPrefs.title }} />
-        <Stack.Screen name="DataSources" component={Sources} options={{ title: s.dataSources.title }} />
-        <Stack.Screen name="Privacy" component={Privacy} options={{ title: s.landing.privacy.linkLabel }} />
+        <Stack.Screen name="RoutingSettings" component={RoutingPreferences} options={{ headerShown: false }} />
+        <Stack.Screen name="AppSettings" component={AppSettings} options={{ headerShown: false }} />
+        <Stack.Screen name="Backup" component={Backup} options={{ headerShown: false }} />
+        <Stack.Screen name="TravelStats" component={TravelStats} options={{ headerShown: false }} />
+        <Stack.Screen name="Notifications" component={Notifications} options={{ headerShown: false }} />
+        <Stack.Screen name="DataSources" component={Sources} options={{ headerShown: false }} />
+        <Stack.Screen name="Privacy" component={Privacy} options={{ headerShown: false }} />
         <Stack.Screen name="LinkError" component={LinkErrorScreen}
           options={{ headerShown: false, presentation: 'modal' }} />
       </Stack.Navigator>

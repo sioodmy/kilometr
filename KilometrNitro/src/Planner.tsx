@@ -827,7 +827,15 @@ export function Connections() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader title={s.routes.title} back={navigation.goBack} />
+      <ScreenHeader title={s.routes.title} back={navigation.goBack}>
+        {result.connections.length > 0 && !result.loading && (
+          <View layout={{ paddingHorizontal: 12, paddingVertical: 8 }}>
+            <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.onSurface}>
+              {s.connection.connections(result.connections.length)}
+            </Text>
+          </View>
+        )}
+      </ScreenHeader>
       <Page horizontal={14} gap={10}>
         <RouteControls query={query} filterCount={filterCount} onReverse={reverse}
           onEdit={(field) => {
@@ -882,8 +890,9 @@ export function Connections() {
         {!result.loading && !result.issue && !result.connections.length && <Caption text={s.routes.emptyNone} />}
         {liveOnly && result.connections.length > 0 && !groups.length && <Caption text={s.routes.emptyFiltered} />}
         {result.connections.length > 0 && !result.loading && route.current.arriveBySec === undefined && older !== 'empty' && (
-          <Action title={older === 'loading' ? s.routes.earlierLoading : s.routes.earlierAction}
-            detail={older === 'failed' ? s.routes.earlierRetry : undefined}
+          <LoadMorePill icon="expand-less"
+            title={older === 'loading' ? s.routes.earlierLoading
+              : older === 'failed' ? s.routes.earlierRetry : s.routes.earlierAction}
             disabled={older === 'loading' || more === 'loading'} onPress={() => { void loadMore(true); }} />
         )}
         {groups.map((group) => (
@@ -894,12 +903,28 @@ export function Connections() {
           </View>
         ))}
         {result.connections.length > 0 && !result.loading && more !== 'empty' && (
-          <Action title={more === 'loading' ? s.routes.loadingMore : route.current.arriveBySec === undefined ? s.leg.swapLater : s.routes.earlierAction}
-            detail={more === 'failed' ? s.routes.moreFail : undefined}
+          <LoadMorePill icon="expand-more"
+            title={more === 'loading' ? s.routes.loadingMore : route.current.arriveBySec === undefined ? s.leg.swapLater : s.routes.earlierAction}
             disabled={more === 'loading' || older === 'loading'} onPress={() => { void loadMore(false); }} />
         )}
       </Page>
     </View>
+  );
+}
+
+function LoadMorePill({ icon, title, disabled, onPress }: {
+  icon: IconName;
+  title: string;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable label={title} disabled={disabled} onPress={onPress}
+      layout={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 46, paddingHorizontal: 18, borderWidth: 0.5 }}
+      style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: shape.full, opacity: disabled ? 0.6 : 1 }}>
+      <Icon name={icon} size={18} color={scheme.onSurfaceVariant} />
+      <Text fontSize={15} fontWeight="semibold" color={scheme.onSurface}>{title}</Text>
+    </Pressable>
   );
 }
 
@@ -1057,24 +1082,18 @@ export function ConnectionDetails() {
             setSwapped(undefined);
             setSelected(next);
           }} />}
-        <TripTracking connection={connection} trackedId={isTracked ? trip.id : undefined} />
         {connection.legs.some(isTrainLeg) &&
           <Action icon="confirmation-number" title={s.railTickets.attachedTitle}
             onPress={() => nav.push('RailTicket', { connection })} />}
         {connection.legs.map((leg) => (
-          <LegCard key={leg.id} leg={leg}>
-            {leg.platformCode && isTrainLeg(leg) && (
-              <Caption text={leg.trackCode ? s.leg.platformPeronTrack(leg.platformCode, leg.trackCode)
-                : s.leg.platformPeron(leg.platformCode)} />
-            )}
-            {leg.line && leg.routeId && (
-              <Action icon="schedule" title={s.lineTimetable.plannedDeparture}
-                onPress={() => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg })} />
-            )}
+          <LegCard key={leg.id} leg={leg}
+            onHeaderPress={leg.line && leg.routeId
+              ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}>
             <LegAlternatives slot={swapStates.get(leg.id)}
               onSwap={(direction) => swapLeg(leg.id, direction)} retry={() => retryLeg(leg.id)} />
           </LegCard>
         ))}
+        <TripTracking connection={connection} trackedId={isTracked ? trip.id : undefined} />
         <View layout={{ overflow: 'hidden', gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
           {focused && <RouteMapSurface connection={connection} preview />}
           <Action icon="map" title={s.map.title} onPress={() => nav.push('TripMap', { connection })} />
@@ -1091,20 +1110,44 @@ function LegAlternatives({ slot, onSwap, retry }: {
   onSwap: (direction: SwapDirection) => void;
   retry: () => void;
 }) {
-  const s = useStrings().leg;
-  if (slot?.status === 'error') return <Action title={s.swapRetry} detail={s.swapError} onPress={retry} />;
+  const s = useStrings();
+  const t = s.leg;
+  if (slot?.status === 'error') return <Button variant="tonal" title={t.swapRetry} onPress={retry} />;
   if (slot?.status !== 'ready') return null;
+  const earlier = slot.hasEarlier || slot.canLoadMoreEarlier;
+  const later = slot.hasLater || slot.canLoadMoreLater;
+  if (!earlier && !later) return null;
   return (
-    <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-      {(slot.hasEarlier || slot.canLoadMoreEarlier) && (
-        <Action title={s.swapEarlier} disabled={Boolean(slot.loadingDirection)}
-          detail={slot.earlierAlt ? secondsToTimeString(slot.earlierAlt.effectiveDepartureSec)
-            : s.swapLoadMoreEarlierA11y} onPress={() => onSwap('earlier')} />
+    <View layout={{ flexDirection: 'row', gap: 8, paddingTop: 10 }}>
+      {earlier && (
+        <Pressable label={t.swapEarlier} disabled={Boolean(slot.loadingDirection)} onPress={() => onSwap('earlier')}
+          layout={{ flex: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 10, borderWidth: 0.5 }}
+          style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.outlineVariant, cornerRadius: shape.full, opacity: slot.loadingDirection ? 0.5 : 1 }}>
+          <Icon name="chevron-left" size={18} color={scheme.onSurface} />
+          <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.onSurface}>{t.swapEarlier}</Text>
+          {slot.earlierAlt && (
+            <View layout={{ paddingHorizontal: 7, paddingVertical: 2 }} style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
+              <Text fontSize={type.labelSmall.fontSize} fontWeight="bold" color={scheme.onPrimaryContainer}>
+                {secondsToTimeString(slot.earlierAlt.effectiveDepartureSec)}
+              </Text>
+            </View>
+          )}
+        </Pressable>
       )}
-      {(slot.hasLater || slot.canLoadMoreLater) && (
-        <Action title={s.swapLater} disabled={Boolean(slot.loadingDirection)}
-          detail={slot.laterAlt ? secondsToTimeString(slot.laterAlt.effectiveDepartureSec)
-            : s.swapLoadMoreLaterA11y} onPress={() => onSwap('later')} />
+      {later && (
+        <Pressable label={t.swapLater} disabled={Boolean(slot.loadingDirection)} onPress={() => onSwap('later')}
+          layout={{ flex: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 10, borderWidth: 0.5 }}
+          style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.outlineVariant, cornerRadius: shape.full, opacity: slot.loadingDirection ? 0.5 : 1 }}>
+          {slot.laterAlt && (
+            <View layout={{ paddingHorizontal: 7, paddingVertical: 2 }} style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
+              <Text fontSize={type.labelSmall.fontSize} fontWeight="bold" color={scheme.onSecondaryContainer}>
+                {secondsToTimeString(slot.laterAlt.effectiveDepartureSec)}
+              </Text>
+            </View>
+          )}
+          <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.onSurface}>{t.swapLater}</Text>
+          <Icon name="chevron-right" size={18} color={scheme.onSurface} />
+        </Pressable>
       )}
     </View>
   );
@@ -1120,11 +1163,14 @@ export function SavedTrips() {
     return nav.addListener('focus', refresh);
   }, [nav]);
   return (
-    <Page horizontal={14} gap={10}>
-      {!items.length && <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />}
-      {items.map(({ id, connection }) => (
-        <ConnectionCard key={id} connection={connection} onPress={() => nav.push('Connection', { connection })} />
-      ))}
-    </Page>
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.home.tabSaved} back={nav.goBack} />
+      <Page horizontal={14} gap={10}>
+        {!items.length && <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />}
+        {items.map(({ id, connection }) => (
+          <ConnectionCard key={id} connection={connection} onPress={() => nav.push('Connection', { connection })} />
+        ))}
+      </Page>
+    </View>
   );
 }

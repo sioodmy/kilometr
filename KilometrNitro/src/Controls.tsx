@@ -8,8 +8,8 @@ import { useStrings } from './locale';
 
 export function Card({ children, gap = 14, padding = 20 }: { children: ReactNode; gap?: number; padding?: number }) {
   return (
-    <View layout={{ padding, gap, borderWidth: 0.5 }}
-      style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+    <View layout={{ padding, gap }}
+      style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge }}>
       {children}
     </View>
   );
@@ -69,8 +69,8 @@ export function Stepper({ label, value, onMinus, onPlus, minusDisabled, plusDisa
 }) {
   const s = useStrings();
   return (
-    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4, borderWidth: 0.5 }}
-      style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.large }}>
+    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4 }}
+      style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}>
       <Pressable label={s.settings.decrease(label)} onPress={onMinus} disabled={minusDisabled}
         layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
         style={{ background: minusDisabled ? scheme.surfaceContainerHigh : scheme.secondaryContainer,
@@ -120,8 +120,7 @@ export function ToggleRow({ icon, title, hint, value, onChange, disabled = false
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}
       style={{ opacity: disabled ? 0.55 : 1 }}>
-      <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-        style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.medium }}>
+      <View layout={{ width: 20, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
         <Icon name={icon} size={18} color={scheme.onSurfaceVariant} />
       </View>
       <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>

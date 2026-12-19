@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react';
 import { Image, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { secondsToTimeString } from '../../src/gtfs/geo';
+import { formatDistance, formatWalkTime } from '../../src/services/settings';
 import { RoutingService } from '../../src/services/api';
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
-import { railBadgeLine } from '../../src/services/railIdentity';
+import { isTrainLeg, railBadgeLine } from '../../src/services/railIdentity';
 import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
 import { normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { boardingDepartureMs, boardingDepartureSec, legDurationMin } from '../../src/services/routing/connectionTimes';
@@ -16,16 +17,30 @@ import { Icon, modeIcons, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
 
-export function ScreenHeader({ title, subtitle, back, children }: { title: string; subtitle?: string; back: () => void; children?: ReactNode }) {
+export function ScreenHeader({ title, subtitle, back, children, plain = false }: {
+  title: string;
+  subtitle?: string;
+  back: () => void;
+  children?: ReactNode;
+  plain?: boolean;
+}) {
   const s = useStrings();
   const insets = useSafeAreaInsets();
   return (
-    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8,
-      paddingTop: insets.top + 8, paddingLeft: insets.left + 14, paddingRight: insets.right + 14 }}
+    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: plain ? 12 : 10, paddingVertical: 8,
+      paddingTop: insets.top + 8, paddingLeft: insets.left + (plain ? 16 : 14), paddingRight: insets.right + (plain ? 16 : 14) }}
       style={{ background: scheme.surface }}>
-      <IconButton icon="chevron-left" label={s.map.backA11y} onPress={back} />
+      {plain ? (
+        <Pressable label={s.map.backA11y} onPress={back}
+          layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: -4 }}>
+          <Icon name="chevron-left" size={24} color={scheme.onSurface} />
+        </Pressable>
+      ) : (
+        <IconButton icon="chevron-left" label={s.map.backA11y} onPress={back} />
+      )}
       <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <Text fontSize={17} lineHeight={22} fontWeight="bold" numberOfLines={1}
+        <Text fontSize={plain ? type.titleLarge.fontSize : 17} lineHeight={plain ? 28 : 22}
+          fontWeight={plain ? 'medium' : 'bold'} numberOfLines={1}
           color={scheme.onSurface}>{title}</Text>
         {subtitle && <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>{subtitle}</Text>}
       </View>
@@ -119,7 +134,7 @@ function RouteControl({ icon, title, label, onPress, active, count }: {
 
 function Pill({ text, tone = 'neutral', icon }: {
   text: string;
-  tone?: 'neutral' | 'primary' | 'secondary' | 'tertiary' | 'warning' | 'error';
+  tone?: 'neutral' | 'primary' | 'secondary' | 'tertiary' | 'warning' | 'error' | 'success';
   icon?: IconName;
 }) {
   const [background, foreground] = {
@@ -129,6 +144,7 @@ function Pill({ text, tone = 'neutral', icon }: {
     tertiary: [scheme.tertiaryContainer, scheme.onTertiaryContainer],
     warning: [scheme.warningContainer, scheme.onWarningContainer],
     error: [scheme.errorContainer, scheme.onErrorContainer],
+    success: [scheme.successContainer, scheme.onSuccessContainer],
   }[tone];
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 7, gap: 5 }}
@@ -160,13 +176,14 @@ export function RouteLineBadge({ leg, compact = false }: {
 
 function JourneyStrip({ connection }: { connection: Connection }) {
   return (
-    <View layout={{ gap: 7, padding: 9 }}
-      style={{ background: scheme.surfaceContainerLow, cornerRadius: 16 }}>
+    <View layout={{ gap: 9, padding: 10, borderWidth: 0.5 }}
+      style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: 18 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
         {connection.legs.map((leg) => leg.mode === 'walk'
-          ? <View key={leg.id} layout={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
-            <Icon name="directions-walk" size={14} />
-            <Text fontSize={11} color={scheme.onSurfaceVariant}>{String(legDurationMin(leg))}</Text>
+          ? <View key={leg.id} layout={{ flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 8, minHeight: 26 }}
+            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+            <Icon name="directions-walk" size={13} color={scheme.onSurfaceVariant} />
+            <Text fontSize={12} lineHeight={14} fontWeight="bold" color={scheme.onSurfaceVariant}>{`${legDurationMin(leg)}'`}</Text>
           </View>
           : <RouteLineBadge key={leg.id} leg={leg} compact />)}
       </View>
@@ -186,29 +203,58 @@ function JourneyStrip({ connection }: { connection: Connection }) {
 export function ConnectionCard({ connection, onPress }: { connection: Connection; onPress: () => void }) {
   const s = useStrings();
   const departure = secondsToTimeString(boardingDepartureSec(connection));
+  const walkOnly = connection.legs.every((leg) => leg.mode === 'walk');
   let departureLabel = departure;
   if (connection.boarded) departureLabel = s.connection.inVehicleNow;
-  else if (connection.legs.every((leg) => leg.mode === 'walk')) departureLabel = s.connection.walkRoute;
+  else if (walkOnly) departureLabel = s.connection.walkRoute;
   else if (connection.departInMin < -1) departureLabel = s.common.departAgo(-connection.departInMin);
   else if (connection.departInMin === -1) departureLabel = s.common.departJustAgo;
   else if (connection.departInMin === 0) departureLabel = s.common.departNow;
   else if (connection.departInMin < 60) departureLabel = s.common.departIn(connection.departInMin);
+  const liveOnTime = connection.live && connection.delayMin === 0 && !connection.boarded && !walkOnly;
+  const delay = connection.live && connection.delayMin !== 0 && !connection.boarded && !walkOnly ? connection.delayMin : undefined;
+  const transit = connection.legs.filter((leg) => leg.mode !== 'walk');
+  const firstStop = transit[0]?.fromStop;
+  const lastStop = transit.at(-1)?.toStop;
+  const transferSummary = walkOnly ? s.connection.walkLeg : s.connection.transfers(connection.transfers);
+  const contextRight = connection.boarded && lastStop
+    ? `${transferSummary} · ${s.connection.exitStopLabel(lastStop)}`
+    : firstStop ? `${transferSummary} · ${s.connection.fromStopLabel(firstStop)}` : transferSummary;
   return (
     <Pressable label={`${departure}, ${connection.arriveAt}, ${s.common.durMin(connection.durationMin)}`}
       onPress={onPress} layout={{ paddingHorizontal: 16, paddingVertical: 14, gap: 10, borderWidth: 0.5 }}
       style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <Text fontSize={20} fontWeight="bold" color={scheme.primary} layout={{ flexShrink: 1 }}>{departureLabel}</Text>
-        <Pill text={s.common.durMin(connection.durationMin)} tone="secondary" icon="schedule" />
+        <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, flexShrink: 1 }}>
+          <Text fontSize={25} lineHeight={29} fontWeight="bold" color={connection.boarded || liveOnTime ? scheme.primary : scheme.onSurface}>
+            {departureLabel}
+          </Text>
+          {liveOnTime && <Pill text={s.connection.onTimeBadge} tone="success" icon="sensors" />}
+          {delay !== undefined && (
+            <Pill text={delay > 0 ? `+${delay} min` : `${delay} min`} tone={delay > 0 ? 'error' : 'warning'} />
+          )}
+        </View>
+        <View layout={{ paddingHorizontal: 12, paddingVertical: 7 }} style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
+          <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.onSecondaryContainer}>
+            {s.common.durMin(connection.durationMin)}
+          </Text>
+        </View>
       </View>
       <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
           <Text fontSize={15} fontWeight="bold" color={scheme.onSurface}>{departure}</Text>
           <Image image={routeArrow} layout={{ width: 20, height: 15 }} style={{ tintColor: scheme.primary }} />
           <Text fontSize={15} fontWeight="semibold" color={scheme.onSurfaceVariant}>{connection.arriveAt}</Text>
+          {connection.live && connection.delayMin !== 0 && (
+            <Text fontSize={13} color={scheme.onSurfaceVariant}>
+              {s.connection.plannedShort(connection.legs[0]?.scheduledDepartureSec !== undefined
+                ? secondsToTimeString(connection.legs[0].scheduledDepartureSec) : '')}
+            </Text>
+          )}
         </View>
-        <Text fontSize={type.labelMedium.fontSize} numberOfLines={1}
-          layout={{ flexShrink: 1 }} color={scheme.onSurfaceVariant}>{s.connection.transfers(connection.transfers)}</Text>
+        <Text fontSize={13} lineHeight={18} numberOfLines={1} layout={{ flexShrink: 1 }} color={scheme.onSurfaceVariant}>
+          {contextRight}
+        </Text>
       </View>
       <JourneyStrip connection={connection} />
     </Pressable>
@@ -322,37 +368,88 @@ function SummaryTime({ label, time, end }: { label: string; time: string; end?: 
   );
 }
 
-export function LegCard({ leg, children }: { leg: Leg; children?: ReactNode }) {
+export function LegCard({ leg, children, onHeaderPress }: {
+  leg: Leg; children?: ReactNode; onHeaderPress?: () => void;
+}) {
   const s = useStrings();
   const walking = leg.mode === 'walk';
   const line = walking ? scheme.outline : resolveLineBadgeIdentity({ mode: leg.mode, line: railBadgeLine(leg) }).bg;
+  if (walking) {
+    const meta = leg.walkM && leg.walkM > 0 ? `${s.leg.walkStep} · ${formatDistance(leg.walkM)}` : s.leg.walkStep;
+    return (
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 }}>
+        <Text fontSize={13} fontWeight="semibold" numberOfLines={1} layout={{ width: 54 }} color={scheme.onSurfaceVariant}>
+          {formatWalkTime(legDurationMin(leg))}
+        </Text>
+        <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
+          <Icon name="directions-walk" size={18} color={scheme.onSurfaceVariant} />
+        </View>
+        <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{meta}</Text>
+          <Text fontSize={type.bodyMedium.fontSize} numberOfLines={2} color={scheme.onSurfaceVariant}>
+            {`${leg.fromStop} → ${leg.toStop}`}
+          </Text>
+        </View>
+        {children}
+      </View>
+    );
+  }
+  const platform = leg.platformCode && isTrainLeg(leg)
+    ? leg.trackCode ? s.leg.platformPeronTrack(leg.platformCode, leg.trackCode) : s.leg.platformPeron(leg.platformCode)
+    : undefined;
+  const header = (
+    <>
+      <RouteLineBadge leg={leg} />
+      <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" layout={{ flex: 1, minWidth: 0 }}
+        numberOfLines={2} color={scheme.onSurface}>
+        {leg.direction || leg.toStop}
+      </Text>
+      <Text fontSize={type.labelLarge.fontSize} color={scheme.onSurfaceVariant}>{s.common.durMin(legDurationMin(leg))}</Text>
+      {onHeaderPress && <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />}
+    </>
+  );
   return (
     <View layout={{ padding: 14, gap: 12, borderWidth: 0.5 }}
       style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        {walking
-          ? <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}
-            style={{ background: scheme.surfaceContainerHigh, cornerRadius: 12 }}>
-            <Icon name="directions-walk" size={20} />
-          </View>
-          : <RouteLineBadge leg={leg} />}
-        <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" layout={{ flex: 1, minWidth: 0 }}
-          numberOfLines={2} color={scheme.onSurface}>
-          {walking ? s.leg.walkStep : leg.direction || leg.toStop}
-        </Text>
-        <Text fontSize={type.labelLarge.fontSize} color={scheme.onSurfaceVariant}>{s.common.durMin(legDurationMin(leg))}</Text>
-      </View>
-      <View layout={{ flexDirection: 'row', gap: 10 }}>
-        <View layout={{ width: 20, alignItems: 'center', paddingVertical: 5 }}>
-          <View layout={{ width: 10, height: 10, borderWidth: 2 }}
-            style={{ borderColor: line, cornerRadius: shape.full, background: scheme.surfaceContainer }} />
-          <View layout={{ flex: 1, width: 2 }} style={{ background: line }} />
-          <View layout={{ width: 10, height: 10 }} style={{ background: line, cornerRadius: shape.full }} />
+      {onHeaderPress ? (
+        <Pressable label={`${s.lineTimetable.line(leg.line ?? '')}, ${leg.direction ?? leg.toStop}`}
+          onPress={onHeaderPress} layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          {header}
+        </Pressable>
+      ) : (
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>{header}</View>
+      )}
+      <View layout={{ flexDirection: 'row', gap: 8 }}>
+        <View layout={{ width: 54, justifyContent: 'space-between', paddingVertical: 2 }}>
+          <Text fontSize={21} lineHeight={25} fontWeight="bold" color={scheme.onSurface}>{leg.departAt}</Text>
+          <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{s.common.durMin(legDurationMin(leg))}</Text>
+          <Text fontSize={21} lineHeight={25} fontWeight="bold" color={scheme.onSurface}>{leg.arriveAt}</Text>
         </View>
-        <View layout={{ flex: 1, gap: 13 }}>
-          <Stop name={leg.fromStop} time={leg.departAt} />
-          {!walking && <IntermediateStops key={leg.tripId ?? leg.id} leg={leg} />}
-          <Stop name={leg.toStop} time={leg.arriveAt} />
+        <View layout={{ width: 20, alignItems: 'center', justifyContent: 'space-between', paddingVertical: 7 }}>
+          <View layout={{ width: 12, height: 12, borderWidth: 3 }}
+            style={{ borderColor: line, cornerRadius: shape.full, background: scheme.surfaceContainer }} />
+          <View layout={{ flex: 1, width: 3, minHeight: 18 }} style={{ background: line }} />
+          <View layout={{ width: 12, height: 12 }} style={{ background: line, cornerRadius: shape.full }} />
+        </View>
+        <View layout={{ flex: 1, minWidth: 0, gap: 12 }}>
+          <View layout={{ gap: 5 }}>
+            <Stop name={leg.fromStop} />
+            {platform && (
+              <View layout={{ alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 5 }}
+                style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
+                <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSecondaryContainer}>{platform}</Text>
+              </View>
+            )}
+            {leg.vehicleModel && (
+              <View layout={{ padding: 12, gap: 4, marginTop: 2 }}
+                style={{ background: scheme.surfaceContainerLow, cornerRadius: 14 }}>
+                <Text fontSize={type.bodyMedium.fontSize} fontWeight="semibold" color={scheme.onSurface}>{leg.vehicleModel}</Text>
+              </View>
+            )}
+          </View>
+          <IntermediateStops key={leg.tripId ?? leg.id} leg={leg} />
+          <Stop name={leg.toStop} />
         </View>
       </View>
       {children}

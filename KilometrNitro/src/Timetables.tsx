@@ -34,6 +34,8 @@ export function Lines() {
   }, [query]);
 
   return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.lineTimetable.title} back={navigation.goBack} />
     <Page horizontal={16} gap={10}>
       <SearchField label={s.lineTimetable.searchHint} onChange={setQuery} value={query} />
       {failed && <Text color={scheme.error}>{s.lineTimetable.error}</Text>}
@@ -60,6 +62,7 @@ export function Lines() {
         ))}
       </View>
     </Page>
+    </View>
   );
 }
 
