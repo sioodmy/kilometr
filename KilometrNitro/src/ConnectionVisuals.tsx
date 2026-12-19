@@ -16,7 +16,7 @@ import { Icon, modeIcons, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
 
-export function ScreenHeader({ title, back, children }: { title: string; back: () => void; children?: ReactNode }) {
+export function ScreenHeader({ title, subtitle, back, children }: { title: string; subtitle?: string; back: () => void; children?: ReactNode }) {
   const s = useStrings();
   const insets = useSafeAreaInsets();
   return (
@@ -24,8 +24,11 @@ export function ScreenHeader({ title, back, children }: { title: string; back: (
       paddingTop: insets.top + 8, paddingLeft: insets.left + 14, paddingRight: insets.right + 14 }}
       style={{ background: scheme.surface }}>
       <IconButton icon="chevron-left" label={s.map.backA11y} onPress={back} />
-      <Text fontSize={17} lineHeight={22} fontWeight="bold" numberOfLines={1}
-        layout={{ flex: 1, minWidth: 0 }} color={scheme.onSurface}>{title}</Text>
+      <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
+        <Text fontSize={17} lineHeight={22} fontWeight="bold" numberOfLines={1}
+          color={scheme.onSurface}>{title}</Text>
+        {subtitle && <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>{subtitle}</Text>}
+      </View>
       {children && <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 2, padding: 3, borderWidth: 0.5 }}
         style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
         {children}

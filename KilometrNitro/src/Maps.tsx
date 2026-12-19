@@ -30,8 +30,11 @@ import { buildMapRoute, resolveGeometry, type Coord } from '../../src/services/r
 import { gtfsStore } from '../../src/services/routing/store';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { scheme } from '../../src/theme/scheme';
+import { shape, type } from '../../src/theme/material';
 import type { Connection, VehiclePosition } from '../../src/types/models';
-import { Action, Page } from './layout';
+import { Action, Page, Pressable } from './layout';
+import { Icon, type IconName } from './icons';
+import { Button } from './Controls';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { useFocusEffect } from './platform/focus';
@@ -365,38 +368,106 @@ export function LiveMap() {
     } : null });
   }, [map, ready, vehicleRoute]);
 
+  const filterChip = (icon: IconName, title: string, active: boolean, onPress: () => void) => (
+    <Pressable key={title} label={title} selected={active} onPress={onPress}
+      layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 42, paddingHorizontal: 12, borderWidth: 0.5 }}
+      style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer,
+        borderColor: active ? scheme.primary : scheme.outlineVariant, cornerRadius: shape.full }}>
+      <Icon name={icon} size={16} color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />
+      <Text fontSize={type.labelMedium.fontSize} fontWeight={active ? 'bold' : 'semibold'}
+        color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{title}</Text>
+    </Pressable>
+  );
+
   return (
-    <View layout={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}
-      style={{ background: scheme.surface }}>
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
-      {(failed || failure) && <Action title={s.map.retryMap} detail={s.map.mapLoadFail} onPress={() => setRevision((value) => value + 1)} />}
-      <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-        <Action title={s.liveMap.filterPois} selected={showPois} onPress={() => setShowPois(!showPois)} />
-        <Action title={s.liveMap.filterDelays} selected={showDelays} onPress={() => setShowDelays(!showDelays)} />
-        {getCity(city).features.news && <Action title={s.liveMap.filterDisruptions} selected={showDisruptions}
-          onPress={() => setShowDisruptions(!showDisruptions)} />}
+      <View layout={{ position: 'absolute', top: insets.top + 10, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
+        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          {filterChip('place', s.liveMap.filterPois, showPois, () => setShowPois(!showPois))}
+          {filterChip('traffic', s.liveMap.filterDelays, showDelays, () => setShowDelays(!showDelays))}
+          {getCity(city).features.news && filterChip('warning', s.liveMap.filterDisruptions, showDisruptions,
+            () => setShowDisruptions(!showDisruptions))}
+        </View>
+        {failed || failure ? (
+          <View layout={{ padding: 12, gap: 8, borderWidth: 0.5 }}
+            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.large }}>
+            <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.map.mapLoadFail}</Text>
+            <Button variant="tonal" icon="refresh" title={s.map.retryMap} onPress={() => setRevision((value) => value + 1)} />
+          </View>
+        ) : null}
       </View>
-      {disruption && <Action title={disruption.headline} detail={s.liveMap.disruptionOpenArticleCta}
-        onPress={() => nav.push('Article', { item: disruption.newsItem })} />}
-      {delay && <Action title={delay.title} detail={s.liveMap.delayAvgNow(Math.round(delay.avgDelaySec / 60))}
-        onPress={() => setDelayId(null)} />}
-      {poi && <Action title={poi.name} detail={s.liveMap.poiRouteCta} onPress={() => {
-        nav.navigate('Planner', { destination: {
-          id: `poi:${poi.id}`, title: poi.name, address: poi.address, lat: poi.lat, lon: poi.lon, kind: 'place',
-        } });
-      }} />}
-      {selectedStop && <Action title={selectedStop.name} detail={s.liveMap.stopBoardTitle}
-        onPress={() => nav.push('StopBoard', { id: selectedStop.id, name: selectedStop.name })} />}
-      {selected && <Action title={s.map.liveVehiclePill(selected.line)}
-        detail={nextStop ? s.liveMap.nextStop(nextStop.stopName) : s.liveMap.vehicleNoStops}
-        onPress={() => {
-          if (boarded?.routeId) nav.push('Line', { routeId: boarded.routeId, line: selected.line });
-          else setVehicleId(null);
-        }} />}
-      {boarded && <Action title={s.liveMap.boardCta} onPress={() => {
-        setPendingBoardedOrigin({ origin: boarded, target: 'home', openDestination: true });
-        nav.goBack();
-      }} />}
+      <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
+        {disruption && (
+          <Pressable label={disruption.headline} onPress={() => nav.push('Article', { item: disruption.newsItem })}
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderWidth: 0.5 }}
+            style={{ background: scheme.surfaceContainer, borderColor: scheme.warning, cornerRadius: shape.extraLarge }}>
+            <Icon name="warning" size={20} color={scheme.warning} />
+            <View layout={{ flex: 1, gap: 2 }}>
+              <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{disruption.headline}</Text>
+              <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.liveMap.disruptionOpenArticleCta}</Text>
+            </View>
+            <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
+          </Pressable>
+        )}
+        {delay && (
+          <Pressable label={delay.title} onPress={() => setDelayId(null)}
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderWidth: 0.5 }}
+            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+            <Icon name="traffic" size={20} color={scheme.warning} />
+            <View layout={{ flex: 1, gap: 2 }}>
+              <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{delay.title}</Text>
+              <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.liveMap.delayAvgNow(Math.round(delay.avgDelaySec / 60))}</Text>
+            </View>
+          </Pressable>
+        )}
+        {poi && (
+          <Pressable label={poi.name} onPress={() => {
+            nav.navigate('Planner', { destination: {
+              id: `poi:${poi.id}`, title: poi.name, address: poi.address, lat: poi.lat, lon: poi.lon, kind: 'place',
+            } });
+          }}
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderWidth: 0.5 }}
+            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+            <Icon name="place" size={20} color={scheme.primary} />
+            <View layout={{ flex: 1, gap: 2 }}>
+              <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{poi.name}</Text>
+              <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.liveMap.poiRouteCta}</Text>
+            </View>
+            <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
+          </Pressable>
+        )}
+        {selectedStop && (
+          <Pressable label={selectedStop.name} onPress={() => nav.push('StopBoard', { id: selectedStop.id, name: selectedStop.name })}
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderWidth: 0.5 }}
+            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+            <Icon name="directions-bus" size={20} color={scheme.primary} />
+            <View layout={{ flex: 1, gap: 2 }}>
+              <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{selectedStop.name}</Text>
+              <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.liveMap.stopBoardTitle}</Text>
+            </View>
+            <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
+          </Pressable>
+        )}
+        {selected && (
+          <View layout={{ gap: 10, padding: 14, borderWidth: 0.5 }}
+            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <Icon name="sensors" size={20} color={scheme.primary} />
+              <View layout={{ flex: 1, gap: 2 }}>
+                <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.map.liveVehiclePill(selected.line)}</Text>
+                <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>
+                  {nextStop ? s.liveMap.nextStop(nextStop.stopName) : s.liveMap.vehicleNoStops}
+                </Text>
+              </View>
+            </View>
+            {boarded && <Button variant="filled" icon="directions" title={s.liveMap.boardCta} onPress={() => {
+              setPendingBoardedOrigin({ origin: boarded, target: 'home', openDestination: true });
+              nav.goBack();
+            }} />}
+          </View>
+        )}
+      </View>
     </View>
   );
 }

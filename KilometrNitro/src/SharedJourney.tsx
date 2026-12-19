@@ -56,9 +56,17 @@ export function SharedJourney() {
   }
 
   const ended = sharedJourneySeconds(journey.date, now) >= (connection.arrivalSec ?? journey.arrival * 60);
+  let formattedDate = '';
+  try {
+    formattedDate = new Intl.DateTimeFormat(getLocaleSync(), {
+      weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC',
+    }).format(new Date(`${journey.date}T12:00:00Z`));
+  } catch {
+    formattedDate = journey.date;
+  }
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader title={s.share.pageTitle} back={nav.goBack}>
+      <ScreenHeader title={s.share.pageTitle} subtitle={`${s.city.name(journey.city)} · ${formattedDate}`} back={nav.goBack}>
         <IconButton icon="share" label={s.share.share} onPress={() => {
           const url = buildShareUrl(journey, getLocaleSync());
           void JourneyLinks.share(`${shareMessage(journey, s.share)}\n${url}`).catch(() => undefined);

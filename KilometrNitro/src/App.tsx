@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
 import { JourneyLinks } from 'app-journeylinks';
 import { Linking } from 'nitro-links';
 import { Platform } from 'nitro-ui-core';
@@ -10,6 +10,7 @@ import { Text, View } from 'nitro-ui-renderer';
 import { LANGUAGE_OPTIONS } from '../../src/i18n/locale';
 import { PRIVACY_CONTACT_URL, PRIVACY_SECTIONS } from '../../src/privacy';
 import { loadActiveCity, useActiveCityId } from '../../src/services/cityStore';
+import { getDataStatus, subscribeDataStatus } from '../../src/services/dataManager';
 import { hasSeenOnboarding } from '../../src/services/onboarding';
 import { loadSettings, useRoutingSettings } from '../../src/services/settings';
 import { loadNotificationPreferences, useNotificationPreferences } from '../../src/services/notifications/preferences';
@@ -77,6 +78,12 @@ function Settings() {
   const language = LANGUAGE_OPTIONS.find((option) => option.value === setting)?.label ?? 'langSystem';
   const pace = { slow: s.settings.paceSlow, normal: s.settings.paceNormal, fast: s.settings.paceFast };
   const open = useOpenLink();
+  const dataStatus = useSyncExternalStore(subscribeDataStatus, getDataStatus);
+  const offlineDetail = dataStatus.state === 'ready' ? s.settings.dataReady(dataStatus.stops, dataStatus.trips)
+    : dataStatus.state === 'error' ? s.settings.dataError(dataStatus.message)
+      : dataStatus.state === 'downloading' ? s.settings.dataDownloading(Math.round(dataStatus.progress * 100))
+        : dataStatus.state === 'importing' ? s.settings.dataStep(dataStatus.step, Math.round(dataStatus.progress * 100))
+          : s.settings.dataEmpty;
 
   return (
     <View layout={{ flex: 1 }}>
@@ -108,7 +115,7 @@ function Settings() {
             onPress: () => navigation.push('AppSettings') },
         ]} />
         <SettingsGroup rows={[
-          { icon: 'download', title: s.settings.offlineTitle, onPress: () => navigation.push('Timetable') },
+          { icon: 'download', title: s.settings.offlineTitle, detail: offlineDetail, onPress: () => navigation.push('Timetable') },
           { icon: 'backup', title: s.settings.backupTitle, detail: s.settings.backupSummary, onPress: () => navigation.push('TravelStats') },
           { icon: 'account-balance', title: s.dataSources.title, detail: `${s.dataSources.menuDetail} · ${s.city.portal(city)}`,
             onPress: () => navigation.push('DataSources') },

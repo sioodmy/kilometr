@@ -102,6 +102,31 @@ capture() {
   tap_control "$label-home" '^(settings|ustawienia)$' || return
   find_control "$label-settings" '^(data sources|źródła danych|journey planning|planowanie podróży)' >/dev/null || return
   snapshot "$label-settings" || return
+  tap_control "$label-settings" '^(journey planning|planowanie podróży)$' || return
+  find_control "$label-routing" '^(max transfers|maks\. przesiadek|route|trasa)$' >/dev/null || return
+  snapshot "$label-routing" || return
+  adb shell input keyevent BACK || return
+  find_control "$label-settings" '^(journey planning|planowanie podróży)$' >/dev/null || return
+  tap_control "$label-settings" '^(notifications|powiadomienia)$' || return
+  find_control "$label-notifications" '^(trip tracking|śledzenie podróży)$' >/dev/null || return
+  snapshot "$label-notifications" || return
+  adb shell input keyevent BACK || return
+  find_control "$label-settings" '^(journey planning|planowanie podróży)$' >/dev/null || return
+  tap_control "$label-settings" '^(app|aplikacja)$' || return
+  find_control "$label-app" '^(app colors|kolory aplikacji|language|język)$' >/dev/null || return
+  snapshot "$label-app" || return
+  adb shell input keyevent BACK || return
+  find_control "$label-settings" '^(journey planning|planowanie podróży)$' >/dev/null || return
+  tap_control "$label-settings" '^(your data|twoje dane)$' || return
+  find_control "$label-data" '^(backup and transfer|kopia zapasowa i przenoszenie|your data|twoje dane)$' 60 >/dev/null || return
+  snapshot "$label-data" || return
+  adb shell input keyevent BACK || return
+  find_control "$label-settings" '^(journey planning|planowanie podróży)$' >/dev/null || return
+  tap_control "$label-settings" '^(timetable and maps|rozkład i mapy)$' || return
+  find_control "$label-offline" '^(offline)$' 60 >/dev/null || return
+  snapshot "$label-offline" || return
+  adb shell input keyevent BACK || return
+  find_control "$label-settings" '^(journey planning|planowanie podróży)$' >/dev/null || return
   adb shell input keyevent BACK || return
   find_control "$label-home" '^(search for an address, stop or place|szukaj adresu, przystanku lub miejsca)' 150 >/dev/null || return
   snapshot "$label-home" || return
