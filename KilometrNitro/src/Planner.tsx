@@ -1093,12 +1093,12 @@ export function ConnectionDetails() {
               onSwap={(direction) => swapLeg(leg.id, direction)} retry={() => retryLeg(leg.id)} />
           </LegCard>
         ))}
-        <TripTracking connection={connection} trackedId={isTracked ? trip.id : undefined} />
         <View layout={{ overflow: 'hidden', gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
           {focused && <RouteMapSurface connection={connection} preview />}
           <Action icon="map" title={s.map.title} onPress={() => nav.push('TripMap', { connection })} />
           <Action icon="explore" title={s.compass.journeyTitle} onPress={() => nav.push('Guide', { connection })} />
         </View>
+        <TripTracking connection={connection} trackedId={isTracked ? trip.id : undefined} />
         {focused && <RouteReliability connection={connection} city={city} />}
       </Page>
     </View>

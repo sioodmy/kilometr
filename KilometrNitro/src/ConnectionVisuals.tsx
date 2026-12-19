@@ -4,7 +4,8 @@ import { secondsToTimeString } from '../../src/gtfs/geo';
 import { formatDistance, formatWalkTime } from '../../src/services/settings';
 import { RoutingService } from '../../src/services/api';
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
-import { isTrainLeg, railBadgeLine } from '../../src/services/railIdentity';
+import { railBadgeLine } from '../../src/services/railIdentity';
+import { formatPlatformLabel } from '../../src/services/platformLabel';
 import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
 import { normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { boardingDepartureMs, boardingDepartureSec, legDurationMin } from '../../src/services/routing/connectionTimes';
@@ -395,9 +396,7 @@ export function LegCard({ leg, children, onHeaderPress }: {
       </View>
     );
   }
-  const platform = leg.platformCode && isTrainLeg(leg)
-    ? leg.trackCode ? s.leg.platformPeronTrack(leg.platformCode, leg.trackCode) : s.leg.platformPeron(leg.platformCode)
-    : undefined;
+  const platform = formatPlatformLabel(s, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode) ?? undefined;
   const header = (
     <>
       <RouteLineBadge leg={leg} />
