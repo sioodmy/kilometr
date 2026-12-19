@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: nitro-apk-${{ github.ref }}
+  group: nitro-apk-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: true
 
 jobs:
@@ -115,7 +115,7 @@ jobs:
         if: matrix.abi == 'x86_64'
         run: sudo chmod a+rw /dev/kvm
 
-      - name: Porównaj start z referencją Expo
+      - name: Porównaj ekrany z referencją Expo
         if: matrix.abi == 'x86_64'
         uses: reactivecircus/android-emulator-runner@v2
         with:

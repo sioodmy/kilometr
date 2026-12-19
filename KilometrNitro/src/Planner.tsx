@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
 import { Image, List, ListDataSource, Text, TextInput, View, useKeyboardInset, useSafeAreaInsets, type ListRenderers } from 'nitro-ui-renderer';
 import { CITIES, suggestCityForCoords, type CityId } from '../../src/cities';
 import { normalizePolish, secondsToTimeString } from '../../src/gtfs/geo';
@@ -50,17 +50,32 @@ export function SearchField({
   label,
   value,
   onChange,
+  autoFocus,
 }: {
   label: string;
   value?: string;
   onChange: (text: string) => void;
+  autoFocus?: boolean;
 }) {
+  const s = useStrings();
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  useFocusEffect(useCallback(() => {
+    if (!autoFocus) return;
+    const handle = requestAnimationFrame(() => { input.current?.focus(); });
+    return () => cancelAnimationFrame(handle);
+  }, [autoFocus]));
+
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, borderWidth: 0.5, gap: 8 }}
       style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
       <Icon name="search" color={scheme.primary} />
-      <TextInput defaultValue={value} placeholder={label} onTextChanged={({ text }) => onChange(text)}
+      <TextInput ref={input} defaultValue={value} placeholder={label} onTextChanged={({ text }) => onChange(text)}
         layout={{ minHeight: 52, flex: 1 }} />
+      {value && <IconButton icon="close" label={s.search.clearA11y} onPress={() => {
+        input.current?.setText('');
+        onChange('');
+        input.current?.focus();
+      }} />}
     </View>
   );
 }
@@ -276,31 +291,35 @@ export function CityPicker() {
 
 type SearchState = {
   items: Suggestion[];
-  failed: boolean;
+  status: 'loading' | 'ready' | 'failed';
 };
 
 export function LocationPicker({
-  label, selected, onSelect, scope, cityId,
+  label, selected, onSelect, scope, cityId, autoFocus,
 }: {
   label: string;
   selected: Suggestion | undefined;
   onSelect: (item: Suggestion | undefined) => void;
   scope: string;
   cityId: CityId;
+  autoFocus?: boolean;
 }) {
   const s = useStrings();
   const [query, setQuery] = useState('');
-  const [state, setState] = useState<SearchState>({ items: [], failed: false });
+  const [state, setState] = useState<SearchState>({ items: [], status: 'loading' });
   useEffect(() => {
     if (selected) return;
     let active = true;
     const search = query.trim();
+    setState({ items: [], status: 'loading' });
     const update = (items: Suggestion[]) => {
-      if (active) setState({ items, failed: false });
+      if (active) setState({ items, status: 'ready' });
     };
-    void (search ? SearchService.search(search, undefined, scope, update) : SearchService.recent())
+    void (search ? SearchService.search(search, undefined, scope, (items) => {
+      if (items.length) update(items);
+    }) : SearchService.recent())
       .then(update)
-      .catch(() => { if (active) setState({ items: [], failed: true }); });
+      .catch(() => { if (active) setState({ items: [], status: 'failed' }); });
     return () => {
       active = false;
       SearchService.cancel(scope);
@@ -308,13 +327,30 @@ export function LocationPicker({
   }, [cityId, query, scope, selected]);
 
   if (selected) {
-    return <Action title={selected.title} detail={selected.address} onPress={() => onSelect(undefined)} />;
+    return <Action icon="location-on" title={selected.title} detail={selected.address} onPress={() => onSelect(undefined)} />;
   }
+  const trimmed = query.trim();
   return (
-    <View layout={{ gap: 6 }}>
-      <SearchField label={label} value={query} onChange={setQuery} />
-      {state.failed && <Caption text={s.search.errorTitle} />}
-      {state.items.slice(0, 6).map((item) => (
+    <View layout={{ gap: 8 }}>
+      <SearchField label={label} value={query} onChange={setQuery} autoFocus={autoFocus} />
+      {state.status !== 'loading' && state.items.length === 0 && (
+        <View layout={{ paddingHorizontal: 22, paddingVertical: 28, gap: 12, alignItems: 'center', borderWidth: 0.5 }}
+          style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+          <View layout={{ width: 56, height: 56, alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
+            <Icon name="search" size={26} color={scheme.onPrimaryContainer} />
+          </View>
+          <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" textAlign="center" color={scheme.onSurface}>
+            {state.status === 'failed' ? s.search.errorTitle : trimmed ? s.search.noResultsFor(trimmed) : s.search.emptyTitle}
+          </Text>
+          <Text fontSize={type.bodyMedium.fontSize} lineHeight={20} textAlign="center" color={scheme.onSurfaceVariant}>
+            {state.status === 'failed' ? s.search.errorHint : trimmed ? s.search.noResultsHint(cityId) : s.search.emptyHint}
+          </Text>
+        </View>
+      )}
+      {!trimmed && state.items.length > 0 &&
+        <Text fontSize={type.labelLarge.fontSize} color={scheme.onSurfaceVariant}>{s.home.historyTitle}</Text>}
+      {state.items.slice(0, 20).map((item) => (
         <Action key={item.id} icon={item.kind === 'stop' ? 'directions-bus' : item.kind === 'history' ? 'history' : 'location-on'}
           title={item.title} detail={item.address} onPress={() => {
           void SearchService.recordRecent(item).catch(() => undefined);
@@ -500,15 +536,18 @@ export function PlannerSearch() {
   const s = useStrings();
   const city = useActiveCityId();
   return (
-    <Page>
-      <LocationPicker label={field === 'from' ? s.home.searchPlaceholderFrom : s.home.searchPlaceholderTo}
-        cityId={city} scope={`nitro-${field}`} selected={undefined} onSelect={(place) => {
-          if (place) navigation.popTo('Planner', { selection: { field, place } });
-        }} />
-      {field === 'from' && <Action icon="my-location" title={s.routes.gpsAddress}
-        onPress={() => navigation.popTo('Planner', { selection: { field: 'from', gps: true } })} />}
-      <Action icon="departure-board" title={s.lineTimetable.title} onPress={() => navigation.push('Lines')} />
-    </Page>
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader title={field === 'from' ? s.search.fromPrefix : s.home.searchLabel} back={navigation.goBack} />
+      <Page horizontal={14} gap={10}>
+        <LocationPicker label={field === 'from' ? s.home.searchPlaceholderFrom : s.search.defaultPlaceholder(s.city.name(city))}
+          cityId={city} scope={`nitro-${field}`} selected={undefined} autoFocus onSelect={(place) => {
+            if (place) navigation.popTo('Planner', { selection: { field, place } });
+          }} />
+        {field === 'from' && <Action icon="my-location" title={s.routes.gpsAddress}
+          onPress={() => navigation.popTo('Planner', { selection: { field: 'from', gps: true } })} />}
+        <Action icon="departure-board" title={s.lineTimetable.title} onPress={() => navigation.push('Lines')} />
+      </Page>
+    </View>
   );
 }
 
