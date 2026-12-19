@@ -13,6 +13,7 @@ const modules: Record<string, string> = {
   'expo-constants': 'constants',
   'expo-document-picker': 'documents',
   'expo-sharing': 'documents',
+  'expo-clipboard': 'clipboard',
 };
 
 export default function platformModules({ root }: { root: string }) {

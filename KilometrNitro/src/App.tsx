@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { JourneyLinks } from 'app-journeylinks';
 import { Linking } from 'nitro-links';
+import { Platform } from 'nitro-ui-core';
 import {
   createStackNavigator,
   NavigationContainer,
@@ -12,21 +13,34 @@ import { loadActiveCity, useActiveCityId } from '../../src/services/cityStore';
 import { hasSeenOnboarding } from '../../src/services/onboarding';
 import { loadSettings, useRoutingSettings } from '../../src/services/settings';
 import { loadNotificationPreferences, useNotificationPreferences } from '../../src/services/notifications/preferences';
-import { ensureNotificationPermission, openNotificationSettings } from '../../src/services/notifications/permissions';
+import {
+  canShowLiveUpdates,
+  ensureNotificationPermission,
+  isLiveUpdatesSupported,
+  openNotificationSettings,
+  permissionDeniedMessage,
+} from '../../src/services/notifications/permissions';
 import { useCurrentLocation } from '../../src/services/currentLocation';
-import { usesNativeTransferProtection } from '../../src/services/notifications/module';
+import {
+  areNotificationsSupported,
+  isNativeTrackingSupported,
+  usesNativeTransferProtection,
+} from '../../src/services/notifications/module';
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
 import { setupNotifications } from '../../src/services/notifications/setup';
 import { restoreTrackedTrip, startTrackedTripListener, stopTracking } from '../../src/services/notifications/tripMonitor';
 import { getThemePresets, getWallpaperScheme, initTheme, setThemeSetting, THEME_SEEDS, useThemeSetting } from '../../src/theme/personalization';
 import { sharedTripPath } from '../../src/sharing/links';
 import { scheme } from '../../src/theme/scheme';
-import { type } from '../../src/theme/material';
+import { shape, type } from '../../src/theme/material';
 import { DataSources } from './DataSources';
-import { Action, Page } from './layout';
+import { Button, Card, CardTitle, Divider, IconWell, ToggleRow } from './Controls';
+import { Icon } from './icons';
+import { Action, Page, Pressable } from './layout';
 import { initializeLocale, selectLocale, useSelectedLocale, useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute, type Routes } from './navigation';
-import { CityPicker, ConnectionDetails, Connections, OnboardingPermissions, Planner, PlannerSearch, SavedTrips, Timetable, Welcome } from './Planner';
+import { CityPicker, ConnectionDetails, Connections, OnboardingPermissions, Planner, PlannerSearch, SavedTrips, Welcome } from './Planner';
+import { Timetable } from './Offline';
 import { Departures, Lines, LineTimetable } from './Timetables';
 import { DepartureAlarm } from './DepartureAlarm';
 import { Article, News } from './News';
@@ -39,7 +53,7 @@ import { NativeRoute } from './NativeRoute';
 import { Backup } from './Backup';
 import { RailTicket } from './RailTicket';
 import { TravelStats } from './TravelStats';
-import { SettingsGroup, SupportCard, SwatchOption } from './SettingsVisuals';
+import { SettingsGroup, SupportCard } from './SettingsVisuals';
 import { ScreenHeader } from './ConnectionVisuals';
 
 type LinkError = Routes['LinkError'];
@@ -68,8 +82,21 @@ function Settings() {
     <View layout={{ flex: 1 }}>
       <ScreenHeader title={s.settings.title} back={navigation.goBack} />
       <Page>
-        <Action icon="location-on" title={s.city.name(city)} detail={s.city.operator(city)}
-          onPress={() => navigation.push('City', { onboarding: false })} />
+        <Pressable label={`${s.city.name(city)}, ${s.city.changeAction}`}
+          onPress={() => navigation.push('City', { onboarding: false })}
+          layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 24, minHeight: 64 }}
+          style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge }}>
+          <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+            style={{ background: scheme.primaryContainer, cornerRadius: shape.medium }}>
+            <Icon name="place" size={22} color={scheme.primary} />
+          </View>
+          <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text fontSize={type.bodySmall.fontSize} color={scheme.primary}>{s.city.section}</Text>
+            <Text fontSize={type.headlineSmall.fontSize} fontWeight="medium" color={scheme.onSurface}>{s.city.name(city)}</Text>
+            <Text fontSize={type.bodySmall.fontSize} lineHeight={16} color={scheme.onSurfaceVariant}>{s.city.feeds(city)}</Text>
+          </View>
+          <Icon name="chevron-right" size={22} color={scheme.primary} />
+        </Pressable>
         <SupportCard title={s.settings.supportTitle} detail={s.settings.supportHint}
           onPress={() => open('https://buycoffee.to/sioodmy', { title: s.settings.supportTitle, message: s.dataSources.openErrorBody })} />
         <SettingsGroup rows={[
@@ -94,25 +121,84 @@ function Settings() {
 }
 
 function Notifications() {
-  const s = useStrings().notificationPrefs;
+  const strings = useStrings();
+  const s = strings.notificationPrefs;
+  const ios = strings.ios;
   const { prefs: preferences, update } = useNotificationPreferences();
+  const supported = areNotificationsSupported();
+  const nativeTracking = isNativeTrackingSupported();
+  const liveUpdates = isLiveUpdatesSupported();
+  const [promotable, setPromotable] = useState<boolean | null>(null);
+  const [message, setMessage] = useState('');
+
+  useEffect(() => {
+    if (!liveUpdates) {
+      setPromotable(null);
+      return;
+    }
+    let alive = true;
+    void canShowLiveUpdates().then((ok) => { if (alive) setPromotable(ok); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [liveUpdates]);
+
+  async function toggle(makePatch: (next: boolean) => Parameters<typeof update>[0], next: boolean) {
+    setMessage('');
+    if (next) {
+      if (!supported) {
+        setMessage(`${s.unsupportedTitle}: ${s.unsupportedBody}`);
+        return;
+      }
+      if (!(await ensureNotificationPermission())) {
+        setMessage(permissionDeniedMessage());
+        return;
+      }
+    }
+    await update(makePatch(next));
+  }
+
+  const liveTitle = Platform.OS === 'ios' ? ios.liveTitle : s.liveTitle;
+  const liveHint = Platform.OS === 'ios' ? ios.liveHint : s.liveHint;
+  const livePromote = Platform.OS === 'ios' ? ios.liveDisabled : s.livePromoteHint;
+
   return (
-    <Page>
-      <Action title={s.trackTitle} detail={s.trackHint} selected={preferences.trackingEnabled}
-        onPress={() => {
-          void (async () => {
-            if (!preferences.trackingEnabled && !(await ensureNotificationPermission())) {
-              await openNotificationSettings();
-              return;
-            }
-            await update({ trackingEnabled: !preferences.trackingEnabled });
-          })().catch(console.error);
-        }} />
-      <Action title={s.liveTitle} detail={s.liveHint} selected={preferences.liveProgressEnabled}
-        onPress={() => { void update({ liveProgressEnabled: !preferences.liveProgressEnabled }); }} />
-      <Action title={s.disruptionTitle} detail={s.disruptionHint} selected={preferences.disruptionAlertsEnabled}
-        onPress={() => { void update({ disruptionAlertsEnabled: !preferences.disruptionAlertsEnabled }); }} />
-      <Action title={s.openNotificationSettings} onPress={() => { void openNotificationSettings(); }} />
+    <Page horizontal={16} gap={14}>
+      <Card gap={12}>
+        {!supported && <Text fontSize={type.bodyMedium.fontSize} color={scheme.warning}>{s.devBuildWarn}</Text>}
+        <ToggleRow icon="navigation" title={s.trackTitle} hint={s.trackHint}
+          value={preferences.trackingEnabled} disabled={!supported}
+          onChange={(next) => { void toggle((value) => ({ trackingEnabled: value }), next).catch(console.error); }} />
+        {nativeTracking ? (
+          <ToggleRow icon="sensors" title={liveTitle} hint={liveHint}
+            value={preferences.liveProgressEnabled}
+            disabled={!supported || !preferences.trackingEnabled}
+            onChange={(next) => { void toggle((value) => ({ liveProgressEnabled: value }), next).catch(console.error); }} />
+        ) : (
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}>
+            <IconWell icon="sensors" background={scheme.surfaceContainerHigh} color={scheme.onSurfaceVariant} />
+            <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text fontSize={type.bodyLarge.fontSize} fontWeight="medium" color={scheme.onSurface}>{liveTitle}</Text>
+              <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{s.liveHintBasic}</Text>
+            </View>
+          </View>
+        )}
+        {liveUpdates && promotable === false && (
+          <View layout={{ gap: 6, padding: 12 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.medium }}>
+            <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{livePromote}</Text>
+            <Pressable label={s.openNotificationSettings} onPress={() => { void openNotificationSettings(); }}
+              layout={{ minHeight: 44, justifyContent: 'center' }}>
+              <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.primary}>{s.openNotificationSettings}</Text>
+            </Pressable>
+          </View>
+        )}
+        <Divider />
+        <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>{s.alertsTitle}</Text>
+        <ToggleRow icon="notifications-active" title={s.disruptionTitle} hint={s.disruptionHint}
+          value={preferences.disruptionAlertsEnabled} disabled={!supported}
+          onChange={(next) => { void toggle((value) => ({ disruptionAlertsEnabled: value }), next).catch(console.error); }} />
+      </Card>
+      {message && <Text fontSize={type.bodyMedium.fontSize} color={scheme.error}>{message}</Text>}
+      <Button title={s.openNotificationSettings} icon="settings" variant="outlined"
+        onPress={() => { void openNotificationSettings(); }} />
     </Page>
   );
 }
@@ -129,31 +215,78 @@ function AppSettings() {
   const theme = useThemeSetting();
   const presets = getThemePresets();
   const wallpaper = getWallpaperScheme();
+  const [error, setError] = useState(false);
+  async function choose(next: Parameters<typeof setThemeSetting>[0]) {
+    if (next === theme) return;
+    setError(false);
+    try {
+      await setThemeSetting(next);
+    } catch {
+      setError(true);
+    }
+  }
   return (
-    <Page>
-      <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>{s.settings.langTitle}</Text>
-      <View layout={{ gap: 8 }}>
-        {LANGUAGE_OPTIONS.map((option) => (
-          <Action
-            key={option.value}
-            title={s.settings[option.label]}
-            selected={option.value === setting}
-            onPress={() => {
-              if (option.value !== setting) void selectLocale(option.value);
-            }}
-          />
-        ))}
-      </View>
-      <View layout={{ gap: 8 }}>
-        <SwatchOption title={s.personalization.system} selected={theme === 'system'}
-          colors={[wallpaper.primary, wallpaper.secondary, wallpaper.surfaceContainerHigh]}
-          onPress={() => { void setThemeSetting('system').catch(console.error); }} />
-        {(Object.keys(presets) as (keyof typeof THEME_SEEDS)[]).map((preset) => (
-          <SwatchOption key={preset} title={s.personalization[preset]} selected={theme === preset}
-            colors={[presets[preset].primary, presets[preset].secondary, presets[preset].surfaceContainerHigh]}
-            onPress={() => { void setThemeSetting(preset).catch(console.error); }} />
-        ))}
-      </View>
+    <Page horizontal={16} gap={14}>
+      <Card gap={16}>
+        <Text fontSize={type.titleMedium.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.personalization.colors}</Text>
+        {(
+          <Pressable label={s.personalization.system} selected={theme === 'system'}
+            onPress={() => { void choose('system'); }}
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, minHeight: 64, borderWidth: 2 }}
+            style={{ background: theme === 'system' ? scheme.primaryContainer : scheme.surfaceContainer,
+              borderColor: theme === 'system' ? scheme.primary : 'transparent', cornerRadius: shape.medium }}>
+            <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}
+              style={{ background: wallpaper.primaryContainer, cornerRadius: 18 }}>
+              <Icon name="wallpaper" size={22} color={wallpaper.onPrimaryContainer} />
+            </View>
+            <View layout={{ flex: 1, minWidth: 0, gap: 4 }}>
+              <Text fontSize={type.bodyLarge.fontSize} color={theme === 'system' ? scheme.onPrimaryContainer : scheme.onSurface}>
+                {s.personalization.system}
+              </Text>
+              <Text fontSize={type.bodySmall.fontSize} lineHeight={18}
+                color={theme === 'system' ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
+                {s.personalization.systemDescription}
+              </Text>
+            </View>
+            {theme === 'system' && <Icon name="check" size={20} color={scheme.primary} />}
+          </Pressable>
+        )}
+        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          {(Object.keys(presets) as (keyof typeof THEME_SEEDS)[]).map((preset) => {
+            const active = theme === preset;
+            return (
+              <Pressable key={preset} label={s.personalization[preset]} selected={active}
+                onPress={() => { void choose(preset); }}
+                layout={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderWidth: 2 }}
+                style={{ borderColor: active ? scheme.primary : 'transparent', cornerRadius: 23 }}>
+                <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}
+                  style={{ background: presets[preset].primary, cornerRadius: 18 }}>
+                  {active && <Icon name="check" size={20} color={presets[preset].onPrimary} />}
+                </View>
+              </Pressable>
+            );
+          })}
+        </View>
+        {error && <Text fontSize={type.bodyMedium.fontSize} color={scheme.error}>{s.personalization.saveError}</Text>}
+      </Card>
+      <Card gap={12}>
+        <CardTitle>{s.settings.langTitle}</CardTitle>
+        <View layout={{ gap: 8 }}>
+          {LANGUAGE_OPTIONS.map((option) => {
+            const active = option.value === setting;
+            return (
+              <Pressable key={option.value} label={s.settings[option.label]} selected={active}
+                onPress={() => { if (!active) void selectLocale(option.value); }}
+                layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, paddingVertical: 14 }}
+                style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: shape.medium }}>
+                <Text fontSize={type.bodyLarge.fontSize} fontWeight={active ? 'bold' : 'regular'} layout={{ flex: 1 }}
+                  color={active ? scheme.onPrimaryContainer : scheme.onSurface}>{s.settings[option.label]}</Text>
+                {active && <Icon name="check" size={20} color={scheme.onPrimaryContainer} />}
+              </Pressable>
+            );
+          })}
+        </View>
+      </Card>
     </Page>
   );
 }
@@ -162,13 +295,13 @@ function Privacy() {
   const privacy = useStrings().landing.privacy;
   const openLink = useOpenLink();
   return (
-    <Page>
+    <Page horizontal={24} gap={28}>
       <Text fontSize={32} lineHeight={40} fontWeight="semibold" color={scheme.onSurface}>
         {privacy.title}
       </Text>
       <Text fontSize={16} lineHeight={26} color={scheme.onSurfaceVariant}>{privacy.intro}</Text>
       {PRIVACY_SECTIONS.map((section) => (
-        <View key={section} layout={{ gap: 12, marginTop: 12 }}>
+        <View key={section} layout={{ gap: 12 }}>
           <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>
             {privacy[`${section}Title`]}
           </Text>
@@ -177,10 +310,18 @@ function Privacy() {
           </Text>
         </View>
       ))}
-      <Action title={privacy.contact} onPress={() => openLink(PRIVACY_CONTACT_URL, {
-        title: privacy.linkLabel,
-        message: privacy.linkError,
-      })} />
+      <Pressable label={privacy.contact}
+        onPress={() => openLink(PRIVACY_CONTACT_URL, {
+          title: privacy.linkLabel,
+          message: privacy.linkError,
+        })}
+        layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12,
+          minHeight: 56, padding: 16 }}
+        style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
+        <Text fontSize={type.labelLarge.fontSize} fontWeight="medium" textAlign="center"
+          layout={{ flexShrink: 1 }} color={scheme.onSecondaryContainer}>{privacy.contact}</Text>
+        <Icon name="open-in-new" size={20} color={scheme.onSecondaryContainer} />
+      </Pressable>
     </Page>
   );
 }
@@ -284,12 +425,12 @@ export function App() {
         <Stack.Screen name="Timetable" component={Timetable} options={{ title: s.settings.offlineTitle }} />
         <Stack.Screen name="SavedTrips" component={SavedTrips} options={{ title: s.home.tabSaved }} />
         <Stack.Screen name="Places" component={Places} options={{ title: s.places.manageTitle }} />
-        <Stack.Screen name="Place" component={EditPlace} options={{ title: s.places.manageTitle }} />
+        <Stack.Screen name="Place" component={EditPlace} options={{ headerShown: false }} />
         <Stack.Screen name="Lines" component={Lines} options={{ title: s.lineTimetable.title }} />
         <Stack.Screen name="Line" component={LineTimetable} options={{ headerShown: false }} />
         <Stack.Screen name="Departures" component={Departures} options={{ headerShown: false }} />
         <Stack.Screen name="News" component={News} options={{ headerShown: false }} />
-        <Stack.Screen name="Article" component={Article} options={{ title: s.news.title }} />
+        <Stack.Screen name="Article" component={Article} options={{ headerShown: false }} />
         <Stack.Screen name="TripMap" component={TripMap} options={{ title: s.map.title }} />
         <Stack.Screen name="Guide" component={Guide} options={{ title: s.compass.journeyTitle }} />
         <Stack.Screen name="LiveMap" component={LiveMap} options={{ title: s.home.liveMapA11y }} />

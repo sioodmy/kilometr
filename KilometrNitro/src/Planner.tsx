@@ -29,6 +29,8 @@ import type { BoardedTripOrigin, Connection, RouteQuery, Suggestion } from '../.
 import { scheme } from '../../src/theme/scheme';
 import { defaultScheme, shape, type } from '../../src/theme/material';
 import { Action, IconButton, Page, Pressable } from './layout';
+import { Button, Card, IconWell } from './Controls';
+import { Toggle } from './Controls';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { getCurrentPositionAsync, getForegroundPermissionsAsync, requestForegroundPermissionsAsync } from './platform/location';
@@ -41,7 +43,7 @@ import { RouteReliability } from './RouteReliability';
 import { ConnectionCard, ConnectionSummary, ConnectionVariants, LegCard, RouteControls, ScreenHeader } from './ConnectionVisuals';
 import { RouteMapSurface } from './Maps';
 import { HomeDock, HomeTabs, HomeTopBar, SavedPlacesStrip } from './HomeVisuals';
-import { Icon, type IconName } from './icons';
+import { Icon, modeIcons, type IconName } from './icons';
 import brand from '../../assets/android-icon-monochrome.png';
 import routeArrow from './assets/route-arrow.svg';
 
@@ -811,7 +813,7 @@ export function Connections() {
 
   const query = route.current;
   const filterCount = Number(query.modes !== undefined && query.modes !== 'all') +
-    Number(query.maxTransfers === 0) + Number(liveOnly);
+    Number(query.maxTransfers !== undefined && query.maxTransfers !== params.maxTransfers) + Number(liveOnly);
 
   function reverse() {
     recorded.current = false;
@@ -860,17 +862,16 @@ export function Connections() {
             changeQuery({ departureTimeSec: mode === 'departure' ? seconds : undefined,
               arriveBySec: mode === 'arrival' ? seconds : undefined });
           }} />}
-        {filters && (
-          <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            {(['all', 'tram', 'bus'] as const).map((modes) => (
-              <Action key={modes} title={modes === 'all' ? s.routesFilters.allVehicles : modes === 'tram' ? s.routesBar.modeTram : s.routesBar.modeBus}
-                selected={(route.current.modes ?? 'all') === modes} onPress={() => changeQuery({ modes })} />
-            ))}
-            <Action title={s.routesFilters.directOnly} selected={route.current.maxTransfers === 0}
-              onPress={() => changeQuery({ maxTransfers: route.current.maxTransfers === 0 ? params.maxTransfers : 0 })} />
-            <Action title={s.routesFilters.liveOnly} selected={liveOnly} onPress={() => setLiveOnly(!liveOnly)} />
-          </View>
-        )}
+        {filters && <RouteFiltersPanel
+          mode={route.current.modes ?? 'all'}
+          maxTransfers={route.current.maxTransfers}
+          liveOnly={liveOnly}
+          resultCount={result.connections.length}
+          onMode={(modes) => changeQuery({ modes })}
+          onTransfers={(value) => changeQuery({ maxTransfers: value === 'all' ? params.maxTransfers : value === 'max1' ? 1 : 0 })}
+          onLiveOnly={setLiveOnly}
+          onReset={() => { setLiveOnly(false); changeQuery({ modes: 'all', maxTransfers: params.maxTransfers }); }}
+          onClose={() => setFilters(false)} />}
         {result.loading && <Caption text={s.routes.searching} />}
         {result.issue === 'failed' && <Action title={s.common.retry} detail={s.routes.calcFail} onPress={() => setRetry(retry + 1)} />}
         {(result.issue === 'local' || result.issue === 'rail') && (
@@ -898,6 +899,95 @@ export function Connections() {
             disabled={more === 'loading' || older === 'loading'} onPress={() => { void loadMore(false); }} />
         )}
       </Page>
+    </View>
+  );
+}
+
+function RouteFiltersPanel({ mode, maxTransfers, liveOnly, resultCount, onMode, onTransfers, onLiveOnly, onReset, onClose }: {
+  mode: 'all' | 'tram' | 'bus';
+  maxTransfers: number | undefined;
+  liveOnly: boolean;
+  resultCount: number;
+  onMode: (mode: 'all' | 'tram' | 'bus') => void;
+  onTransfers: (value: 'all' | 'max1' | 'direct') => void;
+  onLiveOnly: (value: boolean) => void;
+  onReset: () => void;
+  onClose: () => void;
+}) {
+  const s = useStrings();
+  const transfer = maxTransfers === 0 ? 'direct' : maxTransfers === 1 ? 'max1' : 'all';
+  const activeCount = Number(mode !== 'all') + Number(transfer !== 'all') + Number(liveOnly);
+  const done = `${s.routesFilters.done} · ${s.connection.connections(resultCount)}`;
+  return (
+    <View layout={{ gap: 10, padding: 14, borderWidth: 0.5 }}
+      style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <IconWell icon="tune" size={32} iconSize={17} background={scheme.primaryContainer} color={scheme.onPrimaryContainer} />
+        <Text fontSize={20} fontWeight="bold" layout={{ flex: 1 }} color={scheme.onSurface}>{s.routesFilters.title}</Text>
+        {activeCount > 0 && (
+          <Pressable label={s.routesFilters.resetA11y} onPress={onReset}
+            layout={{ minHeight: 38, justifyContent: 'center', paddingHorizontal: 12 }}
+            style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
+            <Text fontSize={type.labelMedium.fontSize} fontWeight="bold" color={scheme.onSecondaryContainer}>{s.routesFilters.reset}</Text>
+          </Pressable>
+        )}
+        <IconButton icon="close" label={s.routesFilters.closeA11y} onPress={onClose} />
+      </View>
+      <Card gap={12} padding={14}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <IconWell icon="layers" size={28} iconSize={15} background={scheme.secondaryContainer} color={scheme.onSecondaryContainer} />
+          <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.routesFilters.vehiclesSection}</Text>
+        </View>
+        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {(['all', 'tram', 'bus'] as const).map((value) => {
+            const active = mode === value;
+            const label = value === 'all' ? s.routesFilters.allVehicles : value === 'tram' ? s.settings.modeTram : s.settings.modeBus;
+            return (
+              <Pressable key={value} label={label} selected={active} onPress={() => onMode(active ? 'all' : value)}
+                layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14 }}
+                style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+                <Icon name={value === 'all' ? 'layers' : modeIcons[value]} size={16}
+                  color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />
+                <Text fontSize={type.labelLarge.fontSize} fontWeight={active ? 'bold' : 'medium'}
+                  color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{label}</Text>
+                {active && <Icon name="check" size={15} color={scheme.onPrimaryContainer} />}
+              </Pressable>
+            );
+          })}
+        </View>
+      </Card>
+      <Card gap={12} padding={14}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <IconWell icon="swap-vert" size={28} iconSize={15} background={scheme.secondaryContainer} color={scheme.onSecondaryContainer} />
+          <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.routesFilters.transfersSection}</Text>
+        </View>
+        <View layout={{ flexDirection: 'row', padding: 4, gap: 2 }}
+          style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.full }}>
+          {(['all', 'max1', 'direct'] as const).map((value) => {
+            const active = transfer === value;
+            const label = value === 'all' ? s.routesFilters.transfersAll
+              : value === 'max1' ? s.routesFilters.transfersMax1 : s.routesFilters.transfersDirect;
+            return (
+              <Pressable key={value} label={label} selected={active} onPress={() => onTransfers(value)}
+                layout={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}
+                style={{ background: active ? scheme.secondaryContainer : 'transparent', cornerRadius: shape.full }}>
+                <Text fontSize={type.labelMedium.fontSize} fontWeight={active ? 'bold' : 'semibold'} numberOfLines={1}
+                  color={active ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </Card>
+      <Card gap={10} padding={14}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View layout={{ flex: 1, gap: 2 }}>
+            <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.routesFilters.liveOnly}</Text>
+            <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{s.routesFilters.liveOnlyHint}</Text>
+          </View>
+          <Toggle value={liveOnly} label={s.routesFilters.liveOnly} onChange={onLiveOnly} />
+        </View>
+      </Card>
+      <Button variant="filled" title={done} onPress={onClose} />
     </View>
   );
 }

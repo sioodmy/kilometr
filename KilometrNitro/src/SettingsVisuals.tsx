@@ -36,16 +36,17 @@ export function SupportCard({ title, detail, onPress }: Omit<SettingsRow, 'icon'
         style={{ background: scheme.tertiary, cornerRadius: shape.full }}>
         <Icon name="favorite" color={scheme.onTertiary} />
       </View>
-      <SettingsText title={title} detail={detail} color={scheme.onTertiaryContainer} />
+      <SettingsText title={title} detail={detail} color={scheme.onTertiaryContainer} support />
       <Icon name="open-in-new" size={18} color={scheme.onTertiaryContainer} />
     </Pressable>
   );
 }
 
-function SettingsText({ title, detail, color }: Pick<SettingsRow, 'title' | 'detail'> & { color?: string }) {
+function SettingsText({ title, detail, color, support = false }: Pick<SettingsRow, 'title' | 'detail'> & { color?: string; support?: boolean }) {
   return (
     <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-      <Text fontSize={type.bodyLarge.fontSize} fontWeight="medium" color={color ?? scheme.onSurface}>{title}</Text>
+      <Text fontSize={(support ? type.titleMedium : type.bodyLarge).fontSize}
+        fontWeight={support ? 'semibold' : 'medium'} color={color ?? scheme.onSurface}>{title}</Text>
       {detail && <Text fontSize={type.bodySmall.fontSize} lineHeight={19} color={color ?? scheme.onSurfaceVariant}>{detail}</Text>}
     </View>
   );
