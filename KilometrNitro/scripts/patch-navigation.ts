@@ -109,6 +109,15 @@ if (!stack.includes('"NavigationStack",')) {
   }
   stack = stack.replace(oldConstructor, newConstructor);
 }
+const modalDismissPosition = '    val position = screens.indexOf(sheet.screen)\n';
+const modalDismissGuard = '    if (index < 0 || position < 0) return\n';
+if (!stack.includes(modalDismissPosition + modalDismissGuard)) {
+  if (!stack.includes(modalDismissPosition + '    while (presentedModals.size > index)')) {
+    throw new Error('NitroUI modal dismissal changed; update scripts/patch-navigation.ts.');
+  }
+  // Android może zgłosić anulowanie po usunięciu panelu ze stosu.
+  stack = stack.replace(modalDismissPosition, modalDismissPosition + modalDismissGuard);
+}
 writeFileSync(stackPath, stack);
 
 let screenView = readFileSync(screenViewPath, 'utf8');
@@ -123,21 +132,40 @@ screenView = screenView.replace('  init {\n    orientation = VERTICAL',
   '  init {\n    setBackgroundColor(headerBackground)\n    orientation = VERTICAL');
 writeFileSync(screenViewPath, screenView);
 let modal = readFileSync(modalPath, 'utf8');
-const delayedModalColor = `    sheet.doOnNextLayout {
+const delayedModalColor = `    val color = MaterialColors.getColor(requireActivity(), android.R.attr.colorBackground, "ModalSheet")
+    sheet.doOnNextLayout {
       val background = it.background as MaterialShapeDrawable
       background.fillColor = ColorStateList.valueOf(color)
       background.elevation = 0f
       it.elevation = 0f
     }`;
-const initialModalColor = `    val background = sheet.background as MaterialShapeDrawable
+const initialModalColor = `    val color = MaterialColors.getColor(requireActivity(), android.R.attr.colorBackground, "ModalSheet")
+    val background = sheet.background as MaterialShapeDrawable
     background.fillColor = ColorStateList.valueOf(color)
     background.elevation = 0f
     sheet.elevation = 0f`;
-if (!modal.includes(initialModalColor)) {
-  if (!modal.includes(delayedModalColor)) {
+const oldModalCorners = '    sheet.doOnLayout { updateCorners(it.background as MaterialShapeDrawable) }';
+// Material przypisuje tło arkusza podczas układania widoku, już po onStart.
+const modalAppearance = `    val color = MaterialColors.getColor(requireActivity(), android.R.attr.colorBackground, "ModalSheet")
+    sheet.doOnLayout {
+      val background = sheet.background as? MaterialShapeDrawable
+        ?: MaterialShapeDrawable().also { sheet.background = it }
+      background.fillColor = ColorStateList.valueOf(color)
+      background.elevation = 0f
+      sheet.elevation = 0f
+      updateCorners(background)
+    }`;
+if (!modal.includes(modalAppearance)) {
+  const oldModalColor = modal.includes(initialModalColor) ? initialModalColor : delayedModalColor;
+  const oldModalAppearance = `    // The screen inside paints the page color, so the sheet uses it too and looks like one surface.
+    // The sheet also sits flat, because Material lightens a raised sheet's color in dark mode.
+${oldModalColor}
+`;
+  if (!modal.includes(oldModalAppearance) || !modal.includes(oldModalCorners)) {
     throw new Error('NitroUI modal sheet changed; update scripts/patch-navigation.ts.');
   }
-  modal = modal.replace(delayedModalColor, initialModalColor)
+  modal = modal.replace(oldModalAppearance, '')
+    .replace(oldModalCorners, modalAppearance)
     .replace('import androidx.core.view.doOnNextLayout\n', '');
 }
 writeFileSync(modalPath, modal);

@@ -88,7 +88,7 @@ export function TravelStats() {
               <KpiTile value={y.formatDuration(stats.totalDurationMin)} label={y.timeLabel} flex={1.55} />
               <KpiTile value={String(Math.max(1, stats.citiesCount))} label={y.citiesLabel} />
             </View>
-            <Pressable label={y.shareCardCta} onPress={() => setShowCard(!showCard)}
+            <Pressable label={y.shareCardCta} selected={showCard} onPress={() => setShowCard((open) => !open)}
               layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingVertical: 12, paddingHorizontal: 14 }}
               style={{ background: scheme.primaryContainer, cornerRadius: shape.large }}>
               <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}
@@ -99,8 +99,22 @@ export function TravelStats() {
                 <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onPrimaryContainer}>{y.shareCardCta}</Text>
                 <Text fontSize={type.bodySmall.fontSize} color={scheme.onPrimaryContainer}>{y.shareCardSub}</Text>
               </View>
-              <Icon name="chevron-right" size={18} color={scheme.onPrimaryContainer} />
+              <Icon name={showCard ? 'expand-less' : 'expand-more'} size={18} color={scheme.onPrimaryContainer} />
             </Pressable>
+            {showCard && (
+              <>
+                <View ref={card} layout={{ gap: 12, padding: 20 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}>
+                  <Text fontSize={type.titleLarge.fontSize} fontWeight="bold" color={scheme.primary}>{y.shareCardCta}</Text>
+                  <Text color={scheme.onSurface}>{y.archetypes[stats.wrapped.archetype]}</Text>
+                  <Text fontSize={32} fontWeight="bold" color={scheme.onSurface}>{y.formatKm(stats.wrapped.totalDistanceKm)}</Text>
+                  <Text color={scheme.onSurfaceVariant}>{`${y.lineTrips(stats.wrapped.totalTrips)} · ${y.formatDuration(stats.wrapped.totalDurationMin)}`}</Text>
+                  <Text color={scheme.onSurfaceVariant}>{`${y.wrappedFooter} · ${stats.wrapped.year}`}</Text>
+                </View>
+                <Button title={sharing ? y.sharePreparing : y.shareAction} icon="share" variant="filled" disabled={sharing}
+                  onPress={() => { void share(); }} />
+                {error && <Text color={scheme.error}>{y.shareError}</Text>}
+              </>
+            )}
           </Card>
 
           <Card gap={14}>
@@ -238,20 +252,6 @@ export function TravelStats() {
             ) : <Text fontSize={type.bodyMedium.fontSize} lineHeight={20} color={scheme.onSurfaceVariant}>{y.topDestinationsEmpty}</Text>}
           </Card>
 
-          {showCard && (
-            <>
-              <View ref={card} layout={{ gap: 12, padding: 20 } } style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}>
-                <Text fontSize={type.titleLarge.fontSize} fontWeight="bold" color={scheme.primary}>{y.shareCardCta}</Text>
-                <Text color={scheme.onSurface}>{y.archetypes[stats.wrapped.archetype]}</Text>
-                <Text fontSize={32} fontWeight="bold" color={scheme.onSurface}>{y.formatKm(stats.wrapped.totalDistanceKm)}</Text>
-                <Text color={scheme.onSurfaceVariant}>{`${y.lineTrips(stats.wrapped.totalTrips)} · ${y.formatDuration(stats.wrapped.totalDurationMin)}`}</Text>
-                <Text color={scheme.onSurfaceVariant}>{`${y.wrappedFooter} · ${stats.wrapped.year}`}</Text>
-              </View>
-              <Button title={sharing ? y.sharePreparing : y.shareAction} icon="share" variant="filled" disabled={sharing}
-                onPress={() => { void share(); }} />
-              {error && <Text color={scheme.error}>{y.shareError}</Text>}
-            </>
-          )}
         </>
       ) : (
         <Card gap={14} padding={24}>
