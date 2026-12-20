@@ -755,8 +755,8 @@ export function openGtfsDbHandle(target?: string): Promise<GtfsDbHandle> {
 let swapGate: Promise<void> | null = null;
 let releaseSwapGate: (() => void) | null = null;
 
-export function beginGtfsSwap(): void {
-  if (swapGate) return;
+export async function beginGtfsSwap(): Promise<void> {
+  while (swapGate) await swapGate;
   swapGate = new Promise<void>((resolve) => {
     releaseSwapGate = resolve;
   });
@@ -780,12 +780,12 @@ export async function waitForGtfsSwap(): Promise<void> {
  * Bez zamknięcia nadpisany plik = `database disk image is malformed`
  * albo blokada na Androidzie.
  */
-export async function closeGtfsDb(): Promise<void> {
+export async function closeGtfsDb(cityId?: string): Promise<void> {
   // Tylko bazy miast. Baza krajowa ma własną bramkę podmiany
   // (`beginNationalDbSwap`) i własne zamykanie; zamknięcie jej w trakcie
   // podmiany pliku otwierało plik w połowie `move`.
   const entries = Array.from(dbPromises.entries()).filter(
-    ([name]) => name !== NATIONAL_DB_FILE,
+    ([name]) => cityId ? name === gtfsDbName(cityId) : name !== NATIONAL_DB_FILE,
   );
   for (const [name] of entries) dbPromises.delete(name);
   const close = (async () => {
@@ -1073,7 +1073,7 @@ export interface StopSearchHit {
  * w dopasowaniu tekstu wygrywa, w przeciwnym razie popularność
  * przystanku (waga = liczba odjazdów).
  */
-export async function searchStops(query: string, limit = 8): Promise<StopSearchHit[]> {
+export async function searchStops(query: string, limit = 8, cityId?: string): Promise<StopSearchHit[]> {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const tokens = normalizePolish(q).split(/[\s,./()\\-]+/).filter(Boolean);
@@ -1091,7 +1091,7 @@ export async function searchStops(query: string, limit = 8): Promise<StopSearchH
     for (const v of list) params.push(`%${v.replace(/[%_]/g, '')}%`);
   }
 
-  const db = await liveHandle();
+  const db = await (cityId ? openGtfsDbHandle(cityId) : liveHandle());
   const rows = await db.getAllAsync<{ stop_id: string; code: string; name: string; lat: number; lon: number; weight: number }>(
     `SELECT stop_id, code, name, lat, lon, weight FROM stops WHERE ${clauses.join(' AND ')} LIMIT 120`,
     ...params,
@@ -1269,8 +1269,8 @@ export function resolveActiveServices(
 }
 
 /** Serwisy kursujące w dany dzień (0 = niedziela), z wyjątkami calendar_dates. */
-export async function getActiveServices(weekday: number, dateStr?: string): Promise<Set<string>> {
-  const db = await liveHandle();
+export async function getActiveServices(weekday: number, dateStr?: string, cityId?: string): Promise<Set<string>> {
+  const db = await (cityId ? openGtfsDbHandle(cityId) : liveHandle());
   return activeServicesForDb(db, weekday, dateStr);
 }
 

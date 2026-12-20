@@ -6,6 +6,8 @@ import {
   setActiveCityId,
 } from '../src/services/cityStore';
 import {
+  downloadCityTimetable,
+  getCityDownload,
   getDataStatus,
   importGtfsFromNetwork,
   importInProgress,
@@ -158,6 +160,30 @@ test('baza kolejowa pobiera się domyślnie (ensureNationalTimetable nie kończy
       'ensureNationalTimetable powinno odpytać manifest bazy kolejowej domyślnie',
     );
     assert.notEqual(res.phase, 'idle');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('pobieranie drugiego miasta dzieli zadanie i nie zmienia statusu aktywnego miasta', async () => {
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = async (input) => {
+    assert.match(String(input), /\/gzm\/manifest\.json$/);
+    requests++;
+    return new Response('Not found', { status: 404 });
+  };
+  try {
+    await setActiveCityId('wroclaw', { source: 'auto' });
+    const initialStatus = getDataStatus();
+    const download = downloadCityTimetable('gzm');
+    assert.equal(downloadCityTimetable('gzm'), download);
+    assert.deepEqual(getCityDownload('gzm'), { phase: 'downloading', progress: 0 });
+    await assert.rejects(download);
+    assert.equal(requests, 1);
+    assert.deepEqual(getCityDownload('gzm'), { phase: 'error' });
+    assert.equal(getActiveCityIdSync(), 'wroclaw');
+    assert.equal(getDataStatus(), initialStatus);
   } finally {
     globalThis.fetch = originalFetch;
   }

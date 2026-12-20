@@ -676,6 +676,7 @@ function mapJourneysToConnections(
 
       const leg: Leg = {
         id: `c${idx + 1}l${lIdx + 1}`,
+        cityId: store.cityId,
         mode: seg.type === 'walk' ? 'walk' : seg.mode || 'bus',
         line: seg.line,
         direction: seg.direction,
@@ -1574,7 +1575,7 @@ export async function planConnections(
   // Opóźnienia GPS tylko dla dzisiejszych kursów: ten sam trip_id jutro to
   // inny kurs. Tracker odświeża się w tle; planowanie nigdy nie czeka na sieć.
   await liveTracker.ensureFresh();
-  let snapshot = dayOffsetSec === 0 ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets) : emptyRoutingSnapshot();
+  let snapshot = dayOffsetSec === 0 && !store.cityId ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets) : emptyRoutingSnapshot();
   let tripDelays = snapshot.delays;
   let uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map(id => [id, 120]));
   const rawJourneys: RawJourney[] = [];
@@ -1669,7 +1670,7 @@ export async function planConnections(
       searchIndex = fullSlices.searchIndex;
       patternOffsets = fullSlices.patternOffsets;
       loadedHorizonSec = horizonSec;
-      if (dayOffsetSec === 0) {
+      if (dayOffsetSec === 0 && !store.cityId) {
         snapshot = liveTracker.getRoutingSnapshot(searchIndex, patternOffsets);
         tripDelays = snapshot.delays;
         uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map((id) => [id, 120]));

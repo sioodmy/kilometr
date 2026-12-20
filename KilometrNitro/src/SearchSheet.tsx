@@ -1,3 +1,4 @@
+import { CityTimetableDownload, searchCityScope } from './CityTimetableDownload';
 import { SystemPreferences } from 'app-systempreferences';
 import { suggestionCategory } from '../../src/theme/suggestionCategories';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
@@ -126,6 +127,7 @@ export function SearchSheet({
   const [lines, setLines] = useState<TransitLine[]>([]);
   const sheetHeight = () => sheet.current?.getFrame().height || 1;
   const trimmed = query.trim();
+  const targetCity = searchCityScope(trimmed, cityId);
 
   const finishClose = useCallback(() => {
     onClose();
@@ -189,7 +191,7 @@ export function SearchSheet({
     return gesture;
   }, [requestClose]);
 
-  const showLines = Boolean(onSelectLine);
+  const showLines = Boolean(onSelectLine) && !targetCity;
   useEffect(() => {
     if (!showLines || !trimmed) {
       setLines([]);
@@ -457,11 +459,14 @@ export function SearchSheet({
               })}
               {loading && trimmed && rows.length > 0 && (
                 <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant} layout={{ padding: 12 }}>
-                  {s.search.searching(s.city.loc(cityId))}
+                  {s.search.searching(s.city.loc(targetCity ?? cityId))}
                 </Text>
               )}
               {error && (
                 <Text fontSize={type.bodySmall.fontSize} color={scheme.error} layout={{ padding: 12 }}>{s.search.errorHint}</Text>
+              )}
+              {targetCity && results.length === 0 && (
+                <CityTimetableDownload key={targetCity} cityId={targetCity} onlyMissing />
               )}
               {!error && rows.length === 0 && (
                 <View layout={{ paddingHorizontal: 22, paddingVertical: 28, gap: 12, alignItems: 'center' }}
@@ -471,10 +476,10 @@ export function SearchSheet({
                     <Icon name="search" size={26} color={scheme.onPrimaryContainer} />
                   </View>
                   <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" textAlign="center" color={scheme.onSurface}>
-                    {loading ? s.search.searching(s.city.loc(cityId)) : trimmed ? s.search.noResultsFor(trimmed) : s.search.emptyTitle}
+                    {loading ? s.search.searching(s.city.loc(targetCity ?? cityId)) : trimmed ? s.search.noResultsFor(trimmed) : s.search.emptyTitle}
                   </Text>
                   <Text fontSize={type.bodyMedium.fontSize} lineHeight={20} textAlign="center" color={scheme.onSurfaceVariant}>
-                    {loading ? undefined : trimmed ? s.search.noResultsHint(cityId) : s.search.emptyHint}
+                    {loading ? undefined : trimmed ? s.search.noResultsHint(targetCity ?? cityId) : s.search.emptyHint}
                   </Text>
                 </View>
               )}

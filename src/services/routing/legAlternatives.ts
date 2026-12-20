@@ -1,3 +1,4 @@
+import { getActiveCityIdSync } from '../cityStore';
 // Wyszukiwanie i podmiana alternatywnych miejskich nóg podróży w szczegółach połączenia.
 //
 // Zasady domenowe:
@@ -152,7 +153,7 @@ function isRailOrNationalLeg(leg: Leg): boolean {
  */
 export function isSwappableUrbanLeg(connection: Connection, legIndex: number): boolean {
   const leg = connection.legs[legIndex];
-  if (!leg || leg.mode === 'walk') return false;
+  if (!leg || leg.mode === 'walk' || (leg.cityId && leg.cityId !== getActiveCityIdSync())) return false;
   if (isRailOrNationalLeg(leg)) return false;
   if (!leg.fromStopId || !leg.toStopId) return false;
   if (connection.boarded) {

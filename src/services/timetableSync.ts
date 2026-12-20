@@ -205,10 +205,11 @@ async function downloadToTemp(
   manifest: TimetableManifest,
   onProgress?: (bytesWritten: number, totalBytes: number) => void,
   signal?: AbortSignal,
+  keepCity?: boolean,
 ): Promise<string> {
   if (signal?.aborted) throw new TimetableSyncAbortedError('download aborted before start');
   const T = syncDlTr();
-  const tempName = tempDbName(mainName);
+  const tempName = tempDbName(keepCity ? `${mainName}.saved` : mainName);
   const destDb = await sqliteUri(tempName);
   const isCompressed = manifest.db.path.endsWith('.gz') || typeof manifest.db.uncompressedSizeBytes === 'number';
   const destDownload = isCompressed ? `${destDb}.gz` : destDb;
@@ -531,22 +532,22 @@ export async function downloadPrebuiltDb(
   onProgress?: (bytesWritten: number, totalBytes: number) => void,
   cityId?: CityId | string,
   signal?: AbortSignal,
+  keepCity?: boolean,
 ): Promise<void> {
   // Miasto pinujemy raz, na starcie: pobieranie trwa kilka minut, a użytkownik
   // może w międzyczasie zmienić miasto. Bez pinu plik tymczasowy i cel podmiany
   // rozjeżdżałyby się (Wrocławskie dane w pliku Krakowa).
   const city = getCity(cityId ?? getActiveCityIdSync());
 
+  const abandoned = () => signal?.aborted || (!keepCity && getActiveCityIdSync() !== city.id);
+
   if (Platform.OS === 'web') {
     const { memDb, byteLength } = await downloadAndVerifyWebDb(manifest, onProgress, signal);
-    if (signal?.aborted || getActiveCityIdSync() !== city.id) {
-      await memDb.closeAsync().catch(() => {});
-      throw new TimetableSyncAbortedError('city changed during download');
-    }
-    beginGtfsSwap();
+    await beginGtfsSwap();
     let swapFailed = false;
     try {
-      await closeGtfsDb();
+      if (abandoned()) throw new TimetableSyncAbortedError('city changed during download');
+      await closeGtfsDb(keepCity ? city.id : undefined);
       await commitWebDb(city.dbFile, memDb, byteLength, true);
     } catch (err) {
       swapFailed = true;
@@ -557,22 +558,22 @@ export async function downloadPrebuiltDb(
       if (swapFailed && getActiveCityIdSync() === city.id) await getGtfsDb().catch(() => {});
     }
   } else {
-    const tempName = await downloadToTemp(city.dbFile, manifest, onProgress, signal);
+    const tempName = await downloadToTemp(city.dbFile, manifest, onProgress, signal, keepCity);
 
     // Podmiana: zamknij działającą bazę, odsuń starą do .bak i wstaw nową.
     // Bramka blokuje równoległe getGtfsDb() z UI, żeby nie otworzyły usuwanego pliku.
     // Miasto mogło się zmienić w trakcie pobierania: wtedy baza właśnie ściągnięta
     // należy do innego miasta niż aktywne i nie wolno jej podmienić.
-    if (signal?.aborted || getActiveCityIdSync() !== city.id) {
-      const destDb = await sqliteUri(tempName);
-      await deleteSidecars(destDb);
-      await FileSystem.deleteAsync(destDb, { idempotent: true }).catch(() => {});
-      throw new TimetableSyncAbortedError('city changed during download');
-    }
-    beginGtfsSwap();
+    await beginGtfsSwap();
     let swapFailed = false;
     try {
-      await closeGtfsDb();
+      if (abandoned()) {
+        const destDb = await sqliteUri(tempName);
+        await deleteSidecars(destDb);
+        await FileSystem.deleteAsync(destDb, { idempotent: true }).catch(() => {});
+        throw new TimetableSyncAbortedError('city changed during download');
+      }
+      await closeGtfsDb(keepCity ? city.id : undefined);
       await swapDbFile(city.dbFile, tempName);
     } catch (err) {
       swapFailed = true;

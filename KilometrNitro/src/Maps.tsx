@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { TransitMap } from 'app-transitmap';
 import { registerView, ScrollView, ScrollViewContent, Text, View, viewPropsSetters, useSafeAreaInsets, type SharedViewProps, type ViewRef } from 'nitro-ui-renderer';
-import { getCity } from '../../src/cities';
+import { getCity, type CityId } from '../../src/cities';
 import { distanceMeters, warsawNow } from '../../src/gtfs/geo';
 import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
 import { routeBridgeKey, routeCenter, toGeoJson } from '../../src/map/routeViewport';
@@ -60,7 +60,7 @@ const MapHost = registerView('KilometrMap', ({ map }) => map, {
   onMessage: (map, listener) => { map.onMessage = listener; },
 });
 
-function useMapResources(route: MapRoute | null, revision: number) {
+function useMapResources(route: MapRoute | null, revision: number, preloaded = false) {
   const [resources, setResources] = useState<{ head: string; base: string | null }>();
   const [failed, setFailed] = useState(false);
   const city = useActiveCityId();
@@ -69,6 +69,7 @@ function useMapResources(route: MapRoute | null, revision: number) {
     let lease: MapServerLease | undefined;
     setResources(undefined);
     setFailed(false);
+    if (preloaded) return;
     void (async () => {
       const head = await loadBundledMapLibreHead();
       lease = await acquireMapServerForRoute(route);
@@ -82,7 +83,7 @@ function useMapResources(route: MapRoute | null, revision: number) {
       active = false;
       lease?.release();
     };
-  }, [route, city, revision]);
+  }, [route, city, revision, preloaded]);
   return { resources, failed };
 }
 
@@ -97,6 +98,80 @@ function mapMessage(raw: string): MapOutMessage | undefined {
   } catch {
     return undefined;
   }
+}
+
+function routeDocument(
+  route: MapRoute, city: CityId, preview: boolean, head: string, base: string | null,
+) {
+  const center = getCity(city).center;
+  return buildRouteMapDocument({
+    route, center: routeCenter(route) ?? [center.lon, center.lat],
+    padding: preview ? [32, 28, 32, 28] : [126, 72, 196, 32], showPoi: !preview,
+    maxZoom: preview ? 16 : 17, fitOnGeometry: true,
+    mapLibreHead: head, offlineBase: base,
+  });
+}
+
+type PreloadedRoutePreview = {
+  key: string;
+  city: CityId;
+  map?: TransitMap;
+  lease?: MapServerLease;
+  ready: boolean;
+  failed: boolean;
+  expiry?: ReturnType<typeof setTimeout>;
+};
+
+let preloadedPreview: PreloadedRoutePreview | undefined;
+
+function discardRoutePreview(entry: PreloadedRoutePreview | undefined) {
+  if (!entry || entry !== preloadedPreview) return;
+  preloadedPreview = undefined;
+  clearTimeout(entry.expiry);
+  entry.map?.discardPreload();
+  entry.lease?.release();
+}
+
+export function preloadRoutePreview(connection: Connection, city: CityId, width: number) {
+  const route = buildMapRoute(connection);
+  const key = routeBridgeKey(route);
+  if (!route.legs.length || width <= 0 || (preloadedPreview?.key === key && preloadedPreview.city === city)) return;
+  discardRoutePreview(preloadedPreview);
+  const entry: PreloadedRoutePreview = { key, city, ready: false, failed: false };
+  preloadedPreview = entry;
+  entry.expiry = setTimeout(() => discardRoutePreview(entry), 25_000);
+  void (async () => {
+    const head = await loadBundledMapLibreHead();
+    if (entry !== preloadedPreview) return;
+    const lease = await acquireMapServerForRoute(route);
+    if (entry !== preloadedPreview) {
+      lease.release();
+      return;
+    }
+    entry.lease = lease;
+    const map = new TransitMap();
+    entry.map = map;
+    map.onMessage = (raw) => {
+      const message = mapMessage(raw);
+      if (message?.t === 'ready') entry.ready = true;
+      if (message?.t === 'tiles') entry.failed = !message.ok;
+      if (message?.t === 'error') entry.failed = true;
+    };
+    map.preload(routeDocument(route, city, true, head, lease.base), width, 256, lease.base ?? undefined);
+  })().catch(() => discardRoutePreview(entry));
+}
+
+export function hasPreloadedRoutePreview(connection: Connection, city: CityId): boolean {
+  return Boolean(preloadedPreview?.map && preloadedPreview.city === city &&
+    preloadedPreview.key === routeBridgeKey(buildMapRoute(connection)));
+}
+
+function takeRoutePreview(key: string, city: CityId) {
+  const entry = preloadedPreview;
+  if (entry?.key !== key || entry.city !== city || !entry.map || entry.failed) return;
+  preloadedPreview = undefined;
+  clearTimeout(entry.expiry);
+  return entry;
 }
 
 export function TripMap() {
@@ -124,29 +199,29 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
   const city = useActiveCityId();
   const insets = useSafeAreaInsets();
   const nav = useKilometrNavigation();
-  const [map] = useState(() => new TransitMap());
+  const [warm] = useState(() => preview ? takeRoutePreview(key, city) : undefined);
+  const [map] = useState(() => warm?.map ?? new TransitMap());
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<MapStop>();
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(() => warm?.ready ?? false);
   const vehicle = useMapVehicle(route, geometry, ready);
   const [failed, setFailed] = useState(false);
-  const { resources, failed: resourceError } = useMapResources(route, revision);
+  const { resources, failed: resourceError } = useMapResources(route, revision, warm?.key === key && warm.city === city && revision === 0);
   const deckHeight = (collapsed ? 70 : 150) + insets.bottom;
   const padding = useMemo<[number, number, number, number]>(() => preview ? [32, 28, 32, 28]
     : [insets.top + 88, 72, deckHeight + 20, 32], [preview, deckHeight, insets.top]);
 
   useEffect(() => {
+    if (warm?.ready) setReady(true);
+    if (warm?.failed) setFailed(true);
+    return () => warm?.lease?.release();
+  }, [warm]);
+
+  useEffect(() => {
     if (!resources) return;
     setReady(false);
     setFailed(false);
-    const center = getCity(city).center;
-    const html = buildRouteMapDocument({
-      route, center: routeCenter(route) ?? [center.lon, center.lat],
-      padding: preview ? [32, 28, 32, 28] : [126, 72, 196, 32], showPoi: !preview,
-      maxZoom: preview ? 16 : 17, fitOnGeometry: true,
-      mapLibreHead: resources.head, offlineBase: resources.base,
-    });
-    map.load(html, resources.base ?? undefined);
+    map.load(routeDocument(route, city, preview, resources.head, resources.base), resources.base ?? undefined);
   }, [map, resources, route, city, preview]);
 
   useEffect(() => {
