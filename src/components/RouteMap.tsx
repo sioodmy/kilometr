@@ -16,7 +16,7 @@ import React, {
   useState,
 } from 'react';
 import { Linking, Platform, StyleSheet, View } from 'react-native';
-import { routeBridgeKey, routeCenter } from '../map/routeViewport';
+import { routeBridgeKey, routeCenter, toGeoJson } from '../map/routeViewport';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 import { WebMapFrame, type WebMapFrameHandle } from './WebMapFrame';
 import { buildRouteMapDocument } from '../map/routeMapDocument';
@@ -105,9 +105,6 @@ interface RouteMapProps {
   onTilesStatus?: (ok: boolean) => void;
   onError?: (message: string) => void;
 }
-
-const toGeoJson = (coords: [number, number][]): [number, number][] =>
-  coords.map(([lat, lon]) => [lon, lat]);
 
 export const RouteMap = memo(
   forwardRef<RouteMapHandle, RouteMapProps>(function RouteMap(

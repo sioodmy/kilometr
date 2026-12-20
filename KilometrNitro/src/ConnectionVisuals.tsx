@@ -510,7 +510,7 @@ export function LegCard({ leg, children, onHeaderPress }: {
     return (
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, minHeight: 52 }}>
         <View layout={{ width: 54, alignItems: 'flex-end' }}>
-          <Text fontSize={12} fontWeight="semibold" numberOfLines={1} color={scheme.onSurfaceVariant}>{formatWalkTime(legDurationMin(leg))}</Text>
+          <Text fontSize={12} fontWeight="semibold" numberOfLines={1} color={scheme.onSurfaceVariant}>{s.common.durMin(legDurationMin(leg))}</Text>
         </View>
         <View layout={{ width: 28, alignItems: 'center', gap: 2 }}>
           <View layout={{ width: 2, height: 8 }} style={{ background: scheme.outlineVariant, cornerRadius: 1 }} />

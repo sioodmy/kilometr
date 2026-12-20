@@ -1,5 +1,9 @@
 import type { MapRoute } from './types';
 
+// Silnik tras przechowuje [lat, lon], GeoJSON wymaga [lon, lat].
+export const toGeoJson = (coords: [number, number][]): [number, number][] =>
+  coords.map(([lat, lon]) => [lon, lat]);
+
 // Aktualizacja opóźnień nie powinna resetować kadru trasy.
 export function routeBridgeKey(route: MapRoute): string {
   return JSON.stringify([

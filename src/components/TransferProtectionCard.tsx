@@ -17,7 +17,7 @@ import Animated, {
 import { ArrowRight, ChevronRight, ShieldAlert, ShieldCheck, ShieldOff } from './icons';
 import { useStrings } from '../i18n';
 import { transferTitle, transferTone, formatSlackLabel } from '../services/notifications/transferPresentation';
-export { transferNeedsAttention, transferTitle, transferTone, formatSlackLabel, type TransferTone } from '../services/notifications/transferPresentation';
+export { transferNeedsAttention, transferTitle, transferTone, formatSlackLabel } from '../services/notifications/transferPresentation';
 import { scheme } from '../theme/tokens';
 import type { TransferProtectionState } from '../services/notifications/transferTypes';
 

@@ -1,6 +1,7 @@
 package com.margelo.nitro.app.transitmap
 
 import android.annotation.SuppressLint
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.webkit.WebChromeClient
@@ -104,7 +105,10 @@ class HybridTransitMap private constructor(
     @SuppressLint("SetJavaScriptEnabled")
     override fun constructor(): HybridTransitMap {
       // Nitro zarządza ramką. Chromium zachowuje własne tło, pomiar i warstwę sprzętową.
-      val host = FrameLayout(AndroidHost.context)
+      val host = object : FrameLayout(AndroidHost.context) {
+        override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
+          !isEnabled || super.onInterceptTouchEvent(event)
+      }
       val view = WebView(AndroidHost.context)
       host.addView(view, FrameLayout.LayoutParams(-1, -1))
       view.isHorizontalScrollBarEnabled = false

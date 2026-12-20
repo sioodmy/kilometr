@@ -27,7 +27,7 @@ export type Routes = {
   };
   News: undefined;
   Article: { item: MpkNewsItem };
-  TripMap: { connection: Connection };
+  TripMap: { connection: Connection; stageId?: string };
   Guide: { connection: Connection };
   LiveMap: { returnTo: 'routes' } | undefined;
   StopBoard: { id: string; name: string };

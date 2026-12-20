@@ -167,6 +167,28 @@ capture() {
   snapshot "$label-share" || return
   adb shell input keyevent BACK || return
   find_control "$label-return" '^(share journey|udostępnij połączenie)$' >/dev/null || return
+  if [[ "$label" == nitro ]]; then
+    local size width height
+    size="$(adb shell wm size | sed -nE 's/.*size: ([0-9]+x[0-9]+).*/\1/p' | tail -1)"
+    width="${size%x*}"
+    height="${size#*x}"
+    adb shell input swipe "$((width / 2))" "$((height * 8 / 10))" "$((width / 2))" "$((height / 6))" 240 || return
+    tap_control "$label-preview" '^(full screen|pełny ekran)$' || return
+    find_control "$label-map" '^(fit whole route in view|pokaż całą trasę|journey stages|etapy podróży)' 60 >/dev/null || return
+    sleep 5
+    snapshot "$label-map" || return
+    # Gotowość stylu MapLibre nie gwarantuje, że w WebView widać ulice i trasę.
+    node --input-type=module -e '
+      import sharp from "sharp";
+      const image = sharp(process.argv[1]);
+      const { width, height } = await image.metadata();
+      const data = await image.extract({ left: Math.floor(width * 0.1), top: Math.floor(height * 0.22),
+        width: Math.floor(width * 0.65), height: Math.floor(height * 0.45) }).removeAlpha().raw().toBuffer();
+      const colors = new Set();
+      for (let i = 0; i < data.length; i += 3) colors.add(data.readUIntBE(i, 3));
+      if (colors.size < 64) throw new Error("Pusta mapa trasy");
+    ' "$results/$label-map.png" || return
+  fi
   adb shell am force-stop "$package"
 }
 

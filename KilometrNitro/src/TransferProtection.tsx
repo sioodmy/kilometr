@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
-import { Text, View } from 'nitro-ui-renderer';
+import { Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { clockFromMs } from '../../src/services/notifications/format';
-import { formatSlackLabel, sanitizeFreshness, transferTitle, transferTone } from '../../src/services/notifications/transferPresentation';
+import { formatSlackLabel, sanitizeFreshness, transferNeedsAttention, transferTitle, transferTone } from '../../src/services/notifications/transferPresentation';
 import {
   acceptTransferAlternative, refreshTransferAlternatives, setTransferProtectionEnabled, stopTracking,
 } from '../../src/services/notifications/tripMonitor';
@@ -9,7 +9,7 @@ import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip'
 import { scheme } from '../../src/theme/scheme';
 import { Button } from './Controls';
 import { Icon } from './icons';
-import { Action, IconButton, Page } from './layout';
+import { Action, IconButton, Page, Pressable, SheetHandle } from './layout';
 import { useStrings } from './locale';
 import { useKilometrNavigation } from './navigation';
 import { useFocusEffect } from './platform/focus';
@@ -67,7 +67,8 @@ export function TransferProtection() {
   }
 
   return (
-    <Page top={20}>
+    <Page top={0}>
+      <SheetHandle />
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Icon name="shield" color={scheme.primary} />
         <View layout={{ flex: 1 }}>
@@ -120,5 +121,37 @@ export function TransferProtection() {
       </>}
       {trip && <Button title={t.stop} variant="ghost" disabled={busy} onPress={() => void perform('end')} />}
     </Page>
+  );
+}
+
+export function TransferAlert({ onOpen }: { onOpen: () => void }) {
+  const { trip } = useTrackedTrip();
+  const insets = useSafeAreaInsets();
+  const s = useStrings();
+  const [dismissed, setDismissed] = useState<string>();
+  const state = trip?.protectionEnabled ? sanitizeFreshness(trip.transfer, Date.now()) : undefined;
+  if (!trip || !state || !transferNeedsAttention(state)) return null;
+  const key = [trip.id, trip.startedAt, state.activeLegIndex, state.status, state.alternative?.id].join(':');
+  if (dismissed === key) return null;
+  const danger = transferTone(state) === 'danger';
+  const color = danger ? scheme.onErrorContainer : scheme.onWarningContainer;
+  const title = transferTitle(state, s);
+  const count = state.alternatives?.length ?? 0;
+  return (
+    <View layout={{ position: 'absolute', bottom: insets.bottom + 12, left: insets.left + 12, right: insets.right + 12,
+      flexDirection: 'row', alignItems: 'center', paddingRight: 10 }}
+      style={{ background: danger ? scheme.errorContainer : scheme.warningContainer, cornerRadius: 26 }}>
+      <Pressable label={title + '. ' + s.transferGuard.dockOpenAction} onPress={onOpen}
+        layout={{ flexDirection: 'row', alignItems: 'center', flex: 1, gap: 12, padding: 14 }}>
+        <Icon name="shield" color={color} />
+        <View layout={{ flex: 1, gap: 4 }}>
+          <Text fontWeight="bold" color={color}>{title}</Text>
+          <Text fontSize={13} color={color}>{count ? s.transferGuard.alternativesCount(count)
+            : formatSlackLabel(state, s) ?? s.transferGuard.showOptions}</Text>
+        </View>
+        <Icon name="chevron-right" color={color} />
+      </Pressable>
+      <IconButton icon="close" label={s.transferGuard.later} onPress={() => setDismissed(key)} />
+    </View>
   );
 }

@@ -4,7 +4,7 @@ import { registerView, ScrollView, ScrollViewContent, Text, View, viewPropsSette
 import { getCity } from '../../src/cities';
 import { distanceMeters, secondsToTimeString, warsawNow } from '../../src/gtfs/geo';
 import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
-import { routeBridgeKey, routeCenter } from '../../src/map/routeViewport';
+import { routeBridgeKey, routeCenter, toGeoJson } from '../../src/map/routeViewport';
 import { buildNavMapDocument } from '../../src/map/navMapDocument';
 import { buildRouteMapDocument } from '../../src/map/routeMapDocument';
 import { buildLiveVehiclesMapDocument, type LiveMapDelaySegmentItem, type LiveMapInMessage, type LiveMapVehicleItem } from '../../src/map/liveVehiclesMapDocument';
@@ -28,7 +28,7 @@ import { buildBoardedOriginFromVehicle } from '../../src/services/onboardDetecto
 import { queryPoisInViewport, type MapPoiItem } from '../../src/services/poiDatabase';
 import { ensureCityPoiDb } from '../../src/services/poiSync';
 import { buildMapRoute, resolveGeometry, type Coord } from '../../src/services/routeGeometry';
-import { buildMapStages } from '../../src/map/stages';
+import { buildMapStages, resolveStageSelection, useEnrichedConnection } from '../../src/map/stages';
 import { formatWalkDistance } from '../../src/services/settings';
 import { RouteLineBadge } from './ConnectionVisuals';
 import { gtfsStore } from '../../src/services/routing/store';
@@ -44,6 +44,7 @@ import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { useFocusEffect } from './platform/focus';
 import { Linking } from './platform/runtime';
+import { MapButtons, StageDeck, useMapVehicle } from './MapTools';
 
 type MapHostProps = SharedViewProps & { map: TransitMap; onMessage: (message: string) => void };
 
@@ -99,7 +100,8 @@ function mapMessage(raw: string): MapOutMessage | undefined {
 
 export function TripMap() {
   const { params } = useKilometrRoute<'TripMap'>();
-  return <RouteMapSurface connection={params.connection} />;
+  const connection = useEnrichedConnection(params.connection);
+  return <RouteMapSurface connection={connection ?? params.connection} selectedLegId={params.stageId} />;
 }
 
 export function RouteMapSurface({ connection, preview = false, selectedLegId = null }: {
@@ -111,6 +113,14 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
   const stable = useRef({ key, route: current });
   if (stable.current.key !== key) stable.current = { key, route: current };
   const route = stable.current.route;
+  const [picked, setPicked] = useState(selectedLegId);
+  const [collapsed, setCollapsed] = useState(false);
+  const [pois, setPois] = useState(true);
+  const [follow, setFollow] = useState(false);
+  const stages = useMemo(() => buildMapStages(route), [route]);
+  const stage = resolveStageSelection(stages, preview ? selectedLegId : picked);
+  const geometry = useMemo(() => new Map<string, Coord[]>(), [route]);
+  const vehicle = useMapVehicle(route, geometry);
   const city = useActiveCityId();
   const insets = useSafeAreaInsets();
   const nav = useKilometrNavigation();
@@ -120,6 +130,9 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
   const { resources, failed: resourceError } = useMapResources(route, revision);
+  const deckHeight = (collapsed ? 70 : 150) + insets.bottom;
+  const padding = useMemo<[number, number, number, number]>(() => preview ? [32, 28, 32, 28]
+    : [insets.top + 88, 72, deckHeight + 20, 32], [preview, deckHeight, insets.top]);
 
   useEffect(() => {
     if (!resources) return;
@@ -128,7 +141,7 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
     const center = getCity(city).center;
     const html = buildRouteMapDocument({
       route, center: routeCenter(route) ?? [center.lon, center.lat],
-      padding: preview ? [26, 22, 32, 22] : [92, 40, 120, 40],
+      padding: preview ? [32, 28, 32, 28] : [126, 72, 196, 32], showPoi: !preview,
       maxZoom: preview ? 16 : 17, fitOnGeometry: true,
       mapLibreHead: resources.head, offlineBase: resources.base,
     });
@@ -139,16 +152,35 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
     if (!ready) return;
     const controller = new AbortController();
     void resolveGeometry(route, (legId, coords) => {
-      mailMap(map, { t: 'geometry', legId, coords, approx: false });
+      if (controller.signal.aborted) return;
+      geometry.set(legId, coords);
+      mailMap(map, { t: 'geometry', legId, coords: toGeoJson(coords), approx: false });
     }, controller.signal).catch(() => undefined);
     return () => controller.abort();
-  }, [map, ready, route]);
+  }, [map, ready, route, geometry]);
 
   useEffect(() => {
     if (!ready) return;
-    mailMap(map, { t: 'select', legId: selectedLegId });
-    if (!selectedLegId) mailMap(map, { t: 'fit' });
-  }, [map, ready, selectedLegId]);
+    mailMap(map, { t: 'select', legId: stage?.legId ?? null, pad: padding,
+      focusCoords: stage?.focusCoords ? toGeoJson(stage.focusCoords) : null,
+      stopRange: stage?.stopRange, maxZoom: stage?.focusMaxZoom });
+  }, [map, ready, stage, padding]);
+
+  useEffect(() => {
+    if (ready && !preview) mailMap(map, { t: 'poi', visible: pois });
+  }, [map, ready, preview, pois]);
+
+  useEffect(() => {
+    if (!ready) return;
+    mailMap(map, { t: 'vehicle', vehicle });
+    if (follow && vehicle) mailMap(map, { t: 'center', lat: vehicle.lat, lon: vehicle.lon, zoom: 15.6 });
+  }, [map, ready, vehicle, follow]);
+
+  const choose = useCallback((id: string | null) => {
+    setFollow(false);
+    setSelected(undefined);
+    setPicked(id);
+  }, []);
 
   const receive = useCallback((raw: string) => {
     const message = mapMessage(raw);
@@ -156,10 +188,12 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
     if (message.t === 'ready') setReady(true);
     if (message.t === 'tiles') setFailed(!message.ok);
     if (message.t === 'error') setFailed(true);
+    if (message.t === 'userDrag') setFollow(false);
+    if (message.t === 'legTap') choose(message.legId);
     if (message.t === 'stopTap') {
       setSelected(route.legs.flatMap(({ stops }) => stops).find((stop) => stop.id === message.stopId));
     }
-  }, [route]);
+  }, [route, choose]);
 
   if (preview) {
     return (
@@ -177,17 +211,24 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
-      <View layout={{ position: 'absolute', top: insets.top + 10, left: insets.left + 12 }}>
-        <IconButton icon="chevron-left" label={s.map.backA11y} onPress={nav.goBack} />
-      </View>
-      {(!ready && !failed && !resourceError) && (
-        <View layout={{ position: 'absolute', top: insets.top + 20, left: 0, right: 0, alignItems: 'center' }}>
-          <View layout={{ paddingHorizontal: 14, paddingVertical: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
-            <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurface}>{s.map.assembling}</Text>
-          </View>
+      <View layout={{ position: 'absolute', top: insets.top + 10, left: insets.left + 12, right: insets.right + 12,
+        flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <IconButton icon="arrow-back" label={s.map.backA11y} onPress={nav.goBack} />
+        <View layout={{ flex: 1, gap: 4, paddingHorizontal: 16, paddingVertical: 10 }}
+          style={{ background: scheme.surfaceContainerHigh, cornerRadius: 22 }}>
+          <Text fontSize={14} numberOfLines={1} fontWeight="bold" color={scheme.onSurface}>{connection.fromTitle} → {connection.toTitle}</Text>
+          <Text fontSize={12} color={scheme.onSurfaceVariant}>{ready
+            ? connection.departAt + ' → ' + connection.arriveAt + ' · ' + s.common.durMin(connection.durationMin) : s.map.assembling}</Text>
         </View>
-      )}
-      <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
+      </View>
+      {ready && <MapButtons bottom={deckHeight + 14} send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
+        {vehicle && <IconButton icon="navigation" label={s.map.followVehicleA11y} selected={follow} onPress={() => setFollow(!follow)} />}
+        <IconButton icon="center-focus-strong" label={s.map.fitRouteA11y} selected={!stage && !follow}
+          onPress={() => { choose(null); if (!stage) mailMap(map, { t: 'fit', pad: padding }); }} />
+        <IconButton icon="layers" label={s.map.togglePoiA11y} selected={pois} onPress={() => setPois(!pois)} />
+      </MapButtons>}
+      <StageDeck stages={stages} selected={stage} onSelect={choose} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
+      <View layout={{ position: 'absolute', bottom: deckHeight + 12, left: insets.left + 12, right: insets.right + 66, gap: 8 }}>
         {(failed || resourceError) && (
           <View layout={{ padding: 12, gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}>
             <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.map.mapLoadFail}</Text>
@@ -205,16 +246,16 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
             </View>
           </Pressable>
         )}
-        {ready && <Button variant="tonal" icon="map" title={s.map.showWholeRoute} onPress={() => mailMap(map, { t: 'fit' })} />}
       </View>
     </View>
   );
 }
 
-export function RouteMapCard({ connection, onOpenMap }: { connection: Connection; onOpenMap: () => void }) {
+export function RouteMapCard({ connection, onOpenMap }: { connection: Connection; onOpenMap: (stageId?: string) => void }) {
   const s = useStrings();
   const route = useMemo(() => buildMapRoute(connection), [connection]);
   const stages = useMemo(() => buildMapStages(route), [route]);
+  const [mounted, setMounted] = useState(false);
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const selected = stages.find((stage) => stage.id === selectedStageId) ?? null;
   const subtitle = `${connection.departAt} → ${connection.arriveAt} • ${s.common.durMin(connection.durationMin)}`;
@@ -232,7 +273,7 @@ export function RouteMapCard({ connection, onOpenMap }: { connection: Connection
             <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>{subtitle}</Text>
           </View>
         </View>
-        <Pressable label={s.map.openFullscreen} onPress={onOpenMap}
+        <Pressable label={s.map.openFullscreen} onPress={() => onOpenMap(selected?.id)}
           layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14, borderWidth: 0.5 }}
           style={{ background: scheme.secondaryContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
           <Icon name="fullscreen" size={16} color={scheme.onSecondaryContainer} />
@@ -241,12 +282,20 @@ export function RouteMapCard({ connection, onOpenMap }: { connection: Connection
       </View>
       <View layout={{ overflow: 'hidden', borderWidth: 0.5 }}
         style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: 22 }}>
-        <RouteMapSurface connection={connection} preview selectedLegId={selected?.legId ?? null} />
+        {mounted ? <RouteMapSurface connection={connection} preview selectedLegId={selected?.legId ?? null} />
+          : <Pressable label={s.compass.mapTapToLoad} onPress={() => setMounted(true)}
+              layout={{ height: 256, gap: 12, justifyContent: 'center', alignItems: 'center' }}>
+              <View layout={{ width: 52, height: 52, alignItems: 'center', justifyContent: 'center' }}
+                style={{ background: scheme.primaryContainer, cornerRadius: 18 }}>
+                <Icon name="place" color={scheme.onPrimaryContainer} size={24} />
+              </View>
+              <Text fontWeight="bold" color={scheme.onSurface}>{s.compass.mapTapToLoad}</Text>
+            </Pressable>}
       </View>
       {stages.length > 1 && (
         <ScrollView layout={{ height: 48, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
           <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Pressable label={s.map.showWholeRoute} selected={!selected} onPress={() => setSelectedStageId(null)}
+            <Pressable label={s.map.showWholeRoute} selected={!selected} onPress={() => { setMounted(true); setSelectedStageId(null); }}
               layout={{ minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', borderWidth: selected ? 0.5 : 1.5 }}
               style={{ background: selected ? scheme.surfaceContainerLow : scheme.primaryContainer,
                 borderColor: selected ? scheme.outlineVariant : scheme.primary, cornerRadius: selected ? 16 : shape.full }}>
@@ -258,7 +307,7 @@ export function RouteMapCard({ connection, onOpenMap }: { connection: Connection
               const walk = stage.leg.mode === 'walk';
               return (
                 <Pressable key={stage.id} label={`${stage.stageNumber}. ${stage.toStop}`} selected={active}
-                  onPress={() => setSelectedStageId(active ? null : stage.id)}
+                  onPress={() => { setMounted(true); setSelectedStageId(active ? null : stage.id); }}
                   layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14,
                     borderWidth: active ? 1.5 : 0.5, maxWidth: 236 }}
                   style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerLow,
@@ -525,6 +574,8 @@ export function LiveMap() {
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
+      {ready && !selectedStop && !poi && !disruption && !vehicleId && !delayId &&
+        <MapButtons bottom={insets.bottom + 28} send={(message) => mailMap(map, message)} />}
       <View layout={{ position: 'absolute', top: insets.top + 10, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
         <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
           <IconButton icon="chevron-left" label={s.liveMap.backA11y} onPress={nav.goBack} />

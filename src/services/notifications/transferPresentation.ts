@@ -1,7 +1,7 @@
 import type { Strings } from '../../i18n/locale';
 import type { TransferProtectionState } from './transferTypes';
 
-export type TransferTone = 'safe' | 'warning' | 'danger' | 'neutral';
+type TransferTone = 'safe' | 'warning' | 'danger' | 'neutral';
 
 export function transferNeedsAttention(state?: TransferProtectionState): boolean {
   return (

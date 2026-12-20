@@ -15,7 +15,7 @@ import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { Button } from './Controls';
 import { Icon } from './icons';
-import { IconButton, Page, Pressable } from './layout';
+import { SheetHandle, IconButton, Page, Pressable } from './layout';
 import { RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
@@ -335,8 +335,9 @@ export function Departures() {
   const color = resolveLineBadgeIdentity({ mode, line }).bg;
   const planned = index === params.boarding ? params.planned : undefined;
   return (
-    <View layout={{ flex: 1, paddingTop: fullscreen ? insets.top + 10 : 6, gap: 12 }}
+    <View layout={{ flex: 1, paddingTop: fullscreen ? insets.top + 10 : 0, gap: 12 }}
       style={{ background: scheme.surfaceContainerLow }}>
+      {!fullscreen && <View layout={{ marginBottom: -8 }}><SheetHandle /></View>}
       <View layout={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, alignItems: 'center' }}>
         <RouteLineBadge leg={{ line, mode }} compact />
         <View layout={{ flex: 1, gap: 5 }}>

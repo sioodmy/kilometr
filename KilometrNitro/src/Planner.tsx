@@ -1149,7 +1149,7 @@ export function ConnectionDetails() {
               onSwap={(direction) => swapLeg(leg.id, direction)} retry={() => retryLeg(leg.id)} />
           </LegCard>
         ))}
-        {focused && <RouteMapCard connection={connection} onOpenMap={() => nav.push('TripMap', { connection })} />}
+        {focused && <RouteMapCard connection={connection} onOpenMap={(stageId) => nav.push('TripMap', { connection, stageId })} />}
         {focused && <RouteReliability connection={connection} city={city} />}
       </Page>
       {sharing && <ShareSheet journey={sharing} onClose={() => setSharing(undefined)} />}

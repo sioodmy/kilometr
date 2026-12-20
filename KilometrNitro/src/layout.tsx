@@ -17,6 +17,14 @@ import { shape, type } from '../../src/theme/material';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { Icon, type IconName } from './icons';
 
+export function SheetHandle() {
+  return (
+    <View layout={{ height: 24, justifyContent: 'center', alignItems: 'center' }}>
+      <View layout={{ width: 36, height: 4 }} style={{ background: scheme.outlineVariant, cornerRadius: 2 }} />
+    </View>
+  );
+}
+
 export function Page({ children, standalone = false, horizontal = 16, gap = 14, top = 10, onScroll }: {
   children: ReactNode;
   standalone?: boolean;

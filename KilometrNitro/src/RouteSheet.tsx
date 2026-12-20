@@ -3,7 +3,7 @@ import { GestureRecognizerState, PanGestureRecognizer, ScrollView, ScrollViewCon
   useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
 import { scheme } from '../../src/theme/scheme';
 import { shape } from '../../src/theme/material';
-import { Pressable } from './layout';
+import { Pressable, SheetHandle } from './layout';
 import { useStrings } from './locale';
 import { useEntrance } from './Motion';
 
@@ -44,9 +44,7 @@ export function RouteSheet({ height, header, children, footer, action, onClose, 
         paddingLeft: insets.left, paddingRight: insets.right, overflow: 'hidden' }}
         style={{ background: scheme.surfaceContainer, cornerRadius: 32, maskedCorners: ['topLeft', 'topRight'] }}>
         <View gestureRecognizers={[pan]} layout={{ paddingHorizontal: 20, paddingBottom: 16 }}>
-          <View layout={{ height: 24, justifyContent: 'center', alignItems: 'center' }}>
-            <View layout={{ width: 36, height: 4 }} style={{ background: scheme.outlineVariant, cornerRadius: 2 }} />
-          </View>
+          <SheetHandle />
           {header}
         </View>
         <ScrollView layout={{ flex: 1 }} contentInsetAdjustmentBehavior="never">

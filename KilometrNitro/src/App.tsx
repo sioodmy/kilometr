@@ -43,7 +43,7 @@ import { useKilometrNavigation, useKilometrRoute, type Routes } from './navigati
 import { CityPicker, OnboardingPermissions, Welcome } from './Onboarding';
 import { ConnectionDetails, Connections, Planner, PlannerSearch, SavedTrips } from './Planner';
 import { Timetable } from './Offline';
-import { TransferProtection } from './TransferProtection';
+import { TransferAlert, TransferProtection } from './TransferProtection';
 import { Departures, Lines, LineTimetable } from './Timetables';
 import { DepartureAlarm } from './DepartureAlarm';
 import { Article, News } from './News';
@@ -458,11 +458,11 @@ export function App() {
         <Stack.Screen name="Line" component={LineTimetable} options={{ headerShown: false }} />
         <Stack.Screen name="TransferProtection" component={TransferProtection} options={{
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.85],
-          sheetGrabberVisible: true, sheetCornerRadius: 28,
+          sheetGrabberVisible: false, sheetCornerRadius: 28,
         }} />
         <Stack.Screen name="Departures" component={Departures} options={({ route }) => ({
-          headerShown: false, presentation: 'modal', sheetAllowedDetents: [route.params.fullscreen ? 1 : 0.74],
-          sheetGrabberVisible: !route.params.fullscreen, sheetCornerRadius: route.params.fullscreen ? 0 : 28,
+          headerShown: false, presentation: 'modal', sheetAllowedDetents: [route.params.fullscreen ? 1 : 0.77],
+          sheetGrabberVisible: false, sheetCornerRadius: route.params.fullscreen ? 0 : 28,
         })} />
         <Stack.Screen name="News" component={News} options={{ headerShown: false }} />
         <Stack.Screen name="Article" component={Article} options={{ headerShown: false }} />
@@ -483,6 +483,7 @@ export function App() {
         <Stack.Screen name="LinkError" component={LinkErrorScreen}
           options={{ headerShown: false, presentation: 'modal' }} />
       </Stack.Navigator>
+      <TransferAlert onOpen={() => navigator.current?.navigate('TransferProtection')} />
     </NavigationContainer>
   );
 }
