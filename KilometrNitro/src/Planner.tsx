@@ -11,7 +11,7 @@ import { consumePendingBoardedOrigin } from '../../src/services/boardedOriginSel
 import { isDepartureAlarmSupported, useDepartureAlarm } from '../../src/services/departureAlarm';
 import { ensureNationalTimetable, nationalTimetableReady } from '../../src/services/nationalTimetable';
 import { RailDownload } from './RailInfo';
-import { TicketTile } from './RailTicket';
+import { RailTicketPanel, TicketTile, useRailTicket } from './RailTicket';
 import { liveTracker } from '../../src/services/liveTracker';
 import { updateTrackedConnection } from '../../src/services/notifications/tripMonitor';
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
@@ -26,7 +26,7 @@ import { getSettingsSync, useTransferThresholds, useWalkSpeedMps } from '../../s
 import { useRailLiveConnections } from '../../src/services/useRailLiveConnections';
 import { buildRoutesLink, mergeWidgetSnapshot } from '../../src/services/widgetSnapshot';
 import { deleteOfflineMap, downloadOfflineMap, getOfflineMapState } from '../../src/services/offlineMap';
-import { FavoritesService, LocationService, RoutingService, SearchService, isIntercityRouteQuery, rememberPlannedConnection } from '../../src/services/api';
+import { FavoritesService, LocationService, RoutingService, SearchService, isIntercityRouteQuery, rememberPlannedConnection, subscribeSavedRoutes } from '../../src/services/api';
 import type { SavedPlace, SavedRoute, SmartDestination } from '../../src/types/models';
 import type { BoardedTripOrigin, Connection, RouteQuery, Suggestion } from '../../src/types/models';
 import { scheme } from '../../src/theme/scheme';
@@ -1088,6 +1088,8 @@ export function ConnectionDetails() {
   const { params } = useKilometrRoute<'Connection'>();
   const { trip } = useTrackedTrip();
   const [sharing, setSharing] = useState<SharedConnection>();
+  const [ticketConnection, setTicketConnection] = useState<Connection>();
+  const closeTicket = useCallback(() => setTicketConnection(undefined), []);
   const [selected, setSelected] = useState(params.connection);
   const [swapped, setSwapped] = useState<Connection>();
   const [delays, setDelays] = useState(() => liveTracker.getTripDelays());
@@ -1102,6 +1104,9 @@ export function ConnectionDetails() {
   const [live] = useRailLiveConnections(base, delays, focused);
   const isTracked = trip && (trip.id === selected.id || trip.id === swapped?.id);
   const connection = isTracked ? trip.connection : live ?? base[0];
+  const showTicket = connection.legs.some(isTrainLeg);
+  const showProtection = hasTransfer(connection) && !(trip?.sharedJourney && (isTracked || trip.id === connection.id));
+  const railTicket = useRailTicket(ticketConnection ?? (showTicket ? connection : undefined));
   const { swapStates, swapLeg, retryLeg } = useLegAlternatives({
     connection, routeKey: selected.id, tripDelays: delays, ready: focused && settled,
     onApplySwap: (next) => {
@@ -1177,10 +1182,14 @@ export function ConnectionDetails() {
   useEffect(() => {
     let active = true;
     setSaved(false);
-    void RoutingService.isRouteSaved(connection.id).then((value) => {
-      if (active) setSaved(value);
-    }).catch(() => undefined);
-    return () => { active = false; };
+    const refresh = () => {
+      void RoutingService.isRouteSaved(connection.id).then((value) => {
+        if (active) setSaved(value);
+      }).catch(() => undefined);
+    };
+    refresh();
+    const unsubscribe = subscribeSavedRoutes(refresh);
+    return () => { active = false; unsubscribe(); };
   }, [connection.id]);
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
@@ -1210,9 +1219,11 @@ export function ConnectionDetails() {
             setSwapped(undefined);
             setSelected(next);
           }} />}
-        {(hasTransfer(connection) || connection.legs.some(isTrainLeg)) && <View layout={{ flexDirection: 'row', gap: 8 }}>
-          {connection.legs.some(isTrainLeg) && <View layout={{ flex: 1 }}><TicketTile connection={connection} /></View>}
-          {hasTransfer(connection) && <View layout={{ flex: 1 }}>
+        {(showTicket || showProtection) && <View layout={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
+          {showTicket && <View layout={{ flex: 1, minWidth: 0 }}>
+            <TicketTile connection={connection} ticket={railTicket.ticket} onPress={() => setTicketConnection(connection)} />
+          </View>}
+          {showProtection && <View layout={{ flex: 1, minWidth: 0 }}>
             <TripTracking guard connection={connection} trackedId={isTracked ? trip.id : undefined} />
           </View>}
         </View>}
@@ -1228,6 +1239,7 @@ export function ConnectionDetails() {
         {settled && <RouteReliability connection={connection} city={city} />}
       </Page>
       {sharing && <ShareSheet journey={sharing} onClose={() => setSharing(undefined)} />}
+      {ticketConnection && <RailTicketPanel connection={ticketConnection} {...railTicket} onClose={closeTicket} sheet />}
     </View>
   );
 }

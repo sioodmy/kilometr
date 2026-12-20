@@ -13,10 +13,9 @@ import { useKilometrNavigation } from './navigation';
 import { formatSlackLabel, sanitizeFreshness, transferTitle, transferTone } from '../../src/services/notifications/transferPresentation';
 import { hasTransfer } from '../../src/services/notifications/transferTypes';
 import type { Connection } from '../../src/types/models';
-import { Text, View } from 'nitro-ui-renderer';
 import { scheme } from '../../src/theme/scheme';
-import { Action, Pressable } from './layout';
-import { Icon } from './icons';
+import { Action } from './layout';
+import { JourneyActionTile } from './Controls';
 import { useStrings } from './locale';
 import { requestForegroundPermissionsAsync } from './platform/location';
 import { Linking } from './platform/runtime';
@@ -91,26 +90,17 @@ export function TripTracking({ connection, trackedId = connection.id, shared = f
     : formatSlackLabel(state, s) ?? s.travelDeck.protectionWatching;
   return (
     <>
-      {guard && <Pressable label={protectedTrip ? s.transferGuard.active : s.transferGuard.start} selected={protectedTrip}
+      {guard && <JourneyActionTile label={protectedTrip ? s.transferGuard.active : s.transferGuard.start}
+        title={title} detail={protectedTrip ? hint : s.travelDeck.protectionEnable}
+        icon="shield" selected={protectedTrip}
+        iconBackground={tone === 'danger' ? scheme.errorContainer : tone === 'warning' ? scheme.warningContainer
+          : protectedTrip ? scheme.primaryContainer : scheme.surfaceContainerHigh}
+        iconColor={tone === 'danger' ? scheme.onErrorContainer : tone === 'warning' ? scheme.onWarningContainer
+          : protectedTrip ? scheme.primary : scheme.onSurfaceVariant}
         disabled={busy} onPress={() => {
           if (protectedTrip) nav.push('TransferProtection');
           else void changeTracking(true);
-        }} layout={{ flexDirection: 'row', alignItems: 'center', padding: 14, gap: 12 }}
-        style={{ background: scheme.surfaceContainer, cornerRadius: 24 }}>
-        <View layout={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center' }}
-          style={{ background: tone === 'danger' ? scheme.errorContainer : tone === 'warning' ? scheme.warningContainer
-            : protectedTrip ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: 16 }}>
-          <Icon name="shield" color={tone === 'danger' ? scheme.onErrorContainer : tone === 'warning' ? scheme.onWarningContainer
-            : protectedTrip ? scheme.primary : scheme.onSurfaceVariant} />
-        </View>
-        <View layout={{ flex: 1, gap: 3 }}>
-          <Text fontSize={15} fontWeight="bold" color={scheme.onSurface}>{title}</Text>
-          <Text fontSize={12} color={scheme.onSurfaceVariant}>
-            {protectedTrip ? hint : s.travelDeck.protectionEnable}
-          </Text>
-        </View>
-        <Icon name="chevron-right" size={18} />
-      </Pressable>}
+        }} />}
       {!guard && <Action icon={active ? 'notifications-off' : 'notifications-active'}
         title={active ? s.share.followActiveTitle : s.share.follow}
         detail={active && progress ? progress.nextStop ?? progress.stopName : shared ? s.share.followHint : undefined}

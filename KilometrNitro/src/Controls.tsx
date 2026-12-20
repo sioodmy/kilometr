@@ -163,6 +163,35 @@ export function Divider() {
   return <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant }} />;
 }
 
+export function JourneyActionTile({ title, detail, label, icon, iconColor, iconBackground,
+  tonal = false, selected = false, disabled = false, onPress }: {
+  title: string;
+  detail: string;
+  label?: string;
+  icon: IconName;
+  iconColor: string;
+  iconBackground?: string;
+  tonal?: boolean;
+  selected?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  const color = tonal ? scheme.onPrimaryContainer : scheme.onSurface;
+  const secondary = tonal ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+  return (
+    <Pressable label={label ?? `${title}. ${detail}`} onPress={onPress} selected={selected} disabled={disabled}
+      layout={{ flexGrow: 1, minHeight: 70, flexDirection: 'row', alignItems: 'center', padding: 12, gap: 8 }}
+      style={{ background: tonal ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: 24 }}>
+      <IconWell icon={icon} size={38} radius={14} color={iconColor} background={iconBackground} />
+      <View layout={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <Text fontSize={15} fontWeight="bold" color={color}>{title}</Text>
+        <Text fontSize={12} color={secondary}>{detail}</Text>
+      </View>
+      <Icon name="chevron-right" size={18} color={secondary} />
+    </Pressable>
+  );
+}
+
 export function IconWell({ icon, size = 40, iconSize = 20, background = scheme.surfaceContainerHigh, color = scheme.primary, radius }: {
   icon: IconName;
   size?: number;

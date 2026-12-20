@@ -40,7 +40,7 @@ export function NativeRoute() {
           : alarm?.connectionId === id ? alarm.connection : (await RoutingService.getConnectionById(id))?.connection;
         if (!connection) throw new Error('Trip is unavailable');
         if (active) {
-          if (link.searchParams.get('action') === 'ticket') navigation.replace('RailTicket', { connection, inspect: true });
+          if (link.searchParams.get('action') === 'ticket') navigation.replace('RailTicket', { connection });
           else navigation.replace('Connection', { connection });
         }
         return;
