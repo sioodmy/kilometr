@@ -13,7 +13,8 @@ import { ensureNationalTimetable, nationalTimetableReady } from '../../src/servi
 import { RailDownload } from './RailInfo';
 import { RailTicketPanel, TicketTile, useRailTicket } from './RailTicket';
 import { liveTracker } from '../../src/services/liveTracker';
-import { updateTrackedConnection } from '../../src/services/notifications/tripMonitor';
+import { ensureNotificationPermission, openNotificationSettings } from '../../src/services/notifications/permissions';
+import { getTrackedTripSync, stopTracking, updateTrackedConnection } from '../../src/services/notifications/tripMonitor';
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
 import { isTrainLeg } from '../../src/services/railIdentity';
 import { getSmartDestinationsForLocation, loadCachedSmartDestinations, recordTripSearch, saveCachedSmartDestinations } from '../../src/services/smartRanker';
@@ -42,7 +43,7 @@ import { ShareSheet } from './ShareSheet';
 import { createSharedConnection, type SharedConnection } from '../../src/sharing/connection';
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
 import { hasTransfer } from '../../src/services/notifications/transferTypes';
-import { TripTracking } from './TripTracking';
+import { startConnectionTracking, TripTracking } from './TripTracking';
 import { routeQuery } from './routeQuery';
 import { departurePreview, getDeparturePreviews, rememberDeparturePreviews } from './departurePreview';
 import { availableTransitModes, filterConnections, type ModeFilter, type TransferFilter } from '../../src/services/routing/routeFilters';
@@ -1119,6 +1120,10 @@ export function ConnectionDetails() {
   const nav = useKilometrNavigation();
   const city = useActiveCityId();
   const [saved, setSaved] = useState(false);
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinError, setPinError] = useState<'storage' | 'notification' | 'tracking'>();
+  const pinInFlight = useRef(false);
+  const pinned = saved || Boolean(isTracked);
   const alarm = useDepartureAlarm();
   const currentAlarm = alarm?.connectionId === connection.id ? alarm : null;
   const openMap = useCallback((stageId?: string) => nav.push('TripMap', { connection, stageId }), [connection, nav]);
@@ -1191,6 +1196,35 @@ export function ConnectionDetails() {
     const unsubscribe = subscribeSavedRoutes(refresh);
     return () => { active = false; unsubscribe(); };
   }, [connection.id]);
+
+  async function togglePin() {
+    if (pinInFlight.current) return;
+    pinInFlight.current = true;
+    setPinBusy(true);
+    setPinError(undefined);
+    try {
+      try {
+        if (pinned) await RoutingService.deleteSavedRoute(connection.id);
+        else await RoutingService.saveRoute(connection);
+      } catch {
+        setPinError('storage');
+        return;
+      }
+      if (pinned) {
+        if (isTracked && getTrackedTripSync()?.id === trip.id) await stopTracking();
+      } else if (await ensureNotificationPermission()) {
+        await startConnectionTracking(connection);
+      } else {
+        setPinError('notification');
+      }
+    } catch {
+      setPinError('tracking');
+    } finally {
+      pinInFlight.current = false;
+      setPinBusy(false);
+    }
+  }
+
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <ScreenHeader title={s.routeDetails.title} back={nav.goBack}>
@@ -1201,15 +1235,18 @@ export function ConnectionDetails() {
         {isDepartureAlarmSupported() && connection.legs.some((leg) => leg.mode !== 'walk') &&
           <IconButton grouped icon="alarm" label={currentAlarm ? s.alarm.edit : s.alarm.set} selected={Boolean(currentAlarm)}
             onPress={() => nav.push('DepartureAlarm', { connection })} />}
-        <IconButton grouped icon="push-pin" label={saved ? s.home.unpinRouteA11y(connection.toTitle) : s.home.pinRouteA11y(connection.toTitle)}
-          selected={saved} onPress={() => {
-            const toggle = saved ? RoutingService.deleteSavedRoute(connection.id) : RoutingService.saveRoute(connection);
-            void toggle.then(() => setSaved(!saved)).catch(() => undefined);
-          }} />
+        {connection.legs.length > 0 &&
+          <IconButton grouped icon="push-pin" label={pinned ? s.home.unpinRouteA11y(connection.toTitle) : s.home.pinRouteA11y(connection.toTitle)}
+            selected={pinned} disabled={pinBusy} onPress={() => { void togglePin(); }} />}
       </ScreenHeader>
       <Page scrollRef={page} onScroll={focused ? onDetailsScroll : undefined}
         horizontal={14} gap={14} top={4}>
         <Reveal key={selected.id} y={7}><ConnectionSummary connection={connection} /></Reveal>
+        {pinError === 'notification' &&
+          <Action icon="notifications" title={s.routes.notifOffTitle} detail={s.compass.openSettingsA11y}
+            onPress={() => { void openNotificationSettings(); }} />}
+        {pinError === 'storage' && <Caption text={s.common.storageFailTitle} />}
+        {pinError === 'tracking' && <Caption text={s.routes.trackFailTitle} />}
         {currentAlarm && <Action icon="alarm" title={s.alarm.title} detail={s.alarm.ringsAt(currentAlarm.time)} selected
           onPress={() => nav.push('DepartureAlarm', { connection })} />}
         {params.options && params.options.length > 1 && <ConnectionVariants options={params.options} selectedId={selected.id}
