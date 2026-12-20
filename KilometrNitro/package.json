@@ -3,7 +3,7 @@
     "app-offlinefiles": "workspace:*",
     "app-raptorruntime": "workspace:*",
     "app-systempreferences": "workspace:*",
-    "fflate": "0.8.2",
+    "fflate": "0.8.3",
     "nitro-links": "0.6.1",
     "nitro-mmkv": "0.6.1",
     "nitro-sqlite": "11.0.0-alpha.2",
