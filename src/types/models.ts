@@ -175,6 +175,7 @@ export type DelayConfidence = 'live' | 'estimated' | 'untracked' | 'scheduled';
 
 export interface Leg {
   id: string;
+  cityId?: string;
   geometry?: [number, number][];
   mode: LegMode;
   /** e.g. "4", "K", "D" - undefined for walk */

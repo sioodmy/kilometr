@@ -51,12 +51,14 @@ import { RouteSheet } from './RouteSheet';
 import { TripTime } from './TripTime';
 import { RouteReliability } from './RouteReliability';
 import { ConnectionCard, ConnectionSummary, ConnectionVariants, LegCard, RouteControls, ScreenHeader } from './ConnectionVisuals';
-import { RouteMapCard } from './Maps';
+import { hasPreloadedRoutePreview, preloadRoutePreview, RouteMapCard } from './Maps';
 import { ConnectionPeek } from './ConnectionPeek';
 import { HomePull } from './HomePull';
 import { Reveal } from './Motion';
 import { HomeDock, HomeTabs, HomeTopBar, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
 import { SearchSheet } from './SearchSheet';
+import { CityTimetableDownload, searchCityScope, useSearchCityReady } from './CityTimetableDownload';
+import { scopedRouteCities } from '../../src/services/routing/query';
 import { Icon, modeIcons, type IconName } from './icons';
 
 function Caption({ text }: { text: string }) {
@@ -114,6 +116,8 @@ export function LocationPicker({
 }) {
   const s = useStrings();
   const [query, setQuery] = useState('');
+  const targetCity = searchCityScope(query, cityId);
+  const targetReady = useSearchCityReady(query, cityId);
   const [state, setState] = useState<SearchState>({ items: [], status: 'loading' });
   useEffect(() => {
     if (selected) return;
@@ -132,7 +136,7 @@ export function LocationPicker({
       active = false;
       SearchService.cancel(scope);
     };
-  }, [cityId, query, scope, selected]);
+  }, [cityId, query, scope, selected, targetReady]);
 
   if (selected) {
     return <Action icon="location-on" title={selected.title} detail={selected.address} onPress={() => onSelect(undefined)} />;
@@ -141,6 +145,7 @@ export function LocationPicker({
   return (
     <View layout={{ gap: 8 }}>
       <SearchField label={label} value={query} onChange={setQuery} autoFocus={autoFocus} />
+      {targetCity && state.items.length === 0 && <CityTimetableDownload key={targetCity} cityId={targetCity} onlyMissing />}
       {state.status !== 'loading' && state.items.length === 0 && (
         <View layout={{ paddingHorizontal: 22, paddingVertical: 28, gap: 12, alignItems: 'center', borderWidth: 0.5 }}
           style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
@@ -152,7 +157,7 @@ export function LocationPicker({
             {state.status === 'failed' ? s.search.errorTitle : trimmed ? s.search.noResultsFor(trimmed) : s.search.emptyTitle}
           </Text>
           <Text fontSize={type.bodyMedium.fontSize} lineHeight={20} textAlign="center" color={scheme.onSurfaceVariant}>
-            {state.status === 'failed' ? s.search.errorHint : trimmed ? s.search.noResultsHint(cityId) : s.search.emptyHint}
+            {state.status === 'failed' ? s.search.errorHint : trimmed ? s.search.noResultsHint(targetCity ?? cityId) : s.search.emptyHint}
           </Text>
         </View>
       )}
@@ -293,6 +298,8 @@ export function Planner() {
     void SearchService.recent().then(setHistory).catch(() => undefined);
   }, [sheet, city]);
 
+  const targetReady = useSearchCityReady(sheet ? query : '', city);
+
   useEffect(() => {
     if (!sheet) return;
     const seq = query.trim();
@@ -321,7 +328,7 @@ export function Planner() {
       active = false;
       SearchService.cancel('nitro-home-sheet');
     };
-  }, [sheet, query, from, city]);
+  }, [sheet, query, from, city, targetReady]);
 
   useEffect(() => {
     navigation.setOptions({
@@ -635,7 +642,7 @@ function OfflineMaps({ cityId }: { cityId: CityId }) {
   );
 }
 
-type ResultState = { connections: Connection[]; loading: boolean; issue?: 'rail' | 'local' | 'failed' };
+type ResultState = { connections: Connection[]; loading: boolean; issue?: 'rail' | 'local' | 'failed' | 'trains'; missingCities?: CityId[] };
 
 export function Connections() {
   const { params } = useKilometrRoute<'Connections'>();
@@ -660,6 +667,7 @@ export function Connections() {
   const [gpsIssue, setGpsIssue] = useState<'outside' | 'unavailable'>();
   const gpsTicket = useRef(0);
   const city = useActiveCityId();
+  const editTargetReady = useSearchCityReady(editing ? editQuery : '', city);
   const [editRecent, setEditRecent] = useState<Suggestion[]>([]);
   const [liveOnly, setLiveOnly] = useState(false);
   const revision = useRef(0);
@@ -702,7 +710,7 @@ export function Connections() {
       active = false;
       SearchService.cancel('nitro-route-sheet');
     };
-  }, [editing, editQuery]);
+  }, [editing, editQuery, editTargetReady]);
 
   useEffect(() => {
     let active = true;
@@ -724,6 +732,21 @@ export function Connections() {
     }
     update({ connections: [], loading: true });
     void (async () => {
+      const scoped = scopedRouteCities(query);
+      if (scoped) {
+        const ids = [...new Set([scoped.from, scoped.to])].filter((id): id is CityId => id !== undefined);
+        const { hasCityDb } = await import('../../src/services/gtfsDatabase');
+        const ready = await Promise.all(ids.map(hasCityDb));
+        const missingCities = ids.filter((_, index) => !ready[index]);
+        if (missingCities.length) {
+          update({ connections: [], loading: false, issue: 'local', missingCities });
+          return;
+        }
+        if (query.trainsEnabled === false && isIntercityRouteQuery(query)) {
+          update({ connections: [], loading: false, issue: 'trains' });
+          return;
+        }
+      }
       if (isIntercityRouteQuery(query)) {
         if (!(await nationalTimetableReady())) {
           if (!active) return;
@@ -731,12 +754,14 @@ export function Connections() {
           update({ connections: [], loading: false, issue: 'rail' });
           return;
         }
-        const connections = await RoutingService.getConnections(query);
+        const connections = await RoutingService.getConnections(query, (partial) => {
+          update({ connections: partial, loading: true });
+        });
         finish(connections);
       } else {
         const { hasCityDb } = await import('../../src/services/gtfsDatabase');
         const { getActiveCityIdSync } = await import('../../src/services/cityStore');
-        if (!(await hasCityDb(getActiveCityIdSync()))) {
+        if (!scoped && !(await hasCityDb(getActiveCityIdSync()))) {
           update({ connections: [], loading: false, issue: 'local' });
           return;
         }
@@ -833,6 +858,21 @@ export function Connections() {
     filterConnections(liveConnections, transferFilter, liveOnly, modeFilter), walkMps, thresholds,
   ), [liveConnections, transferFilter, liveOnly, modeFilter, walkMps, thresholds]);
 
+  const resultsView = useRef<ViewRef>(null);
+  const nextPreview = groups[0]?.primary;
+  const nextPreviewRef = useRef(nextPreview);
+  nextPreviewRef.current = nextPreview;
+  const nextPreviewId = nextPreview?.id;
+  useEffect(() => {
+    if (!focused || result.loading || !nextPreviewId) return;
+    const timer = setTimeout(() => {
+      const first = nextPreviewRef.current;
+      const width = resultsView.current?.getFrame().width ?? 0;
+      if (first && width > 64) preloadRoutePreview(first, city, width - 64);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [city, focused, nextPreviewId, result.loading]);
+
   function openConnection(group: ConnectionGroup, connection: Connection) {
     rememberPlannedConnection(connection);
     navigation.push('Connection', { connection, options: group.options });
@@ -853,7 +893,7 @@ export function Connections() {
   }
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+    <View ref={resultsView} layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <ScreenHeader title={s.routes.title} back={navigation.goBack}>
         {result.connections.length > 0 && !result.loading && (
           <View layout={{ paddingHorizontal: 10, paddingVertical: 5 }}>
@@ -888,7 +928,9 @@ export function Connections() {
         {result.loading && <Caption text={s.routes.searching} />}
         {result.issue === 'failed' && <Action title={s.common.retry} detail={s.routes.calcFail} onPress={() => setRetry(retry + 1)} />}
         {result.issue === 'rail' && <RailDownload onReady={railReady} />}
-        {result.issue === 'local' && (
+        {result.issue === 'trains' && <Caption text={s.settings.cityTrainsRequired} />}
+        {result.missingCities?.map((id) => <CityTimetableDownload key={id} cityId={id} onReady={railReady} />)}
+        {result.issue === 'local' && !result.missingCities && (
           <Action title={s.routes.downloadAction}
             detail={s.routes.noTimetable}
             onPress={() => navigation.push('Timetable')} />
@@ -1096,7 +1138,8 @@ export function ConnectionDetails() {
   const [delays, setDelays] = useState(() => liveTracker.getTripDelays());
   const [focused, setFocused] = useState(false);
   const [settled, setSettled] = useState(false);
-  const [previewReady, setPreviewReady] = useState(false);
+  const city = useActiveCityId();
+  const [previewReady, setPreviewReady] = useState(() => hasPreloadedRoutePreview(params.connection, city));
   const page = useRef<ComponentRef<typeof ScrollView>>(null);
   const mapPreview = useRef<ViewRef>(null);
   const scrollIdleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -1118,7 +1161,6 @@ export function ConnectionDetails() {
   });
   const s = useStrings();
   const nav = useKilometrNavigation();
-  const city = useActiveCityId();
   const [saved, setSaved] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState<'storage' | 'notification' | 'tracking'>();

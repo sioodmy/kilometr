@@ -15,6 +15,7 @@ import { getCurrentPositionAsync, getForegroundPermissionsAsync, requestForegrou
 import { AppState, Linking } from './platform/runtime';
 import { useFocusEffect } from './platform/focus';
 import { Icon, type IconName } from './icons';
+import { CityTimetableDownload } from './CityTimetableDownload';
 import { useEntrance, WelcomeLogo } from './Motion';
 import routeArrow from './assets/route-arrow.svg';
 
@@ -372,7 +373,10 @@ export function CityPicker() {
         <OnboardingButton label={picked ? s.onboarding.cityNextWith(s.city.name(picked)) : s.onboarding.cityPickPrompt}
           disabled={!picked || busy} onPress={confirm} />
       ) : picked && (
-        <Action title={s.city.name(picked)} selected disabled={busy} onPress={confirm} />
+        <View layout={{ gap: 4 }}>
+          <CityTimetableDownload key={picked} cityId={picked} />
+          <Action title={s.settings.citySwitchAction(s.city.name(picked))} selected disabled={busy} onPress={confirm} />
+        </View>
       )}
     </View>
   );

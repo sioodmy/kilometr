@@ -20,7 +20,7 @@ import {
   findCachedConnection,
 } from './offlineCache';
 import { hasSeenOnboarding } from './onboarding';
-import { needsIntercity, toPlanOptions } from './routing/query';
+import { needsIntercity, scopedRouteCities, toPlanOptions } from './routing/query';
 import { getCurrentLocationSnapshot, seedCurrentLocation } from './currentLocation';
 import { normalizeConnectionId } from './routing/connectionIdentity';
 import { distanceMeters } from '../gtfs/geo';
@@ -365,6 +365,7 @@ export function rememberPlannedConnection(connection: Connection): void {
  * `polska`). Używane przez UI do karty pobrania rozkładu kolejowego.
  */
 export function isIntercityRouteQuery(query: {
+  fromId?: string;
   fromLat: number;
   fromLon: number;
   toLat: number;
@@ -400,7 +401,7 @@ export const RoutingService: IRoutingService = {
       // Podróże między miastami: noga miejska + pociąg z bazy `polska`.
       if (needsIntercity(query)) {
         const { planIntercity } = await import('./routing/intercity');
-        const { connections } = await planIntercity(toPlanOptions(query));
+        const { connections } = await planIntercity(toPlanOptions(query, progress));
         remember(connections);
         if (query.departureTimeSec === undefined && query.arriveBySec === undefined && !query.boardedTrip) {
           void saveConnections(query, connections);
@@ -415,7 +416,17 @@ export const RoutingService: IRoutingService = {
       }
 
       const { planConnections } = await import('./routing/engine');
-      const connections = await planConnections(toPlanOptions(query, progress));
+      const scope = scopedRouteCities(query);
+      const options = toPlanOptions(query, progress);
+      let connections: Connection[];
+      if (scope?.from) {
+        const { hasCityDb } = await import('./gtfsDatabase');
+        if (!(await hasCityDb(scope.from))) return [];
+        const { getCityRoutingStore } = await import('./routing/store');
+        connections = await planConnections(options, await getCityRoutingStore(scope.from));
+      } else {
+        connections = await planConnections(options);
+      }
 
       remember(connections);
 

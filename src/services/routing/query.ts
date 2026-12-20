@@ -1,4 +1,6 @@
 import type { Connection, RouteQuery } from '../../types/models';
+import { getActiveCityIdSync } from '../cityStore';
+import { parseCityStopId } from '../cityRouteScope';
 import { isOutsideServiceArea } from '../serviceArea';
 import type { PlanOptions } from './engine';
 
@@ -9,8 +11,23 @@ import type { PlanOptions } from './engine';
  * granicach aktywnego miasta zostaje na zwykłym wyszukiwaniu (KD siedzi
  * w bazie miasta i dojazd tramwajem liczy ten sam silnik).
  */
-export function needsIntercity(query: Pick<RouteQuery, 'fromLat' | 'fromLon' | 'toLat' | 'toLon' | 'trainsEnabled' | 'boardedTrip'>): boolean {
-  // Wyłączone pociągi w ustawieniach = nie planujemy kolei między miastami.
+type EndpointQuery = Pick<RouteQuery, 'fromLat' | 'fromLon' | 'toLat' | 'toLon' | 'boardedTrip'> &
+  Partial<Pick<RouteQuery, 'fromId' | 'toId'>>;
+
+export function scopedRouteCities(query: EndpointQuery) {
+  const from = parseCityStopId(query.fromId);
+  const to = parseCityStopId(query.toId);
+  if (!from && !to) return;
+  const active = getActiveCityIdSync();
+  return {
+    from: from?.cityId ?? (query.boardedTrip || !isOutsideServiceArea(query.fromLat, query.fromLon) ? active : undefined),
+    to: to?.cityId ?? (!isOutsideServiceArea(query.toLat, query.toLon) ? active : undefined),
+  };
+}
+
+export function needsIntercity(query: EndpointQuery & Pick<RouteQuery, 'trainsEnabled'>): boolean {
+  const scoped = scopedRouteCities(query);
+  if (scoped) return scoped.from !== scoped.to;
   if (query.trainsEnabled === false) return false;
   const destOutside = isOutsideServiceArea(query.toLat, query.toLon);
   const originOutside = query.boardedTrip ? false : isOutsideServiceArea(query.fromLat, query.fromLon);
