@@ -160,14 +160,14 @@ capture() {
     local width
     width="$(adb shell wm size | sed -nE 's/.*size: ([0-9]+)x.*/\1/p' | tail -1)"
     adb shell input tap "$((width * 68 / 100))" "$((width * 18 / 100))" || return
+    sleep 2
+    snapshot "$label-share" || return
   else
     tap_control "$label-details" '^(share journey|udostępnij połączenie)$' || return
-  fi
-  find_control "$label-share" '^(share card and link|udostępnij kartę i link)$' >/dev/null || return
-  snapshot "$label-share" || return
-  adb shell input keyevent BACK || return
-  find_control "$label-return" '^(share journey|udostępnij połączenie)$' >/dev/null || return
-  if [[ "$label" == nitro ]]; then
+    find_control "$label-share" '^(share card and link|udostępnij kartę i link)$' >/dev/null || return
+    snapshot "$label-share" || return
+    adb shell input keyevent BACK || return
+    find_control "$label-return" '^(share journey|udostępnij połączenie)$' >/dev/null || return
     local size width height
     size="$(adb shell wm size | sed -nE 's/.*size: ([0-9]+x[0-9]+).*/\1/p' | tail -1)"
     width="${size%x*}"

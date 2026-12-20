@@ -143,9 +143,12 @@ class HybridJourneyLinks : HybridJourneyLinksSpec() {
       val path = checkNotNull(Uri.parse(uri).path)
       val file = File(path).canonicalFile
       val shareUri = FileProvider.getUriForFile(context, "${context.packageName}.exports", file)
-      val send = Intent(Intent.ACTION_SEND).setType(mimeType)
-        .putExtra(Intent.EXTRA_STREAM, shareUri)
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      val send = if (mimeType == "application/pdf" && file.parentFile == File(context.filesDir, "tickets")) {
+        Intent(Intent.ACTION_VIEW).setDataAndType(shareUri, mimeType)
+      } else {
+        Intent(Intent.ACTION_SEND).setType(mimeType).putExtra(Intent.EXTRA_STREAM, shareUri)
+      }
+      send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
       if (message != null) send.putExtra(Intent.EXTRA_TEXT, message)
       context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
       Promise.resolved(Unit)

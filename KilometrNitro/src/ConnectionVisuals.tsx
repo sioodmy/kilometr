@@ -11,7 +11,11 @@ import { formatDistance, formatWalkTime, useTransferThresholds, useWalkSpeedMps 
 import { RoutingService } from '../../src/services/api';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
-import { isTrainLeg, railBadgeLine } from '../../src/services/railIdentity';
+import { isRailAgency } from '../../src/services/railIconPaths';
+import { railLogos } from './assets/rail';
+import { StationAmenities, TrainAmenities } from './RailInfo';
+import { shouldShowStationAmenities } from '../../src/components/stationAmenitiesGate';
+import { inferRailAgency, railAgencyFullName, railDirectionLabel, isTrainLeg, railBadgeLine } from '../../src/services/railIdentity';
 import { formatPlatformLabel } from '../../src/services/platformLabel';
 import { liveTracker } from '../../src/services/liveTracker';
 import { classifyVehicleModel } from '../../src/services/vehicleInfo';
@@ -170,17 +174,21 @@ function Pill({ text, tone = 'neutral', icon }: {
 export function RouteLineBadge({ leg, compact = false, cityId, large = false }: {
   large?: boolean;
   cityId?: string;
-  leg: Pick<Leg, 'mode' | 'line' | 'railAgency' | 'railLine' | 'trainNumber' | 'railColor'>;
+  leg: Pick<Leg, 'mode' | 'line' | 'routeId' | 'railAgency' | 'railLine' | 'trainNumber' | 'railColor'>;
   compact?: boolean;
 }) {
-  const { bg, fg, normalizedLine, resolvedMode } = resolveLineBadgeIdentity({
+  const { bg, fg, normalizedLine, resolvedMode, railAgency } = resolveLineBadgeIdentity({
     mode: leg.mode, line: railBadgeLine(leg), compact, cityId, railColorOverride: leg.railColor,
+    railAgencyOverride: inferRailAgency(leg, cityId),
   });
+  const iconSize = large ? 23 : compact ? 16 : 20;
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: large ? 13 : compact ? 7 : 9,
       minHeight: large ? 40 : compact ? 26 : 34, gap: 5, flexShrink: 0 }}
       style={{ background: bg, cornerRadius: compact ? 8 : 10 }}>
-      <Icon name={modeIcons[resolvedMode]} size={large ? 21 : compact ? 14 : 18} color={fg} />
+      {railAgency && isRailAgency(railAgency)
+        ? <Image image={railLogos[railAgency]} layout={{ width: iconSize, height: iconSize }} style={{ tintColor: fg }} />
+        : <Icon name={modeIcons[resolvedMode]} size={large ? 21 : compact ? 14 : 18} color={fg} />}
       {normalizedLine && <Text fontSize={large ? 20 : compact ? 12 : 14} fontWeight="bold" numberOfLines={1}
         color={fg}>{normalizedLine}</Text>}
     </View>
@@ -197,7 +205,7 @@ function JourneyStrip({ insights, connection }: { insights: ConnectionInsights; 
   const s = useStrings();
   const cityId = useActiveCityId();
   const { steps, segments, pinFinalWalk } = journeyStripModel(insights, false, (leg) => resolveLineBadgeIdentity({
-    mode: leg.mode, line: railBadgeLine(leg), railColorOverride: leg.railColor, compact: true, cityId,
+    mode: leg.mode, line: railBadgeLine(leg), railColorOverride: leg.railColor, railAgencyOverride: inferRailAgency(leg, cityId), compact: true, cityId,
   }).bg);
   if (!steps.length) {
     const meters = connection.legs[0]?.walkM;
@@ -448,14 +456,16 @@ function SummaryTime({ label, time, end }: { label: string; time: string; end?: 
   );
 }
 
-export function LegCard({ leg, children, onHeaderPress }: {
-  leg: Leg; children?: ReactNode; onHeaderPress?: () => void;
+export function LegCard({ leg, legs, index, children, onHeaderPress }: {
+  leg: Leg; legs: Leg[]; index: number; children?: ReactNode; onHeaderPress?: () => void;
 }) {
   const s = useStrings();
   const city = useActiveCityId();
   const walking = leg.mode === 'walk';
+  const speed = useWalkSpeedMps();
+  const agency = inferRailAgency(leg, city);
   const line = walking ? scheme.outline : resolveRailStrokeColor(
-    resolveLineBadgeIdentity({ mode: leg.mode, line: railBadgeLine(leg), railColorOverride: leg.railColor }).bg,
+    resolveLineBadgeIdentity({ mode: leg.mode, line: railBadgeLine(leg), railColorOverride: leg.railColor, railAgencyOverride: agency }).bg,
     scheme.surfaceContainer,
   );
   const delayMin = leg.live || leg.delayConfidence === 'estimated' ? Math.round((leg.delaySec ?? 0) / 60) : 0;
@@ -536,11 +546,16 @@ export function LegCard({ leg, children, onHeaderPress }: {
       : specs?.floor === 'high' ? s.vehicleInfo.highFloor : undefined,
     specs?.ac === 'yes' ? s.vehicleInfo.ac : specs?.ac === 'no' ? s.vehicleInfo.noAc : undefined,
   ].filter(Boolean) as string[];
+  const displayDirection = train ? railDirectionLabel(leg) || leg.toStop : leg.direction || leg.toStop;
+  const carrier = train ? railAgencyFullName(agency) : undefined;
   const lineHeader = (
     <>
       <RouteLineBadge leg={leg} />
-      <Text fontSize={14.5} lineHeight={19} fontWeight="bold" layout={{ flex: 1, minWidth: 0 }}
-        numberOfLines={1} color={scheme.onSurface}>{leg.direction || leg.toStop}</Text>
+      <View layout={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <Text fontSize={14.5} lineHeight={19} fontWeight="bold" numberOfLines={train ? 3 : 1}
+          color={scheme.onSurface}>{displayDirection}</Text>
+        {carrier && <Text fontSize={12} numberOfLines={2} color={scheme.onSurfaceVariant}>{carrier}</Text>}
+      </View>
       {onHeaderPress && <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />}
     </>
   );
@@ -620,6 +635,7 @@ export function LegCard({ leg, children, onHeaderPress }: {
               </View>
             )}
             </View>
+            {train && <TrainAmenities leg={leg} specs={specs} />}
             {liveDetail && (
               <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 9 }}
                 style={{ background: scheme.surfaceContainerLow, cornerRadius: 14 }}>
@@ -649,7 +665,10 @@ export function LegCard({ leg, children, onHeaderPress }: {
             <View layout={{ width: 3, height: 11 }} style={{ background: line }} />
             <View layout={{ width: 12, height: 12 }} style={{ background: line, cornerRadius: shape.full }} />
           </View>
-          <Text fontSize={18} lineHeight={22} fontWeight="bold" layout={{ flex: 1 }} color={scheme.onSurface}>{leg.toStop}</Text>
+          <View layout={{ flex: 1, gap: 7 }}>
+            <Text fontSize={18} lineHeight={22} fontWeight="bold" color={scheme.onSurface}>{leg.toStop}</Text>
+            {shouldShowStationAmenities(legs, index, speed) && <StationAmenities leg={leg} />}
+          </View>
         </View>
       </View>
       {children}

@@ -10,3 +10,4 @@ android/.kotlin/
 android/local.properties
 android/**/build/
 android/**/.cxx/
+src/assets/rail/

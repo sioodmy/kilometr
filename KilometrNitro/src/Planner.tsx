@@ -8,7 +8,9 @@ import { useActiveCityId } from '../../src/services/cityStore';
 import { checkTimetableForUpdates, ensureActiveCityTimetable, getDataStatus, importGtfsFromNetwork, subscribeDataStatus } from '../../src/services/dataManager';
 import { consumePendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
 import { isDepartureAlarmSupported, useDepartureAlarm } from '../../src/services/departureAlarm';
-import { hasNationalDb } from '../../src/services/gtfsDatabase';
+import { ensureNationalTimetable, nationalTimetableReady } from '../../src/services/nationalTimetable';
+import { RailDownload } from './RailInfo';
+import { TicketTile } from './RailTicket';
 import { liveTracker } from '../../src/services/liveTracker';
 import { updateTrackedConnection } from '../../src/services/notifications/tripMonitor';
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
@@ -37,6 +39,7 @@ import { useFocusEffect } from './platform/focus';
 import { ShareSheet } from './ShareSheet';
 import { createSharedConnection, type SharedConnection } from '../../src/sharing/connection';
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
+import { hasTransfer } from '../../src/services/notifications/transferTypes';
 import { TripTracking } from './TripTracking';
 import { routeQuery } from './routeQuery';
 import { availableTransitModes, filterConnections, type ModeFilter, type TransferFilter } from '../../src/services/routing/routeFilters';
@@ -543,37 +546,12 @@ function TimetableStatus() {
 export function Timetable() {
   const s = useStrings();
   const city = useActiveCityId();
-  const [rail, setRail] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
-
-  useEffect(() => { void hasNationalDb().then(setRail); }, []);
-
-  async function syncRail() {
-    setBusy(true);
-    setError(false);
-    try {
-      const { downloadNationalDb, fetchNationalManifest } = await import('../../src/services/timetableSync');
-      const manifest = await fetchNationalManifest();
-      await downloadNationalDb(manifest);
-      setRail(await hasNationalDb());
-    } catch {
-      setError(true);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <Page>
       <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>{s.settings.dataTitle(s.city.operator(city))}</Text>
       <TimetableStatus />
       <Action title={s.settings.downloadReady} onPress={() => { void checkTimetableForUpdates().catch(() => undefined); }} />
-      <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>{s.settings.railTitle}</Text>
-      {busy && <Caption text={s.routes.downloadingPlain} />}
-      {error && <Caption text={s.settings.downloadFailTitle} />}
-      <Action title={rail ? s.settings.downloadReady : s.routes.downloadAction} detail={s.settings.railHint}
-        onPress={() => { if (!busy) void syncRail(); }} />
+      <RailDownload />
       <OfflineMaps cityId={city} />
     </Page>
   );
@@ -716,7 +694,9 @@ export function Connections() {
     update({ connections: [], loading: true });
     void (async () => {
       if (isIntercityRouteQuery(query)) {
-        if (!(await hasNationalDb())) {
+        if (!(await nationalTimetableReady())) {
+          if (!active) return;
+          void ensureNationalTimetable();
           update({ connections: [], loading: false, issue: 'rail' });
           return;
         }
@@ -828,6 +808,7 @@ export function Connections() {
   }
 
   const query = route.current;
+  const railReady = useCallback(() => setRetry((value) => value + 1), []);
   const filterCount = Number(modeFilter !== 'all') + Number(transferFilter !== 'all') + Number(liveOnly);
 
   function reverse() {
@@ -875,12 +856,15 @@ export function Connections() {
           detail={gpsIssue === 'outside' ? s.home.gpsBlockedBodyUnknown(s.city.gen(city)) : s.routes.gpsFailBody} />}
         {result.loading && <Caption text={s.routes.searching} />}
         {result.issue === 'failed' && <Action title={s.common.retry} detail={s.routes.calcFail} onPress={() => setRetry(retry + 1)} />}
-        {(result.issue === 'local' || result.issue === 'rail') && (
+        {result.issue === 'rail' && <RailDownload onReady={railReady} />}
+        {result.issue === 'local' && (
           <Action title={s.routes.downloadAction}
-            detail={result.issue === 'rail' ? s.settings.railTitle : s.routes.noTimetable}
+            detail={s.routes.noTimetable}
             onPress={() => navigation.push('Timetable')} />
         )}
-        {!result.loading && !result.issue && !result.connections.length && <Caption text={s.routes.emptyNone} />}
+        {!result.loading && !result.issue && !result.connections.length && (isIntercityRouteQuery(query)
+          ? <Action icon="train" title={s.intercity.noTrainsTitle} detail={s.intercity.noTrainsHint} onPress={() => setChoosingTime(true)} />
+          : <Caption text={s.routes.emptyNone} />)}
         {filterCount > 0 && result.connections.length > 0 && !groups.length && <Caption text={s.routes.emptyFiltered} />}
         {result.connections.length > 0 && !result.loading && route.current.arriveBySec === undefined && older !== 'empty' && (
           <LoadMorePill icon="expand-less"
@@ -1137,12 +1121,14 @@ export function ConnectionDetails() {
             setSwapped(undefined);
             setSelected(next);
           }} />}
-        <TripTracking guard connection={connection} trackedId={isTracked ? trip.id : undefined} />
-        {connection.legs.some(isTrainLeg) &&
-          <Action icon="confirmation-number" title={s.railTickets.attachedTitle}
-            onPress={() => nav.push('RailTicket', { connection })} />}
-        {connection.legs.map((leg) => (
-          <LegCard key={leg.id + (leg.tripId ?? '')} leg={leg}
+        {(hasTransfer(connection) || connection.legs.some(isTrainLeg)) && <View layout={{ flexDirection: 'row', gap: 8 }}>
+          {connection.legs.some(isTrainLeg) && <View layout={{ flex: 1 }}><TicketTile connection={connection} /></View>}
+          {hasTransfer(connection) && <View layout={{ flex: 1 }}>
+            <TripTracking guard connection={connection} trackedId={isTracked ? trip.id : undefined} />
+          </View>}
+        </View>}
+        {connection.legs.map((leg, index) => (
+          <LegCard key={leg.id + (leg.tripId ?? '')} leg={leg} legs={connection.legs} index={index}
             onHeaderPress={leg.line && leg.routeId
               ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}>
             <LegAlternatives slot={swapStates.get(leg.id)}

@@ -75,7 +75,7 @@ export function SharedJourney() {
             {failed && <Action icon="refresh" title={s.share.retry} detail={s.share.stopsUnavailable} onPress={retry} />}
           </>
         )}
-        {connection.legs.map((leg) => <LegCard key={leg.id} leg={leg} />)}
+        {connection.legs.map((leg, index) => <LegCard key={leg.id} leg={leg} legs={connection.legs} index={index} />)}
         <Action icon="alt-route" title={s.routeDetails.title} onPress={() => nav.push('Connection', { connection })} />
       </Page>
       {sharing && <ShareSheet journey={journey} onClose={() => setSharing(false)} />}

@@ -449,7 +449,10 @@ export function App() {
         <Stack.Screen name="DepartureAlarm" component={DepartureAlarm} options={{
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.9], sheetGrabberVisible: true, sheetCornerRadius: 28,
         }} />
-        <Stack.Screen name="RailTicket" component={RailTicket} options={{ headerShown: false }} />
+        <Stack.Screen name="RailTicket" component={RailTicket} options={({ route }) => ({
+          headerShown: false, presentation: 'modal', sheetAllowedDetents: [route.params.inspect ? 0.9 : 0.54],
+          sheetGrabberVisible: false, sheetCornerRadius: 28,
+        })} />
         <Stack.Screen name="Timetable" component={Timetable} options={{ headerShown: false }} />
         <Stack.Screen name="SavedTrips" component={SavedTrips} options={{ headerShown: false }} />
         <Stack.Screen name="Places" component={Places} options={{ headerShown: false }} />

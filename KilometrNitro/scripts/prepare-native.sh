@@ -9,4 +9,5 @@ if [ "$(uname -s)" = Darwin ]; then
     Modules/RaptorRuntime/Artifacts/KilometrRust.xcframework
 fi
 
+bun scripts/rail-icons.ts
 exec bun run nitro-ui prepare

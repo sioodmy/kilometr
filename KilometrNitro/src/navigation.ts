@@ -13,7 +13,7 @@ export type Routes = {
   Connections: RouteQuery;
   Connection: { connection: Connection; options?: ConnectionGroupOption[] };
   DepartureAlarm: { connection: Connection };
-  RailTicket: { connection: Connection };
+  RailTicket: { connection: Connection; inspect?: boolean };
   Timetable: undefined;
   SavedTrips: undefined;
   Places: undefined;
