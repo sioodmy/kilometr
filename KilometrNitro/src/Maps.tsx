@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TransitMap } from 'app-transitmap';
 import { registerView, ScrollView, ScrollViewContent, Text, View, viewPropsSetters, useSafeAreaInsets, type SharedViewProps } from 'nitro-ui-renderer';
 import { getCity } from '../../src/cities';
-import { distanceMeters, secondsToTimeString, warsawNow } from '../../src/gtfs/geo';
+import { distanceMeters, warsawNow } from '../../src/gtfs/geo';
 import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
 import { routeBridgeKey, routeCenter, toGeoJson } from '../../src/map/routeViewport';
 import { buildNavMapDocument } from '../../src/map/navMapDocument';
 import { buildRouteMapDocument } from '../../src/map/routeMapDocument';
-import { buildLiveVehiclesMapDocument, type LiveMapDelaySegmentItem, type LiveMapInMessage, type LiveMapVehicleItem } from '../../src/map/liveVehiclesMapDocument';
+import { buildLiveVehiclesMapDocument, type LiveMapDelaySegmentItem, type LiveMapInMessage, type LiveMapOutMessage, type LiveMapStopItem, type LiveMapVehicleItem } from '../../src/map/liveVehiclesMapDocument';
 import type { MapInMessage, MapOutMessage, MapRoute, MapStop } from '../../src/map/types';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { setPendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
@@ -15,10 +15,10 @@ import { useCurrentLocation } from '../../src/services/currentLocation';
 import { routeFootLocal } from '../../src/services/footRouter';
 import { fetchBackendDelayHubs } from '../../src/services/kilometrApi';
 import { getLineColors } from '../../src/services/lineIdentity';
-import { buildLiveMapStops, buildSelectedVehicleRoute, getStopDepartureBoard, getVehicleUpcomingBoard, loadLiveMapSchedule } from '../../src/services/liveMapBoard';
+import { buildLiveMapStops, buildSelectedVehicleRoute, getStopDepartureBoard, getVehicleUpcomingBoard, loadLiveMapSchedule, resolveNationalTrainVehicleRoute } from '../../src/services/liveMapBoard';
 import { buildLiveMapDisruptions } from '../../src/services/liveMapDisruptions';
 import { buildLiveMapDelayCorridors, polylineMidpointLonLat, resolveRoadCorridorGeometry } from '../../src/services/liveMapDelays';
-import { liveTracker } from '../../src/services/liveTracker';
+import { liveTracker, type TrackedVehicle } from '../../src/services/liveTracker';
 import { acquireMapServerForRoute, type MapServerLease } from '../../src/services/mapServerLease';
 import { fetchCityNews, loadNewsCache, type MpkNewsItem } from '../../src/services/mpkNews';
 import { navigationTarget, rideNavigation, type NavigationTarget } from '../../src/services/navigationTarget';
@@ -36,15 +36,16 @@ import { useThemeSetting } from '../../src/theme/personalization';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import type { Connection, VehiclePosition } from '../../src/types/models';
-import { Action, IconButton, Page, Pressable } from './layout';
-import { ScreenHeader } from './ConnectionVisuals';
-import { Icon, type IconName } from './icons';
+import { Action, IconButton, Pressable } from './layout';
+import { Icon } from './icons';
 import { Button } from './Controls';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { useFocusEffect } from './platform/focus';
 import { Linking } from './platform/runtime';
 import { MapButtons, StageDeck, useMapVehicle } from './MapTools';
+import { LiveStopBoard, LiveVehicleBoard } from './LiveMapBoards';
+import { LiveMapControls, type LiveModeFilter, normalizeMapSearch, matchesLiveMode } from './LiveMapControls';
 
 type MapHostProps = SharedViewProps & { map: TransitMap; onMessage: (message: string) => void };
 
@@ -333,6 +334,7 @@ export function RouteMapCard({ connection, onOpenMap }: { connection: Connection
 export function LiveMap() {
   const { params } = useKilometrRoute<'LiveMap'>();
   const s = useStrings();
+  useThemeSetting();
   const city = useActiveCityId();
   const center = getCity(city).center;
   const nav = useKilometrNavigation();
@@ -340,14 +342,17 @@ export function LiveMap() {
   const [map] = useState(() => new TransitMap());
   const [revision, setRevision] = useState(0);
   const [ready, setReady] = useState(false);
+  const [rendered, setRendered] = useState(false);
+  const [tilesAvailable, setTilesAvailable] = useState(true);
   const [failure, setFailure] = useState(false);
   const [vehicleId, setVehicleId] = useState<string | null>(null);
   const [stopId, setStopId] = useState<string | null>(null);
   const [disruptionId, setDisruptionId] = useState<string | null>(null);
   const [poiId, setPoiId] = useState<number | null>(null);
-  const [showPois, setShowPois] = useState(false);
+  const [showStops, setShowStops] = useState(true);
+  const [showPois, setShowPois] = useState(true);
   const [showDisruptions, setShowDisruptions] = useState(true);
-  const [showDelays, setShowDelays] = useState(false);
+  const [showDelays, setShowDelays] = useState(true);
   const [delayId, setDelayId] = useState<string | null>(null);
   const [delayHubs, setDelayHubs] = useState<Awaited<ReturnType<typeof fetchBackendDelayHubs>>>(null);
   const [delaySegments, setDelaySegments] = useState<LiveMapDelaySegmentItem[]>([]);
@@ -355,23 +360,31 @@ export function LiveMap() {
   const [pois, setPois] = useState<MapPoiItem[]>([]);
   const [news, setNews] = useState<MpkNewsItem[]>([]);
   const [schedule, setSchedule] = useState<Awaited<ReturnType<typeof loadLiveMapSchedule>>>(null);
-  const [vehicles, setVehicles] = useState<LiveMapVehicleItem[]>([]);
+  const [vehicles, setVehicles] = useState<TrackedVehicle[]>([]);
+  const [liveWaitExpired, setLiveWaitExpired] = useState(false);
+  const [mode, setMode] = useState<LiveModeFilter>('all');
+  const [lineFilter, setLineFilter] = useState<string | null>(null);
+  const [follow, setFollow] = useState(false);
+  const [now, setNow] = useState(() => warsawNow().sec);
+  const [routeStop, setRouteStop] = useState<LiveMapStopItem>();
+  const [nationalRoute, setNationalRoute] = useState<{
+    vehicleId: string;
+    data: NonNullable<Awaited<ReturnType<typeof resolveNationalTrainVehicleRoute>>>;
+  }>();
   const { resources, failed } = useMapResources(null, revision);
   const focused = useRef(false);
 
   useEffect(() => {
     function refresh() {
       if (!focused.current) return;
-      setVehicles(liveTracker.snapshot().map((vehicle) => ({
-        id: vehicle.vehicleId, line: vehicle.line, mode: vehicle.type, lat: vehicle.lat, lon: vehicle.lon,
-        delaySec: vehicle.delaySec, bearing: vehicle.bearing, updatedAt: vehicle.updatedAt,
-        ...getLineColors(vehicle.line, vehicle.type, city),
-      })));
+      setVehicles(liveTracker.snapshot());
+      setNow(warsawNow().sec);
     }
     function focus() {
       if (focused.current) return;
       focused.current = true;
       liveTracker.acquire(true);
+      void liveTracker.ensureFresh();
       refresh();
     }
     function blur() {
@@ -389,16 +402,27 @@ export function LiveMap() {
 
   useFocusEffect(useCallback(() => {
     let active = true;
+    setLiveWaitExpired(false);
     function refresh() {
       void loadLiveMapSchedule().then((value) => { if (active) setSchedule(value); }).catch(() => undefined);
     }
     refresh();
     const timer = setInterval(refresh, 120_000);
-    return () => { active = false; clearInterval(timer); };
+    const clock = setInterval(() => setNow(warsawNow().sec), 15_000);
+    const wait = setTimeout(() => setLiveWaitExpired(true), 12_000);
+    return () => { active = false; clearInterval(timer); clearInterval(clock); clearTimeout(wait); };
   }, [city]));
 
   const stops = useMemo(() => schedule ? buildLiveMapStops(gtfsStore, schedule.dayIndex, city) : [], [city, schedule]);
-  const selectedStop = stops.find((stop) => stop.id === stopId);
+  const selectedStop = stopId ? stops.find((stop) => stop.id === stopId) ?? routeStop : undefined;
+  const mapVehicles = useMemo<LiveMapVehicleItem[]>(() => vehicles
+    .filter((vehicle) => matchesLiveMode(vehicle.type, mode) && (!lineFilter ||
+      [vehicle.line, ...(vehicle.aliases ?? [])].some((line) => normalizeMapSearch(line) === normalizeMapSearch(lineFilter))))
+    .map((vehicle) => ({
+      id: vehicle.vehicleId, line: vehicle.line, mode: vehicle.type, lat: vehicle.lat, lon: vehicle.lon,
+      delaySec: vehicle.delaySec, bearing: vehicle.bearing, updatedAt: vehicle.updatedAt,
+      ...getLineColors(vehicle.line, vehicle.type, city),
+    })), [city, lineFilter, mode, vehicles]);
 
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -451,7 +475,7 @@ export function LiveMap() {
   const disruption = showDisruptions ? disruptions.find((item) => item.id === disruptionId) : undefined;
   const poi = showPois ? pois.find((item) => item.id === poiId) : undefined;
   const corridors = useMemo(() => showDelays && schedule && vehicles.length
-    ? buildLiveMapDelayCorridors(liveTracker.snapshot(), gtfsStore, schedule.dayIndex, city, delayHubs)
+    ? buildLiveMapDelayCorridors(vehicles, gtfsStore, schedule.dayIndex, city, delayHubs)
     : [], [city, delayHubs, schedule, showDelays, vehicles]);
   const delay = showDelays ? corridors.find((item) => item.id === delayId) : undefined;
 
@@ -469,6 +493,10 @@ export function LiveMap() {
   useEffect(() => {
     if (ready) mailMap(map, { t: 'stops', stops, selectedStopId: stopId });
   }, [map, ready, stopId, stops]);
+
+  useEffect(() => {
+    if (ready) mailMap(map, { t: 'stopsVisible', visible: showStops });
+  }, [map, ready, showStops]);
 
   useEffect(() => {
     if (!ready) return;
@@ -492,6 +520,8 @@ export function LiveMap() {
   useEffect(() => {
     if (!resources) return;
     setReady(false);
+    setRendered(false);
+    setTilesAvailable(true);
     setFailure(false);
     const html = buildLiveVehiclesMapDocument({
       center: [center.lon, center.lat], offlineBase: resources.base, mapLibreHead: resources.head,
@@ -501,33 +531,100 @@ export function LiveMap() {
   }, [center, map, resources]);
 
   useEffect(() => {
-    if (ready) mailMap(map, { t: 'vehicles', vehicles, selectedId: vehicleId });
-  }, [map, ready, vehicles, vehicleId]);
+    if (ready) mailMap(map, { t: 'vehicles', vehicles: mapVehicles, selectedId: vehicleId });
+  }, [map, ready, mapVehicles, vehicleId]);
+
+  const selected = vehicles.find((vehicle) => vehicle.vehicleId === vehicleId);
+  const localRoute = useMemo(() => selected && schedule
+    ? buildSelectedVehicleRoute(selected, gtfsStore, schedule.dayIndex, city, selected.bearing)
+    : null, [city, schedule, selected]);
+  const railId = selected?.type === 'train' && !localRoute ? selected.vehicleId : undefined;
+  const railCandidate = useRef(selected);
+  railCandidate.current = selected;
+  useEffect(() => {
+    const vehicle = railCandidate.current;
+    if (!railId || !vehicle) return;
+    const controller = new AbortController();
+    void resolveNationalTrainVehicleRoute(vehicle, city, warsawNow().sec, controller.signal).then((data) => {
+      if (data && !controller.signal.aborted) setNationalRoute({ vehicleId: railId, data });
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [city, railId]);
+  const national = nationalRoute?.vehicleId === vehicleId ? nationalRoute?.data : undefined;
+  const vehicleRoute = localRoute ?? national?.route;
+  const localUpcoming = useMemo(() => selected ? getVehicleUpcomingBoard(selected, gtfsStore, now) : [], [selected, now]);
+  const upcoming = localUpcoming.length > 0 ? localUpcoming : national?.upcoming ?? [];
+  const departures = useMemo(() => selectedStop && schedule ? getStopDepartureBoard(
+    selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles, liveTracker.getTripDelays(), now, city,
+  ) : [], [city, now, schedule, selectedStop, vehicles]);
+  const boarded = selected && schedule ? buildBoardedOriginFromVehicle(selected, gtfsStore) : null;
+  const matchedTrip = selected?.matchedTripId ? gtfsStore.trips.get(selected.matchedTripId) : undefined;
+
+  const clearSelection = useCallback(() => {
+    setVehicleId(null);
+    setStopId(null);
+    setDisruptionId(null);
+    setPoiId(null);
+    setDelayId(null);
+    setRouteStop(undefined);
+    setFollow(false);
+    setNationalRoute(undefined);
+  }, []);
+
+  const hasSelection = !!(vehicleId || stopId || disruptionId || poiId !== null || delayId);
+  useEffect(() => {
+    nav.setOptions({ onAndroidBackPress: hasSelection ? clearSelection : undefined });
+    return () => nav.setOptions({ onAndroidBackPress: undefined });
+  }, [clearSelection, hasSelection, nav]);
+
+  function selectVehicle(id: string) {
+    const vehicle = vehicles.find((item) => item.vehicleId === id);
+    if (!vehicle) return;
+    clearSelection();
+    setVehicleId(id);
+    mailMap(map, { t: 'center', lat: vehicle.lat, lon: vehicle.lon, zoom: Math.max(viewport?.zoom ?? 14.5, 14.5) });
+  }
+
+  function selectStop(id: string) {
+    let stop = stops.find((item) => item.id === id);
+    const routeItem = vehicleRoute?.stops.find((item) => item.stopId === id);
+    const gtfsStop = gtfsStore.stops.get(id);
+    const stopMode = selected?.type ?? 'bus';
+    if (!stop && routeItem) {
+      stop = {
+        id, name: routeItem.stopName, code: gtfsStop?.stop_code, lat: routeItem.lat, lon: routeItem.lon,
+        mode: stopMode, ...getLineColors(selected?.line ?? '', stopMode, city),
+      };
+    } else if (!stop && gtfsStop) {
+      stop = {
+        id, name: gtfsStop.stop_name, code: gtfsStop.stop_code, lat: gtfsStop.stop_lat, lon: gtfsStop.stop_lon,
+        mode: stopMode, ...getLineColors(selected?.line ?? '', stopMode, city),
+      };
+    }
+    if (!stop) return;
+    clearSelection();
+    setStopId(id);
+    setRouteStop(stop);
+    mailMap(map, { t: 'center', lat: stop.lat, lon: stop.lon, zoom: Math.max(viewport?.zoom ?? 16, 16) });
+  }
 
   function receive(raw: string) {
     try {
-      const data = JSON.parse(raw);
+      const data = JSON.parse(raw) as LiveMapOutMessage;
       if (data.t === 'ready') setReady(true);
+      if (data.t === 'rendered') setRendered(true);
+      if (data.t === 'tiles') setTilesAvailable(data.ok);
       if (data.t === 'error') setFailure(true);
-      if (['select', 'selectStop', 'selectDisruption', 'selectPoi', 'selectDelay', 'clearSelect'].includes(data.t)) {
-        setVehicleId(null);
-        setStopId(null);
-        setDisruptionId(null);
-        setPoiId(null);
-        setDelayId(null);
-      }
-      if (data.t === 'select' && typeof data.vehicleId === 'string') {
-        setVehicleId(data.vehicleId);
-      }
-      if (data.t === 'selectStop' && typeof data.stopId === 'string') {
-        setStopId(data.stopId);
-      }
-      if (data.t === 'selectDisruption' && typeof data.disruptionId === 'string') setDisruptionId(data.disruptionId);
-      if (data.t === 'selectPoi' && typeof data.poiId === 'number') setPoiId(data.poiId);
-      if (data.t === 'selectDelay' && typeof data.delayId === 'string') setDelayId(data.delayId);
+      if (data.t === 'userDrag') setFollow(false);
+      if (data.t === 'select') selectVehicle(data.vehicleId);
+      if (data.t === 'selectStop') selectStop(data.stopId);
+      if (data.t === 'clearSelect') clearSelection();
+      if (data.t === 'selectDisruption') { clearSelection(); setDisruptionId(data.disruptionId); }
+      if (data.t === 'selectPoi') { clearSelection(); setPoiId(data.poiId); }
+      if (data.t === 'selectDelay') { clearSelection(); setDelayId(data.delayId); }
       if (data.t === 'viewport' && Array.isArray(data.bbox) && data.bbox.length === 4 &&
         data.bbox.every((value: unknown) => typeof value === 'number' && Number.isFinite(value))) {
-        liveTracker.setMapViewport(data.bbox);
+        if (focused.current) liveTracker.setMapViewport(data.bbox);
         if (typeof data.zoom === 'number' && Number.isFinite(data.zoom)) {
           setViewport({ bbox: data.bbox, zoom: data.zoom });
         }
@@ -535,12 +632,9 @@ export function LiveMap() {
     } catch { }
   }
 
-  const selected = vehicleId ? liveTracker.snapshot().find((vehicle) => vehicle.vehicleId === vehicleId) : undefined;
-  const vehicleRoute = useMemo(() => selected && schedule
-    ? buildSelectedVehicleRoute(selected, gtfsStore, schedule.dayIndex, city, selected.bearing)
-    : null, [city, schedule, selected]);
-  const nextStop = selected && getVehicleUpcomingBoard(selected, gtfsStore, warsawNow().sec)[0];
-  const boarded = selected && schedule ? buildBoardedOriginFromVehicle(selected, gtfsStore) : null;
+  useEffect(() => {
+    if (ready && follow && selected) mailMap(map, { t: 'center', lat: selected.lat, lon: selected.lon });
+  }, [follow, map, ready, selected]);
 
   useEffect(() => {
     if (!ready) return;
@@ -551,30 +645,37 @@ export function LiveMap() {
     } : null });
   }, [map, ready, vehicleRoute]);
 
-  const filterChip = (icon: IconName, title: string, active: boolean, onPress: () => void) => (
-    <Pressable key={title} label={title} selected={active} onPress={onPress}
-      layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 42, paddingHorizontal: 12, borderWidth: 0.5 }}
-      style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer,
-        borderColor: active ? scheme.primary : scheme.outlineVariant, cornerRadius: shape.full }}>
-      <Icon name={icon} size={16} color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />
-      <Text fontSize={type.labelMedium.fontSize} fontWeight={active ? 'bold' : 'semibold'}
-        color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{title}</Text>
-    </Pressable>
-  );
-
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
-      {ready && !selectedStop && !poi && !disruption && !vehicleId && !delayId &&
+      {!rendered && !failure && !failed && (
+        <View layout={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }}
+          style={{ background: scheme.surface }}>
+          <Text color={scheme.onSurfaceVariant}>{s.compass.mapLoading}</Text>
+        </View>
+      )}
+      {ready && !selectedStop && !poi && !disruption && !selected && !delay &&
         <MapButtons bottom={insets.bottom + 28} send={(message) => mailMap(map, message)} />}
       <View layout={{ position: 'absolute', top: insets.top + 10, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
-        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-          <IconButton icon="chevron-left" label={s.liveMap.backA11y} onPress={nav.goBack} />
-          {filterChip('place', s.liveMap.filterPois, showPois, () => setShowPois(!showPois))}
-          {filterChip('traffic', s.liveMap.filterDelays, showDelays, () => setShowDelays(!showDelays))}
-          {getCity(city).features.news && filterChip('warning', s.liveMap.filterDisruptions, showDisruptions,
-            () => setShowDisruptions(!showDisruptions))}
-        </View>
+        <LiveMapControls vehicles={vehicles} visibleCount={mapVehicles.length} stops={stops} mode={mode} line={lineFilter}
+          waiting={getCity(city).features.live && !liveWaitExpired && !vehicles.length}
+          offline={!tilesAvailable} onBack={nav.goBack} onMode={(value) => { clearSelection(); setMode(value); setLineFilter(null); }}
+          onLine={(line) => {
+            clearSelection();
+            setMode('all');
+            setLineFilter(line);
+            const key = normalizeMapSearch(line);
+            const vehicle = vehicles.find((item) => [item.line, ...(item.aliases ?? [])]
+              .some((name) => normalizeMapSearch(name) === key));
+            if (vehicle) mailMap(map, { t: 'center', lat: vehicle.lat, lon: vehicle.lon, zoom: 14.5 });
+          }}
+          onStop={selectStop} layers={[
+            { icon: 'directions-bus', title: s.liveMap.filterStops, active: showStops, toggle: () => setShowStops(!showStops) },
+            { icon: 'place', title: s.liveMap.filterPois, active: showPois, toggle: () => setShowPois(!showPois) },
+            { icon: 'traffic', title: s.liveMap.filterDelays, active: showDelays, toggle: () => setShowDelays(!showDelays) },
+            ...(getCity(city).features.news ? [{ icon: 'warning' as const, title: s.liveMap.filterDisruptions,
+              active: showDisruptions, toggle: () => setShowDisruptions(!showDisruptions) }] : []),
+          ]} />
         {failed || failure ? (
           <View layout={{ padding: 12, gap: 8, borderWidth: 0.5 }}
             style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.large }}>
@@ -624,114 +725,28 @@ export function LiveMap() {
           </Pressable>
         )}
         {selectedStop && (
-          <Pressable label={selectedStop.name} onPress={() => nav.push('StopBoard', { id: selectedStop.id, name: selectedStop.name })}
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderWidth: 0.5 }}
-            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
-            <Icon name="directions-bus" size={20} color={scheme.primary} />
-            <View layout={{ flex: 1, gap: 2 }}>
-              <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{selectedStop.name}</Text>
-              <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.liveMap.stopBoardTitle}</Text>
-            </View>
-            <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
-          </Pressable>
+          <LiveStopBoard key={selectedStop.id} stop={selectedStop} departures={departures} scheduleAvailable={!!schedule}
+            now={now} onVehicle={selectVehicle} onClose={clearSelection} />
         )}
         {selected && (
-          <View layout={{ gap: 10, padding: 14, borderWidth: 0.5 }}
-            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <Icon name="sensors" size={20} color={scheme.primary} />
-              <View layout={{ flex: 1, gap: 2 }}>
-                <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.map.liveVehiclePill(selected.line)}</Text>
-                <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>
-                  {nextStop ? s.liveMap.nextStop(nextStop.stopName) : s.liveMap.vehicleNoStops}
-                </Text>
-              </View>
+          <>
+            <View layout={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
+              {vehicleRoute && <IconButton icon="route" label={s.liveMap.fitRouteA11y}
+                onPress={() => { setFollow(false); mailMap(map, { t: 'fitRoute' }); }} />}
+              <IconButton icon="my-location" label={s.liveMap.followVehicleA11y} selected={follow} onPress={() => setFollow(!follow)} />
             </View>
-            {boarded && <Button variant="filled" icon="directions" title={s.liveMap.boardCta} onPress={() => {
-              setPendingBoardedOrigin({ origin: boarded, target: params?.returnTo ?? 'home', openDestination: !params?.returnTo });
-              nav.goBack();
-            }} />}
-          </View>
+            <LiveVehicleBoard key={selected.vehicleId} vehicle={selected} direction={boarded?.direction ?? matchedTrip?.trip_headsign}
+              nextStops={upcoming} now={now} onStop={selectStop} onClose={clearSelection}
+              onTimetable={() => nav.push('Line', { routeId: matchedTrip?.route_id ?? '', line: selected.line,
+                vehicle: { mode: selected.type, tripId: national?.route.tripId ?? selected.matchedTripId,
+                  direction: boarded?.direction ?? matchedTrip?.trip_headsign } })}
+              onBoard={boarded ? () => {
+                setPendingBoardedOrigin({ origin: boarded, target: params?.returnTo ?? 'home', openDestination: !params?.returnTo });
+                nav.goBack();
+              } : undefined} />
+          </>
         )}
       </View>
-    </View>
-  );
-}
-
-export function StopBoard() {
-  const s = useStrings();
-  const city = useActiveCityId();
-  const navigation = useKilometrNavigation();
-  const { params } = useKilometrRoute<'StopBoard'>();
-  const [schedule, setSchedule] = useState<Awaited<ReturnType<typeof loadLiveMapSchedule>>>();
-  const [current, setCurrent] = useState(() => warsawNow().sec);
-  const [, refreshLive] = useState(0);
-
-  useFocusEffect(useCallback(() => {
-    let active = true;
-    liveTracker.acquire();
-    function refreshSchedule() {
-      void loadLiveMapSchedule().then((value) => { if (active) setSchedule(value); }).catch(() => {
-        if (active) setSchedule(null);
-      });
-    }
-    refreshSchedule();
-    const timer = setInterval(() => setCurrent(warsawNow().sec), 15_000);
-    const reload = setInterval(refreshSchedule, 120_000);
-    const unsubscribe = liveTracker.subscribe(() => refreshLive((value) => value + 1));
-    return () => {
-      active = false;
-      clearInterval(timer);
-      clearInterval(reload);
-      unsubscribe();
-      liveTracker.release();
-    };
-  }, []));
-
-  const departures = schedule ? getStopDepartureBoard(
-    params.id, gtfsStore, schedule.dayIndex, schedule.offsets, liveTracker.snapshot(),
-    liveTracker.getTripDelays(), current, city,
-  ) : [];
-  return (
-    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader plain title={s.liveMap.stopBoardTitle} back={navigation.goBack} />
-    <Page horizontal={14} gap={10}>
-      <Text fontSize={type.headlineSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{params.name}</Text>
-      {schedule === undefined && <Text color={scheme.onSurfaceVariant}>{s.lineTimetable.loading}</Text>}
-      {schedule === null && <Button variant="tonal" icon="download" title={s.routes.downloadAction}
-        onPress={() => navigation.push('Timetable')} />}
-      {schedule === null && <Text color={scheme.onSurfaceVariant}>{s.liveMap.stopBoardUnavailable}</Text>}
-      {schedule && !departures.length && <Text color={scheme.onSurfaceVariant}>{s.liveMap.stopNoDepartures}</Text>}
-      {departures.length > 0 && (
-        <View style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge }} layout={{ paddingHorizontal: 14 }}>
-          {departures.map((item, index) => (
-            <View key={item.tripId}>
-              {index > 0 && <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant }} />}
-              <Pressable label={`${item.line} · ${item.headsign}`}
-                onPress={() => navigation.push('Line', { routeId: item.routeId, line: item.line })}
-                layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 10 }}>
-                <View layout={{ minWidth: 54, minHeight: 34, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 }}
-                  style={{ background: scheme.surfaceContainerHigh, cornerRadius: 10 }}>
-                  <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{item.line}</Text>
-                </View>
-                <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-                  <Text fontSize={type.bodyLarge.fontSize} fontWeight="medium" numberOfLines={1} color={scheme.onSurface}>{item.headsign}</Text>
-                  <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>
-                    {item.live ? s.liveMap.departInMin(Math.max(0, Math.ceil((item.expectedSec - current) / 60))) : s.liveMap.scheduledOnly}
-                  </Text>
-                </View>
-                <View layout={{ alignItems: 'flex-end', gap: 1 }}>
-                  <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={item.live ? scheme.primary : scheme.onSurface}>
-                    {secondsToTimeString(item.expectedSec)}
-                  </Text>
-                </View>
-                <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
-              </Pressable>
-            </View>
-          ))}
-        </View>
-      )}
-    </Page>
     </View>
   );
 }

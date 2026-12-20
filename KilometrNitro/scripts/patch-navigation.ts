@@ -18,6 +18,10 @@ const screenViewPath = join(
   navigationRoot,
   'android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt',
 );
+const modalPath = join(
+  navigationRoot,
+  'android/src/main/java/com/margelo/nitro/navigation/ModalSheet.kt',
+);
 const animDir = join(runtimeRoot, 'android/src/main/res/anim');
 mkdirSync(animDir, { recursive: true });
 
@@ -26,7 +30,6 @@ const animations: Record<string, string> = {
   kilometr_push_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
     android:duration="340"
     android:interpolator="@android:interpolator/fast_out_slow_in">
-    <alpha android:fromAlpha="0" android:toAlpha="1" />
     <translate android:fromXDelta="14%p" android:toXDelta="0" />
     <scale android:fromXScale="0.985" android:toXScale="1"
         android:fromYScale="0.985" android:toYScale="1"
@@ -45,7 +48,6 @@ const animations: Record<string, string> = {
   kilometr_pop_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
     android:duration="340"
     android:interpolator="@android:interpolator/fast_out_slow_in">
-    <alpha android:fromAlpha="0" android:toAlpha="1" />
     <translate android:fromXDelta="-10%p" android:toXDelta="0" />
     <scale android:fromXScale="0.985" android:toXScale="1"
         android:fromYScale="0.985" android:toYScale="1"
@@ -69,9 +71,7 @@ for (const [name, xml] of Object.entries(animations)) {
 const oldStackBlock = `    if (animated && content.isAttachedToWindow)
       transaction.setCustomAnimations(android.R.anim.fade_in, android.R.anim.fade_out)`;
 const newStackBlock = `    if (animated && content.isAttachedToWindow) {
-      val fromIndex = previous?.let { cards.indexOf(it) } ?: -1
-      val toIndex = next?.let { cards.indexOf(it) } ?: -1
-      val popping = fromIndex >= 0 && toIndex >= 0 && toIndex < fromIndex
+      val popping = previous != null && next != null && previous !in cards && next.fragment.isAdded
       if (popping) {
         transaction.setCustomAnimations(
           com.margelo.nitroui.runtime.R.anim.kilometr_pop_enter,
@@ -107,6 +107,12 @@ if (!stack.includes('kilometr_push_enter')) {
   }
   stack = stack.replace(oldStackBlock, newStackBlock);
 }
+stack = stack.replace(
+  '      val fromIndex = previous?.let { cards.indexOf(it) } ?: -1\n' +
+  '      val toIndex = next?.let { cards.indexOf(it) } ?: -1\n' +
+  '      val popping = fromIndex >= 0 && toIndex >= 0 && toIndex < fromIndex',
+  '      val popping = previous != null && next != null && previous !in cards && next.fragment.isAdded',
+);
 if (!stack.includes('"NavigationStack",')) {
   if (!stack.includes(oldConstructor)) {
     throw new Error('NitroUI navigation stack constructor changed; update scripts/patch-navigation.ts.');
@@ -117,11 +123,32 @@ writeFileSync(stackPath, stack);
 
 let screenView = readFileSync(screenViewPath, 'utf8');
 screenView = screenView.replace(
-  /    val visibility = if \(shown\) VISIBLE else GONE\n    if \(toolbar\.visibility == visibility\) return false\n    toolbar\.visibility = visibility\n(?:    if \(shown\) setBackgroundColor\(headerBackground\) else background = null\n|    setBackgroundColor\(headerBackground\)\n)    updatePadding\(\)/,
-  `    setBackgroundColor(headerBackground)\n    val visibility = if (shown) VISIBLE else GONE\n    if (toolbar.visibility == visibility) return false\n    toolbar.visibility = visibility\n    updatePadding()`,
+  /^ {4}(?:if \(shown\) setBackgroundColor\(headerBackground\) else background = null|setBackgroundColor\(headerBackground\))\n/gm,
+  '',
 );
-if (!screenView.includes('setBackgroundColor(headerBackground)\n    val visibility')) {
+if (!screenView.includes('  init {\n    orientation = VERTICAL')) {
   throw new Error('NitroUI navigation screen view changed; update scripts/patch-navigation.ts.');
 }
+screenView = screenView.replace('  init {\n    orientation = VERTICAL',
+  '  init {\n    setBackgroundColor(headerBackground)\n    orientation = VERTICAL');
 writeFileSync(screenViewPath, screenView);
+let modal = readFileSync(modalPath, 'utf8');
+const delayedModalColor = `    sheet.doOnNextLayout {
+      val background = it.background as MaterialShapeDrawable
+      background.fillColor = ColorStateList.valueOf(color)
+      background.elevation = 0f
+      it.elevation = 0f
+    }`;
+const initialModalColor = `    val background = sheet.background as MaterialShapeDrawable
+    background.fillColor = ColorStateList.valueOf(color)
+    background.elevation = 0f
+    sheet.elevation = 0f`;
+if (!modal.includes(initialModalColor)) {
+  if (!modal.includes(delayedModalColor)) {
+    throw new Error('NitroUI modal sheet changed; update scripts/patch-navigation.ts.');
+  }
+  modal = modal.replace(delayedModalColor, initialModalColor)
+    .replace('import androidx.core.view.doOnNextLayout\n', '');
+}
+writeFileSync(modalPath, modal);
 console.log('Patched NitroUI screen transitions and dark surfaces.');

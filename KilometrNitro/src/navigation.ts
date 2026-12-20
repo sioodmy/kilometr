@@ -19,7 +19,7 @@ export type Routes = {
   Places: undefined;
   Place: { id?: string };
   Lines: undefined;
-  Line: { routeId: string; line: string; leg?: Leg };
+  Line: { routeId: string; line: string; leg?: Leg; vehicle?: Pick<Leg, 'mode' | 'tripId' | 'direction'> };
   TransferProtection: undefined;
   Departures: {
     line: string; mode: LegMode; pattern: LinePattern; index: number; date: string;
@@ -30,7 +30,6 @@ export type Routes = {
   TripMap: { connection: Connection; stageId?: string };
   Guide: { connection: Connection };
   LiveMap: { returnTo: 'routes' } | undefined;
-  StopBoard: { id: string; name: string };
   Shared: { token: string };
   NativeRoute: { url: string };
   Settings: undefined;

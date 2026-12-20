@@ -47,6 +47,8 @@ final class HybridTransitMap: HybridTransitMapSpec {
     view = WKWebView(frame: .zero, configuration: configuration)
     view.navigationDelegate = bridge
     view.isOpaque = false
+    view.backgroundColor = .clear
+    view.scrollView.backgroundColor = .clear
     view.scrollView.isScrollEnabled = false
     try super.init()
   }

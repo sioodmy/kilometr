@@ -105,19 +105,20 @@ export function LineTimetable() {
 
   useEffect(() => {
     let current = true;
+    const hint = params.leg ?? params.vehicle;
     setStatus('loading');
     void loadLineTimetable(params.routeId, date, {
       line: params.line,
-      mode: params.leg?.mode,
-      tripId: params.leg?.tripId,
-      dbTarget: params.leg?.tripId?.startsWith('pl:') ? 'national' : undefined,
+      mode: hint?.mode,
+      tripId: hint?.tripId,
+      dbTarget: hint?.tripId?.startsWith('pl:') ? 'national' : undefined,
     }).then(({ patterns: next, line }) => {
       if (!current) return;
       setPatterns(next);
       setLine(line ?? undefined);
       setPatternId((chosen) => {
         if (next.some((pattern) => pattern.id === chosen)) return chosen;
-        return selectInitialPattern(next, params.leg ?? {})?.id ?? next[0]?.id;
+        return selectInitialPattern(next, hint ?? {})?.id ?? next[0]?.id;
       });
       setStatus('ready');
     }, () => { if (current) setStatus('error'); });
@@ -129,7 +130,7 @@ export function LineTimetable() {
   const segment = selected && params.leg ? findTripSegment(selected.stops, params.leg) : null;
   const firstIndex = selected ? firstPhysicalStopIndex(selected.stops) : -1;
   const lastIndex = selected ? lastPhysicalStopIndex(selected.stops) : -1;
-  const badgeMode = line?.mode ?? params.leg?.mode ?? 'bus';
+  const badgeMode = line?.mode ?? params.leg?.mode ?? params.vehicle?.mode ?? 'bus';
   const railColor = resolveRailStrokeColor(resolveLineBadgeIdentity({ mode: badgeMode, line: params.line }).bg, scheme.surfaceContainer);
   const t = s.lineTimetable;
   const boarding = segment?.fromIndex ?? -1;

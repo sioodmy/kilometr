@@ -5,6 +5,7 @@ import { Platform } from 'nitro-ui-core';
 import {
   createStackNavigator,
   NavigationContainer,
+  zoomBackTransition,
 } from 'nitro-ui-navigation';
 import { Text, View } from 'nitro-ui-renderer';
 import { LANGUAGE_OPTIONS } from '../../src/i18n/locale';
@@ -48,7 +49,7 @@ import { Departures, Lines, LineTimetable } from './Timetables';
 import { DepartureAlarm } from './DepartureAlarm';
 import { Article, News } from './News';
 import { EditPlace, Places } from './Places';
-import { TripMap, LiveMap, Guide, StopBoard } from './Maps';
+import { TripMap, LiveMap, Guide } from './Maps';
 import { SharedJourney } from './SharedJourney';
 import { RoutingPreferences } from './RoutingSettings';
 import { registerTrackedTripCleanup } from './platform/tracking';
@@ -436,7 +437,7 @@ export function App() {
   return (
     <NavigationContainer ref={navigator} onReady={() => setNavigatorReady(true)}>
       <TripLocation />
-      <Stack.Navigator initialRouteName={initialRoute}>
+      <Stack.Navigator initialRouteName={initialRoute} screenOptions={{ androidBackTransition: zoomBackTransition }}>
         <Stack.Screen name="Welcome" component={Welcome} options={{ headerShown: false }} />
         <Stack.Screen name="City" component={CityPicker} options={({ route }) => ({
           title: s.onboarding.cityTitle, headerShown: !route.params.onboarding,
@@ -472,7 +473,6 @@ export function App() {
         <Stack.Screen name="TripMap" component={TripMap} options={{ headerShown: false }} />
         <Stack.Screen name="Guide" component={Guide} options={{ headerShown: false }} />
         <Stack.Screen name="LiveMap" component={LiveMap} options={{ headerShown: false }} />
-        <Stack.Screen name="StopBoard" component={StopBoard} options={{ headerShown: false }} />
         <Stack.Screen name="Shared" component={SharedJourney} options={{ headerShown: false }} />
         <Stack.Screen name="NativeRoute" component={NativeRoute} options={{ title: s.routes.title }} />
         <Stack.Screen name="Settings" component={Settings} options={{ headerShown: false }} />
