@@ -138,7 +138,7 @@ class HybridJourneyLinks : HybridJourneyLinksSpec() {
 
     override fun pickDocument(types: Array<String>): Promise<PickedDocument?> = JourneyLinksInitializer.pick(types)
 
-    override fun shareDocument(uri: String, mimeType: String): Promise<Unit> = try {
+    override fun shareDocument(uri: String, mimeType: String, message: String?): Promise<Unit> = try {
       val context = JourneyLinksInitializer.context
       val path = checkNotNull(Uri.parse(uri).path)
       val file = File(path).canonicalFile
@@ -146,6 +146,7 @@ class HybridJourneyLinks : HybridJourneyLinksSpec() {
       val send = Intent(Intent.ACTION_SEND).setType(mimeType)
         .putExtra(Intent.EXTRA_STREAM, shareUri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+      if (message != null) send.putExtra(Intent.EXTRA_TEXT, message)
       context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
       Promise.resolved(Unit)
     } catch (error: Exception) {

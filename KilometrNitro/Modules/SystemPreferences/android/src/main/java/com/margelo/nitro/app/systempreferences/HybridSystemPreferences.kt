@@ -86,6 +86,8 @@ class HybridSystemPreferences : HybridSystemPreferencesSpec() {
       return Array(locales.size()) { index -> locales[index].toLanguageTag() }
     }
 
+    override fun motionEnabled(): Boolean = android.animation.ValueAnimator.areAnimatorsEnabled()
+
     override fun getAppState(): String = SystemPreferencesInitializer.state
 
     override fun getPalette(): Map<String, String> = TrackingCore.systemPalette(SystemPreferencesInitializer.context)

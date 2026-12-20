@@ -16,11 +16,12 @@ import { shape, type } from '../../src/theme/material';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { Icon, type IconName } from './icons';
 
-export function Page({ children, standalone = false, horizontal = 16, gap = 14 }: {
+export function Page({ children, standalone = false, horizontal = 16, gap = 14, top = 10 }: {
   children: ReactNode;
   standalone?: boolean;
   horizontal?: number;
   gap?: number;
+  top?: number;
 }) {
   useThemeSetting();
   const insets = useSafeAreaInsets();
@@ -30,7 +31,7 @@ export function Page({ children, standalone = false, horizontal = 16, gap = 14 }
       contentInsetAdjustmentBehavior="never">
       <ScrollViewContent
         layout={{
-          paddingTop: (standalone ? insets.top : 0) + 10,
+          paddingTop: (standalone ? insets.top : 0) + top,
           paddingBottom: Math.max(insets.bottom, keyboard) + 32,
           paddingLeft: insets.left + horizontal,
           paddingRight: insets.right + horizontal,

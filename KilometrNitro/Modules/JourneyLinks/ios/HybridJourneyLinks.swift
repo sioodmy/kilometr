@@ -82,12 +82,14 @@ final class HybridJourneyLinks: HybridJourneyLinksSpec {
     }
   }
 
-  static func shareDocument(uri: String, mimeType: String) throws -> any Promise<Void> {
+  static func shareDocument(uri: String, mimeType: String, message: String?) throws -> any Promise<Void> {
     MainActor.assumeIsolated {
       guard let url = URL(string: uri), url.isFileURL, FileManager.default.fileExists(atPath: url.path) else {
         return .rejected(with: CocoaError(.fileNoSuchFile))
       }
-      return shareItems([url])
+      var items: [Any] = [url]
+      if let message { items.append(message) }
+      return shareItems(items)
     }
   }
 

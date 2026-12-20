@@ -261,9 +261,11 @@ async function ensureWallpaperLoaded(): Promise<void> {
   wallpaperScheme = dynamicPatch ? { ...defaultScheme, ...dynamicPatch } : defaultScheme;
 }
 
-export async function initTheme(): Promise<void> {
+export async function initTheme(options?: { initialPalette?: 'brand' }): Promise<void> {
   const stored = await kvGet(STORAGE_KEY);
-  const resolved = isThemeSetting(stored) ? stored : DEFAULT_SETTING;
+  const brand = options?.initialPalette === 'brand';
+  if (brand) presetCache.teal = { ...defaultScheme };
+  const resolved = isThemeSetting(stored) ? stored : brand ? 'teal' : DEFAULT_SETTING;
   const effective = Platform.OS === 'web' && resolved === 'system' ? 'teal' : resolved;
   if (effective === 'system') {
     await ensureWallpaperLoaded();

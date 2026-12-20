@@ -15,5 +15,5 @@ export declare class JourneyLinks extends HybridObject {
   static share(text: string): Promise<void>
   static copy(text: string): void
   static pickDocument(types: string[]): Promise<PickedDocument | undefined>
-  static shareDocument(uri: string, mimeType: string): Promise<void>
+  static shareDocument(uri: string, mimeType: string, message?: string): Promise<void>
 }

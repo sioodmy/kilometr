@@ -100,7 +100,10 @@ capture() {
   snapshot "$label-welcome" || return
   tap_control "$label-welcome" '^(get started|zaczynamy|rozpocznij)' || return
   tap_control "$label-city" '^(choose city: |wybierz miasto: )?wrocław($|\.)' || return
+  snapshot "$label-city" || return
   tap_control "$label-city" '^(continue|dalej)\s*·\s*wrocław' || return
+  find_control "$label-permissions" '^(start using kilometr|zacznij korzystać)$' >/dev/null || return
+  snapshot "$label-permissions" || return
   tap_control "$label-permissions" '^(start using kilometr|zacznij korzystać)$' || return
   find_control "$label-home" '^(settings|ustawienia)$' >/dev/null || return
   snapshot "$label-home" || return
@@ -144,6 +147,11 @@ capture() {
   tap_control "$label-results" "$card" || return
   sleep 2
   snapshot "$label-details" || return
+  tap_control "$label-details" '^(share journey|udostępnij połączenie)$' || return
+  find_control "$label-share" '^(share card and link|udostępnij kartę i link)$' >/dev/null || return
+  snapshot "$label-share" || return
+  adb shell input keyevent BACK || return
+  find_control "$label-return" '^(share journey|udostępnij połączenie)$' >/dev/null || return
   adb shell am force-stop "$package"
 }
 

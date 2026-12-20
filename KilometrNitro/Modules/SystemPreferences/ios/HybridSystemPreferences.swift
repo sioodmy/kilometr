@@ -10,6 +10,8 @@ final class HybridSystemPreferences: HybridSystemPreferencesSpec {
 
   static func getPalette() throws -> [String: String] { [:] }
 
+  static func motionEnabled() throws -> Bool { !UIAccessibility.isReduceMotionEnabled }
+
   static func getAppState() throws -> String {
     MainActor.assumeIsolated {
       switch UIApplication.shared.applicationState {

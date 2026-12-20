@@ -1,3 +1,5 @@
+import { SystemPreferences } from 'app-systempreferences';
+import { suggestionCategory } from '../../src/theme/suggestionCategories';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   AnimationCurve,
@@ -44,15 +46,25 @@ type Row =
   | { type: 'line'; line: TransitLine }
   | { type: 'item'; item: Suggestion; first: boolean; last: boolean; prominent: boolean };
 
+const categoryIcons = {
+  Beer: 'sports-bar', Briefcase: 'work', Church: 'church', Coffee: 'local-cafe', Dumbbell: 'fitness-center',
+  Film: 'theaters', Fuel: 'local-gas-station', GraduationCap: 'school', Hotel: 'hotel', Landmark: 'account-balance',
+  Mountain: 'terrain', Pill: 'medication', Train: 'train', Utensils: 'restaurant',
+} as const;
+
 function suggestionIcon(item: Suggestion): { icon: IconName; bg: string; fg: string } {
   if (item.id === '__gps') return { icon: 'my-location', bg: scheme.primaryContainer, fg: scheme.onPrimaryContainer };
   if (item.savedIcon) {
     const tone = placeIconTone(item.savedIcon);
     return { icon: placeIcon(item.savedIcon), bg: scheme[tone.bg], fg: scheme[tone.fg] };
   }
-  if (item.kind === 'stop') return { icon: 'directions-bus', bg: scheme.secondaryContainer, fg: scheme.onSecondaryContainer };
-  if (item.kind === 'history') return { icon: 'history', bg: scheme.surfaceContainerHigh, fg: scheme.onSurfaceVariant };
-  if (item.kind === 'address') return { icon: 'place', bg: scheme.tertiaryContainer, fg: scheme.onTertiaryContainer };
+  const key = item.category || item.kind;
+  const category = suggestionCategory(key);
+  if (category) return { ...category, icon: categoryIcons[category.icon] };
+  if (key === 'shop') return { icon: 'storefront', bg: scheme.primaryContainer, fg: scheme.onPrimaryContainer };
+  if (key === 'stop') return { icon: 'directions-bus', bg: scheme.secondaryContainer, fg: scheme.onSecondaryContainer };
+  if (key === 'history') return { icon: 'history', bg: scheme.surfaceContainerHigh, fg: scheme.onSurfaceVariant };
+  if (key === 'address') return { icon: 'place', bg: scheme.tertiaryContainer, fg: scheme.onTertiaryContainer };
   return { icon: 'shopping-bag', bg: scheme.primaryContainer, fg: scheme.onPrimaryContainer };
 }
 
@@ -105,14 +117,13 @@ export function SearchSheet({
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardInset();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
-  const overlay = useRef<ViewRef>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const sheet = useRef<ViewRef>(null);
   const backdrop = useRef<ViewRef>(null);
   const closing = useRef(false);
-  const [focused, setFocused] = useState(false);
-  const [height, setHeight] = useState(720);
+  const focused = keyboard > 0;
   const [lines, setLines] = useState<TransitLine[]>([]);
-  const sheetHeight = Math.max(320, Math.round((height - insets.top) * 0.93));
+  const sheetHeight = () => sheet.current?.getFrame().height || 1;
   const trimmed = query.trim();
 
   const finishClose = useCallback(() => {
@@ -125,37 +136,30 @@ export function SearchSheet({
     void Keyboard.dismiss();
     const view = sheet.current;
     const fade = backdrop.current;
-    if (immediate || !view) {
+    if (immediate || !view || !SystemPreferences.motionEnabled()) {
       finishClose();
       return;
     }
-    fade?.animate(0.17, AnimationCurve.EaseIn, () => { fade.opacity = 0; });
-    view.animate(0.17, AnimationCurve.EaseIn, () => { view.setTranslation(0, sheetHeight, 0); }).startAnimation();
-    setTimeout(finishClose, 200);
-  }, [finishClose, sheetHeight]);
-
-  useEffect(() => {
-    const measured = overlay.current?.getFrame().height;
-    if (measured && measured > 0) setHeight(measured);
-  }, []);
+    fade?.animate(0.17, AnimationCurve.EaseIn, () => { fade.opacity = 0; }).startAnimation();
+    view.animate(0.17, AnimationCurve.EaseIn, () => { view.setTranslation(0, sheetHeight(), 0); }).startAnimation();
+    timer.current = setTimeout(finishClose, 180);
+  }, [finishClose]);
 
   useEffect(() => {
     const view = sheet.current;
     const fade = backdrop.current;
-    if (view) {
-      view.setTranslation(0, sheetHeight, 0);
+    if (view && fade && SystemPreferences.motionEnabled()) {
+      view.setTranslation(0, sheetHeight(), 0);
       view.animateSpring(0.42, 0.86, () => { view.setTranslation(0, 0, 0); }).startAnimation();
-    }
-    if (fade) {
       fade.opacity = 0;
-      fade.animate(0.28, AnimationCurve.EaseOut, () => { fade.opacity = 1; }).startAnimation();
+      fade.animate(0.28, AnimationCurve.EaseOut, () => { fade.opacity = 0.58; }).startAnimation();
     }
-    const handle = requestAnimationFrame(() => {
-      input.current?.focus();
-      setFocused(true);
-    });
-    return () => cancelAnimationFrame(handle);
-  }, [sheetHeight]);
+    const handle = requestAnimationFrame(() => { input.current?.focus(); });
+    return () => {
+      cancelAnimationFrame(handle);
+      clearTimeout(timer.current);
+    };
+  }, []);
 
   const pan = useMemo(() => {
     const gesture = new PanGestureRecognizer();
@@ -163,22 +167,23 @@ export function SearchSheet({
       const dy = recognizer.translation(view).y;
       if (recognizer.state === GestureRecognizerState.Changed) {
         sheet.current?.setTranslation(0, Math.max(0, dy), 0);
-        if (backdrop.current) backdrop.current.opacity = Math.max(0.12, 1 - Math.max(0, dy) / Math.max(1, sheetHeight));
+        if (backdrop.current) backdrop.current.opacity = 0.58 * Math.max(0, 1 - Math.max(0, dy) / sheetHeight());
       }
       if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
         const velocity = recognizer.velocity(view).y;
         if (dy > 96 || velocity > 760) requestClose();
         else {
           sheet.current?.animateSpring(0.32, 0.9, () => { sheet.current?.setTranslation(0, 0, 0); }).startAnimation();
-          if (backdrop.current) backdrop.current.opacity = 1;
+          if (backdrop.current) backdrop.current.opacity = 0.58;
         }
       }
     };
     return gesture;
-  }, [requestClose, sheetHeight]);
+  }, [requestClose]);
 
+  const showLines = Boolean(onSelectLine);
   useEffect(() => {
-    if (!onSelectLine || !trimmed) {
+    if (!showLines || !trimmed) {
       setLines([]);
       return;
     }
@@ -187,7 +192,7 @@ export function SearchSheet({
       if (active) setLines([]);
     });
     return () => { active = false; };
-  }, [onSelectLine, trimmed]);
+  }, [showLines, trimmed]);
 
   const personal = useMemo(() => {
     if (!trimmed) return [];
@@ -280,14 +285,14 @@ export function SearchSheet({
   }, [trimmed, recent, ranked, s, lines, onOpenLiveMap]);
 
   return (
-    <View ref={overlay} layout={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, paddingTop: insets.top,
-      paddingBottom: keyboard }}>
+    <View layout={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, paddingTop: insets.top,
+      paddingBottom: keyboard > 0 ? keyboard + insets.bottom : 0 }}>
       <Pressable label={s.search.closeA11y} onPress={() => requestClose()}
         layout={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}>
         <View ref={backdrop} layout={{ flex: 1 }} style={{ background: '#000000', opacity: 0.58 }} />
       </Pressable>
-      <View layout={{ flex: 1, justifyContent: 'flex-end' }} isUserInteractionEnabled>
-        <View ref={sheet} layout={{ height: sheetHeight, overflow: 'hidden' }}
+      <View layout={{ flex: 1, marginTop: keyboard > 0 ? 0 : '7%' }}>
+        <View ref={sheet} layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}
           style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge,
             maskedCorners: ['topLeft', 'topRight'] }}>
           <View gestureRecognizers={[pan]} layout={{ alignItems: 'center', paddingTop: 12, paddingBottom: 10 }}>
@@ -349,12 +354,12 @@ export function SearchSheet({
             </ScrollView>
           )}
           <ScrollView layout={{ flex: 1 }}>
-            <ScrollViewContent layout={{ paddingHorizontal: 16, paddingTop: 6, paddingBottom: 28 + insets.bottom, gap: 3 }}>
+            <ScrollViewContent layout={{ paddingHorizontal: 16, paddingTop: 18, paddingBottom: focused ? 16 : 28 + insets.bottom, gap: 3 }}>
               {rows.map((row) => {
                 if (row.type === 'header') {
                   return (
-                    <Text key={row.label} fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.onSurfaceVariant}
-                      layout={{ marginTop: 8, marginBottom: 4, paddingHorizontal: 4 }}>{row.label}</Text>
+                    <Text key={row.label} fontSize={11.5} fontWeight="bold" color={scheme.onSurfaceVariant}
+                      layout={{ marginTop: 8, marginBottom: 4, paddingHorizontal: 10 }}>{row.label.toUpperCase()}</Text>
                   );
                 }
                 if (row.type === 'liveMap') {
@@ -408,10 +413,10 @@ export function SearchSheet({
                       paddingVertical: 13 }}
                     style={{
                       background: row.prominent ? scheme.secondaryContainer : scheme.surfaceContainer,
-                      cornerRadius: 6,
+                      cornerRadius: row.first || row.last ? 24 : 6,
                       maskedCorners: row.first && row.last ? undefined
-                        : row.first ? ['bottomLeft', 'bottomRight']
-                          : row.last ? ['topLeft', 'topRight']
+                        : row.first ? ['topLeft', 'topRight']
+                          : row.last ? ['bottomLeft', 'bottomRight']
                             : ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'],
                     }}>
                     <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
@@ -419,7 +424,7 @@ export function SearchSheet({
                       <Icon name={meta.icon} size={20} color={row.prominent ? scheme.onPrimaryContainer : meta.fg} />
                     </View>
                     <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" numberOfLines={2}
+                      <Text fontSize={16} lineHeight={21} fontWeight={row.prominent ? "bold" : "semibold"} numberOfLines={2}
                         color={row.prominent ? scheme.onSecondaryContainer : scheme.onSurface}>{displayTitle(row.item)}</Text>
                       {address ? (
                         <Text fontSize={type.bodySmall.fontSize} numberOfLines={2}
@@ -428,8 +433,8 @@ export function SearchSheet({
                     </View>
                     {distance ? (
                       <View layout={{ paddingHorizontal: 9, paddingVertical: 4 }}
-                        style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-                        <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{distance}</Text>
+                        style={{ background: row.prominent ? scheme.surfaceContainerLow : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+                        <Text fontSize={type.labelSmall.fontSize} fontWeight="bold" color={row.prominent ? scheme.onSurface : scheme.onSurfaceVariant}>{distance}</Text>
                       </View>
                     ) : null}
                   </Pressable>
@@ -443,7 +448,7 @@ export function SearchSheet({
               {error && (
                 <Text fontSize={type.bodySmall.fontSize} color={scheme.error} layout={{ padding: 12 }}>{s.search.errorHint}</Text>
               )}
-              {!loading && trimmed && ranked.length === 0 && lines.length === 0 && (
+              {!error && rows.length === 0 && (
                 <View layout={{ paddingHorizontal: 22, paddingVertical: 28, gap: 12, alignItems: 'center' }}
                   style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
                   <View layout={{ width: 56, height: 56, alignItems: 'center', justifyContent: 'center' }}
@@ -451,10 +456,10 @@ export function SearchSheet({
                     <Icon name="search" size={26} color={scheme.onPrimaryContainer} />
                   </View>
                   <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" textAlign="center" color={scheme.onSurface}>
-                    {s.search.noResultsFor(trimmed)}
+                    {loading ? s.search.searching(s.city.loc(cityId)) : trimmed ? s.search.noResultsFor(trimmed) : s.search.emptyTitle}
                   </Text>
-                  <Text fontSize={type.bodyMedium.fontSize} textAlign="center" color={scheme.onSurfaceVariant}>
-                    {s.search.noResultsHint(cityId)}
+                  <Text fontSize={type.bodyMedium.fontSize} lineHeight={20} textAlign="center" color={scheme.onSurfaceVariant}>
+                    {loading ? undefined : trimmed ? s.search.noResultsHint(cityId) : s.search.emptyHint}
                   </Text>
                 </View>
               )}

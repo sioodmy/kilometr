@@ -1,7 +1,11 @@
-import { useEffect, useState } from 'react';
+import { parseFareBoundary } from '../../src/gtfs/fareBoundary';
+import { warsawNow } from '../../src/gtfs/geo';
+import { useFocusEffect } from './platform/focus';
+import { useCallback, useEffect, useState } from 'react';
 import { Text, View } from 'nitro-ui-renderer';
 import { getLocaleSync } from '../../src/i18n/locale';
 import {
+  countPhysicalLineStops, findNextDeparture, findTripSegment, firstPhysicalStopIndex, lastPhysicalStopIndex, timetableClock,
   formatTimetableDate, groupDeparturesByHour, loadLineTimetable, searchTransitLines, selectInitialPattern,
   shiftTimetableDate, timetableToday, type LinePattern, type TransitLine,
 } from '../../src/services/lineTimetable';
@@ -99,6 +103,17 @@ export function LineTimetable() {
   }, [date, params]);
 
   const selected = patterns.find((pattern) => pattern.id === patternId);
+  const [now, setNow] = useState(() => warsawNow().sec);
+  useFocusEffect(useCallback(() => {
+    if (!today) return;
+    const update = () => setNow(warsawNow().sec);
+    update();
+    const timer = setInterval(update, 30_000);
+    return () => clearInterval(timer);
+  }, [today]));
+  const segment = selected && params.leg ? findTripSegment(selected.stops, params.leg) : null;
+  const firstIndex = selected ? firstPhysicalStopIndex(selected.stops) : -1;
+  const lastIndex = selected ? lastPhysicalStopIndex(selected.stops) : -1;
   const badgeMode = line?.mode ?? params.leg?.mode ?? 'bus';
   const railColor = resolveLineBadgeIdentity({ mode: badgeMode, line: params.line }).bg;
 
@@ -129,7 +144,7 @@ export function LineTimetable() {
                 </Text>
               </View>
               <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>
-                {s.lineTimetable.stopsCount(selected.stops.length)}
+                {s.lineTimetable.stopsCount(countPhysicalLineStops(selected.stops))}
               </Text>
             </View>
           )}
@@ -176,41 +191,69 @@ export function LineTimetable() {
         {status === 'ready' && !patterns.length && <Text color={scheme.onSurfaceVariant}>{s.lineTimetable.empty}</Text>}
 
         {status === 'ready' && selected && (
-          <View style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }} layout={{ paddingHorizontal: 14 }}>
-            {selected.stops.map((stop, index) => {
-              const first = index === 0;
-              const last = index === selected.stops.length - 1;
-              return (
-                <Pressable key={`${stop.id}:${index}`} label={`${s.lineTimetable.selectStop(stop.name)}${stop.code ? `, ${s.lineTimetable.stopCode(stop.code)}` : ''}`}
-                  onPress={() => navigation.push('Departures', {
-                    line: { name: line?.shortName ?? params.line, mode: line?.mode ?? params.leg?.mode },
-                    stop: stop.name, direction: selected.headsign, code: stop.code, departures: stop.departures,
-                  })}
-                  layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 58, paddingVertical: 8 }}>
+          <View layout={{ gap: 10 }}>
+            <View layout={{ gap: 4, paddingHorizontal: 4 }}>
+              <Text fontSize={14} fontWeight="bold" color={scheme.onSurface}>{s.lineTimetable.stops}</Text>
+              <Text fontSize={12} color={scheme.onSurfaceVariant}>{s.lineTimetable.stopsHint}</Text>
+            </View>
+            <View style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }} layout={{ overflow: 'hidden' }}>
+              {selected.stops.map((stop, index) => {
+                const first = index === firstIndex;
+                const last = index === lastIndex;
+                const boarding = segment?.fromIndex === index;
+                const alighting = segment?.toIndex === index;
+                const complete = segment && segment.fromIndex >= 0 && segment.toIndex >= 0;
+                const active = !complete || (index >= segment.fromIndex && index <= segment.toIndex);
+                const boundary = parseFareBoundary(stop.name);
+                const next = last ? null : findNextDeparture(stop.departures, now, today);
+                const t = s.lineTimetable;
+                const hint = boarding ? t.boardingStop : alighting ? t.alightingStop : stop.code ? t.stopCode(stop.code) : undefined;
+                const time = last ? t.terminal : next ? timetableClock(next.seconds) : t.departuresCount(stop.departures.length);
+                const rail = (
                   <View layout={{ width: 22, alignItems: 'center', justifyContent: 'center', alignSelf: 'stretch' }}>
-                    {!first && <View layout={{ position: 'absolute', top: 0, height: '50%', width: 3 }} style={{ background: railColor }} />}
-                    {!last && <View layout={{ position: 'absolute', bottom: 0, height: '50%', width: 3 }} style={{ background: railColor }} />}
-                    {last || first ? (
-                      <View layout={{ width: 14, height: 14 }} style={{ background: railColor, cornerRadius: 7 }} />
-                    ) : (
-                      <View layout={{ width: 12, height: 12, borderWidth: 3 }}
-                        style={{ background: scheme.surfaceContainer, borderColor: railColor, cornerRadius: 6 }} />
-                    )}
+                    {!first && <View layout={{ position: 'absolute', top: 0, height: '50%', width: 3 }}
+                      style={{ background: active && !boarding ? railColor : scheme.outlineVariant }} />}
+                    {!last && <View layout={{ position: 'absolute', bottom: 0, height: '50%', width: 3 }}
+                      style={{ background: active && !alighting ? railColor : scheme.outlineVariant }} />}
+                    {!boundary && <View layout={{ width: 13, height: 13, borderWidth: 3 }}
+                      style={{ background: first || last || boarding || alighting ? railColor : scheme.surfaceContainer,
+                        borderColor: active ? railColor : scheme.outlineVariant, cornerRadius: 7 }} />}
                   </View>
-                  <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-                    <Text fontSize={type.bodyLarge.fontSize} fontWeight="semibold" numberOfLines={1}
-                      color={last || first ? scheme.onSurface : scheme.onSurfaceVariant}>{stop.name}</Text>
-                    {stop.code && <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>
-                      {s.lineTimetable.stopCode(stop.code)}
-                    </Text>}
+                );
+                if (boundary) return (
+                  <View key={index} layout={{ flexDirection: 'row', gap: 12, paddingHorizontal: 14 }}>
+                    {rail}
+                    <View layout={{ flex: 1, paddingVertical: 12, gap: 4 }}>
+                      <Text fontSize={13} fontWeight="bold" color={scheme.onSurface}>{s.leg.fareBoundary}</Text>
+                      <Text fontSize={12} color={scheme.onSurfaceVariant}>{s.leg.fareBoundaryDetail(boundary.areas, boundary.point)}</Text>
+                    </View>
                   </View>
-                  {stop.departures.length > 0 && <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>
-                    {s.lineTimetable.departuresCount(stop.departures.length)}
-                  </Text>}
-                  <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
-                </Pressable>
-              );
-            })}
+                );
+                return (
+                  <Pressable key={stop.id + ':' + index} label={[t.selectStop(stop.name), hint, time].filter(Boolean).join(', ')}
+                    onPress={() => navigation.push('Departures', {
+                      line: { name: line?.shortName ?? params.line, mode: badgeMode },
+                      stop: stop.name, direction: selected.headsign, code: stop.code, departures: stop.departures,
+                    })}
+                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 62, paddingHorizontal: 14 }}
+                    style={{ background: boarding || alighting ? scheme.surfaceContainerHigh : undefined }}>
+                    {rail}
+                    <View layout={{ flex: 1, minWidth: 0, gap: 3, paddingVertical: 10 }}>
+                      <Text fontSize={15} fontWeight="semibold" numberOfLines={2}
+                        color={active ? scheme.onSurface : scheme.onSurfaceVariant}>{stop.name}</Text>
+                      {hint && <Text fontSize={12} color={boarding || alighting ? scheme.primary : scheme.onSurfaceVariant}>{hint}</Text>}
+                    </View>
+                    <View layout={{ alignItems: 'flex-end', gap: 2, maxWidth: '32%' }}>
+                      <Text fontSize={next ? 15 : 12} fontWeight="bold" color={next ? scheme.onSurface : scheme.onSurfaceVariant}>{time}</Text>
+                      {next && <Text fontSize={11} color={scheme.primary}>
+                        {next.minutesUntil <= 0 ? s.common.departNow : s.common.departIn(next.minutesUntil)}
+                      </Text>}
+                    </View>
+                    <Icon name="chevron-right" size={18} />
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
         )}
       </Page>

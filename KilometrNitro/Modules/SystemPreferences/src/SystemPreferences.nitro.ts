@@ -8,6 +8,7 @@ export * from '#nitro/SystemPreferences'
 export declare class SystemPreferences extends HybridObject {
   static getLanguages(): string[]
   static getPalette(): Record<string, string>
+  static motionEnabled(): boolean
   static getAppState(): string
   static observeAppState(listener: (state: string) => void): () => void
   static openSettings(): Promise<boolean>

@@ -35,12 +35,13 @@ import { sharedTripPath } from '../../src/sharing/links';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { DataSources } from './DataSources';
-import { Button, Card, CardTitle, Divider, IconWell, ToggleRow } from './Controls';
+import { Card, CardTitle, Divider, IconWell, ToggleRow } from './Controls';
 import { Icon } from './icons';
 import { Action, Page, Pressable } from './layout';
 import { initializeLocale, selectLocale, useSelectedLocale, useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute, type Routes } from './navigation';
-import { CityPicker, ConnectionDetails, Connections, OnboardingPermissions, Planner, PlannerSearch, SavedTrips, Welcome } from './Planner';
+import { CityPicker, OnboardingPermissions, Welcome } from './Onboarding';
+import { ConnectionDetails, Connections, Planner, PlannerSearch, SavedTrips } from './Planner';
 import { Timetable } from './Offline';
 import { Departures, Lines, LineTimetable } from './Timetables';
 import { DepartureAlarm } from './DepartureAlarm';
@@ -388,7 +389,7 @@ export function App() {
       loadActiveCity({ skipStoreSwap: true }),
       initializeLocale(),
       loadSettings(),
-      initTheme(),
+      initTheme({ initialPalette: 'brand' }),
       loadNotificationPreferences(),
     ]).then(([onboarding]) => {
       if (active) setInitialRoute(onboarding.status === 'fulfilled' && onboarding.value ? 'Planner' : 'Welcome');

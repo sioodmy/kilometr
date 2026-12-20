@@ -1,14 +1,11 @@
 import { useState } from 'react';
-import { JourneyLinks } from 'app-journeylinks';
+import { ShareSheet } from './ShareSheet';
 import { Text, View } from 'nitro-ui-renderer';
 import { getLocaleSync } from '../../src/i18n/locale';
 import { setActiveCityId } from '../../src/services/cityStore';
 import { ensureActiveCityTimetable } from '../../src/services/dataManager';
-import { buildShareUrl, createSharedConnection, shareMessage } from '../../src/sharing/connection';
 import { sharedJourneySeconds } from '../../src/sharing/progress';
 import { useSharedJourney } from '../../src/sharing/useSharedJourney';
-import type { CityId } from '../../src/cities';
-import type { Connection } from '../../src/types/models';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
@@ -19,24 +16,12 @@ import { RouteMapSurface } from './Maps';
 import { TripTracking } from './TripTracking';
 import { Icon } from './icons';
 
-export function ShareTrip({ connection, city }: { connection: Connection; city: CityId }) {
-  const s = useStrings();
-  const nav = useKilometrNavigation();
-  const share = () => {
-    const journey = createSharedConnection(connection, city);
-    const url = buildShareUrl(journey, getLocaleSync());
-    void JourneyLinks.share(`${shareMessage(journey, s.share)}\n${url}`).catch(() => {
-      nav.navigate('LinkError', { title: s.share.share, message: s.share.invalidBody });
-    });
-  };
-  return <IconButton icon="share" label={s.share.title} onPress={share} />;
-}
-
 export function SharedJourney() {
   const { params } = useKilometrRoute<'Shared'>();
   const nav = useKilometrNavigation();
   const s = useStrings();
   const { base, journey, connection, sameCity, now, loading, failed, retry } = useSharedJourney(params.token);
+  const [sharing, setSharing] = useState(false);
   const [switching, setSwitching] = useState(false);
   if (!journey || !connection) {
     return (
@@ -67,10 +52,7 @@ export function SharedJourney() {
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <ScreenHeader title={s.share.pageTitle} subtitle={`${s.city.name(journey.city)} · ${formattedDate}`} back={nav.goBack}>
-        <IconButton icon="share" label={s.share.share} onPress={() => {
-          const url = buildShareUrl(journey, getLocaleSync());
-          void JourneyLinks.share(`${shareMessage(journey, s.share)}\n${url}`).catch(() => undefined);
-        }} />
+        <IconButton icon="share" label={s.share.share} onPress={() => setSharing(true)} />
       </ScreenHeader>
       <Page horizontal={14}>
         <ConnectionSummary connection={connection} />
@@ -96,6 +78,7 @@ export function SharedJourney() {
         {connection.legs.map((leg) => <LegCard key={leg.id} leg={leg} />)}
         <Action icon="alt-route" title={s.routeDetails.title} onPress={() => nav.push('Connection', { connection })} />
       </Page>
+      {sharing && <ShareSheet journey={journey} onClose={() => setSharing(false)} />}
     </View>
   );
 }

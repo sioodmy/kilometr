@@ -19,7 +19,7 @@ export function HomeTopBar({ city, onCity, onNews, onMap, onSettings }: {
   const hasNews = getCity(city).features.news;
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
-      minHeight: 54, marginBottom: 8 }}>
+      minHeight: 54, marginBottom: 2 }}>
       <Pressable label={`${s.city.name(city)}, ${s.city.changeAction}`} onPress={onCity}
         layout={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 7, paddingRight: 13,
           minHeight: 44, borderWidth: 0.5, gap: 8, flexShrink: 1 }}
@@ -96,7 +96,7 @@ export function SavedPlacesStrip({ places, onOpen, onAdd, onManage }: {
     <PlaceTile key={place.id} place={place} onPress={() => onOpen(place)} fixed={places.length > 2} />
   ));
   return (
-    <View layout={{ gap: 8, marginTop: 14, marginBottom: 10 }}>
+    <View layout={{ gap: 8, marginTop: 12, marginBottom: 10 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44 }}>
         <Text fontSize={18} fontWeight="bold" color={scheme.onSurface}>{s.home.savedTitle}</Text>
         {places.length > 0 && <Pressable label={s.home.editSavedA11y} onPress={onManage}
@@ -214,8 +214,8 @@ export function RecentPlacesList({ items, places, onSelect }: {
             style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant,
               cornerRadius: first || last ? shape.extraLarge : 8,
               maskedCorners: first && last ? undefined
-                : first ? ['bottomLeft', 'bottomRight']
-                  : last ? ['topLeft', 'topRight']
+                : first ? ['topLeft', 'topRight']
+                  : last ? ['bottomLeft', 'bottomRight']
                     : ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'] }}>
             <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
               style={{ background: scheme[tone.bg], cornerRadius: shape.full }}>
