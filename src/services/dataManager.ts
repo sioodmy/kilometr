@@ -41,6 +41,7 @@ function dataTr() {
 
 import {
   getGtfsPresence,
+  hasCityDb,
   getGtfsStats,
   getMeta,
   getMetaBatch,
@@ -455,9 +456,61 @@ export function awaitImportSettled(timeoutMs = 180000): Promise<void> {
 export type ImportOutcome = 'updated' | 'upToDate' | 'keptLocal' | 'cooldown';
 
 /** Pełny import: gotowa baza z serwera, w ostateczności klasyczny ZIP. */
+type CityDownload = { phase: 'downloading'; progress: number } | { phase: 'ready' | 'error' };
+const cityDownloads = new Map<string, CityDownload>();
+const cityDownloadJobs = new Map<string, Promise<ImportOutcome>>();
+const cityDownloadListeners = new Set<() => void>();
+
+export function getCityDownload(cityId?: string): CityDownload | undefined {
+  return cityId ? cityDownloads.get(cityId) : undefined;
+}
+
+export function subscribeCityDownloads(listener: () => void): () => void {
+  cityDownloadListeners.add(listener);
+  return () => { cityDownloadListeners.delete(listener); };
+}
+
+export function downloadCityTimetable(cityId: string): Promise<ImportOutcome> {
+  const running = cityDownloadJobs.get(cityId);
+  if (running) return running;
+  if (activeImport?.cityId === cityId) return activeImport.promise;
+
+  const emitCity = (next: CityDownload) => {
+    cityDownloads.set(cityId, next);
+    for (const listener of cityDownloadListeners) listener();
+  };
+  const job = (async (): Promise<ImportOutcome> => {
+    if (await hasCityDb(cityId)) {
+      if (!(await isTimetableExpired(cityId))) return 'upToDate';
+    }
+    const manifest = await fetchManifest(cityId);
+    await downloadPrebuiltDb(manifest, (bytes, total) => {
+      emitCity({ phase: 'downloading', progress: total > 0 ? Math.min(1, bytes / total) : 0 });
+    }, cityId, undefined, true);
+    await markTimetableDownloaded(cityId);
+    if (getActiveCityIdSync() === cityId) {
+      await resetRoutingStore();
+      invalidateLocalTimetableCache();
+      await refreshDataStatus(cityId);
+    }
+    return 'updated';
+  })().then((outcome) => {
+    emitCity({ phase: 'ready' });
+    return outcome;
+  }, (error: unknown) => {
+    emitCity({ phase: 'error' });
+    throw error;
+  }).finally(() => { cityDownloadJobs.delete(cityId); });
+  cityDownloadJobs.set(cityId, job);
+  emitCity({ phase: 'downloading', progress: 0 });
+  return job;
+}
+
 export function importGtfsFromNetwork(expectedCityId?: string): Promise<ImportOutcome> {
   const importCityId = expectedCityId ?? getActiveCityIdSync();
   if (getActiveCityIdSync() !== importCityId) return Promise.resolve('upToDate');
+  const storedDownload = cityDownloadJobs.get(importCityId);
+  if (storedDownload) return storedDownload;
 
   // Ten sam import już trwa dla tego miasta: dołączamy się do niego zamiast
   // cicho zwracać 'upToDate' i zostawiać puste UI.

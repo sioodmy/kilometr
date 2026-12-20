@@ -97,3 +97,92 @@ for (const [arrivalMode, reverse] of [[false, false], [true, false], [false, tru
     }
   });
 }
+
+for (const arrivalMode of [false, true]) {
+  test(`plan między dwoma bazami miasta (${arrivalMode ? 'przyjazd' : 'odjazd'})`, async () => {
+    const require = createRequire(import.meta.url);
+    const loader = Module as unknown as {
+      _load: (request: string, parent: { filename?: string }, ...rest: unknown[]) => unknown;
+    };
+    const previousLoad = loader._load;
+    const modulePath = require.resolve('../src/services/routing/intercity');
+    delete require.cache[modulePath];
+    const katowice = { stop_id: 'pl:katowice', stop_name: 'Katowice', stop_lat: 50.258, stop_lon: 19.017 };
+    const national = { load: async () => {}, stops: new Map([main, katowice].map((s) => [s.stop_id, s])) };
+    const wroclaw = {}, gzm = {};
+    let gzmReady = false;
+    const checked: string[] = [];
+    const queryStores: unknown[] = [];
+    const firstDep = 23 * 3600;
+    const trainDep = firstDep + 25 * 60;
+    const trainArr = 25 * 3600;
+    const lastDep = trainArr + 8 * 60;
+    const lastArr = lastDep + 10 * 60;
+    loader._load = function (request, parent, ...rest) {
+      if (parent?.filename?.endsWith('/routing/intercity.ts')) {
+        if (request === './store') return {
+          polskaStore: national, gtfsStore: wroclaw,
+          getCityRoutingStore: async (city: string) => city === 'wroclaw' ? wroclaw : gzm,
+        };
+        if (request === '../cityStore') return { getActiveCityIdSync: () => 'wroclaw' };
+        if (request === '../gtfsDatabase') return {
+          hasCityDb: async (city: string) => {
+            checked.push(city);
+            return city === 'wroclaw' || gzmReady;
+          },
+          getNationalDb: async () => ({ getAllAsync: async () => [] }),
+        };
+        if (request === './engine') return {
+          SAME_POINT_M: 40,
+          planConnections: async (options: PlanOptions, store: unknown) => {
+            queryStores.push(store);
+            if (store === national) {
+              assert.deepEqual(options.originStopIds, [main.stop_id]);
+              assert.deepEqual(options.destinationStopIds, [katowice.stop_id]);
+              return [connection('train', main.stop_id, katowice.stop_id, trainDep, trainArr)];
+            }
+            if (store === wroclaw) {
+              assert.equal(options.arriveBySec, trainDep - 300);
+              return [connection('tram', 'start', main.stop_id, firstDep, firstDep + 12 * 60)];
+            }
+            assert.equal(store, gzm);
+            assert.equal(options.departureTimeSec, trainArr + 300);
+            return [connection('bus', katowice.stop_id, 'end', lastDep, lastArr)];
+          },
+        };
+      }
+      return previousLoad.call(this, request, parent, ...rest);
+    };
+    try {
+      const { planIntercity }: typeof import('../src/services/routing/intercity') = require(modulePath);
+      const options: PlanOptions = {
+        fromId: 'city-stop:wroclaw:start', fromTitle: 'Start', fromLat: 51.14, fromLon: 17.12,
+        toId: 'city-stop:gzm:end', toTitle: 'Cel', toLat: 50.26, toLon: 19.02,
+        departureTimeSec: arrivalMode ? undefined : firstDep - 60,
+        arriveBySec: arrivalMode ? lastArr : undefined,
+        trainMinTransferSec: 300,
+      };
+      assert.deepEqual((await planIntercity(options)).connections, []);
+      assert.deepEqual(checked, ['wroclaw', 'gzm']);
+      assert.deepEqual(queryStores, []);
+      gzmReady = true;
+
+      const { connections } = await planIntercity(options);
+      assert.deepEqual(queryStores, [national, wroclaw, gzm]);
+      assert.equal(connections.length, 1);
+      const route = connections[0];
+      assert.equal(route.departureSec, firstDep);
+      assert.equal(route.arrivalSec, lastArr);
+      assert.equal(route.transfers, 2);
+      assert.deepEqual(route.legs.map((leg) => [leg.mode, leg.cityId]), [
+        ['tram', 'wroclaw'], ['train', undefined], ['bus', 'gzm'],
+      ]);
+      assert.equal(new Set(route.legs.map((leg) => leg.id)).size, route.legs.length);
+
+      assert.deepEqual((await planIntercity({ ...options, arriveBySec: lastArr - 60 })).connections, []);
+    } finally {
+      loader._load = previousLoad;
+      delete require.cache[modulePath];
+    }
+  });
+}

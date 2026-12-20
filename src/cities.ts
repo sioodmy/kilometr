@@ -3092,6 +3092,10 @@ const CITY_NAME_ALIASES: ReadonlyArray<readonly [CityId, readonly string[]]> = [
   ['walbrzych', ['wałbrzych', 'szczawno-zdrój', 'szczawno', 'stare bogaczowice']],
 ];
 
+function normalizeCityName(name: string): string {
+  return name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l');
+}
+
 let supportedCityMap: Map<string, CityId> | null = null;
 
 function getSupportedCityMap(): Map<string, CityId> {
@@ -3101,11 +3105,15 @@ function getSupportedCityMap(): Map<string, CityId> {
   for (const c of CITIES) {
     const lowerName = c.name.toLocaleLowerCase();
     if (!map.has(lowerName)) map.set(lowerName, c.id);
+    const normalized = normalizeCityName(lowerName);
+    if (!map.has(normalized)) map.set(normalized, c.id);
     if (!map.has(c.id)) map.set(c.id, c.id);
   }
   for (const [cityId, names] of CITY_NAME_ALIASES) {
     for (const alias of names) {
       if (!map.has(alias)) map.set(alias, cityId);
+      const normalized = normalizeCityName(alias);
+      if (!map.has(normalized)) map.set(normalized, cityId);
     }
   }
   supportedCityMap = map;
