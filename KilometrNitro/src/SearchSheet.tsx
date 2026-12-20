@@ -33,6 +33,7 @@ import { Icon, placeIcon, type IconName } from './icons';
 import { Pressable } from './layout';
 import { RouteLineBadge } from './ConnectionVisuals';
 import { useStrings } from './locale';
+import { Reveal } from './Motion';
 
 const QUICK_CHIPS = 4;
 const PERSONAL_MAX = 4;
@@ -150,7 +151,11 @@ export function SearchSheet({
     const fade = backdrop.current;
     if (view && fade && SystemPreferences.motionEnabled()) {
       view.setTranslation(0, sheetHeight(), 0);
-      view.animateSpring(0.42, 0.86, () => { view.setTranslation(0, 0, 0); }).startAnimation();
+      view.setScale(0.975, 0.975, 1);
+      view.animateSpring(0.44, 0.86, () => {
+        view.setTranslation(0, 0, 0);
+        view.setScale(1, 1, 1);
+      }).startAnimation();
       fade.opacity = 0;
       fade.animate(0.28, AnimationCurve.EaseOut, () => { fade.opacity = 0.58; }).startAnimation();
     }
@@ -173,7 +178,10 @@ export function SearchSheet({
         const velocity = recognizer.velocity(view).y;
         if (dy > 96 || velocity > 760) requestClose();
         else {
-          sheet.current?.animateSpring(0.32, 0.9, () => { sheet.current?.setTranslation(0, 0, 0); }).startAnimation();
+          sheet.current?.animateSpring(0.32, 0.9, () => {
+            sheet.current?.setTranslation(0, 0, 0);
+            sheet.current?.setScale(1, 1, 1);
+          }).startAnimation();
           if (backdrop.current) backdrop.current.opacity = 0.58;
         }
       }
@@ -356,7 +364,7 @@ export function SearchSheet({
           )}
           <ScrollView layout={{ flex: 1 }}>
             <ScrollViewContent layout={{ paddingHorizontal: 16, paddingTop: 18, paddingBottom: focused ? 16 : 28 + insets.bottom, gap: 3 }}>
-              {rows.map((row) => {
+              {rows.map((row, index) => {
                 if (row.type === 'header') {
                   return (
                     <Text key={row.label} fontSize={11.5} fontWeight="bold" color={scheme.onSurfaceVariant}
@@ -365,7 +373,8 @@ export function SearchSheet({
                 }
                 if (row.type === 'liveMap') {
                   return (
-                    <Pressable key="live-map" label={s.search.pickOnLiveMap} onPress={() => { requestClose(true); onOpenLiveMap?.(); }}
+                    <Reveal key="live-map" index={index} y={10}>
+                    <Pressable label={s.search.pickOnLiveMap} onPress={() => { requestClose(true); onOpenLiveMap?.(); }}
                       layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 66, paddingHorizontal: 14,
                         paddingVertical: 12, borderWidth: 0.5, marginTop: 4 }}
                       style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: 24 }}>
@@ -383,11 +392,13 @@ export function SearchSheet({
                       </View>
                       <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
                     </Pressable>
+                    </Reveal>
                   );
                 }
                 if (row.type === 'line') {
                   return (
-                    <Pressable key={row.line.routeId} label={s.lineTimetable.open(row.line.shortName)}
+                    <Reveal key={row.line.routeId} index={index} y={10}>
+                    <Pressable label={s.lineTimetable.open(row.line.shortName)}
                       onPress={() => onSelectLine?.(row.line)}
                       layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 66, paddingHorizontal: 14,
                         paddingVertical: 12 }}
@@ -403,13 +414,15 @@ export function SearchSheet({
                       </View>
                       <Icon name="chevron-right" size={18} />
                     </Pressable>
+                    </Reveal>
                   );
                 }
                 const meta = suggestionIcon(row.item);
                 const address = cleanAddress(row.item, s.suggestion.stopFallback);
                 const distance = row.item.distanceM != null ? formatDistance(row.item.distanceM) : '';
                 return (
-                  <Pressable key={row.item.id} label={displayTitle(row.item)} onPress={() => onSelect(row.item)}
+                  <Reveal key={row.item.id} index={index} y={10}>
+                  <Pressable label={displayTitle(row.item)} onPress={() => onSelect(row.item)}
                     layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 74, paddingHorizontal: 14,
                       paddingVertical: 13 }}
                     style={{
@@ -439,6 +452,7 @@ export function SearchSheet({
                       </View>
                     ) : null}
                   </Pressable>
+                  </Reveal>
                 );
               })}
               {loading && trimmed && rows.length > 0 && (

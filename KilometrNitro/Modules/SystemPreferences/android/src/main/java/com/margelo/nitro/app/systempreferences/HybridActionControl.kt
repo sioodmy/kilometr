@@ -79,10 +79,10 @@ private class AccessibleControl(context: Context) : NitroViewGroup(context) {
     val changed = isPressed != pressed
     super.setPressed(pressed)
     if (!changed || !isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled()) return
-    val scale = if (pressed) 0.975f else 1f
+    val scale = if (pressed) 0.955f else 1f
     animate().scaleX(scale).scaleY(scale)
-      .setDuration(if (pressed) 95L else 180L)
-      .setInterpolator(if (pressed) DecelerateInterpolator() else OvershootInterpolator(0.7f))
+      .setDuration(if (pressed) 85L else 210L)
+      .setInterpolator(if (pressed) DecelerateInterpolator() else OvershootInterpolator(0.55f))
       .start()
   }
 

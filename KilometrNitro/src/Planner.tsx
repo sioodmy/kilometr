@@ -50,6 +50,7 @@ import { ConnectionCard, ConnectionSummary, ConnectionVariants, LegCard, RouteCo
 import { RouteMapCard } from './Maps';
 import { ConnectionPeek } from './ConnectionPeek';
 import { HomePull } from './HomePull';
+import { Reveal } from './Motion';
 import { HomeDock, HomeTabs, HomeTopBar, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
 import { SearchSheet } from './SearchSheet';
 import { Icon, modeIcons, type IconName } from './icons';
@@ -432,13 +433,19 @@ export function Planner() {
           onAdd={() => navigation.push('Place', {})} onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })} />
         <HomeTabs saved={savedTab} count={savedRoutes.length} onChange={setSavedTab} />
         {savedTab ? (
-          savedRoutes.length ? savedRoutes.map(({ id, connection }) => (
-            <ConnectionCard key={id} connection={connection} onPress={() => navigation.push('Connection', { connection })} />
-          )) : <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
+          savedRoutes.length ? savedRoutes.map(({ id, connection }, index) => (
+            <Reveal key={id} index={index} y={12}>
+              <ConnectionCard connection={connection} onPress={() => navigation.push('Connection', { connection })} />
+            </Reveal>
+          )) : <Reveal key="saved-empty" y={10}>
+            <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
+          </Reveal>
         ) : (
           recent.length ? <RecentPlacesList items={recent} places={places}
             onSelect={(item) => selectDestination({ ...item, kind: 'place' })} />
-            : <HomeEmpty icon="history" title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
+            : <Reveal key="recent-empty" y={10}>
+              <HomeEmpty icon="history" title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
+            </Reveal>
         )}
       </HomePull>
       <HomeDock origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
@@ -872,16 +879,18 @@ export function Connections() {
               : older === 'failed' ? s.routes.earlierRetry : s.routes.earlierAction}
             disabled={older === 'loading' || more === 'loading'} onPress={() => { void loadMore(true); }} />
         )}
-        {groups.map((group) => (
-          <ConnectionCard key={group.key} connection={group.primary} onPress={() => openConnection(group, group.primary)}
-            onPreview={(phase) => {
-              if (phase === 'show' || phase === 'arm') setPreview({ connection: group.primary, armed: phase === 'arm' });
-              else {
-                setPreview(undefined);
-                if (phase === 'open') openConnection(group, group.primary);
-              }
-            }}
-            alternatives={group.alternatives} onSelect={(connection) => openConnection(group, connection)} />
+        {groups.map((group, index) => (
+          <Reveal key={group.key} index={index} y={16}>
+            <ConnectionCard connection={group.primary} onPress={() => openConnection(group, group.primary)}
+              onPreview={(phase) => {
+                if (phase === 'show' || phase === 'arm') setPreview({ connection: group.primary, armed: phase === 'arm' });
+                else {
+                  setPreview(undefined);
+                  if (phase === 'open') openConnection(group, group.primary);
+                }
+              }}
+              alternatives={group.alternatives} onSelect={(connection) => openConnection(group, connection)} />
+          </Reveal>
         ))}
         {result.connections.length > 0 && !result.loading && more !== 'empty' && (
           <LoadMorePill icon="expand-more"
@@ -1128,12 +1137,14 @@ export function ConnectionDetails() {
           </View>}
         </View>}
         {connection.legs.map((leg, index) => (
-          <LegCard key={leg.id + (leg.tripId ?? '')} leg={leg} legs={connection.legs} index={index}
-            onHeaderPress={leg.line && leg.routeId
-              ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}>
-            <LegAlternatives slot={swapStates.get(leg.id)}
-              onSwap={(direction) => swapLeg(leg.id, direction)} retry={() => retryLeg(leg.id)} />
-          </LegCard>
+          <Reveal key={leg.id + (leg.tripId ?? '')} index={index} y={16}>
+            <LegCard leg={leg} legs={connection.legs} index={index}
+              onHeaderPress={leg.line && leg.routeId
+                ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}>
+              <LegAlternatives slot={swapStates.get(leg.id)}
+                onSwap={(direction) => swapLeg(leg.id, direction)} retry={() => retryLeg(leg.id)} />
+            </LegCard>
+          </Reveal>
         ))}
         {focused && <RouteMapCard connection={connection} onOpenMap={(stageId) => nav.push('TripMap', { connection, stageId })} />}
         {focused && <RouteReliability connection={connection} city={city} />}

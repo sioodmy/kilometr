@@ -10,4 +10,5 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 
 bun scripts/rail-icons.ts
+bun scripts/patch-navigation.ts
 exec bun run nitro-ui prepare

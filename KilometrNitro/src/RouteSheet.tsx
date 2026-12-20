@@ -34,7 +34,7 @@ export function RouteSheet({ height, header, children, footer, action, onClose, 
 }) {
   const s = useStrings();
   const insets = useSafeAreaInsets();
-  const sheet = useEntrance(0, height);
+  const sheet = useEntrance(0, height, 0.98);
   const pan = useSheetPan(sheet, onClose);
   return (
     <View layout={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, justifyContent: 'flex-end' }}>

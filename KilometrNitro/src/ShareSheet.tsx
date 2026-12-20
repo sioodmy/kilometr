@@ -174,7 +174,7 @@ export function ShareSheet({ journey, onClose }: { journey: SharedConnection; on
   const s = useStrings().share;
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
-  const sheet = useEntrance(0, 420);
+  const sheet = useEntrance(0, 420, 0.98);
   const card = useRef<ViewRef>(null);
   const [busy, setBusy] = useState(false);
   const [url, setUrl] = useState('');

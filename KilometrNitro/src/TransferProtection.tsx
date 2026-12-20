@@ -13,6 +13,7 @@ import { Action, IconButton, Page, Pressable, SheetHandle } from './layout';
 import { useStrings } from './locale';
 import { useKilometrNavigation } from './navigation';
 import { useFocusEffect } from './platform/focus';
+import { Reveal } from './Motion';
 
 export function TransferProtection() {
   const s = useStrings();
@@ -138,7 +139,7 @@ export function TransferAlert({ onOpen }: { onOpen: () => void }) {
   const title = transferTitle(state, s);
   const count = state.alternatives?.length ?? 0;
   return (
-    <View layout={{ position: 'absolute', bottom: insets.bottom + 12, left: insets.left + 12, right: insets.right + 12,
+    <Reveal y={18} layout={{ position: 'absolute', bottom: insets.bottom + 12, left: insets.left + 12, right: insets.right + 12,
       flexDirection: 'row', alignItems: 'center', paddingRight: 10 }}
       style={{ background: danger ? scheme.errorContainer : scheme.warningContainer, cornerRadius: 26 }}>
       <Pressable label={title + '. ' + s.transferGuard.dockOpenAction} onPress={onOpen}
@@ -152,6 +153,6 @@ export function TransferAlert({ onOpen }: { onOpen: () => void }) {
         <Icon name="chevron-right" color={color} />
       </Pressable>
       <IconButton icon="close" label={s.transferGuard.later} onPress={() => setDismissed(key)} />
-    </View>
+    </Reveal>
   );
 }

@@ -9,6 +9,7 @@ import type { SavedPlace, SmartDestination } from '../../src/types/models';
 import { Icon, placeIcon, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
+import { Reveal } from './Motion';
 
 export function HomeTopBar({ city, onCity, onNews, onMap, onSettings }: {
   city: CityId;
@@ -228,28 +229,30 @@ export function RecentPlacesList({ items, places, onSelect }: {
         const icon = saved ? placeIcon(saved.icon) : 'history';
         const tone = saved ? placeIconTone(saved.icon) : { bg: 'secondaryContainer', fg: 'onSecondaryContainer' } as const;
         return (
-          <Pressable key={item.id} label={item.title} onPress={() => onSelect(item)}
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 13, minHeight: 76, paddingHorizontal: 14, paddingVertical: 14,
-              borderWidth: 0.5 }}
-            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant,
-              cornerRadius: first || last ? shape.extraLarge : 8,
-              maskedCorners: first && last ? undefined
-                : first ? ['topLeft', 'topRight']
-                  : last ? ['bottomLeft', 'bottomRight']
-                    : ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'] }}>
-            <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-              style={{ background: scheme[tone.bg], cornerRadius: shape.full }}>
-              <Icon name={icon} size={20} color={scheme[tone.fg]} />
-            </View>
-            <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{item.title}</Text>
-              <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>{item.address}</Text>
-            </View>
-            <View layout={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center' }}
-              style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.full }}>
-              <Icon name="chevron-right" size={17} color={scheme.onSurfaceVariant} />
-            </View>
-          </Pressable>
+          <Reveal key={item.id} index={index} y={12}>
+            <Pressable label={item.title} onPress={() => onSelect(item)}
+              layout={{ flexDirection: 'row', alignItems: 'center', gap: 13, minHeight: 76, paddingHorizontal: 14, paddingVertical: 14,
+                borderWidth: 0.5 }}
+              style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant,
+                cornerRadius: first || last ? shape.extraLarge : 8,
+                maskedCorners: first && last ? undefined
+                  : first ? ['topLeft', 'topRight']
+                    : last ? ['bottomLeft', 'bottomRight']
+                      : ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'] }}>
+              <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+                style={{ background: scheme[tone.bg], cornerRadius: shape.full }}>
+                <Icon name={icon} size={20} color={scheme[tone.fg]} />
+              </View>
+              <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{item.title}</Text>
+                <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>{item.address}</Text>
+              </View>
+              <View layout={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center' }}
+                style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.full }}>
+                <Icon name="chevron-right" size={17} color={scheme.onSurfaceVariant} />
+              </View>
+            </Pressable>
+          </Reveal>
         );
       })}
     </View>
