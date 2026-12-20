@@ -9,6 +9,8 @@ export declare class TransitMap extends View {
   public constructor()
   onMessage?: (message: string) => void
   load(html: string, localOrigin?: string): void
+  preload(html: string, width: number, height: number, localOrigin?: string): void
+  discardPreload(): void
   evaluate(source: string): void
   static startTileServer(): Promise<string | undefined>
   static stopTileServer(): Promise<void>

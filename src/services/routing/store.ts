@@ -16,7 +16,7 @@ import {
 } from '../../../modules/kilometr-raptor';
 import { clearRaptorNetCache, evictRaptorNet } from './network';
 import { getUiYieldBudgetMs, UI_YIELD_BUDGET_MS, yieldToUiFrame } from './yieldFrame';
-import { getCity } from '../../cities';
+import { getCity, type CityId } from '../../cities';
 import { getActiveCityIdSync } from '../cityStore';
 import { isFareBoundary } from '../../gtfs/fareBoundary';
 import type { GtfsRoute, GtfsStop, GtfsStopTime, GtfsTrip } from '../../gtfs/types';
@@ -85,6 +85,7 @@ export interface GtfsStoreBackend {
    * przystanki pętlą w JS.
    */
   rustStopIndex: boolean;
+  cityId?: CityId;
 }
 
 const cityBackend = (): GtfsStoreBackend => ({
@@ -201,6 +202,8 @@ export class LocalGtfsStore {
 
   /** Źródło danych: miasto (default) albo ogólnopolska baza kolejowa. */
   private backend: GtfsStoreBackend;
+
+  get cityId(): CityId | undefined { return this.backend.cityId; }
 
   constructor(backend: GtfsStoreBackend = cityBackend()) {
     this.backend = backend;
@@ -734,7 +737,9 @@ export class LocalGtfsStore {
     }
 
     const promise = this.buildSlice(day, dateStr, qFrom, qTo).finally(() => {
+      if (this.slicePromises.get(cacheKey) !== promise) return;
       this.slicePromises.delete(cacheKey);
+      if (!this.sliceIndexes.has(cacheKey)) this.releaseSlice(cacheKey);
     });
     this.slicePromises.set(cacheKey, promise);
     return promise;
@@ -775,6 +780,7 @@ export class LocalGtfsStore {
 
     // Polinkę dokładamy obok: ten sam warunek przecięcia horyzontu, bez SQL-a.
     const polinka = this.injectPolinkaTrips(day, bFrom, bTo);
+    this.registerSliceTrips(cacheKey, polinka.tripIds);
     const tripsByRouteId = new Map<string, GtfsTrip[]>();
     const tripIds: string[] = [];
     const tripPatternMeta = new Map<string, { key: string; stopIds: string[] }>();
@@ -816,6 +822,8 @@ export class LocalGtfsStore {
         );
         if (this.generation !== genAtStart) return emptyIdx;
         if (rows.length === 0) break;
+        // Wycinek budowany równolegle musi już trzymać kursy przed wyrzuceniem ich z LRU.
+        this.registerSliceTrips(cacheKey, rows.map((row) => row.trip_id));
         for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
           const r = rows[rowIdx];
           const t = {
@@ -952,6 +960,7 @@ export class LocalGtfsStore {
       );
       if (this.generation !== genAtStart) return emptyIdx;
       for (const r of overlapping) tripIds.push(r.trip_id);
+      this.registerSliceTrips(cacheKey, tripIds);
 
       const CHUNK = 400;
       for (let i = 0; i < tripIds.length; i += CHUNK) {
@@ -1014,7 +1023,6 @@ export class LocalGtfsStore {
       tripPatternMeta.size > 0 ? tripPatternMeta : undefined,
     );
     if (this.generation !== genAtStart) return emptyIdx;
-    this.registerSliceTrips(cacheKey, [...tripIds, ...polinka.tripIds]);
     this.rememberSlice(cacheKey, idx, genAtStart);
     if (genAtStart === this.generation) this.sliceHorizons.set(idx, { from: bFrom, to: bTo });
     console.log(`[LocalGtfsStore] Slice ${cacheKey} in ${(performance.now() - t0).toFixed(0)} ms. Trips: ${tripIds.length + polinka.tripIds.length}`);
@@ -1168,8 +1176,14 @@ export class LocalGtfsStore {
 
   /** Rejestruje kursy wycinka w liczeniu referencji (patrz releaseSlice). */
   private registerSliceTrips(key: string, tripIds: string[]): void {
-    this.sliceTripIds.set(key, tripIds);
+    if (!tripIds.length) return;
+    let registered = this.sliceTripIds.get(key);
+    if (!registered) {
+      registered = [];
+      this.sliceTripIds.set(key, registered);
+    }
     for (const id of tripIds) {
+      registered.push(id);
       let refs = this.tripRefs.get(id);
       if (!refs) {
         refs = new Set();
@@ -1258,6 +1272,8 @@ export class LocalGtfsStore {
       const patternGroups = new Map<string, { trips: GtfsTrip[]; stopIds?: string[] }>();
       for (let tripIdx = 0; tripIdx < trips.length; tripIdx++) {
         const trip = trips[tripIdx];
+        const times = this.stopTimes.get(trip.trip_id);
+        if (!times?.length) continue;
         const meta = tripPatternMeta?.get(trip.trip_id);
         let key: string;
         let stopIds: string[] | undefined;
@@ -1266,8 +1282,6 @@ export class LocalGtfsStore {
           key = meta.key;
           stopIds = meta.stopIds;
         } else {
-          const times = this.stopTimes.get(trip.trip_id);
-          if (!times || times.length === 0) continue;
           const seq = new Array<string>(times.length);
           for (let i = 0; i < times.length; i++) seq[i] = times[i].stop_id;
           key = seq.join(',');
@@ -1477,3 +1491,30 @@ export const gtfsStore = new LocalGtfsStore();
  * a nogę miejską wyłącznie na gtfsStore (patrz routing/intercity.ts).
  */
 export const polskaStore = new LocalGtfsStore(polskaBackend());
+
+const otherCityStores = new Map<CityId, { db: GtfsDbHandle; store: LocalGtfsStore }>();
+
+export async function getCityRoutingStore(cityId: CityId): Promise<LocalGtfsStore> {
+  if (cityId === getActiveCityIdSync()) return gtfsStore;
+  const db = await openGtfsDbHandle(cityId);
+  const cached = otherCityStores.get(cityId);
+  const entry = cached?.db === db ? cached : {
+    db,
+    store: new LocalGtfsStore({
+      cityId,
+      getDb: () => openGtfsDbHandle(cityId),
+      getActiveServices: (day, date) => getActiveServices(day, date, cityId),
+      awaitReady: () => Promise.resolve(),
+      isImporting: () => false,
+      cable: getCity(cityId).features.cable,
+      rustStopIndex: false,
+    }),
+  };
+  otherCityStores.delete(cityId);
+  otherCityStores.set(cityId, entry);
+  if (otherCityStores.size > 2) {
+    const oldest = otherCityStores.keys().next().value;
+    if (oldest) otherCityStores.delete(oldest);
+  }
+  return entry.store;
+}
