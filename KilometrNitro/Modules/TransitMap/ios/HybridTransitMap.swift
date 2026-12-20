@@ -59,6 +59,16 @@ final class HybridTransitMap: HybridTransitMapSpec {
     view.loadHTMLString(html, baseURL: url)
   }
 
+  func preload(html: String, width: Double, height: Double, localOrigin: String?) throws {
+    view.frame.size = CGSize(width: width, height: height)
+    try load(html: html, localOrigin: localOrigin)
+  }
+
+  func discardPreload() throws {
+    onMessage = nil
+    view.stopLoading()
+  }
+
   func evaluate(source: String) throws {
     view.evaluateJavaScript(source)
   }

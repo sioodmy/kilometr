@@ -1,6 +1,7 @@
 import { secondsToTimeString, timeStringToSeconds, warsawNow } from '../../gtfs/geo';
 import { sharedJourneySeconds, sharedTimeMs } from '../../sharing/progress';
 import type { Connection, DelayConfidence, Leg } from '../../types/models';
+import { getActiveCityIdSync } from '../cityStore';
 import { toAbsoluteMs } from '../notifications/format';
 import { predictDelaySec } from './delays';
 
@@ -157,6 +158,7 @@ export function refreshConnectionTimes(
       connection.departureSec,
     );
   const sameDay = elapsed == null || Math.abs(elapsed - boardingDepartureSec(connection)) < DAY / 2;
+  const currentCity = getActiveCityIdSync();
   let cursor = connection.departureSec;
   let carriedShift = 0;
   let firstShift: number | undefined;
@@ -173,12 +175,13 @@ export function refreshConnectionTimes(
       return leg;
     }
     const times = scheduledLegTimes(leg, oldDeparture);
-    const measured = sameDay && leg.tripId ? tripDelays.get(leg.tripId) : undefined;
+    const liveAllowed = sameDay && (!leg.cityId || leg.cityId === currentCity);
+    const measured = liveAllowed && leg.tripId ? tripDelays.get(leg.tripId) : undefined;
     const hasDelay = measured != null && Number.isFinite(measured);
     const measuredArrival =
-      sameDay && leg.tripId ? (arrivalDelays.get(leg.tripId) ?? measured) : undefined;
+      liveAllowed && leg.tripId ? (arrivalDelays.get(leg.tripId) ?? measured) : undefined;
     const hasArrivalDelay = measuredArrival != null && Number.isFinite(measuredArrival);
-    const delayConfidence = sameDay ? (confidence.get(leg.tripId ?? '') ?? (hasDelay ? 'live' : 'scheduled')) : 'scheduled';
+    const delayConfidence = liveAllowed ? (confidence.get(leg.tripId ?? '') ?? (hasDelay ? 'live' : 'scheduled')) : 'scheduled';
     const live = hasDelay && delayConfidence === 'live';
     const delaySec =
       hasDelay && times.departure != null

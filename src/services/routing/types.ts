@@ -24,6 +24,7 @@ export interface LegStop {
 
 export interface Leg {
   id: string;
+  cityId?: string;
   mode: LegMode;
   line?: string;
   direction?: string;

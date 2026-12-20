@@ -32,6 +32,7 @@ function connectionIdentity(connection: Connection): string {
       leg.toStopId || leg.toStop,
       scheduledLegDepart(leg),
       scheduledLegArrive(leg),
+      ...(leg.cityId ? [leg.cityId] : []),
     ]),
   ]);
 }

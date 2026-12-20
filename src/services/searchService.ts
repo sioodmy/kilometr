@@ -1,9 +1,10 @@
 import { getCity } from '../cities';
 import { normalizePolish } from '../gtfs/geo';
 import type { Suggestion } from '../types/models';
+import { cityStopId, matchCityStopQuery } from './cityRouteScope';
 import { getActiveCityIdSync } from './cityStore';
 import { hasOfflineAddressIndex, searchAddresses } from './addressIndex';
-import { hasNationalDb, searchNationalStations, searchStops } from './gtfsDatabase';
+import { hasCityDb, hasNationalDb, searchNationalStations, searchStops } from './gtfsDatabase';
 import { searchNominatimDirect } from './nominatimDirect';
 import { addRecentSuggestion, loadRecent, loadSuggestions, saveSuggestions } from './offlineCache';
 import { hasPoiDbSync } from './poiDatabase';
@@ -81,16 +82,30 @@ function raceWithBudget(task: Promise<void>, signal: AbortSignal, budgetMs: numb
   });
 }
 
+function railwaySuggestions(hits: Awaited<ReturnType<typeof searchNationalStations>>): Suggestion[] {
+  return hits.map((hit) => ({
+    id: `stop-${hit.stop_id}`,
+    title: hit.name,
+    address: tr().intercity.stationAddress,
+    kind: 'stop',
+    category: 'train',
+    lat: hit.lat,
+    lon: hit.lon,
+    weight: hit.weight,
+  }));
+}
+
 export const SearchService: ISearchService = {
   cancel,
   async search(query, coords, scope = 'default', onPartial) {
     cancel(scope);
-    const persistedQuery = query.trim();
+    const explicit = matchCityStopQuery(query);
+    const cityId = getActiveCityIdSync();
+    const persistedQuery = (explicit?.cityId === cityId ? explicit.query : query).trim();
     const q = normalizePolish(persistedQuery);
     if (!q) return [];
     const ctrl = new AbortController();
     requests.set(scope, ctrl);
-    const cityId = getActiveCityIdSync();
     const assertCurrent = () => {
       if (ctrl.signal.aborted || cityId !== getActiveCityIdSync()) throw new SearchAbortedError();
     };
@@ -100,6 +115,30 @@ export const SearchService: ISearchService = {
     let completed = false;
 
     try {
+      if (explicit && explicit.cityId !== cityId) {
+        const target = explicit.cityId;
+        const present = await hasCityDb(target);
+        assertCurrent();
+        let stops = present ? await searchStops(persistedQuery, 15, target) : [];
+        if (present && !stops.length) {
+          assertCurrent();
+          stops = await searchStops(explicit.query, 15, target);
+        }
+        assertCurrent();
+        if (!stops.length) {
+          const stations = await hasNationalDb() ? await searchNationalStations(persistedQuery, 8) : [];
+          assertCurrent();
+          return railwaySuggestions(stations);
+        }
+        return stops.map((stop): Suggestion => ({
+          id: cityStopId(target, stop.stop_id),
+          kind: 'stop',
+          title: stop.name,
+          address: tr().city.name(target),
+          lat: stop.lat,
+          lon: stop.lon,
+        }));
+      }
       const cached = cache.get(key);
       if (cached && cached.expires > Date.now()) {
         const history = await loadRecent(cityId);
@@ -223,16 +262,7 @@ export const SearchService: ISearchService = {
           }));
         }),
         stationsPromise.then((hits) => {
-          stations = hits.map((hit) => ({
-            id: `stop-${hit.stop_id}`,
-            title: hit.name,
-            address: tr().intercity.stationAddress,
-            kind: 'stop' as const,
-            category: 'train',
-            lat: hit.lat,
-            lon: hit.lon,
-            weight: hit.weight,
-          }));
+          stations = railwaySuggestions(hits);
         }),
         poisPromise.then((hits) => {
           pois = hits;

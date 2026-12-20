@@ -24,6 +24,7 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 import java.io.File
+import kotlin.math.roundToInt
 
 class HybridTransitMap private constructor(
   private val webView: WebView,
@@ -34,9 +35,9 @@ class HybridTransitMap private constructor(
   private var pending: Pair<String, String?>? = null
   private var version = 0
 
-  private fun loadWhenMeasured() {
+  private fun loadWhenMeasured(preload: Boolean = false) {
     val (html, origin) = pending ?: return
-    if (!webView.isAttachedToWindow || webView.width == 0 || webView.height == 0) return
+    if ((!preload && !webView.isAttachedToWindow) || webView.width == 0 || webView.height == 0) return
     pending = null
     webView.loadDataWithBaseURL(origin?.trimEnd('/')?.plus("/") ?: "https://kilometr.app/", html, "text/html", "UTF-8", null)
   }
@@ -92,6 +93,28 @@ class HybridTransitMap private constructor(
     version++
     pending = html to localOrigin
     loadWhenMeasured()
+  }
+
+  override fun preload(html: String, width: Double, height: Double, localOrigin: String?) {
+    val density = webView.resources.displayMetrics.density
+    val w = (width * density).roundToInt().coerceAtLeast(1)
+    val h = (height * density).roundToInt().coerceAtLeast(1)
+    // WebView potrzebuje wymiarów także przed wpięciem do ekranu szczegółów.
+    webView.measure(
+      View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+      View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
+    )
+    webView.layout(0, 0, w, h)
+    load(html, localOrigin)
+    loadWhenMeasured(preload = true)
+  }
+
+  override fun discardPreload() {
+    onMessage = null
+    pending = null
+    webView.stopLoading()
+    (webView.parent as? FrameLayout)?.removeView(webView)
+    webView.destroy()
   }
 
   override fun evaluate(source: String) {
