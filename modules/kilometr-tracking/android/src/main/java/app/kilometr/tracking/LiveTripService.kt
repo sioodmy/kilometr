@@ -52,7 +52,7 @@ class LiveTripService : Service() {
       // żeby JS nie budził się 3600 razy na godzinę.
       if (current.gpsOnboardEnabled && now - lastLocationEmitAt >= 5000L) {
         lastLocationEmitAt = now
-        KilometrTrackingModule.emitTripLocation(location)
+        TrackingCore.emitLocation(location)
       }
     }
     override fun onProviderEnabled(provider: String) {}

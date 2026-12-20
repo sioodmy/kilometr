@@ -1,0 +1,56 @@
+import type { LinePattern } from '../../src/services/lineTimetable';
+import { useNavigation, useRoute, type StackNavigationProp } from 'nitro-ui-navigation';
+import type { Connection, Leg, LegMode, RouteQuery, Suggestion } from '../../src/types/models';
+import type { MpkNewsItem } from '../../src/services/mpkNews';
+import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
+
+export type Routes = {
+  Welcome: undefined;
+  City: { onboarding: boolean };
+  OnboardingPermissions: undefined;
+  Planner: { destination?: Suggestion; selection?: PlannerSelection } | undefined;
+  PlannerSearch: { field: 'from' | 'to' };
+  Connections: RouteQuery;
+  Connection: { connection: Connection; options?: ConnectionGroupOption[] };
+  DepartureAlarm: { connection: Connection };
+  RailTicket: { connection: Connection };
+  Timetable: undefined;
+  SavedTrips: undefined;
+  Places: undefined;
+  Place: { id?: string };
+  Lines: undefined;
+  Line: { routeId: string; line: string; leg?: Leg; vehicle?: Pick<Leg, 'mode' | 'tripId' | 'direction'> };
+  TransferProtection: undefined;
+  Departures: {
+    line: string; mode: LegMode; pattern: LinePattern; index: number; date: string;
+    boarding?: number; alighting?: number; planned?: string; fullscreen?: boolean;
+  };
+  News: undefined;
+  Article: { item: MpkNewsItem };
+  TripMap: { connection: Connection; stageId?: string };
+  Guide: { connection: Connection };
+  LiveMap: { returnTo: 'routes' } | undefined;
+  Shared: { token: string };
+  NativeRoute: { url: string };
+  Settings: undefined;
+  RoutingSettings: undefined;
+  AppSettings: undefined;
+  Backup: undefined;
+  TravelStats: undefined;
+  Notifications: undefined;
+  DataSources: undefined;
+  Privacy: undefined;
+  LinkError: { title: string; message: string };
+};
+
+type PlannerSelection =
+  | { field: 'from' | 'to'; place: Suggestion }
+  | { field: 'from'; gps: true };
+
+export function useKilometrNavigation() {
+  return useNavigation<StackNavigationProp<Routes>>();
+}
+
+export function useKilometrRoute<Name extends keyof Routes>() {
+  return useRoute<{ key: string; name: Name; params: Routes[Name] }>();
+}

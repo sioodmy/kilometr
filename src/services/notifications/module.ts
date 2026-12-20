@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import Constants from 'expo-constants';
+import { loadNotificationsNative, loadTrackingNative } from './nativeLoaders';
 import type { OnboardLocationFix } from '../../../modules/kilometr-tracking';
 
 // Leniwe ładowanie modułów natywnych.
@@ -50,12 +50,7 @@ export function getNotifications(): NotificationsModule | null {
     return nmod;
   }
   try {
-    if (Constants.appOwnership === 'expo') {
-      nmod = null;
-      return nmod;
-    }
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    nmod = require('expo-notifications') as NotificationsModule;
+    nmod = loadNotificationsNative();
   } catch {
     nmod = null;
   }
@@ -94,8 +89,7 @@ export function getTrackingNative(): TrackingNativeModule | null {
     return tracking;
   }
   try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const mod = require('../../../modules/kilometr-tracking').default as TrackingNativeModule;
+    const mod = loadTrackingNative();
     tracking = mod?.isAvailable?.() ? mod : null;
   } catch {
     tracking = null;

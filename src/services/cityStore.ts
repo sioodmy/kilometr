@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { DEFAULT_CITY_ID, getCity, isCityId, type CityDef, type CityId } from '../cities';
 import { kvGet, kvSet } from './storage';
+import { stopTrackedTripForCityChange } from './cityTracking';
 
 const KEY = 'kilometr.activeCity.v1';
 
@@ -175,8 +176,7 @@ export function setActiveCityId(id: CityId, options?: SetActiveCityOptions): Pro
     // z nieaktualnym planem. Robimy to TYLKO przy jawnej zmianie miasta, nie
     // przy starcie aplikacji: tam odtworzenie pinu należy do `restoreTrackedTrip`.
     try {
-      const { stopTracking } = await import('./notifications/tripMonitor');
-      await stopTracking();
+      await stopTrackedTripForCityChange();
     } catch (err) {
       console.warn('[CityStore] tracked trip stop failed:', err);
     }

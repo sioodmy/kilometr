@@ -1,0 +1,1 @@
+../../../../modules/kilometr-tracking/ios/TripAttributes.swift

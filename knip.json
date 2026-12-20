@@ -5,7 +5,6 @@
       "entry": [
         "app/**/*.{ts,tsx}",
         "scripts/*.{ts,cjs,mjs}",
-        "plugins/*.js",
         ".github/scripts/*.mjs"
       ],
       "project": [
@@ -13,11 +12,10 @@
         "src/**/*.{ts,tsx}",
         "modules/**/*.ts",
         "scripts/*.{ts,cjs,mjs}",
-        "plugins/*.js",
         ".github/scripts/*.mjs",
         "*.{js,mjs}"
       ],
-      "ignoreDependencies": ["expo-updates", "expo-system-ui"]
+      "ignoreDependencies": ["expo-updates"]
     },
     "server": {
       "entry": ["scripts/*.ts"],

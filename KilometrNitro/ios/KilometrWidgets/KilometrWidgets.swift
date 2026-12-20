@@ -1,0 +1,1 @@
+../../../modules/kilometr-widgets/ios/extension/KilometrWidgets.swift

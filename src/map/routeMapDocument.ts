@@ -4,7 +4,7 @@
 // Komunikacja z aplikacją: RN -> JS przez postMessage (MapInMessage),
 // JS -> RN przez window.ReactNativeWebView.postMessage (MapOutMessage).
 
-import { scheme } from '../theme/tokens';
+import { scheme } from '../theme/scheme';
 import { MAP_ATTRIBUTION } from '../config';
 import {
   buildMapStyle,

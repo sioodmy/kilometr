@@ -1,4 +1,4 @@
-import { Directory, File, Paths } from 'expo-file-system';
+import { deleteAsync, documentDirectory, makeDirectoryAsync, writeAsStringAsync } from 'expo-file-system/legacy';
 import { getActiveCitySync } from '../cityStore';
 import { getSettingsSync, profileWalkSpeedMps } from '../settings';
 import { liveTracker } from '../liveTracker';
@@ -6,6 +6,7 @@ import { buildSearchSlices } from '../routing/engine';
 import { getRaptorNet, packRaptorNet } from '../routing/network';
 import { DEFAULT_COST, mergeDayIndexes } from '../routing/raptor';
 import { gtfsStore } from '../routing/store';
+import { writeBinaryFile } from '../writeBinaryFile';
 import { computeLegTimeline } from './tripProgress';
 import { getTransferNativeCopy } from './transferCopy';
 import { isProtectedTrainLeg } from './transferTypes';
@@ -95,70 +96,70 @@ export async function prepareTransferSnapshot(trip: TrackedTrip): Promise<string
     walkSpeedMps,
   );
   const city = getActiveCitySync();
-  const dir = new Directory(
-    Paths.document,
-    'transfer-protection',
-    `${trip.startedAt}-${Date.now()}`,
-  );
-  dir.create({ intermediates: true, idempotent: true });
-  const network = new File(dir, 'network.bin');
-  network.write(packRaptorNet(net));
-  const file = new File(dir, 'context.json');
+  if (!documentDirectory) throw new Error('Trip snapshot directory is unavailable');
+  const dir = `${documentDirectory}transfer-protection/${trip.startedAt}-${Date.now()}/`;
+  const networkPath = `${dir}network.bin`;
+  const contextPath = `${dir}context.json`;
   const liveUrl =
     city.zbiorkomSlug && city.zbiorkomBbox
       ? `https://zbiorkom.live/api6-open/${city.zbiorkomSlug}/positions/${city.zbiorkomBbox}`
       : '';
-  file.write(
-    JSON.stringify({
-      version: 1,
-      tripId: trip.id,
-      baseMs,
-      validUntilMs: baseMs + horizonSec * 1000,
-      networkPath: network.uri,
-      connection: trip.connection,
-      activeLegIndex: trip.transfer?.activeLegIndex ?? 0,
-      timeline: timeline.map(({ departMs, arriveMs }) => ({ departMs, arriveMs })),
-      destinations,
-      stops: net.base.stopIds.map((id) => {
-        const stop = gtfsStore.stops.get(id);
-        return {
-          id,
-          name: stop?.stop_name ?? id,
-          lat: stop?.stop_lat,
-          lon: stop?.stop_lon,
-          code: stop?.stop_code,
-        };
-      }),
-      patterns: net.patterns.map((pattern) => ({
-        routeId: pattern.routeId,
-        mode: pattern.kind,
-        line: gtfsStore.routes.get(pattern.routeId)?.route_short_name ?? '',
-        trips: pattern.tripIds,
-        directions: pattern.tripIds.map((id) => gtfsStore.trips.get(id)?.trip_headsign ?? ''),
-      })),
-      options: {
-        maxTransfers: Math.max(settings.maxTransfers, trip.connection.transfers),
-        minTransferSec: settings.minTransferSec,
-        trainMinTransferSec: settings.trainMinTransferSec,
-        walkSpeedMps,
-        maxWalkM: settings.maxWalkM,
-        allowedModes: settings.allowedModes,
-        cost: DEFAULT_COST,
-      },
-      destination: { name: trip.toTitle, lat: trip.toLat, lon: trip.toLon },
-      liveUrl,
-      delays: liveTracker
-        .snapshot()
-        .filter((v) => v.matchedTripId && v.delaySec != null)
-        .map((v) => ({ tripId: v.matchedTripId, delaySec: v.delaySec, at: v.updatedAt })),
-      copy: getTransferNativeCopy(),
+  const context = {
+    version: 1,
+    tripId: trip.id,
+    baseMs,
+    validUntilMs: baseMs + horizonSec * 1000,
+    networkPath,
+    connection: trip.connection,
+    activeLegIndex: trip.transfer?.activeLegIndex ?? 0,
+    timeline: timeline.map(({ departMs, arriveMs }) => ({ departMs, arriveMs })),
+    destinations,
+    stops: net.base.stopIds.map((id) => {
+      const stop = gtfsStore.stops.get(id);
+      return {
+        id,
+        name: stop?.stop_name ?? id,
+        lat: stop?.stop_lat,
+        lon: stop?.stop_lon,
+        code: stop?.stop_code,
+      };
     }),
-  );
-  return file.uri;
+    patterns: net.patterns.map((pattern) => ({
+      routeId: pattern.routeId,
+      mode: pattern.kind,
+      line: gtfsStore.routes.get(pattern.routeId)?.route_short_name ?? '',
+      trips: pattern.tripIds,
+      directions: pattern.tripIds.map((id) => gtfsStore.trips.get(id)?.trip_headsign ?? ''),
+    })),
+    options: {
+      maxTransfers: Math.max(settings.maxTransfers, trip.connection.transfers),
+      minTransferSec: settings.minTransferSec,
+      trainMinTransferSec: settings.trainMinTransferSec,
+      walkSpeedMps,
+      maxWalkM: settings.maxWalkM,
+      allowedModes: settings.allowedModes,
+      cost: DEFAULT_COST,
+    },
+    destination: { name: trip.toTitle, lat: trip.toLat, lon: trip.toLon },
+    liveUrl,
+    delays: liveTracker
+      .snapshot()
+      .filter((v) => v.matchedTripId && v.delaySec != null)
+      .map((v) => ({ tripId: v.matchedTripId, delaySec: v.delaySec, at: v.updatedAt })),
+    copy: getTransferNativeCopy(),
+  };
+  await makeDirectoryAsync(dir, { intermediates: true });
+  try {
+    await writeBinaryFile(networkPath, packRaptorNet(net));
+    await writeAsStringAsync(contextPath, JSON.stringify(context));
+  } catch (error) {
+    await deleteAsync(dir, { idempotent: true }).catch(() => undefined);
+    throw error;
+  }
+  return contextPath;
 }
 
-export function removeTransferSnapshot(contextPath: string): void {
-  const file = new File(contextPath);
-  const dir = file.parentDirectory;
-  if (dir.exists) dir.delete();
+export async function removeTransferSnapshot(contextPath: string): Promise<void> {
+  if (!documentDirectory || !contextPath.startsWith(`${documentDirectory}transfer-protection/`)) return;
+  await deleteAsync(contextPath.slice(0, contextPath.lastIndexOf('/') + 1), { idempotent: true });
 }

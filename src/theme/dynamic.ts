@@ -1,5 +1,5 @@
 import { Platform } from 'react-native';
-import { getTrackingNative } from '../services/notifications/module';
+import { readAndroidPalette } from './systemPalette';
 import type { SchemeKey } from './tokens';
 
 // Kolory Material You z tapety.
@@ -167,12 +167,8 @@ function paletteFromSystem(raw: SystemPalette): Partial<Record<SchemeKey, string
 export async function readDynamicColors(): Promise<Partial<Record<SchemeKey, string>> | null> {
   if (Platform.OS !== 'android') return null;
   if (typeof Platform.Version === 'number' && Platform.Version < 31) return null;
-  // Kolory czytamy tym samym lokalnym modułem co powiadomienia: to jedyny
-  // most do natywy w tej aplikacji, a szukanie drugiego nic nie wnosi.
-  const native = getTrackingNative();
-  if (typeof native?.getSystemPalette !== 'function') return null;
   try {
-    const patch = paletteFromSystem((await native.getSystemPalette()) ?? {});
+    const patch = paletteFromSystem(await readAndroidPalette());
     return Object.keys(patch).length > 0 ? patch : null;
   } catch {
     // Brak modułu (Expo Go) albo brak zasobów: zostaje własna paleta.

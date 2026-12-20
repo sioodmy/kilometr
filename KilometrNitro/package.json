@@ -1,0 +1,38 @@
+{
+  "dependencies": {
+    "app-offlinefiles": "workspace:*",
+    "app-raptorruntime": "workspace:*",
+    "app-systempreferences": "workspace:*",
+    "fflate": "0.8.3",
+    "nitro-links": "0.6.1",
+    "nitro-mmkv": "0.6.1",
+    "nitro-sqlite": "11.0.0-alpha.2",
+    "nitro-ui-cli": "0.6.1",
+    "nitro-ui-layout-yoga": "0.6.1",
+    "nitro-ui-core": "0.6.1",
+    "nitro-ui-navigation": "0.6.1",
+    "nitro-ui-renderer": "0.6.1",
+    "react": "19.3.0",
+    "app-locationaccess": "workspace:*",
+    "app-transitmap": "workspace:*",
+    "app-journeylinks": "workspace:*",
+    "app-tripruntime": "workspace:*"
+  },
+  "workspaces": [
+    "Modules/*"
+  ],
+  "name": "kilometr-nitro",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "postinstall": "bash scripts/prepare-native.sh",
+    "start": "nitro-ui start",
+    "ios": "nitro-ui ios",
+    "android": "nitro-ui android",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.0",
+    "typescript": "7.0.2"
+  }
+}

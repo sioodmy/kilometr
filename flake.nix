@@ -1,5 +1,5 @@
 {
-  description = "kilometr - headless dev-build APK (Expo, Android, Nix)";
+  description = "Kilometr Nitro UI i Web/PWA";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -50,8 +50,8 @@
           packages = with pkgs; [
             jdk17
             nodejs_22
-            cargo
-            rustc
+            bun
+            rustup
             qemu-user
             git
             curl
@@ -74,6 +74,8 @@
       ci = pkgs.mkShell {
         packages = with pkgs; [
           nodejs_22
+          bun
+          python3
           cargo
           rustc
           git

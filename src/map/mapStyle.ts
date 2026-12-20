@@ -8,7 +8,7 @@
 // Schemat źródła to OpenMapTiles (`planet`), więc filtry `class`/`subclass`
 // są te same, których używa OpenFreeMap w swoich stylach.
 
-import { colors, scheme } from '../theme/tokens';
+import { colors, scheme } from '../theme/scheme';
 import { MAP_GLYPHS_URL, MAP_SOURCE_URL } from '../config';
 
 export const MAP_COLORS = {

@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { AppState, Platform } from 'react-native';
-import { requireOptionalNativeModule } from 'expo';
 import { getLocaleSync, tr } from '../i18n';
-import { scheme } from '../theme/tokens';
+import { scheme } from '../theme/scheme';
 import type { Connection } from '../types/models';
 import { clockFromMs } from './notifications/format';
 import { departureAlarmTiming, isDepartureAlarmActive } from './departureAlarmPlan';
 import { iosDepartureAlarm } from './iosDepartureAlarm';
 import { areNotificationsSupported } from './notifications/module';
+import { getAndroidDepartureAlarm } from './androidDepartureAlarm';
 
 export interface AlarmPermissions {
   notifications: boolean;
@@ -28,16 +28,8 @@ export interface DepartureAlarm {
   date: string;
 }
 
-interface AlarmNative {
-  getAlarm(): Promise<string | null>;
-  getPermissions(): Promise<AlarmPermissions>;
-  openPermission(kind: keyof AlarmPermissions): Promise<boolean>;
-  schedule(json: string): Promise<boolean>;
-  cancel(): Promise<boolean>;
-}
-
-const native: AlarmNative | null = Platform.OS === 'android'
-  ? requireOptionalNativeModule<AlarmNative>('KilometrAlarm')
+const native = Platform.OS === 'android'
+  ? getAndroidDepartureAlarm()
   : Platform.OS === 'ios' ? iosDepartureAlarm : null;
 let cached: DepartureAlarm | null = null;
 let cachedRaw: string | null | undefined = undefined;

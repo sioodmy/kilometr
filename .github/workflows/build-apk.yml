@@ -7,7 +7,7 @@ name: Build & Release
 #
 # Kanały:
 # - nightly (push / release): tylko APK + GitHub Release (prerelease).
-# - prod (push / release): APK + Play AAB + niepodpisane iOS IPA budowane
+# - prod (push / release): APK + Play AAB + iOS IPA budowane
 #   równolegle i publikowane atomowo w jednym GitHub Release `vX.Y.Z`.
 # - artifact-only (ręcznie): buduje wybrane cele z dowolnej gałęzi jako
 #   artefakty Actions, bez tworzenia tagu ani GitHub Release.
@@ -248,153 +248,25 @@ jobs:
           echo "path=$RUNNER_TEMP/upload-key.jks" >> "$GITHUB_OUTPUT"
           echo "Klucz upload zdekodowany: $RUNNER_TEMP/upload-key.jks"
 
-      - name: Expo Prebuild
+      - name: Build, verify and stage Nitro APK
         env:
           APP_VERSION: ${{ needs.prepare.outputs.version }}
           BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+          APK_NAME: ${{ needs.prepare.outputs.apk_name }}
+          CHANNEL: ${{ needs.prepare.outputs.channel }}
+          TARGET_ARCH: ${{ needs.prepare.outputs.arch }}
+          ANDROID_REQUIRE_SIGNING: ${{ needs.prepare.outputs.signing_required }}
           ANDROID_KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
-          ANDROID_SIGNING_REQUIRED: ${{ needs.prepare.outputs.signing_required }}
-        run: npx expo prebuild --platform android --clean --no-install
-
-      - name: Tune Gradle for CI
-        run: |
-          set -euo pipefail
-          GP=android/gradle.properties
-          # expo prebuild generuje gradle.properties bez końcowej nowej linii;
-          # bez printf '\n' doklejka skleiłaby się z ostatnią właściwością.
-          printf '\n' >> "$GP"
-          cat >> "$GP" <<'EOF'
-          org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8
-          org.gradle.caching=true
-          EOF
-
-      - name: Build Android Release APK
-        env:
-          TARGET_ARCH: ${{ needs.prepare.outputs.arch }}
-          APP_VERSION: ${{ needs.prepare.outputs.version }}
-          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
           ANDROID_KEYSTORE_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_KEY_PASSWORD }}
+          ANDROID_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_UPLOAD_CERT_SHA256 }}
         run: |
-          set -euo pipefail
-          ARCH_FLAG=""
-          if [ "$TARGET_ARCH" = "arm64-v8a" ]; then
-            echo "Szybki build: kompilacja tylko pod arm64-v8a"
-            ARCH_FLAG="-PreactNativeArchitectures=arm64-v8a"
-          else
-            echo "Pełny build: wszystkie architektury"
-          fi
-
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleRelease -x lint --no-daemon --console=plain --stacktrace $ARCH_FLAG
-
-      - name: Verify APK signing certificate
-        env:
-          KEYSTORE_PATH: ${{ steps.keystore.outputs.path }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
-        run: |
-          set -euo pipefail
-          APK="$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1 || true)"
-          if [ -z "$APK" ]; then
-            echo "::error::Nie znaleziono APK do weryfikacji podpisu"
-            exit 1
-          fi
-          APKSIGNER="${ANDROID_SDK_ROOT}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner"
-          "$APKSIGNER" verify --print-certs "$APK"
-          if [ -z "${KEYSTORE_PATH:-}" ]; then
-            echo "::warning::Brak keystore release; APK podpisany debug keystore (kanał inny niż prod)."
-            exit 0
-          fi
-          EXPECTED="$(keytool -exportcert -alias "$KEY_ALIAS" -keystore "$KEYSTORE_PATH" -storepass "$STORE_PASSWORD" | openssl dgst -sha256 | sed 's/^.*= //')"
-          ACTUAL="$("$APKSIGNER" verify --print-certs "$APK" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
-          FORMATTED="$(printf '%s' "$ACTUAL" | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')"
-          echo "Odcisk SHA-256 w APK:      $ACTUAL"
-          echo "Odcisk SHA-256 w keystore: $EXPECTED"
-          if [ "$(printf '%s' "$ACTUAL" | tr -d ':' | tr 'A-F' 'a-f')" != "$(printf '%s' "$EXPECTED" | tr -d ':' | tr 'A-F' 'a-f')" ]; then
-            echo "::error::APK nie jest podpisany kluczem upload z sekretów ANDROID_KEYSTORE_*."
-            exit 1
-          fi
-          {
-            echo "Podpis APK zgodny z kluczem upload."
-            echo "Odcisk certyfikatu do ANDROID_APP_LINK_FINGERPRINTS: \`$FORMATTED\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: 'Gate: APK version, config, permissions & ABIs'
-        env:
-          TAG: ${{ needs.prepare.outputs.tag }}
-          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
-          TARGET_ARCH: ${{ needs.prepare.outputs.arch }}
-        run: |
-          set -euo pipefail
-          APK="$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1 || true)"
-          if [ -z "$APK" ]; then
-            echo "::error::Nie znaleziono APK do weryfikacji"
-            exit 1
-          fi
-          AAPT="${ANDROID_SDK_ROOT}/build-tools/${ANDROID_BUILD_TOOLS}/aapt"
-          BADGING="$("$AAPT" dump badging "$APK")"
-          APK_VERSION="$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")"
-          APK_CODE="$(printf '%s\n' "$BADGING" | sed -n "s/^package:.*versionCode='\([^']*\)'.*/\1/p")"
-          EXPECTED_CODE="$(APP_VERSION="$TAG" BUILD_NUMBER="$BUILD_NUMBER" node -e "process.stdout.write(String(require('./app.config.js')({}).android.versionCode))")"
-          echo "APK versionName=$APK_VERSION (tag=$TAG), versionCode=$APK_CODE (oczekiwany=$EXPECTED_CODE)"
-          if [ "$APK_VERSION" != "$TAG" ]; then
-            echo "::error::Wersja APK ($APK_VERSION) nie zgadza się z tagiem release ($TAG)"
-            exit 1
-          fi
-          if [ "$APK_CODE" != "$EXPECTED_CODE" ]; then
-            echo "::error::versionCode APK ($APK_CODE) nie zgadza się z oczekiwanym ($EXPECTED_CODE)"
-            exit 1
-          fi
-
-          "$AAPT" dump permissions "$APK" > "$RUNNER_TEMP/apk-permissions.txt"
-          npm run check:android-permissions -- "$RUNNER_TEMP/apk-permissions.txt"
-
-          python3 - "$APK" <<'PY'
-          import json
-          import os
-          import sys
-          import zipfile
-
-          apk_path = sys.argv[1]
-          with zipfile.ZipFile(apk_path) as apk:
-              embedded = json.loads(apk.read('assets/app.config'))
-              assert embedded['version'] == os.environ['TAG'], (
-                  f"Nieprawidłowa wersja w assets/app.config: {embedded.get('version')} != {os.environ['TAG']}"
-              )
-              abis = {
-                  path.split('/')[1]
-                  for path in apk.namelist()
-                  if path.startswith('lib/') and path.endswith('/libkilometr_raptor.so')
-              }
-          expected = {'arm64-v8a'} if os.environ['TARGET_ARCH'] == 'arm64-v8a' else {'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'}
-          assert abis == expected, f'Niepełne architektury silnika RAPTOR w APK: {abis}, oczekiwano {expected}'
-          print(f'APK OK: versionName={os.environ["TAG"]}, arch={sorted(abis)}')
-          PY
-
-      - name: Stage APK
-        env:
-          APK_NAME: ${{ needs.prepare.outputs.apk_name }}
-          CHANNEL: ${{ needs.prepare.outputs.channel }}
-        run: |
-          set -euo pipefail
-          APK="$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1 || true)"
-          echo "Zbudowano: $APK ($(du -h "$APK" | cut -f1))"
-          mkdir -p apk-dist
-          cp "$APK" "apk-dist/$APK_NAME"
-          (cd apk-dist && sha256sum "$APK_NAME" > "$APK_NAME.sha256")
-
-          # Kontrakt landingu: przycisk pobiera app-release.apk z wydania latest.
-          if [ "$CHANNEL" = "prod" ]; then
-            cp "apk-dist/$APK_NAME" "apk-dist/app-release.apk"
+          bash scripts/build-nitro-android.sh apk "$TARGET_ARCH" apk-dist
+          if [ "$CHANNEL" = prod ]; then
+            cp "apk-dist/$APK_NAME" apk-dist/app-release.apk
             (cd apk-dist && sha256sum app-release.apk > app-release.apk.sha256)
           fi
-
-          ls -lh apk-dist
 
       - name: Check APK size budget
         env:
@@ -494,16 +366,17 @@ jobs:
     uses: ./.github/workflows/build-ipa.yml
     with:
       release_tag: ${{ needs.prepare.outputs.publish == 'true' && needs.prepare.outputs.tag || '' }}
-      artifact_only: ${{ needs.prepare.outputs.publish != 'true' }}
       skip_publish: true
+      sign_for_app_store: ${{ vars.IOS_APP_STORE_SIGNING == '1' && needs.prepare.outputs.channel == 'prod' }}
     secrets: inherit
 
   publish:
     name: Publish GitHub Release
     needs: [prepare, build-apk, build-aab, build-ipa]
-    # Jeśli APK przeszedł na prod, publikujemy wydanie nawet gdy iOS padnie
-    # (kontrakt README: błąd kompilacji iOS pozostawia dostępne APK).
-    if: always() && needs.prepare.outputs.publish == 'true' && needs.build-apk.result == 'success'
+    if: >-
+      always() && needs.prepare.outputs.publish == 'true' && needs.build-apk.result == 'success' &&
+      (needs.build-aab.result == 'success' || needs.build-aab.result == 'skipped') &&
+      (needs.build-ipa.result == 'success' || needs.build-ipa.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

@@ -2,7 +2,7 @@
 // pigułki linii z ikoną środka transportu/przewoźnika i strzałką kierunku jazdy,
 // trasa i przystanki wybranego pojazdu, klikalne przystanki oraz pozycja GPS.
 
-import { scheme } from '../theme/tokens';
+import { scheme } from '../theme/scheme';
 import { MAP_ATTRIBUTION } from '../config';
 import { RAIL_ICON_SPECS } from '../services/railIconPaths';
 import { buildMapStyle, MAP_COLORS, POI_CATEGORY_TO_ICON, POI_ICON_SPECS } from './mapStyle';

@@ -44,8 +44,7 @@ jobs:
           npm run check:widget-strings
           npm run check:ios-strings
           npm run check:permission-gate
-          npx expo config --type introspect --json > "$RUNNER_TEMP/expo-config.json"
-          npm run check:android-permissions -- "$RUNNER_TEMP/expo-config.json" --expo-config
+          npm run check:android-permissions -- KilometrNitro/android/app/src/main/AndroidManifest.xml --xml
 
   static-subprojects:
     name: Subprojects & Dead Code
@@ -137,29 +136,25 @@ jobs:
           cargo check --locked --all-targets --manifest-path backend/Cargo.toml
           cargo test --locked --manifest-path backend/Cargo.toml
 
-  fdroid-audit:
-    name: F-Droid Prebuild & Audit
+  nitro-audit:
+    name: Nitro UI & Store Metadata
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js & install dependencies
-        uses: ./.github/actions/setup-node-ci
-
-      - name: F-Droid baseline checks
-        run: npm run check:fdroid
-
-      - name: Verify prebuild:fdroid & permission allowlist
-        env:
-          APP_VERSION: v1.5.4
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-node-ci
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.2'
+      - name: Verify native types and Nitro UI bundle
+        working-directory: KilometrNitro
         run: |
-          set -euo pipefail
-          npm run prebuild:fdroid
-          FDROID_BUILD=1 npm run check:fdroid
-          FDROID_BUILD=1 npx expo config --type introspect --json > "$RUNNER_TEMP/fdroid-config.json"
-          npm run check:android-permissions -- "$RUNNER_TEMP/fdroid-config.json" --expo-config
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun run nitro-ui bundle --platform android --output "$RUNNER_TEMP/kilometr.js" \
+            --android-assets-dir "$RUNNER_TEMP/kilometr-assets"
+      - name: Check store metadata
+        run: npm run check:fdroid
 
   test-unit:
     name: Unit & Cloudflare Tests
@@ -317,7 +312,7 @@ jobs:
       - static-app
       - static-subprojects
       - rust-raptor
-      - fdroid-audit
+      - nitro-audit
       - test-unit
       - test-routing
       - test-platform
@@ -330,7 +325,7 @@ jobs:
           RES_STATIC_APP: ${{ needs.static-app.result }}
           RES_SUBPROJECTS: ${{ needs.static-subprojects.result }}
           RES_RUST: ${{ needs.rust-raptor.result }}
-          RES_FDROID: ${{ needs.fdroid-audit.result }}
+          RES_NITRO: ${{ needs.nitro-audit.result }}
           RES_UNIT: ${{ needs.test-unit.result }}
           RES_ROUTING: ${{ needs.test-routing.result }}
           RES_PLATFORM: ${{ needs.test-platform.result }}
@@ -344,7 +339,7 @@ jobs:
             echo "| App Static Checks | \`$RES_STATIC_APP\` |"
             echo "| Subprojects & Dead Code | \`$RES_SUBPROJECTS\` |"
             echo "| Rust RAPTOR Engine | \`$RES_RUST\` |"
-            echo "| F-Droid Prebuild & Audit | \`$RES_FDROID\` |"
+            echo "| Nitro UI & Store Metadata | \`$RES_NITRO\` |"
             echo "| Unit & Cloudflare Tests | \`$RES_UNIT\` |"
             echo "| Routing, Search & Cities | \`$RES_ROUTING\` |"
             echo "| Navigation, Live & Platform | \`$RES_PLATFORM\` |"
@@ -354,7 +349,7 @@ jobs:
             "$RES_STATIC_APP" \
             "$RES_SUBPROJECTS" \
             "$RES_RUST" \
-            "$RES_FDROID" \
+            "$RES_NITRO" \
             "$RES_UNIT" \
             "$RES_ROUTING" \
             "$RES_PLATFORM"

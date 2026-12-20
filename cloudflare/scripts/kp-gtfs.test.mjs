@@ -33,7 +33,8 @@ test('getWarsawDates returns N sequential YYYY-MM-DD strings', () => {
   }
 });
 
-test('scrapeKpToGtfsDir synthesizes GTFS files with tram route_type and midnight rollover', async () => {
+test('scrapeKpToGtfsDir synthesizes GTFS files with tram route_type and midnight rollover', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-03-09T12:00:00Z') });
   const dir = mkdtempSync(join(tmpdir(), 'kp-gtfs-test-'));
   const dates = getWarsawDates(7);
 

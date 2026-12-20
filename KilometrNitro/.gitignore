@@ -1,0 +1,13 @@
+node_modules/
+.nitro/
+Modules/*/nitrogen/
+Modules/RaptorRuntime/Artifacts/
+.DS_Store
+*.tsbuildinfo
+**/xcuserdata/
+android/.gradle/
+android/.kotlin/
+android/local.properties
+android/**/build/
+android/**/.cxx/
+src/assets/rail/

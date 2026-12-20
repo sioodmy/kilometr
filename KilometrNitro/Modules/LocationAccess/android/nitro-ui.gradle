@@ -1,0 +1,9 @@
+def fdroid = providers.environmentVariable('FDROID_BUILD').orNull == '1'
+def locationSources = rootProject.file('../Modules/LocationAccess/android/src')
+android.sourceSets.main.java.srcDir(new File(locationSources, fdroid ? 'fdroid/java' : 'play/java'))
+
+if (!fdroid) {
+  dependencies {
+    implementation 'com.google.android.gms:play-services-location:21.3.0'
+  }
+}

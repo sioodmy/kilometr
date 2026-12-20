@@ -1,28 +1,14 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ChevronDown, ChevronLeft, ExternalLink } from '../src/components/icons';
 import { useStrings } from '../src/i18n';
-import { CITIES, getCity, type CityId } from '../src/cities';
+import { CITIES } from '../src/cities';
+import { cityDataSource, getDataSourceSections, type DataSource } from '../src/dataSources';
 import { useActiveCity } from '../src/services/cityStore';
 import { useWebLayout } from '../src/theme/layout';
 import { scheme, shape, type } from '../src/theme/tokens';
-
-/** Portale bez poprawnego HTTPS: otwieramy po HTTP, inaczej link nie działa. */
-const HTTP_ONLY_HOSTS = new Set([
-  'zkgkm-olkusz.pl',
-  'zkm.ilawa.pl',
-  'zakopane.pl',
-  'mzk.nysa.pl',
-  'mpk.zdunskawola.pl',
-  'mzk.starogard.pl',
-  'pkm.czechowice-dziedzice.pl',
-]);
-
-function portalUrl(host: string): string {
-  return `${HTTP_ONLY_HOSTS.has(host) ? 'http' : 'https'}://${host}`;
-}
 
 function SectionLabel({ children }: { children: string }) {
   return (
@@ -32,19 +18,8 @@ function SectionLabel({ children }: { children: string }) {
   );
 }
 
-function SourceRow({
-  name,
-  host,
-  hint,
-  a11y,
-}: {
-  name: string;
-  host: string;
-  hint?: string;
-  a11y: string;
-}) {
+function SourceRow({ name, url, hint, a11y }: DataSource) {
   const d = useStrings().dataSources;
-  const url = portalUrl(host);
   const open = async () => {
     try {
       await Linking.openURL(url);
@@ -69,20 +44,6 @@ function SourceRow({
   );
 }
 
-function CitySourceRow({ cityId, labeled = false }: { cityId: CityId; labeled?: boolean }) {
-  const s = useStrings();
-  const d = s.dataSources;
-  const operator = s.city.operator(cityId);
-  return (
-    <SourceRow
-      name={labeled ? d.citySourceTitle(operator) : s.city.name(cityId)}
-      host={s.city.portal(cityId)}
-      hint={labeled ? d.citySourceHint : operator}
-      a11y={d.openA11y(labeled ? operator : s.city.name(cityId))}
-    />
-  );
-}
-
 export default function DataSourcesScreen() {
   const s = useStrings();
   const d = s.dataSources;
@@ -90,12 +51,6 @@ export default function DataSourcesScreen() {
   const insets = useSafeAreaInsets();
   const webLayout = useWebLayout();
   const { cityId } = useActiveCity();
-  const activeCity = getCity(cityId);
-  const directLiveFeed = activeCity.features.directBusPosition;
-  const kpLiveHost =
-    activeCity.kpPrefix && activeCity.features.live
-      ? `${activeCity.kpPrefix}.kiedyprzyjedzie.pl`
-      : null;
   const [allCitiesOpen, setAllCitiesOpen] = useState(false);
 
   return (
@@ -114,90 +69,19 @@ export default function DataSourcesScreen() {
       <ScrollView contentContainerStyle={[st.body, webLayout.isMedium && st.mediumCentered]}>
         <Text style={st.intro}>{d.intro}</Text>
 
-        <SectionLabel>{d.citySection}</SectionLabel>
-        <View style={st.card}>
-          <CitySourceRow cityId={cityId} labeled />
-        </View>
-
-        <SectionLabel>{d.railSection}</SectionLabel>
-        <View style={st.card}>
-          <SourceRow
-            name={d.plkName}
-            host="portalpasazera.pl"
-            hint={d.plkHint}
-            a11y={d.openA11y(d.plkName)}
-          />
-          <View style={st.divider} />
-          <SourceRow
-            name={d.icName}
-            host="www.intercity.pl"
-            hint={d.icHint}
-            a11y={d.openA11y(d.icName)}
-          />
-        </View>
-
-        <SectionLabel>{d.liveSection}</SectionLabel>
-        <View style={st.card}>
-          <SourceRow
-            name={d.zbiorkomName}
-            host="zbiorkom.live"
-            hint={d.zbiorkomHint}
-            a11y={d.openA11y(d.zbiorkomName)}
-          />
-          {kpLiveHost && (
-            <>
-              <View style={st.divider} />
-              <SourceRow
-                name={d.kpName}
-                host={kpLiveHost}
-                hint={d.kpHint}
-                a11y={d.openA11y(d.kpName)}
-              />
-            </>
-          )}
-          {directLiveFeed && (
-            <>
-              <View style={st.divider} />
-              <SourceRow
-                name={d.mpkName}
-                host="mpk.wroc.pl"
-                hint={d.mpkHint}
-                a11y={d.openA11y(d.mpkName)}
-              />
-            </>
-          )}
-        </View>
-
-        <SectionLabel>{d.mapSection}</SectionLabel>
-        <View style={st.card}>
-          <SourceRow
-            name={d.osmName}
-            host="www.openstreetmap.org/copyright"
-            hint={d.osmHint}
-            a11y={d.openA11y(d.osmName)}
-          />
-          <View style={st.divider} />
-          <SourceRow
-            name={d.ofmName}
-            host="openfreemap.org"
-            hint={d.ofmHint}
-            a11y={d.openA11y(d.ofmName)}
-          />
-          <View style={st.divider} />
-          <SourceRow
-            name={d.overtureName}
-            host="overturemaps.org"
-            hint={d.overtureHint}
-            a11y={d.openA11y(d.overtureName)}
-          />
-          <View style={st.divider} />
-          <SourceRow
-            name={d.cwohName}
-            host="turystyka.gov.pl"
-            hint={d.cwohHint}
-            a11y={d.openA11y(d.cwohName)}
-          />
-        </View>
+        {getDataSourceSections(s, cityId).map((section) => (
+          <Fragment key={section.key}>
+            <SectionLabel>{section.title}</SectionLabel>
+            <View style={st.card}>
+              {section.sources.map((source, index) => (
+                <View key={source.url}>
+                  {index > 0 && <View style={st.divider} />}
+                  <SourceRow {...source} />
+                </View>
+              ))}
+            </View>
+          </Fragment>
+        ))}
 
         <SectionLabel>{d.allCitiesSection}</SectionLabel>
         <View style={st.card}>
@@ -221,7 +105,7 @@ export default function DataSourcesScreen() {
             CITIES.map((city) => (
               <View key={city.id}>
                 <View style={st.divider} />
-                <CitySourceRow cityId={city.id} />
+                <SourceRow {...cityDataSource(s, city.id)} />
               </View>
             ))}
         </View>

@@ -1,0 +1,50 @@
+name: Nitro UI Android smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nitro-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-android-toolchain
+        with:
+          arch: x86_64
+          rust-cache-scope: smoke
+
+      - name: Build preview APK
+        env:
+          APP_VERSION: 1.0.0
+        run: bash scripts/build-nitro-android.sh apk x86_64 "$RUNNER_TEMP/nitro-smoke"
+
+      - name: Enable emulator acceleration
+        run: sudo chmod a+rw /dev/kvm
+
+      - name: Run Nitro UI smoke test
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          disable-animations: true
+          script: bash .github/scripts/check-nitro-ui-start.sh
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kilometr-nitro-smoke
+          path: |
+            ${{ runner.temp }}/nitro-smoke/
+            ${{ runner.temp }}/kilometr-ui-smoke/
+          if-no-files-found: warn
+          retention-days: 7
