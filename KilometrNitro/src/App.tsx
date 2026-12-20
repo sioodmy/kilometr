@@ -43,6 +43,7 @@ import { useKilometrNavigation, useKilometrRoute, type Routes } from './navigati
 import { CityPicker, OnboardingPermissions, Welcome } from './Onboarding';
 import { ConnectionDetails, Connections, Planner, PlannerSearch, SavedTrips } from './Planner';
 import { Timetable } from './Offline';
+import { TransferProtection } from './TransferProtection';
 import { Departures, Lines, LineTimetable } from './Timetables';
 import { DepartureAlarm } from './DepartureAlarm';
 import { Article, News } from './News';
@@ -455,6 +456,10 @@ export function App() {
         <Stack.Screen name="Place" component={EditPlace} options={{ headerShown: false }} />
         <Stack.Screen name="Lines" component={Lines} options={{ headerShown: false }} />
         <Stack.Screen name="Line" component={LineTimetable} options={{ headerShown: false }} />
+        <Stack.Screen name="TransferProtection" component={TransferProtection} options={{
+          headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.85],
+          sheetGrabberVisible: true, sheetCornerRadius: 28,
+        }} />
         <Stack.Screen name="Departures" component={Departures} options={({ route }) => ({
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [route.params.fullscreen ? 1 : 0.74],
           sheetGrabberVisible: !route.params.fullscreen, sheetCornerRadius: route.params.fullscreen ? 0 : 28,

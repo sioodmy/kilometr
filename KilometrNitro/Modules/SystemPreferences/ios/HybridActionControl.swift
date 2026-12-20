@@ -4,6 +4,40 @@ internal import UIKit
 
 private final class AccessibleControl: UIControl {
   var press: (any Callback<(), Void>)?
+  var preview: (any Callback<String, Void>)? {
+    didSet { if preview != nil || oldValue != nil { hold.isEnabled = preview != nil } }
+  }
+  private var initialY: CGFloat = 0
+  private var armed = false
+  private lazy var hold: UILongPressGestureRecognizer = {
+    let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+    recognizer.minimumPressDuration = 0.4
+    addGestureRecognizer(recognizer)
+    return recognizer
+  }()
+
+  @objc private func handleHold(_ recognizer: UILongPressGestureRecognizer) {
+    let y = recognizer.location(in: window).y
+    switch recognizer.state {
+    case .began:
+      initialY = y
+      armed = false
+      UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+      preview?("show")
+    case .changed:
+      let next = initialY - y >= (armed ? 58 : 72)
+      if next != armed {
+        armed = next
+        UISelectionFeedbackGenerator().selectionChanged()
+        preview?(armed ? "arm" : "show")
+      }
+    case .ended:
+      preview?(armed ? "open" : "close")
+    case .cancelled, .failed:
+      preview?("close")
+    default: break
+    }
+  }
 
   override var isHighlighted: Bool {
     didSet {
@@ -64,6 +98,11 @@ final class HybridActionControl: HybridActionControlSpec {
   var onPress: (any Callback<(), Void>)? {
     get { control.press }
     set { control.press = newValue }
+  }
+
+  var onPreview: (any Callback<String, Void>)? {
+    get { control.preview }
+    set { control.preview = newValue }
   }
 
   override init() throws {

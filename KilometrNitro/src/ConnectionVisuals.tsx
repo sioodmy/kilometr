@@ -249,7 +249,8 @@ function JourneyStrip({ insights, connection }: { insights: ConnectionInsights; 
   );
 }
 
-export function ConnectionCard({ connection, onPress, alternatives, onSelect }: {
+export function ConnectionCard({ connection, onPress, alternatives, onSelect, onPreview }: {
+  onPreview?: (phase: string) => void;
   connection: Connection; onPress: () => void; alternatives?: ConnectionGroupOption[]; onSelect?: (value: Connection) => void;
 }) {
   const insights = useInsights(connection);
@@ -285,44 +286,44 @@ export function ConnectionCard({ connection, onPress, alternatives, onSelect }: 
       <Pressable label={[departure, connection.arriveAt, s.common.durMin(connection.durationMin), contextRight,
         risk && s.connection.riskyTransferA11y(risk.stopName, risk.slackMin),
         longWalk && s.connection.longWalkA11y(insights.destinationWalkMin)].filter(Boolean).join(', ')}
-        onPress={onPress} layout={{ paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, flexShrink: 1 }}>
-          <Text fontSize={25} lineHeight={29} fontWeight="bold" color={connection.boarded || liveOnTime ? scheme.primary : scheme.onSurface}>
-            {departureLabel}
-          </Text>
-          {liveOnTime && <Pill text={s.connection.onTimeBadge} tone="success" icon="sensors" />}
-          {delay !== undefined && (
-            <Pill text={delay > 0 ? `+${delay} min` : `${delay} min`} tone={delay > 0 ? 'error' : 'warning'} />
-          )}
-        </View>
-        {risk && <View layout={{ width: 27, height: 27, marginLeft: 'auto', alignItems: 'center', justifyContent: 'center' }}
-          style={{ background: risk.level === 'critical' ? scheme.errorContainer : scheme.warningContainer, cornerRadius: 14 }}>
-          <Icon name="warning" size={15} color={risk.level === 'critical' ? scheme.onErrorContainer : scheme.onWarningContainer} />
-        </View>}
-        <View layout={{ paddingHorizontal: 12, paddingVertical: 7 }} style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
-          <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.onSecondaryContainer}>
-            {s.common.durMin(connection.durationMin)}
-          </Text>
-        </View>
-      </View>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Text fontSize={15} fontWeight="bold" color={scheme.onSurface}>{departure}</Text>
-          <Image image={routeArrow} layout={{ width: 20, height: 15 }} style={{ tintColor: scheme.primary }} />
-          <Text fontSize={15} fontWeight="semibold" color={scheme.onSurfaceVariant}>{connection.arriveAt}</Text>
-          {scheduled != null && connection.delayMin !== 0 && (
-            <Text fontSize={13} color={scheme.onSurfaceVariant}>
-              {s.connection.plannedShort(secondsToTimeString(scheduled))}
+        onPress={onPress} onPreview={onPreview} layout={{ paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, flexShrink: 1 }}>
+            <Text fontSize={25} lineHeight={29} fontWeight="bold" color={connection.boarded || liveOnTime ? scheme.primary : scheme.onSurface}>
+              {departureLabel}
             </Text>
-          )}
+            {liveOnTime && <Pill text={s.connection.onTimeBadge} tone="success" icon="sensors" />}
+            {delay !== undefined && (
+              <Pill text={delay > 0 ? `+${delay} min` : `${delay} min`} tone={delay > 0 ? 'error' : 'warning'} />
+            )}
+          </View>
+          {risk && <View layout={{ width: 27, height: 27, marginLeft: 'auto', alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: risk.level === 'critical' ? scheme.errorContainer : scheme.warningContainer, cornerRadius: 14 }}>
+            <Icon name="warning" size={15} color={risk.level === 'critical' ? scheme.onErrorContainer : scheme.onWarningContainer} />
+          </View>}
+          <View layout={{ paddingHorizontal: 12, paddingVertical: 7 }} style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
+            <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.onSecondaryContainer}>
+              {s.common.durMin(connection.durationMin)}
+            </Text>
+          </View>
         </View>
-        <Text fontSize={13} lineHeight={18} numberOfLines={1} layout={{ flexShrink: 1 }} color={scheme.onSurfaceVariant}>
-          {contextRight}
-        </Text>
-      </View>
-      <JourneyStrip connection={connection} insights={insights} />
-      {notice && <Text fontSize={11.5} fontWeight="semibold" color={scheme.error}>{notice}</Text>}
+        <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <Text fontSize={15} fontWeight="bold" color={scheme.onSurface}>{departure}</Text>
+            <Image image={routeArrow} layout={{ width: 20, height: 15 }} style={{ tintColor: scheme.primary }} />
+            <Text fontSize={15} fontWeight="semibold" color={scheme.onSurfaceVariant}>{connection.arriveAt}</Text>
+            {scheduled != null && connection.delayMin !== 0 && (
+              <Text fontSize={13} color={scheme.onSurfaceVariant}>
+                {s.connection.plannedShort(secondsToTimeString(scheduled))}
+              </Text>
+            )}
+          </View>
+          <Text fontSize={13} lineHeight={18} numberOfLines={1} layout={{ flexShrink: 1 }} color={scheme.onSurfaceVariant}>
+            {contextRight}
+          </Text>
+        </View>
+        <JourneyStrip connection={connection} insights={insights} />
+        {notice && <Text fontSize={11.5} fontWeight="semibold" color={scheme.error}>{notice}</Text>}
       </Pressable>
       {alternatives && alternatives.length > 0 && onSelect && (
         <View layout={{ paddingHorizontal: 16, paddingBottom: 14, gap: 8 }}>
@@ -377,7 +378,7 @@ export function ConnectionVariants({ options, selectedId, onSelect }: {
   );
 }
 
-export function ConnectionSummary({ connection }: { connection: Connection }) {
+export function ConnectionSummary({ connection, compact = false }: { connection: Connection; compact?: boolean }) {
   const insights = useInsights(connection);
   const s = useStrings();
   const vehicles = connection.legs.filter((leg) => leg.mode !== 'walk');
@@ -431,7 +432,7 @@ export function ConnectionSummary({ connection }: { connection: Connection }) {
             color={scheme.onSurface}>{connection.toTitle}</Text>
         </View>
       </View>
-      <JourneyStrip connection={connection} insights={insights} />
+      {!compact && <JourneyStrip connection={connection} insights={insights} />}
     </View>
   );
 }

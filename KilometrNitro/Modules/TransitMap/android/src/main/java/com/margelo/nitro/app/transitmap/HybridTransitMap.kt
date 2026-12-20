@@ -1,7 +1,11 @@
 package com.margelo.nitro.app.transitmap
 
 import android.annotation.SuppressLint
-import android.graphics.Color
+import android.view.View
+import android.widget.FrameLayout
+import android.webkit.WebChromeClient
+import android.webkit.ConsoleMessage
+import android.util.Log
 import android.net.Uri
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -25,20 +29,49 @@ class HybridTransitMap private constructor(
 ) : HybridTransitMapSpec(), NativeView, ViewOperations by nativeState {
   @Volatile
   override var onMessage: Callback<(String) -> Unit>? = null
-  private var loaded = false
+  private var pending: Pair<String, String?>? = null
+  private var version = 0
+
+  private fun loadWhenMeasured() {
+    val (html, origin) = pending ?: return
+    if (!webView.isAttachedToWindow || webView.width == 0 || webView.height == 0) return
+    pending = null
+    webView.loadDataWithBaseURL(origin?.trimEnd('/')?.plus("/") ?: "https://kilometr.app/", html, "text/html", "UTF-8", null)
+  }
 
   init {
     nativeState.bind(this)
-    webView.webViewClient = object : WebViewClient() {
-      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-        if (!request.isForMainFrame) return false
-        if (!loaded) {
-          loaded = true
-          return false
+    webView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> loadWhenMeasured() }
+    webView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+      override fun onViewAttachedToWindow(view: View) { loadWhenMeasured() }
+      override fun onViewDetachedFromWindow(view: View) = Unit
+    })
+    webView.webChromeClient = object : WebChromeClient() {
+      override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+        if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+          // Adresy kafli i komunikaty JS mogą zawierać położenie pasażera.
+          val cause = listOf("WebGL", "Worker", "CORS", "TypeError", "SyntaxError", "ReferenceError", "Failed to fetch")
+            .firstOrNull { message.message().contains(it, ignoreCase = true) } ?: "JS"
+          Log.w("KilometrMap", "WebView: $cause, wiersz ${message.lineNumber()}")
         }
-        val url = request.url
-        val host = url.host
-        return !(url.scheme == "https" && host == "kilometr.app") && host != "127.0.0.1" && host != "localhost"
+        return true
+      }
+    }
+    webView.webViewClient = object : WebViewClient() {
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.isForMainFrame
+
+      override fun onPageFinished(view: WebView, url: String?) {
+        val page = version
+        view.evaluateJavascript("window.dispatchEvent(new Event('resize'));true", null)
+        view.postDelayed({
+          if (page == version && view.isAttachedToWindow) {
+            view.evaluateJavascript("""(function(){
+              var c=document.querySelector('canvas.maplibregl-canvas');
+              return [innerWidth,innerHeight,c&&c.width,c&&c.height,document.querySelectorAll('.maplibregl-marker').length,
+                performance.getEntriesByType('resource').filter(function(r){return r.name.includes('.pbf')}).length];
+            })()""") { result -> Log.d("KilometrMap", "Widok, płótno, znaczniki, kafle: $result") }
+          }
+        }, 3500L)
       }
     }
     webView.addJavascriptInterface(MapBridge(), "ReactNativeWebView")
@@ -54,8 +87,9 @@ class HybridTransitMap private constructor(
   override fun load(html: String, localOrigin: String?) {
     val url = localOrigin?.let(Uri::parse)
     require(url == null || (url.scheme == "http" && url.host == "127.0.0.1"))
-    loaded = false
-    webView.loadDataWithBaseURL(localOrigin ?: "https://kilometr.app/", html, "text/html", "UTF-8", null)
+    version++
+    pending = html to localOrigin
+    loadWhenMeasured()
   }
 
   override fun evaluate(source: String) {
@@ -69,8 +103,13 @@ class HybridTransitMap private constructor(
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun constructor(): HybridTransitMap {
+      // Nitro zarządza ramką. Chromium zachowuje własne tło, pomiar i warstwę sprzętową.
+      val host = FrameLayout(AndroidHost.context)
       val view = WebView(AndroidHost.context)
-      view.setBackgroundColor(Color.TRANSPARENT)
+      host.addView(view, FrameLayout.LayoutParams(-1, -1))
+      view.isHorizontalScrollBarEnabled = false
+      view.isVerticalScrollBarEnabled = false
+      view.overScrollMode = View.OVER_SCROLL_NEVER
       view.settings.javaScriptEnabled = true
       view.settings.domStorageEnabled = true
       view.settings.databaseEnabled = true
@@ -79,9 +118,7 @@ class HybridTransitMap private constructor(
       view.settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
       view.settings.cacheMode = WebSettings.LOAD_DEFAULT
       view.settings.mediaPlaybackRequiresUserGesture = false
-      view.settings.useWideViewPort = true
-      view.settings.loadWithOverviewMode = true
-      return HybridTransitMap(view, ViewState(view))
+      return HybridTransitMap(view, ViewState(host))
     }
 
     override fun startTileServer(): Promise<String?> {

@@ -4,13 +4,13 @@ import { defaultLocationForCity } from '../../src/config';
 import { getActiveCityIdSync } from '../../src/services/cityStore';
 import { ensureNotificationPermission, openNotificationSettings } from '../../src/services/notifications/permissions';
 import {
-  acceptTransferAlternative,
-  refreshTransferAlternatives,
   setTransferProtectionEnabled,
   startTracking,
   stopTracking,
 } from '../../src/services/notifications/tripMonitor';
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
+import { useKilometrNavigation } from './navigation';
+import { formatSlackLabel, sanitizeFreshness, transferTitle, transferTone } from '../../src/services/notifications/transferPresentation';
 import { hasTransfer } from '../../src/services/notifications/transferTypes';
 import type { Connection } from '../../src/types/models';
 import { Text, View } from 'nitro-ui-renderer';
@@ -33,7 +33,7 @@ export function TripTracking({ connection, trackedId = connection.id, shared = f
   const [error, setError] = useState<'notification' | 'location' | 'failed'>();
   const [confirmShared, setConfirmShared] = useState(false);
   const active = trip?.id === trackedId;
-  const alternative = active ? trip.transfer?.alternative : undefined;
+  const nav = useKilometrNavigation();
 
   async function changeTracking(protect: boolean) {
     if (busy) return;
@@ -82,31 +82,37 @@ export function TripTracking({ connection, trackedId = connection.id, shared = f
     }
   }
 
-  if (guard && !hasTransfer(connection)) return null;
+  if (guard && (!hasTransfer(connection) || (active && trip.sharedJourney))) return null;
   const protectedTrip = active && trip.protectionEnabled;
+  const state = protectedTrip ? sanitizeFreshness(trip.transfer, Date.now()) : undefined;
+  const tone = transferTone(state);
+  const title = protectedTrip ? transferTitle(state, s) : s.travelDeck.protection;
+  const hint = state?.alternatives?.length ? s.transferGuard.alternativesCount(state.alternatives.length)
+    : formatSlackLabel(state, s) ?? s.travelDeck.protectionWatching;
   return (
     <>
       {guard && <Pressable label={protectedTrip ? s.transferGuard.active : s.transferGuard.start} selected={protectedTrip}
         disabled={busy} onPress={() => {
-          if (protectedTrip) void refreshTransferAlternatives().catch(() => setError('failed'));
+          if (protectedTrip) nav.push('TransferProtection');
           else void changeTracking(true);
         }} layout={{ flexDirection: 'row', alignItems: 'center', padding: 14, gap: 12 }}
         style={{ background: scheme.surfaceContainer, cornerRadius: 24 }}>
         <View layout={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center' }}
-          style={{ background: protectedTrip ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: 16 }}>
-          <Icon name="shield" color={protectedTrip ? scheme.primary : scheme.onSurfaceVariant} />
+          style={{ background: tone === 'danger' ? scheme.errorContainer : tone === 'warning' ? scheme.warningContainer
+            : protectedTrip ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: 16 }}>
+          <Icon name="shield" color={tone === 'danger' ? scheme.onErrorContainer : tone === 'warning' ? scheme.onWarningContainer
+            : protectedTrip ? scheme.primary : scheme.onSurfaceVariant} />
         </View>
         <View layout={{ flex: 1, gap: 3 }}>
-          <Text fontSize={15} fontWeight="bold" color={scheme.onSurface}>{s.travelDeck.protection}</Text>
+          <Text fontSize={15} fontWeight="bold" color={scheme.onSurface}>{title}</Text>
           <Text fontSize={12} color={scheme.onSurfaceVariant}>
-            {protectedTrip ? s.travelDeck.protectionWatching : s.travelDeck.protectionEnable}
+            {protectedTrip ? hint : s.travelDeck.protectionEnable}
           </Text>
         </View>
         <Icon name="chevron-right" size={18} />
       </Pressable>}
       {!guard && <Action icon={active ? 'notifications-off' : 'notifications-active'}
-        title={shared ? active ? s.share.followActiveTitle : s.share.follow
-          : active ? s.routes.stopTrackingTripA11y : s.routes.trackTripA11y}
+        title={active ? s.share.followActiveTitle : s.share.follow}
         detail={active && progress ? progress.nextStop ?? progress.stopName : shared ? s.share.followHint : undefined}
         selected={active} disabled={busy} onPress={() => {
           if (shared && trip && !active) setConfirmShared(true);
@@ -121,13 +127,7 @@ export function TripTracking({ connection, trackedId = connection.id, shared = f
       )}
       {!guard && shared && active && trip.protectionEnabled && (
         <Action title={s.transferGuard.active} detail={s.transferGuard.alternativesHeading}
-          onPress={() => { void refreshTransferAlternatives().catch(() => setError('failed')); }} />
-      )}
-      {(guard || shared) && alternative && (
-        <Action title={s.transferGuard.alternativeTitle} detail={s.transferGuard.alternativeBody}
-          onPress={() => { void acceptTransferAlternative(alternative.id).then((accepted) => {
-            if (!accepted) setError('failed');
-          }).catch(() => setError('failed')); }} />
+          onPress={() => nav.push('TransferProtection')} />
       )}
       {error === 'notification' && (
         <Action title={s.routes.notifOffTitle} detail={s.compass.openSettingsA11y}

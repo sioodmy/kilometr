@@ -155,7 +155,14 @@ capture() {
   tap_control "$label-results" "$card" || return
   sleep 2
   snapshot "$label-details" || return
-  tap_control "$label-details" '^(share journey|udostępnij połączenie)$' || return
+  # Animowana mapa Expo czasami blokuje zrzut hierarchii do końca limitu UIAutomatora.
+  if [[ "$label" == expo ]]; then
+    local width
+    width="$(adb shell wm size | sed -nE 's/.*size: ([0-9]+)x.*/\1/p' | tail -1)"
+    adb shell input tap "$((width * 68 / 100))" "$((width * 18 / 100))" || return
+  else
+    tap_control "$label-details" '^(share journey|udostępnij połączenie)$' || return
+  fi
   find_control "$label-share" '^(share card and link|udostępnij kartę i link)$' >/dev/null || return
   snapshot "$label-share" || return
   adb shell input keyevent BACK || return

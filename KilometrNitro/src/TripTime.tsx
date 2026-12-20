@@ -106,10 +106,11 @@ export function TripTime({ selected, onConfirm, onCancel }: {
       onConfirm={() => onConfirm({ mode, seconds: minutes === undefined ? undefined : minutes * 60 })}
       header={
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <IconWell icon="schedule" size={34} iconSize={18} background={scheme.primaryContainer} color={scheme.onPrimaryContainer} radius={12} />
+          <IconWell icon={mode === 'departure' ? 'schedule' : 'flag'} size={34} iconSize={18} background={scheme.primaryContainer} color={scheme.onPrimaryContainer} radius={12} />
           <Text fontSize={20} fontWeight="bold" layout={{ flex: 1 }} color={scheme.onSurface}>{t.title}</Text>
-          {minutes !== undefined && <Pressable label={s.common.now} onPress={reset} layout={{ minHeight: 44, justifyContent: 'center' }}>
-            <Text fontSize={14} color={scheme.primary}>{s.common.now}</Text>
+          {minutes !== undefined && <Pressable label={s.common.now} onPress={reset} layout={{ minHeight: 44, paddingHorizontal: 14, justifyContent: 'center' }}
+            style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
+            <Text fontSize={13} fontWeight="bold" color={scheme.onSecondaryContainer}>{s.common.now}</Text>
           </Pressable>}
           <IconButton icon="close" label={s.common.close} onPress={onCancel} />
         </View>
@@ -123,7 +124,7 @@ export function TripTime({ selected, onConfirm, onCancel }: {
       ) : (
         <View layout={{ flexDirection: 'row', alignSelf: 'center', alignItems: 'center', minHeight: 32, paddingHorizontal: 14, gap: 8 }}
           style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.full }}>
-          <Icon name="schedule" size={14} color={scheme.primary} />
+          <Icon name={mode === 'departure' ? 'schedule' : 'flag'} size={14} color={scheme.primary} />
           <Text fontSize={14} fontWeight="semibold" color={scheme.onSurface}>{summary}</Text>
         </View>
       )}>

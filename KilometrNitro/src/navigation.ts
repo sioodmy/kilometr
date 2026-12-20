@@ -20,6 +20,7 @@ export type Routes = {
   Place: { id?: string };
   Lines: undefined;
   Line: { routeId: string; line: string; leg?: Leg };
+  TransferProtection: undefined;
   Departures: {
     line: string; mode: LegMode; pattern: LinePattern; index: number; date: string;
     boarding?: number; alighting?: number; planned?: string; fullscreen?: boolean;
@@ -28,7 +29,7 @@ export type Routes = {
   Article: { item: MpkNewsItem };
   TripMap: { connection: Connection };
   Guide: { connection: Connection };
-  LiveMap: undefined;
+  LiveMap: { returnTo: 'routes' } | undefined;
   StopBoard: { id: string; name: string };
   Shared: { token: string };
   NativeRoute: { url: string };

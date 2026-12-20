@@ -140,7 +140,7 @@ export function SavedPlacesStrip({ places, onOpen, onAdd, onManage }: {
 function PlaceTileIcon({ icon, background, color }: { icon: IconName; background: string; color: string }) {
   return (
     <View layout={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center' }}
-      style={{ background, cornerRadius: 22, maskedCorners: ['topLeft', 'bottomRight'] }}>
+      style={{ background, cornerRadius: 16 }}>
       <Icon name={icon} size={22} color={color} />
     </View>
   );

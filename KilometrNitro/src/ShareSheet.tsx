@@ -17,7 +17,7 @@ import { RouteLineBadge } from './ConnectionVisuals';
 import { Icon, type IconName } from './icons';
 import { useEntrance } from './Motion';
 import { useSheetPan } from './RouteSheet';
-import brand from '../../assets/android-icon-monochrome.png';
+import brand from '../../assets/icon.png';
 import arrow from './assets/route-arrow.svg';
 
 function Step({ time, second, before, after, end, node, children }: {
@@ -25,8 +25,8 @@ function Step({ time, second, before, after, end, node, children }: {
 }) {
   return (
     <View layout={{ flexDirection: 'row', gap: 8 }}>
-      <View layout={{ width: 44, alignItems: 'flex-end', paddingTop: 1 }}>
-        <Text fontSize={node ? 14 : 11.5} fontWeight="bold" numberOfLines={1}
+      <View layout={{ width: 46, alignItems: 'flex-end', paddingTop: 1 }}>
+        <Text fontSize={node ? 13.5 : 11.5} lineHeight={19} fontWeight="bold" numberOfLines={1}
           color={end ? scheme.primary : node ? scheme.onSurface : scheme.onSurfaceVariant}>{time}</Text>
         {second && <Text fontSize={11} color={scheme.onSurfaceVariant}>{second}</Text>}
       </View>
@@ -50,19 +50,18 @@ function JourneyCard({ journey }: { journey: SharedConnection }) {
   const last = steps.at(-1);
   const start = showDetailedSteps ? first.leg : journey;
   const finish = showDetailedSteps && last ? last.leg : journey;
+  const walkToDestination = showDetailedSteps && trailingWalk;
   const walk = (meters?: number) => meters ? s.walkDistance(meters) : s.walk;
   return (
     <View layout={{ padding: 18, gap: 14, borderWidth: 1 }}
       style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: 28 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <View layout={{ width: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}
-          style={{ background: scheme.primary, cornerRadius: 6 }}>
-          <Image image={brand} layout={{ width: 24, height: 24 }} style={{ tintColor: scheme.onPrimary }} />
-        </View>
+        <Image image={brand} layout={{ width: 24, height: 24 }} style={{ cornerRadius: 6 }} />
         <Text fontSize={15} fontWeight="bold" color={scheme.onSurface} layout={{ flex: 1 }}>{s.brand}</Text>
-        <Text fontSize={11} fontWeight="semibold" numberOfLines={1} layout={{ flexShrink: 1, paddingHorizontal: 10, paddingVertical: 5 }}
-          style={{ background: scheme.surfaceContainerHigh, cornerRadius: 14 }}
-          color={scheme.onSurfaceVariant}>{city.name(journey.city)} · {date}</Text>
+        <View layout={{ flexShrink: 1, paddingHorizontal: 10, paddingVertical: 4, borderWidth: 0.5 }}
+          style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
+          <Text fontSize={11} fontWeight="semibold" numberOfLines={1} color={scheme.onSurfaceVariant}>{city.name(journey.city)} · {date}</Text>
+        </View>
       </View>
       <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <View layout={{ flexDirection: 'row', gap: 5, paddingHorizontal: 12, paddingVertical: 6, alignItems: 'center' }}
@@ -70,27 +69,29 @@ function JourneyCard({ journey }: { journey: SharedConnection }) {
           <Icon name="schedule" size={13} color={scheme.onSecondaryContainer} />
           <Text fontSize={12} fontWeight="bold" color={scheme.onSecondaryContainer}>{s.duration(totalMin)}</Text>
         </View>
-        <Text fontSize={11} fontWeight="bold" layout={{ paddingHorizontal: 10, paddingVertical: 6 }}
-          style={{ background: scheme.surfaceContainerLow, cornerRadius: 16 }} color={scheme.onSurfaceVariant}>{transfersLabel}</Text>
+        <View layout={{ paddingHorizontal: 10, paddingVertical: 5, borderWidth: 0.5 }}
+          style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
+          <Text fontSize={11} fontWeight="bold" color={scheme.onSurfaceVariant}>{transfersLabel}</Text>
+        </View>
       </View>
       <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         <View layout={{ flexShrink: 1 }}>
           <Text fontSize={11} fontWeight="bold" color={scheme.onSurfaceVariant}>{s.departure.toUpperCase()}</Text>
-          <Text fontSize={36} lineHeight={42} fontWeight="bold" color={scheme.onSurface}>{formatShareTime(journey.departure)}</Text>
+          <Text fontSize={38} lineHeight={42} fontWeight="bold" color={scheme.onSurface}>{formatShareTime(journey.departure)}</Text>
         </View>
         <Image image={arrow} layout={{ width: 30, height: 20, marginTop: 14 }} style={{ tintColor: scheme.primary }} />
         <View layout={{ flexShrink: 1, alignItems: 'flex-end' }}>
           <Text fontSize={11} fontWeight="bold" color={scheme.primary}>{s.arrival.toUpperCase()}</Text>
-          <Text fontSize={36} lineHeight={42} fontWeight="bold" color={scheme.primary}>{formatShareTime(journey.arrival)}</Text>
+          <Text fontSize={38} lineHeight={42} fontWeight="bold" color={scheme.primary}>{formatShareTime(journey.arrival)}</Text>
           {arrivalDay > 0 && <Text fontSize={11} color={scheme.primary}>{s.dayLater(arrivalDay)}</Text>}
         </View>
       </View>
       <View layout={{ flexDirection: 'row', gap: 4 }}>
-        {journey.legs.map((leg, index) => <View key={index} layout={{ flex: Math.max(1, leg.arrival - leg.departure), height: 6 }}
+        {journey.legs.map((leg, index) => <View key={index} layout={{ flex: Math.max(1, leg.arrival - leg.departure), height: 6, minWidth: 10 }}
           style={{ cornerRadius: 3, background: leg.mode === 'walk' ? scheme.surfaceContainerHighest
             : resolveLineBadgeIdentity({ mode: leg.mode, line: leg.line, cityId: journey.city, compact: true }).bg }} />)}
       </View>
-      <View layout={{ paddingHorizontal: 14, paddingVertical: 16, borderWidth: 0.5 }}
+      <View layout={{ paddingHorizontal: 12, paddingVertical: 14, borderWidth: 0.5 }}
         style={{ background: scheme.surfaceContainerLow, cornerRadius: 20, borderColor: scheme.outlineVariant }}>
         {showDetailedSteps && leadingWalk && <Step time={s.duration(Math.max(1, leadingWalk.arrival - leadingWalk.departure))}
           after={scheme.outlineVariant}>
@@ -104,9 +105,12 @@ function JourneyCard({ journey }: { journey: SharedConnection }) {
         <Step node time={formatShareTime(start.departure)} after={showDetailedSteps ? first.railColor : scheme.outlineVariant}
           before={leadingWalk && showDetailedSteps ? scheme.outlineVariant : undefined}>
           <Text fontSize={14} lineHeight={18} fontWeight="bold" numberOfLines={2} color={scheme.onSurface}>{start.from}</Text>
-          {showDetailedSteps && first.platformText && <Text fontSize={11} fontWeight="bold" color={scheme.onSecondaryContainer}
-            layout={{ alignSelf: 'flex-start', paddingHorizontal: 7, paddingVertical: 3 }}
-            style={{ background: scheme.secondaryContainer, cornerRadius: 6 }}>{first.platformText}</Text>}
+          {showDetailedSteps && first.platformText && (
+            <View layout={{ alignSelf: 'flex-start', paddingHorizontal: 7, paddingVertical: 3 }}
+              style={{ background: scheme.secondaryContainer, cornerRadius: 6 }}>
+              <Text fontSize={11} fontWeight="bold" color={scheme.onSecondaryContainer}>{first.platformText}</Text>
+            </View>
+          )}
         </Step>
         {showDetailedSteps ? steps.map(({ leg, durationMin, railColor, transferAfter }, index) => (
           <Fragment key={index}>
@@ -133,12 +137,18 @@ function JourneyCard({ journey }: { journey: SharedConnection }) {
               {transitLegs.map((leg, index) => <RouteLineBadge key={index} leg={leg} compact cityId={journey.city} />)}
             </View>}
         </Step>}
-        <Step node end time={formatShareTime(finish.arrival)} before={showDetailedSteps ? last?.railColor : scheme.outlineVariant}>
+        <Step node end={!walkToDestination} time={formatShareTime(finish.arrival)}
+          before={showDetailedSteps ? last?.railColor : scheme.outlineVariant} after={walkToDestination ? scheme.outlineVariant : undefined}>
           <Text fontSize={14} lineHeight={18} fontWeight="bold" numberOfLines={2} color={scheme.onSurface}>{finish.to}</Text>
-          {showDetailedSteps && trailingWalk && <Text fontSize={12} color={scheme.onSurfaceVariant}>
-            {walk(trailingWalk.walk)} · {s.duration(Math.max(1, trailingWalk.arrival - trailingWalk.departure))} · {journey.to}
-          </Text>}
         </Step>
+        {walkToDestination && (
+          <Step node end time={formatShareTime(journey.arrival)} before={scheme.outlineVariant}>
+            <Text fontSize={14} lineHeight={18} fontWeight="bold" numberOfLines={2} color={scheme.onSurface}>{journey.to}</Text>
+            <Text fontSize={12} numberOfLines={1} color={scheme.onSurfaceVariant}>
+              {walk(walkToDestination.walk)} · {s.duration(Math.max(1, walkToDestination.arrival - walkToDestination.departure))}
+            </Text>
+          </Step>
+        )}
       </View>
       <Text fontSize={11} fontWeight="semibold" textAlign="end" color={scheme.onSurfaceVariant}>{shareDomain}</Text>
     </View>
@@ -212,7 +222,7 @@ export function ShareSheet({ journey, onClose }: { journey: SharedConnection; on
       <Pressable label={s.close} onPress={close} layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
         style={{ background: '#000000', opacity: 0.6 }} />
       <View ref={sheet} layout={{ height: '90%', maxHeight: '96%', marginTop: insets.top + 16,
-        paddingBottom: insets.bottom, flexShrink: 1, overflow: 'hidden' }}
+        marginBottom: insets.bottom, flexShrink: 1, overflow: 'hidden' }}
         style={{ background: scheme.surfaceContainerLow, cornerRadius: 32, maskedCorners: ['topLeft', 'topRight'] }}>
         <View gestureRecognizers={[pan]} layout={{ alignItems: 'center', height: 24, justifyContent: 'center' }}>
           <View layout={{ height: 4, width: 36 }} style={{ background: scheme.outline, cornerRadius: 2 }} />

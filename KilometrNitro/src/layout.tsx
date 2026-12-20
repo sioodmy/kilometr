@@ -10,24 +10,26 @@ import {
   useSafeAreaInsets,
   viewPropsSetters,
   type SharedViewProps,
+  type ScrollEvent,
 } from 'nitro-ui-renderer';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { Icon, type IconName } from './icons';
 
-export function Page({ children, standalone = false, horizontal = 16, gap = 14, top = 10 }: {
+export function Page({ children, standalone = false, horizontal = 16, gap = 14, top = 10, onScroll }: {
   children: ReactNode;
   standalone?: boolean;
   horizontal?: number;
   gap?: number;
   top?: number;
+  onScroll?: (event: ScrollEvent) => void;
 }) {
   useThemeSetting();
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardInset();
   return (
-    <ScrollView layout={{ flex: 1 }} style={{ background: scheme.surface }}
+    <ScrollView onScroll={onScroll} layout={{ flex: 1 }} style={{ background: scheme.surface }}
       contentInsetAdjustmentBehavior="never">
       <ScrollViewContent
         layout={{
@@ -59,9 +61,10 @@ type NativeActionProps = SharedViewProps & {
   selected: boolean;
   enabled: boolean;
   onPress: () => void;
+  onPreview?: (phase: string) => void;
 };
 
-type PressableProps = SharedViewProps & Pick<NativeActionProps, 'label' | 'onPress'> & {
+type PressableProps = SharedViewProps & Pick<NativeActionProps, 'label' | 'onPress' | 'onPreview'> & {
   selected?: boolean;
   disabled?: boolean;
 };
@@ -78,23 +81,25 @@ const NativeAction = registerView('KilometrAction', () => new ActionControl(), {
   selected: (view, value) => { view.selected = value; },
   enabled: (view, value) => { view.enabled = value; },
   onPress: (view, value) => { view.onPress = value; },
+  onPreview: (view, value) => { view.onPreview = value; },
 });
 
 export function Pressable({ selected = false, disabled = false, ...props }: PressableProps) {
   return <NativeAction {...props} enabled={!disabled} selected={selected} />;
 }
 
-export function IconButton({ icon, label, onPress, selected = false, disabled = false, corners }: {
+export function IconButton({ icon, label, onPress, selected = false, disabled = false, corners, grouped = false }: {
   icon: IconName;
   label: string;
   selected?: boolean;
   disabled?: boolean;
   onPress: () => void;
+  grouped?: boolean;
   corners?: NonNullable<SharedViewProps['style']>['maskedCorners'];
 }) {
   return (
     <Pressable label={label} onPress={onPress} selected={selected} disabled={disabled}
-      layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 0.5 }}
+      layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderWidth: grouped ? 0 : 0.5 }}
       style={{ background: selected ? scheme.primaryContainer : scheme.surfaceContainer, borderColor: scheme.outlineVariant,
         cornerRadius: corners?.length === 0 ? 8 : shape.full, maskedCorners: corners, opacity: disabled ? 0.6 : 1 }}>
       <Icon name={icon} color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />

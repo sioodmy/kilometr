@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
 import { Text, TextInput, View } from 'nitro-ui-renderer';
 import { type CityId } from '../../src/cities';
+import { defaultLocationForCity } from '../../src/config';
 import { secondsToTimeString } from '../../src/gtfs/geo';
 import { useLegAlternatives, type LegSwapSlotState, type SwapDirection } from '../../src/hooks/useLegAlternatives';
 import { useActiveCityId } from '../../src/services/cityStore';
@@ -16,6 +17,7 @@ import { getSmartDestinationsForLocation, loadCachedSmartDestinations, recordTri
 import { mergeConnections, normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { groupConnections, type ConnectionGroup } from '../../src/services/routing/connectionGroups';
 import { loadEarlierConnections } from '../../src/services/routing/earlierConnections';
+import { isOutsideServiceArea } from '../../src/services/serviceArea';
 import { useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
 import { useRailLiveConnections } from '../../src/services/useRailLiveConnections';
 import { buildRoutesLink, mergeWidgetSnapshot } from '../../src/services/widgetSnapshot';
@@ -30,7 +32,7 @@ import { Card, IconWell } from './Controls';
 import { Toggle } from './Controls';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
-import { requestForegroundPermissionsAsync } from './platform/location';
+import { getForegroundPermissionsAsync, requestForegroundPermissionsAsync } from './platform/location';
 import { useFocusEffect } from './platform/focus';
 import { ShareSheet } from './ShareSheet';
 import { createSharedConnection, type SharedConnection } from '../../src/sharing/connection';
@@ -43,6 +45,8 @@ import { TripTime } from './TripTime';
 import { RouteReliability } from './RouteReliability';
 import { ConnectionCard, ConnectionSummary, ConnectionVariants, LegCard, RouteControls, ScreenHeader } from './ConnectionVisuals';
 import { RouteMapCard } from './Maps';
+import { ConnectionPeek } from './ConnectionPeek';
+import { HomePull } from './HomePull';
 import { HomeDock, HomeTabs, HomeTopBar, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
 import { SearchSheet } from './SearchSheet';
 import { Icon, modeIcons, type IconName } from './icons';
@@ -157,6 +161,18 @@ export function LocationPicker({
   );
 }
 
+function isDefaultLocation(fix: { title: string; lat: number; lon: number }, city: CityId) {
+  const fallback = defaultLocationForCity(city);
+  return fix.lat === fallback.lat && fix.lon === fallback.lon && fix.title === fallback.title;
+}
+
+function savedSuggestion(place: SavedPlace): Suggestion {
+  return {
+    id: place.placeId || 'saved:' + place.id, title: place.name, address: place.address,
+    kind: 'place', savedIcon: place.icon, lat: place.lat, lon: place.lon,
+  };
+}
+
 export function Planner() {
   const { params } = useKilometrRoute<'Planner'>();
   const s = useStrings();
@@ -191,9 +207,17 @@ export function Planner() {
     const refresh = () => {
       void FavoritesService.list().then(setPlaces).catch(() => undefined);
       void RoutingService.getSavedRoutes().then(setSavedRoutes).catch(() => undefined);
-      const origin = consumePendingBoardedOrigin('home')?.origin;
+      const pending = consumePendingBoardedOrigin('home');
+      const origin = pending?.origin;
       if (origin && origin.currentLat != null && origin.currentLon != null) {
+        customStart.current = true;
+        setGps('idle');
         setBoarded(origin);
+        if (pending?.openDestination) {
+          setQuery('');
+          setResults([]);
+          setSheet('to');
+        }
         setFrom({
           id: origin.tripId, title: s.routes.boardedOriginLabel(origin.line, origin.direction ?? ''),
           address: '', kind: 'place', source: 'manual', lat: origin.currentLat, lon: origin.currentLon,
@@ -223,6 +247,11 @@ export function Planner() {
     let cancelled = false;
     const apply = (fix: { title: string; lat: number; lon: number; stopId?: string | null }) => {
       if (cancelled || customStart.current) return;
+      if (isDefaultLocation(fix, city) || isOutsideServiceArea(fix.lat, fix.lon, city)) {
+        setFrom(undefined);
+        setGps('failed');
+        return;
+      }
       setFrom({
         id: fix.stopId ? `stop-${fix.stopId}` : 'gps', title: fix.title, address: '', kind: 'place',
         lat: fix.lat, lon: fix.lon, source: 'gps',
@@ -231,7 +260,15 @@ export function Planner() {
     };
     if (!customStart.current) {
       setGps('locating');
-      void LocationService.getCurrentLocation().then(apply).catch(() => { if (!cancelled) setGps('failed'); });
+      void getForegroundPermissionsAsync().then(async ({ granted }) => {
+        if (cancelled || customStart.current) return;
+        if (!granted) {
+          setFrom(undefined);
+          setGps('idle');
+          return;
+        }
+        apply(await LocationService.getCurrentLocation());
+      }).catch(() => { if (!cancelled && !customStart.current) setGps('failed'); });
     }
     const unsubscribe = LocationService.subscribe(apply);
     return () => { cancelled = true; unsubscribe(); };
@@ -304,6 +341,12 @@ export function Planner() {
         return;
       }
       const loc = await LocationService.getCurrentLocation({ force: true });
+      if (customStart.current) return;
+      if (isDefaultLocation(loc, city) || isOutsideServiceArea(loc.lat, loc.lon, city)) {
+        setFrom(undefined);
+        setGps('failed');
+        return;
+      }
       const start: Suggestion = {
         id: loc.stopId ? `stop-${loc.stopId}` : 'gps', title: loc.title, address: '', kind: 'place',
         lat: loc.lat, lon: loc.lon,
@@ -363,14 +406,21 @@ export function Planner() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <Page standalone gap={12} top={6}>
+      <HomePull enabled={!sheet}>
         <HomeTopBar city={city} onCity={() => navigation.push('City', { onboarding: false })}
           onMap={() => navigation.push('LiveMap')} onNews={() => navigation.push('News')}
           onSettings={() => navigation.push('Settings')} />
         <Text fontSize={36} lineHeight={42} fontWeight="bold" color={scheme.onSurface}>{s.home.title}</Text>
         {trip && (
-          <Action icon="near-me" title={s.widgets.trackingTitle} detail={trip.toTitle} selected
-            onPress={() => navigation.push('Connection', { connection: trip.connection })} />
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View layout={{ flex: 1 }}>
+              <Action icon="near-me" title={s.widgets.trackingTitle} detail={trip.toTitle} selected
+                onPress={() => navigation.push('Connection', { connection: trip.connection })} />
+            </View>
+            <IconButton icon={trip.protectionEnabled ? 'shield' : 'notifications-off'}
+              label={trip.protectionEnabled ? s.transferGuard.title : s.routes.stopTrackingTripA11y}
+              onPress={() => navigation.push('TransferProtection')} />
+          </View>
         )}
         {data.state !== 'ready' && !updating && <TimetableStatus />}
         {gps === 'failed' && <Action icon="my-location" title={s.routes.gpsFailTitle} detail={s.routes.gpsFailBody}
@@ -387,7 +437,7 @@ export function Planner() {
             onSelect={(item) => selectDestination({ ...item, kind: 'place' })} />
             : <HomeEmpty icon="history" title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
         )}
-      </Page>
+      </HomePull>
       <HomeDock origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
         customOrigin={from?.source === 'manual'} needsOrigin={gps === 'failed'} updating={updating}
         onSearch={() => openSheet('to')}
@@ -402,10 +452,7 @@ export function Planner() {
           recent={sheet === 'from'
             ? [{ id: '__gps', title: s.home.gpsTitle, address: s.home.gpsAddressHome, kind: 'history', lat: 0, lon: 0 }, ...history]
             : history}
-          savedQuick={places.map((place) => ({
-            id: place.placeId || `saved:${place.id}`, title: place.name, address: place.address, kind: 'place' as const,
-            savedIcon: place.icon, lat: place.lat, lon: place.lon,
-          }))}
+          savedQuick={places.map(savedSuggestion)}
           placeholder={sheet === 'from' ? s.home.searchPlaceholderFrom : s.home.searchPlaceholderTo}
           originTitle={sheet === 'to' ? from?.title ?? s.home.locationFallback : undefined}
           onChangeOrigin={sheet === 'to' ? () => openSheet('from', true) : undefined}
@@ -446,7 +493,7 @@ function HomeEmpty({ icon, title, body }: { icon: IconName; title: string; body:
     <View layout={{ flexDirection: 'row', alignItems: 'center', padding: 18, gap: 14, borderWidth: 0.5, minHeight: 98 }}
       style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
       <View layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
-        style={{ background: scheme.secondaryContainer, cornerRadius: 22, maskedCorners: ['topLeft', 'bottomRight'] }}>
+        style={{ background: scheme.secondaryContainer, cornerRadius: 16 }}>
         <Icon name={icon} size={22} color={scheme.onSecondaryContainer} />
       </View>
       <View layout={{ flex: 1, gap: 4 }}>
@@ -594,12 +641,17 @@ export function Connections() {
   const [more, setMore] = useState<'idle' | 'loading' | 'failed' | 'empty'>('idle');
   const [older, setOlder] = useState<'idle' | 'loading' | 'failed' | 'empty'>('idle');
   const [filters, setFilters] = useState(false);
+  const [preview, setPreview] = useState<{ connection: Connection; armed: boolean }>();
   const [choosingTime, setChoosingTime] = useState(false);
   const [editing, setEditing] = useState<'from' | 'to'>();
   const [editQuery, setEditQuery] = useState('');
   const [editResults, setEditResults] = useState<Suggestion[]>([]);
   const [editLoading, setEditLoading] = useState(false);
   const [editError, setEditError] = useState(false);
+  const [editSaved, setEditSaved] = useState<Suggestion[]>([]);
+  const [gpsIssue, setGpsIssue] = useState<'outside' | 'unavailable'>();
+  const gpsTicket = useRef(0);
+  const city = useActiveCityId();
   const [editRecent, setEditRecent] = useState<Suggestion[]>([]);
   const [liveOnly, setLiveOnly] = useState(false);
   const revision = useRef(0);
@@ -607,7 +659,10 @@ export function Connections() {
 
   useEffect(() => {
     if (!editing) return;
-    void SearchService.recent().then(setEditRecent).catch(() => undefined);
+    let valid = true;
+    void SearchService.recent().then((items) => { if (valid) setEditRecent(items); }).catch(() => undefined);
+    void FavoritesService.list().then((items) => { if (valid) setEditSaved(items.map(savedSuggestion)); }).catch(() => undefined);
+    return () => { valid = false; };
   }, [editing]);
 
   useEffect(() => {
@@ -683,7 +738,34 @@ export function Connections() {
     return () => { active = false; revision.current++; };
   }, [retry]);
 
+  async function selectGpsOrigin() {
+    const ticket = ++gpsTicket.current;
+    try {
+      if (!(await requestForegroundPermissionsAsync()).granted) {
+        if (ticket === gpsTicket.current) setGpsIssue('unavailable');
+        return;
+      }
+      const fix = await LocationService.getCurrentLocation({ force: true });
+      if (ticket !== gpsTicket.current) return;
+      if (isDefaultLocation(fix, city)) {
+        setGpsIssue('unavailable');
+        return;
+      }
+      if (isOutsideServiceArea(fix.lat, fix.lon)) {
+        setGpsIssue('outside');
+        return;
+      }
+      recorded.current = false;
+      changeQuery({ fromId: fix.stopId ? 'stop-' + fix.stopId : 'gps', fromTitle: fix.title,
+        fromLat: fix.lat, fromLon: fix.lon, boardedTrip: undefined });
+    } catch {
+      if (ticket === gpsTicket.current) setGpsIssue('unavailable');
+    }
+  }
+
   function changeQuery(value: Partial<RouteQuery>) {
+    gpsTicket.current++;
+    setGpsIssue(undefined);
     route.current = { ...route.current, ...value };
     setRetry((count) => count + 1);
   }
@@ -717,12 +799,18 @@ export function Connections() {
   const [delays, setDelays] = useState(() => liveTracker.getTripDelays());
   useFocusEffect(useCallback(() => {
     setFocused(true);
+    const origin = consumePendingBoardedOrigin('routes')?.origin;
+    if (origin && origin.currentLat != null && origin.currentLon != null) {
+      recorded.current = false;
+      changeQuery({ fromId: origin.tripId, fromTitle: s.routes.boardedOriginLabel(origin.line, origin.direction ?? ''),
+        fromLat: origin.currentLat, fromLon: origin.currentLon, boardedTrip: origin });
+    }
     liveTracker.acquire();
     const refresh = () => setDelays(liveTracker.getLiveState() === 'stale' ? new Map() : liveTracker.getTripDelays());
     const unsubscribe = liveTracker.subscribe(refresh);
     refresh();
-    return () => { setFocused(false); unsubscribe(); liveTracker.release(); };
-  }, []));
+    return () => { gpsTicket.current++; setFocused(false); unsubscribe(); liveTracker.release(); };
+  }, [s]));
   const liveConnections = useRailLiveConnections(result.connections, delays, focused);
   const walkMps = useWalkSpeedMps();
   const thresholds = useTransferThresholds();
@@ -782,6 +870,9 @@ export function Connections() {
             setChoosingTime(false);
             setFilters(!filters);
           }} />
+        {gpsIssue && <Action icon="location-off" onPress={() => setEditing('from')}
+          title={gpsIssue === 'outside' ? s.home.gpsBlockedTitle : s.routes.gpsFailTitle}
+          detail={gpsIssue === 'outside' ? s.home.gpsBlockedBodyUnknown(s.city.gen(city)) : s.routes.gpsFailBody} />}
         {result.loading && <Caption text={s.routes.searching} />}
         {result.issue === 'failed' && <Action title={s.common.retry} detail={s.routes.calcFail} onPress={() => setRetry(retry + 1)} />}
         {(result.issue === 'local' || result.issue === 'rail') && (
@@ -799,6 +890,13 @@ export function Connections() {
         )}
         {groups.map((group) => (
           <ConnectionCard key={group.key} connection={group.primary} onPress={() => openConnection(group, group.primary)}
+            onPreview={(phase) => {
+              if (phase === 'show' || phase === 'arm') setPreview({ connection: group.primary, armed: phase === 'arm' });
+              else {
+                setPreview(undefined);
+                if (phase === 'open') openConnection(group, group.primary);
+              }
+            }}
             alternatives={group.alternatives} onSelect={(connection) => openConnection(group, connection)} />
         ))}
         {result.connections.length > 0 && !result.loading && more !== 'empty' && (
@@ -807,6 +905,7 @@ export function Connections() {
             disabled={more === 'loading' || older === 'loading'} onPress={() => { void loadMore(false); }} />
         )}
       </Page>
+      {preview && <ConnectionPeek connection={preview.connection} armed={preview.armed} />}
       {choosingTime && <TripTime onCancel={() => setChoosingTime(false)}
         selected={query.arriveBySec !== undefined ? { mode: 'arrival', seconds: query.arriveBySec }
           : query.departureTimeSec !== undefined ? { mode: 'departure', seconds: query.departureTimeSec } : undefined}
@@ -826,13 +925,26 @@ export function Connections() {
           loading={editLoading}
           error={editError}
           results={editResults}
-          recent={editRecent}
-          savedQuick={[]}
+          recent={editing === 'from' && gpsIssue !== 'outside' ? [
+            { id: '__gps', title: s.home.gpsTitle, address: s.routes.gpsAddress, kind: 'history', lat: 0, lon: 0 }, ...editRecent,
+          ] : editRecent}
+          savedQuick={editSaved}
+          onOpenLiveMap={editing === 'from' ? () => {
+            setEditing(undefined);
+            navigation.push('LiveMap', { returnTo: 'routes' });
+          } : undefined}
           placeholder={editing === 'from' ? s.home.searchPlaceholderFrom : s.home.searchPlaceholderTo}
           originTitle={editing === 'to' ? query.fromTitle : undefined}
           onQuery={setEditQuery}
           onClose={() => { setEditing(undefined); setEditQuery(''); setEditResults([]); }}
           onSelect={(place) => {
+            if (place.id === '__gps') {
+              setEditing(undefined);
+              setEditQuery('');
+              setEditResults([]);
+              void selectGpsOrigin();
+              return;
+            }
             recorded.current = false;
             void SearchService.recordRecent(place).catch(() => undefined);
             changeQuery(editing === 'from'
@@ -1001,14 +1113,14 @@ export function ConnectionDetails() {
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <ScreenHeader title={s.routeDetails.title} back={nav.goBack}>
-        <IconButton icon="share" label={s.share.title} onPress={() => {
+        <IconButton grouped icon="share" label={s.share.title} onPress={() => {
           try { setSharing(createSharedConnection(connection, city)); }
           catch { nav.push('LinkError', { title: s.share.title, message: s.share.error }); }
         }} />
         {isDepartureAlarmSupported() && connection.legs.some((leg) => leg.mode !== 'walk') &&
-          <IconButton icon="alarm" label={currentAlarm ? s.alarm.edit : s.alarm.set} selected={Boolean(currentAlarm)}
+          <IconButton grouped icon="alarm" label={currentAlarm ? s.alarm.edit : s.alarm.set} selected={Boolean(currentAlarm)}
             onPress={() => nav.push('DepartureAlarm', { connection })} />}
-        <IconButton icon="push-pin" label={saved ? s.home.unpinRouteA11y(connection.toTitle) : s.home.pinRouteA11y(connection.toTitle)}
+        <IconButton grouped icon="push-pin" label={saved ? s.home.unpinRouteA11y(connection.toTitle) : s.home.pinRouteA11y(connection.toTitle)}
           selected={saved} onPress={() => {
             const toggle = saved ? RoutingService.deleteSavedRoute(connection.id) : RoutingService.saveRoute(connection);
             void toggle.then(() => setSaved(!saved)).catch(() => undefined);
@@ -1016,7 +1128,6 @@ export function ConnectionDetails() {
       </ScreenHeader>
       <Page horizontal={14} gap={14} top={4}>
         <ConnectionSummary connection={connection} />
-        <TripTracking guard connection={connection} trackedId={isTracked ? trip.id : undefined} />
         {currentAlarm && <Action icon="alarm" title={s.alarm.title} detail={s.alarm.ringsAt(currentAlarm.time)} selected
           onPress={() => nav.push('DepartureAlarm', { connection })} />}
         {params.options && params.options.length > 1 && <ConnectionVariants options={params.options} selectedId={selected.id}
@@ -1026,6 +1137,7 @@ export function ConnectionDetails() {
             setSwapped(undefined);
             setSelected(next);
           }} />}
+        <TripTracking guard connection={connection} trackedId={isTracked ? trip.id : undefined} />
         {connection.legs.some(isTrainLeg) &&
           <Action icon="confirmation-number" title={s.railTickets.attachedTitle}
             onPress={() => nav.push('RailTicket', { connection })} />}
@@ -1038,7 +1150,6 @@ export function ConnectionDetails() {
           </LegCard>
         ))}
         {focused && <RouteMapCard connection={connection} onOpenMap={() => nav.push('TripMap', { connection })} />}
-        <TripTracking connection={connection} trackedId={isTracked ? trip.id : undefined} />
         {focused && <RouteReliability connection={connection} city={city} />}
       </Page>
       {sharing && <ShareSheet journey={sharing} onClose={() => setSharing(undefined)} />}

@@ -3,7 +3,8 @@ import { TransitMap } from 'app-transitmap';
 import { registerView, ScrollView, ScrollViewContent, Text, View, viewPropsSetters, useSafeAreaInsets, type SharedViewProps } from 'nitro-ui-renderer';
 import { getCity } from '../../src/cities';
 import { distanceMeters, secondsToTimeString, warsawNow } from '../../src/gtfs/geo';
-import { MAPLIBRE_CSS, MAPLIBRE_JS, MAPLIBRE_WORKER } from '../../src/map/maplibreAssets.generated';
+import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
+import { routeBridgeKey, routeCenter } from '../../src/map/routeViewport';
 import { buildNavMapDocument } from '../../src/map/navMapDocument';
 import { buildRouteMapDocument } from '../../src/map/routeMapDocument';
 import { buildLiveVehiclesMapDocument, type LiveMapDelaySegmentItem, type LiveMapInMessage, type LiveMapVehicleItem } from '../../src/map/liveVehiclesMapDocument';
@@ -57,19 +58,6 @@ const MapHost = registerView('KilometrMap', ({ map }) => map, {
   onMessage: (map, listener) => { map.onMessage = listener; },
 });
 
-function bundledMapLibreHead() {
-  const escapeScript = (source: string) => source.replace(/<\/script/gi, '<\\/script');
-  const worker = escapeScript(JSON.stringify(MAPLIBRE_WORKER));
-  return (
-    `<style data-maplibre>${MAPLIBRE_CSS.replace(/<\/style/gi, '<\\/style')}</style>` +
-    `<script data-maplibre>${escapeScript(MAPLIBRE_JS)}</script>` +
-    `<script data-maplibre>(function(){` +
-    `var url=URL.createObjectURL(new Blob([${worker}],{type:'text/javascript'}));` +
-    `maplibregl.setWorkerUrl(url+'#maplibre-worker.cjs');` +
-    `})();</script>`
-  );
-}
-
 function useMapResources(route: MapRoute | null, revision: number) {
   const [resources, setResources] = useState<{ head: string; base: string | null }>();
   const [failed, setFailed] = useState(false);
@@ -80,7 +68,7 @@ function useMapResources(route: MapRoute | null, revision: number) {
     setResources(undefined);
     setFailed(false);
     void (async () => {
-      const head = bundledMapLibreHead();
+      const head = await loadBundledMapLibreHead();
       lease = await acquireMapServerForRoute(route);
       if (!active) {
         lease.release();
@@ -118,7 +106,12 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
   connection: Connection; preview?: boolean; selectedLegId?: string | null;
 }) {
   const s = useStrings();
-  const route = useMemo(() => buildMapRoute(connection), [connection]);
+  const current = useMemo(() => buildMapRoute(connection), [connection]);
+  const key = routeBridgeKey(current);
+  const stable = useRef({ key, route: current });
+  if (stable.current.key !== key) stable.current = { key, route: current };
+  const route = stable.current.route;
+  const city = useActiveCityId();
   const insets = useSafeAreaInsets();
   const nav = useKilometrNavigation();
   const [map] = useState(() => new TransitMap());
@@ -132,9 +125,15 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
     if (!resources) return;
     setReady(false);
     setFailed(false);
-    const html = buildRouteMapDocument({ route, mapLibreHead: resources.head, offlineBase: resources.base });
+    const center = getCity(city).center;
+    const html = buildRouteMapDocument({
+      route, center: routeCenter(route) ?? [center.lon, center.lat],
+      padding: preview ? [26, 22, 32, 22] : [92, 40, 120, 40],
+      maxZoom: preview ? 16 : 17, fitOnGeometry: true,
+      mapLibreHead: resources.head, offlineBase: resources.base,
+    });
     map.load(html, resources.base ?? undefined);
-  }, [map, resources, route]);
+  }, [map, resources, route, city, preview]);
 
   useEffect(() => {
     if (!ready) return;
@@ -155,6 +154,7 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
     const message = mapMessage(raw);
     if (!message) return;
     if (message.t === 'ready') setReady(true);
+    if (message.t === 'tiles') setFailed(!message.ok);
     if (message.t === 'error') setFailed(true);
     if (message.t === 'stopTap') {
       setSelected(route.legs.flatMap(({ stops }) => stops).find((stop) => stop.id === message.stopId));
@@ -165,7 +165,12 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
     return (
       <View layout={{ height: 256, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
         <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} isUserInteractionEnabled={false} />
-        {(failed || resourceError) && <Action title={s.map.retryMap} detail={s.map.mapLoadFail} onPress={() => setRevision((value) => value + 1)} />}
+        {(!ready || failed || resourceError) && (
+          <View layout={{ position: 'absolute', top: 0, bottom: 0, left: 12, right: 12, justifyContent: 'center' }}>
+            {failed || resourceError ? <Action title={s.map.retryMap} detail={s.map.mapLoadFail} onPress={() => setRevision((value) => value + 1)} />
+              : <Text textAlign="center" fontSize={14} color={scheme.onSurfaceVariant}>{s.map.assembling}</Text>}
+          </View>
+        )}
       </View>
     );
   }
@@ -175,7 +180,7 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
       <View layout={{ position: 'absolute', top: insets.top + 10, left: insets.left + 12 }}>
         <IconButton icon="chevron-left" label={s.map.backA11y} onPress={nav.goBack} />
       </View>
-      {(!resources && !resourceError) && (
+      {(!ready && !failed && !resourceError) && (
         <View layout={{ position: 'absolute', top: insets.top + 20, left: 0, right: 0, alignItems: 'center' }}>
           <View layout={{ paddingHorizontal: 14, paddingVertical: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
             <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurface}>{s.map.assembling}</Text>
@@ -286,6 +291,7 @@ export function RouteMapCard({ connection, onOpenMap }: { connection: Connection
 }
 
 export function LiveMap() {
+  const { params } = useKilometrRoute<'LiveMap'>();
   const s = useStrings();
   const city = useActiveCityId();
   const center = getCity(city).center;
@@ -600,7 +606,7 @@ export function LiveMap() {
               </View>
             </View>
             {boarded && <Button variant="filled" icon="directions" title={s.liveMap.boardCta} onPress={() => {
-              setPendingBoardedOrigin({ origin: boarded, target: 'home', openDestination: true });
+              setPendingBoardedOrigin({ origin: boarded, target: params?.returnTo ?? 'home', openDestination: !params?.returnTo });
               nav.goBack();
             }} />}
           </View>

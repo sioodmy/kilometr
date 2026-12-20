@@ -198,9 +198,9 @@ export function OnboardingPermissions() {
     <View layout={{ flex: 1, paddingTop: insets.top }} style={{ background: scheme.surface }}>
       <View layout={{ marginHorizontal: 16 }}><OnboardingProgress step={2} /></View>
       <View ref={stage} layout={{ flex: 1 }}>
-        <Page horizontal={20} gap={10}>
+        <Page horizontal={20} gap={10} top={4}>
           <Text fontSize={28} lineHeight={34} fontWeight="bold" color={scheme.onSurface}>{s.onboarding.permTitle}</Text>
-          <Text fontSize={15} lineHeight={22} layout={{ marginBottom: 10 }} color={scheme.onSurfaceVariant}>{s.onboarding.permSub}</Text>
+          <Text fontSize={15} lineHeight={22} layout={{ marginTop: -4, marginBottom: 10 }} color={scheme.onSurfaceVariant}>{s.onboarding.permSub}</Text>
           <PermissionRow icon="my-location" title={s.onboarding.locTitle}
             detail={location ? s.onboarding.locOn : s.onboarding.locShortBody} granted={location}
             denied={denied.location} busy={requested} onPress={() => { void request('location'); }} />
@@ -340,7 +340,7 @@ export function CityPicker() {
   return (
     <View layout={{
       flex: 1, paddingTop: params.onboarding ? insets.top : 8, paddingLeft: insets.left + 20,
-      paddingRight: insets.right + 20, paddingBottom: insets.bottom + keyboardInset + 14, gap: 8,
+      paddingRight: insets.right + 20, paddingBottom: insets.bottom + keyboardInset + 14, gap: 4,
     }} style={{ background: scheme.surface }}>
       {params.onboarding && <OnboardingProgress step={1} />}
       <View ref={stage} layout={{ flex: 1, gap: 10 }}>

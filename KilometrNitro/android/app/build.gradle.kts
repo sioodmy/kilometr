@@ -10,12 +10,6 @@ android {
   ndkVersion = "29.0.14206865"
   defaultConfig {
     applicationId = "app.kilometr.nitro"
-    if (providers.gradleProperty("kilometrPreview").orNull == "true") {
-      applicationIdSuffix = ".preview"
-      manifestPlaceholders["appLabel"] = "Kilometr Nitro Preview"
-    } else {
-      manifestPlaceholders["appLabel"] = "@string/app_name"
-    }
     minSdk = 26
     targetSdk = 36
     versionCode = 1

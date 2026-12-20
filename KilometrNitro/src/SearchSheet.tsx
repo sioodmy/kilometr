@@ -291,7 +291,8 @@ export function SearchSheet({
         layout={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}>
         <View ref={backdrop} layout={{ flex: 1 }} style={{ background: '#000000', opacity: 0.58 }} />
       </Pressable>
-      <View layout={{ flex: 1, marginTop: keyboard > 0 ? 0 : '7%' }}>
+      {!focused && <View layout={{ height: '7%' }} />}
+      <View layout={{ flex: 1 }}>
         <View ref={sheet} layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}
           style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge,
             maskedCorners: ['topLeft', 'topRight'] }}>

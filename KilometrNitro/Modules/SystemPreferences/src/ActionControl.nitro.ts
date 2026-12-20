@@ -11,4 +11,5 @@ export declare class ActionControl extends View {
   selected: boolean
   enabled: boolean
   onPress?: () => void
+  onPreview?: (phase: string) => void
 }

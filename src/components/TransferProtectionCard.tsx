@@ -15,7 +15,9 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { ArrowRight, ChevronRight, ShieldAlert, ShieldCheck, ShieldOff } from './icons';
-import { useStrings, type Strings } from '../i18n';
+import { useStrings } from '../i18n';
+import { transferTitle, transferTone, formatSlackLabel } from '../services/notifications/transferPresentation';
+export { transferNeedsAttention, transferTitle, transferTone, formatSlackLabel, type TransferTone } from '../services/notifications/transferPresentation';
 import { scheme } from '../theme/tokens';
 import type { TransferProtectionState } from '../services/notifications/transferTypes';
 
@@ -72,71 +74,6 @@ export function TransferAction({
       {children}
     </AnimatedPressable>
   );
-}
-
-export type TransferTone = 'safe' | 'warning' | 'danger' | 'neutral';
-
-export function transferNeedsAttention(state?: TransferProtectionState): boolean {
-  return (
-    state != null &&
-    ['risk', 'rerouting', 'alternative', 'noAlternative', 'conductor'].includes(state.status)
-  );
-}
-
-export function transferTone(state?: TransferProtectionState): TransferTone {
-  if (!state) return 'neutral';
-  switch (state.status) {
-    case 'safe':
-    case 'changed':
-    case 'complete':
-      return 'safe';
-    case 'risk':
-    case 'rerouting':
-    case 'alternative':
-    case 'conductor':
-      return 'warning';
-    case 'noAlternative':
-      return 'danger';
-    default:
-      return 'neutral';
-  }
-}
-
-export function transferTitle(state: TransferProtectionState | undefined, s: Strings): string {
-  const t = s.transferGuard;
-  switch (state?.status) {
-    case 'preparing':
-      return t.preparing;
-    case 'safe':
-      return t.safe;
-    case 'risk':
-    case 'rerouting':
-    case 'noAlternative':
-      return state.nextLine ? t.riskTitle(state.nextLine) : t.attention;
-    case 'conductor':
-      return t.conductorTitle;
-    case 'alternative':
-      return t.alternativeTitle;
-    case 'unavailable':
-      return t.unavailable;
-    case 'complete':
-      return t.complete;
-    case 'changed':
-      return t.active;
-    default:
-      return t.active;
-  }
-}
-
-export function formatSlackLabel(
-  state: TransferProtectionState | undefined,
-  s: Strings,
-): string | null {
-  if (!state || state.slackSec == null) return null;
-  if (state.slackSec < 0) return s.transferGuard.shortBy(Math.max(1, Math.ceil(-state.slackSec / 60)));
-  const min = Math.floor(state.slackSec / 60);
-  if (min <= 0) return s.transferGuard.tightTransfer;
-  return s.transferGuard.spare(min);
 }
 
 export function TransferProtectionCard({
