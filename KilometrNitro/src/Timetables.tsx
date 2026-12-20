@@ -2,17 +2,18 @@ import { parseFareBoundary } from '../../src/gtfs/fareBoundary';
 import { warsawNow } from '../../src/gtfs/geo';
 import { useFocusEffect } from './platform/focus';
 import { useCallback, useEffect, useState } from 'react';
-import { Text, View } from 'nitro-ui-renderer';
+import { ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getLocaleSync } from '../../src/i18n/locale';
 import {
   countPhysicalLineStops, findNextDeparture, findTripSegment, firstPhysicalStopIndex, lastPhysicalStopIndex, timetableClock,
-  formatTimetableDate, groupDeparturesByHour, loadLineTimetable, searchTransitLines, selectInitialPattern,
+  formatTimetableDateCompact, groupDeparturesByHour, physicalStopOrdinal, stepPhysicalStopIndex, loadLineTimetable, searchTransitLines, selectInitialPattern,
   shiftTimetableDate, timetableToday, type LinePattern, type TransitLine,
 } from '../../src/services/lineTimetable';
+import { resolveRailStrokeColor } from '../../src/theme/colorContrast';
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import { Button, Card, IconWell } from './Controls';
+import { Button } from './Controls';
 import { Icon } from './icons';
 import { IconButton, Page, Pressable } from './layout';
 import { RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
@@ -70,6 +71,27 @@ export function Lines() {
   );
 }
 
+function useTimetableClock(today: boolean) {
+  const [now, setNow] = useState(() => warsawNow().sec);
+  useFocusEffect(useCallback(() => {
+    if (!today) return;
+    const update = () => setNow(warsawNow().sec);
+    update();
+    const timer = setInterval(update, 30_000);
+    return () => clearInterval(timer);
+  }, [today]));
+  return now;
+}
+
+function StopCode({ label, primary }: { label: string; primary?: boolean }) {
+  return (
+    <View layout={{ alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 4 }}
+      style={{ background: primary ? scheme.primaryContainer : scheme.secondaryContainer, cornerRadius: 9 }}>
+      <Text fontSize={11} fontWeight="bold" color={primary ? scheme.onPrimaryContainer : scheme.onSecondaryContainer}>{label}</Text>
+    </View>
+  );
+}
+
 export function LineTimetable() {
   const s = useStrings();
   const navigation = useKilometrNavigation();
@@ -103,62 +125,85 @@ export function LineTimetable() {
   }, [date, params]);
 
   const selected = patterns.find((pattern) => pattern.id === patternId);
-  const [now, setNow] = useState(() => warsawNow().sec);
-  useFocusEffect(useCallback(() => {
-    if (!today) return;
-    const update = () => setNow(warsawNow().sec);
-    update();
-    const timer = setInterval(update, 30_000);
-    return () => clearInterval(timer);
-  }, [today]));
+  const now = useTimetableClock(today);
   const segment = selected && params.leg ? findTripSegment(selected.stops, params.leg) : null;
   const firstIndex = selected ? firstPhysicalStopIndex(selected.stops) : -1;
   const lastIndex = selected ? lastPhysicalStopIndex(selected.stops) : -1;
   const badgeMode = line?.mode ?? params.leg?.mode ?? 'bus';
-  const railColor = resolveLineBadgeIdentity({ mode: badgeMode, line: params.line }).bg;
+  const railColor = resolveRailStrokeColor(resolveLineBadgeIdentity({ mode: badgeMode, line: params.line }).bg, scheme.surfaceContainer);
+  const t = s.lineTimetable;
+  const boarding = segment?.fromIndex ?? -1;
+  const reference = selected?.stops[boarding >= 0 && boarding < lastIndex ? boarding : firstIndex];
+  const next = reference && findNextDeparture(reference.departures, now, today);
+  const openStop = (index: number) => {
+    if (!selected || index < 0) return;
+    navigation.push('Departures', { line: line?.shortName ?? params.line, mode: badgeMode, pattern: selected, index, date,
+      boarding, alighting: segment?.toIndex, planned: params.leg?.departAt });
+  };
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader title={s.lineTimetable.title} back={navigation.goBack} />
-      <Page horizontal={14} gap={12}>
-        <Card gap={14} padding={16}>
+      <ScreenHeader title={t.title} back={navigation.goBack}>
+        {patterns.length > 1 && <IconButton icon="swap-vert" label={t.reverseDirection} onPress={() => {
+          const index = patterns.findIndex((pattern) => pattern.id === patternId);
+          setPatternId(patterns[(index + 1) % patterns.length].id);
+        }} />}
+      </ScreenHeader>
+      <Page horizontal={14} gap={14} top={4}>
+        <View layout={{ padding: 16, gap: 12 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
           <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            <RouteLineBadge leg={{ mode: badgeMode, line: params.line }} />
-            <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text fontSize={type.titleLarge.fontSize} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>
-                {s.lineTimetable.line(params.line)}
-              </Text>
-              {line?.longName && <Text fontSize={type.bodyMedium.fontSize} numberOfLines={2} color={scheme.onSurfaceVariant}>
-                {line.longName}
-              </Text>}
+            <RouteLineBadge leg={{ mode: badgeMode, line: params.line }} large />
+            <View layout={{ flex: 1, gap: 2 }}>
+              <Text fontSize={16} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{t.line(params.line)}</Text>
+              {line?.longName && <Text fontSize={13} numberOfLines={1} color={scheme.onSurfaceVariant}>{line.longName}</Text>}
             </View>
           </View>
-          {selected && (
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12 }}
-              style={{ background: scheme.surfaceContainer, cornerRadius: shape.medium }}>
-              <View layout={{ width: 10, height: 10 }} style={{ background: railColor, cornerRadius: 5 }} />
-              <View layout={{ flex: 1, gap: 1 }}>
-                <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{s.lineTimetable.direction}</Text>
-                <Text fontSize={type.bodyMedium.fontSize} fontWeight="semibold" color={scheme.onSurface}>
-                  {selected.headsign || s.lineTimetable.variant(1)}
-                </Text>
-              </View>
-              <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>
-                {s.lineTimetable.stopsCount(countPhysicalLineStops(selected.stops))}
+          {selected && <View layout={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            <StopCode label={t.stopsCount(countPhysicalLineStops(selected.stops))} />
+            {next && <View layout={{ flexDirection: 'row', gap: 5, alignItems: 'center', paddingHorizontal: 10, paddingVertical: 5 }}
+              style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
+              <Icon name="schedule" size={13} color={scheme.onPrimaryContainer} />
+              <Text fontSize={11.5} fontWeight="bold" color={scheme.onPrimaryContainer}>
+                {timetableClock(next.seconds)} · {next.minutesUntil <= 0 ? s.common.departNow : s.common.departIn(next.minutesUntil)}
               </Text>
-            </View>
-          )}
-        </Card>
-
-        <View layout={{ flexDirection: 'row', alignItems: 'center', padding: 5, gap: 8, borderWidth: 0.5 }}
-          style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
-          <IconButton icon="chevron-left" label={s.lineTimetable.previousDay} onPress={() => setDate(shiftTimetableDate(date, -1))} />
-          <View layout={{ flex: 1, alignItems: 'center', justifyContent: 'center', minHeight: 44, gap: 2 }}>
-            <Text fontSize={type.bodyMedium.fontSize} fontWeight="bold" textAlign="center" color={scheme.onSurface}>
-              {formatTimetableDate(date, getLocaleSync())}
+            </View>}
+          </View>}
+          {selected && <View layout={{ gap: 7 }}>
+            <Text fontSize={11.5} fontWeight="bold" color={scheme.onSurfaceVariant}>{t.direction.toUpperCase()}</Text>
+            <Text fontSize={22} lineHeight={26} fontWeight="bold" numberOfLines={2} color={scheme.onSurface}>
+              {selected.headsign || t.variant(1)}
             </Text>
-          </View>
-          <IconButton icon="chevron-right" label={s.lineTimetable.nextDay} onPress={() => setDate(shiftTimetableDate(date, 1))} />
+            <View layout={{ flexDirection: 'row', alignItems: 'center', height: 12 }}>
+              <View layout={{ width: 10, height: 10, borderWidth: 2 }} style={{ borderColor: railColor, cornerRadius: 5 }} />
+              <View layout={{ flex: 1, height: 3 }} style={{ background: railColor }} />
+              <View layout={{ width: 10, height: 10 }} style={{ background: railColor, cornerRadius: 5 }} />
+            </View>
+            {firstIndex >= 0 && <Text fontSize={12.5} numberOfLines={1} color={scheme.onSurfaceVariant}>
+              {t.fromOrigin(selected.stops[firstIndex].name)}
+            </Text>}
+          </View>}
+          {params.leg && <Pressable label={t.yourTrip} onPress={() => openStop(boarding)} disabled={boarding < 0}
+            layout={{ paddingHorizontal: 12, paddingVertical: 10, gap: 8 }}
+            style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
+            <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <StopCode primary label={t.yourTrip} />
+              <Text fontSize={12} fontWeight="bold" color={scheme.onSurface}>{params.leg.departAt} → {params.leg.arriveAt}</Text>
+            </View>
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text fontSize={12} fontWeight="semibold" layout={{ flexShrink: 1 }} numberOfLines={2} color={scheme.onSurface}>
+                {params.leg.fromStop} → {params.leg.toStop}
+              </Text>
+              {boarding >= 0 && <Icon name="chevron-right" size={16} />}
+            </View>
+          </Pressable>}
+        </View>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', padding: 5, gap: 8 }}
+          style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
+          <IconButton icon="chevron-left" label={t.previousDay} onPress={() => setDate(shiftTimetableDate(date, -1))} />
+          <Text layout={{ flex: 1 }} fontSize={15} fontWeight="bold" textAlign="center" color={scheme.onSurface}>
+            {formatTimetableDateCompact(date, getLocaleSync())}
+          </Text>
+          <IconButton icon="chevron-right" label={t.nextDay} onPress={() => setDate(shiftTimetableDate(date, 1))} />
         </View>
         {!today && (
           <Button variant="tonal" title={s.common.today} onPress={() => setDate(timetableToday())} />
@@ -166,23 +211,33 @@ export function LineTimetable() {
 
         {status === 'ready' && patterns.length > 1 && (
           <View layout={{ gap: 8 }}>
-            <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {patterns.map((pattern, index) => {
-                const active = pattern.id === patternId;
-                return (
-                  <Pressable key={pattern.id} label={pattern.headsign || s.lineTimetable.variant(index + 1)}
-                    selected={active} onPress={() => setPatternId(pattern.id)}
-                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14 }}
-                    style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: shape.full }}>
-                    <Text fontSize={type.labelMedium.fontSize} fontWeight={active ? 'bold' : 'medium'} numberOfLines={1}
-                      color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
-                      {pattern.headsign || s.lineTimetable.variant(index + 1)}
-                    </Text>
-                    {active && <Icon name="check" size={14} color={scheme.onPrimaryContainer} />}
-                  </Pressable>
-                );
-              })}
-            </View>
+            <Text fontSize={12} fontWeight="bold" layout={{ marginLeft: 6 }} color={scheme.onSurfaceVariant}>{t.direction.toUpperCase()}</Text>
+            <ScrollView layout={{ height: 70, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
+              <ScrollViewContent layout={{ flexDirection: 'row', gap: 8, width: patterns.length * 204 - 8 }}>
+                {patterns.map((pattern, index) => {
+                  const active = pattern.id === patternId;
+                  const origin = pattern.stops[firstPhysicalStopIndex(pattern.stops)];
+                  return (
+                    <Pressable key={pattern.id} label={pattern.headsign || t.variant(index + 1)}
+                      selected={active} onPress={() => setPatternId(pattern.id)}
+                      layout={{ width: 196, minHeight: 68, padding: 13, gap: 6, borderWidth: 1 }}
+                      style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer,
+                        borderColor: active ? scheme.primary : scheme.outlineVariant, cornerRadius: 20 }}>
+                      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                        <View layout={{ width: 8, height: 8 }} style={{ background: active ? scheme.primary : railColor, cornerRadius: 4 }} />
+                        <Text layout={{ flex: 1 }} fontSize={14} fontWeight="bold" numberOfLines={1}
+                          color={active ? scheme.onPrimaryContainer : scheme.onSurface}>{pattern.headsign || t.variant(index + 1)}</Text>
+                        {active && <Icon name="check" size={16} color={scheme.onPrimaryContainer} />}
+                      </View>
+                      <Text layout={{ marginLeft: 15 }} fontSize={12} numberOfLines={1}
+                        color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
+                        {[origin?.name, t.variant(index + 1)].filter(Boolean).join(' · ')}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </ScrollViewContent>
+            </ScrollView>
           </View>
         )}
 
@@ -192,9 +247,9 @@ export function LineTimetable() {
 
         {status === 'ready' && selected && (
           <View layout={{ gap: 10 }}>
-            <View layout={{ gap: 4, paddingHorizontal: 4 }}>
-              <Text fontSize={14} fontWeight="bold" color={scheme.onSurface}>{s.lineTimetable.stops}</Text>
-              <Text fontSize={12} color={scheme.onSurfaceVariant}>{s.lineTimetable.stopsHint}</Text>
+            <View layout={{ gap: 6, flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 6 }}>
+              <Text fontSize={12} fontWeight="bold" color={scheme.onSurfaceVariant}>{t.stops.toUpperCase()}</Text>
+              <Text layout={{ flexShrink: 1 }} fontSize={12} color={scheme.onSurfaceVariant}>{t.stopsHint}</Text>
             </View>
             <View style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }} layout={{ overflow: 'hidden' }}>
               {selected.stops.map((stop, index) => {
@@ -231,17 +286,17 @@ export function LineTimetable() {
                 );
                 return (
                   <Pressable key={stop.id + ':' + index} label={[t.selectStop(stop.name), hint, time].filter(Boolean).join(', ')}
-                    onPress={() => navigation.push('Departures', {
-                      line: { name: line?.shortName ?? params.line, mode: badgeMode },
-                      stop: stop.name, direction: selected.headsign, code: stop.code, departures: stop.departures,
-                    })}
+                    onPress={() => openStop(index)}
                     layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 62, paddingHorizontal: 14 }}
                     style={{ background: boarding || alighting ? scheme.surfaceContainerHigh : undefined }}>
                     {rail}
                     <View layout={{ flex: 1, minWidth: 0, gap: 3, paddingVertical: 10 }}>
                       <Text fontSize={15} fontWeight="semibold" numberOfLines={2}
                         color={active ? scheme.onSurface : scheme.onSurfaceVariant}>{stop.name}</Text>
-                      {hint && <Text fontSize={12} color={boarding || alighting ? scheme.primary : scheme.onSurfaceVariant}>{hint}</Text>}
+                      <View layout={{ flexDirection: 'row', gap: 5, flexWrap: 'wrap' }}>
+                        {stop.code && <StopCode label={t.stopCode(stop.code)} />}
+                        {(boarding || alighting) && hint && <StopCode primary label={hint} />}
+                      </View>
                     </View>
                     <View layout={{ alignItems: 'flex-end', gap: 2, maxWidth: '32%' }}>
                       <Text fontSize={next ? 15 : 12} fontWeight="bold" color={next ? scheme.onSurface : scheme.onSurfaceVariant}>{time}</Text>
@@ -263,61 +318,122 @@ export function LineTimetable() {
 
 export function Departures() {
   const s = useStrings();
+  const t = s.lineTimetable;
   const navigation = useKilometrNavigation();
+  const insets = useSafeAreaInsets();
   const { params } = useKilometrRoute<'Departures'>();
-  const groups = groupDeparturesByHour(params.departures);
+  const { pattern, date, mode, line, fullscreen } = params;
+  const [index, setIndex] = useState(params.index);
+  const stop = pattern.stops[index];
+  const today = date === timetableToday();
+  const now = useTimetableClock(today);
+  const next = stepPhysicalStopIndex(pattern.stops, index, 1);
+  const previous = stepPhysicalStopIndex(pattern.stops, index, -1);
+  const terminal = next < 0;
+  const upcoming = today && !terminal ? stop.departures.filter((sec) => sec >= now - 30).slice(0, 3) : [];
+  const groups = groupDeparturesByHour(stop.departures);
+  const color = resolveLineBadgeIdentity({ mode, line }).bg;
+  const planned = index === params.boarding ? params.planned : undefined;
   return (
-    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader title={s.lineTimetable.departures} back={navigation.goBack} />
-      <Page horizontal={14} gap={12}>
-        <Card gap={12} padding={16}>
-          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            {params.line.mode
-              ? <RouteLineBadge leg={{ line: params.line.name, mode: params.line.mode }} />
-              : <IconWell icon="directions-bus" size={44} />}
-            <View layout={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <Text fontSize={type.titleLarge.fontSize} fontWeight="bold" color={scheme.onSurface}>{params.stop}</Text>
-              {params.code && (
-                <View layout={{ alignSelf: 'flex-start', paddingHorizontal: 8, paddingVertical: 2 }}
-                  style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-                  <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{s.lineTimetable.stopCode(params.code)}</Text>
-                </View>
-              )}
-            </View>
+    <View layout={{ flex: 1, paddingTop: fullscreen ? insets.top + 10 : 6, gap: 12 }}
+      style={{ background: scheme.surfaceContainerLow }}>
+      <View layout={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, alignItems: 'center' }}>
+        <RouteLineBadge leg={{ line, mode }} compact />
+        <View layout={{ flex: 1, gap: 5 }}>
+          <Text fontSize={20} fontWeight="bold" numberOfLines={2} color={scheme.onSurface}>{stop.name}</Text>
+          <View layout={{ flexDirection: 'row', gap: 4, flexWrap: 'wrap' }}>
+            {stop.code && <StopCode label={t.stopCode(stop.code)} />}
+            {index === params.boarding && <StopCode primary label={t.boardingStop} />}
+            {index === params.alighting && <StopCode primary label={t.alightingStop} />}
           </View>
-          {params.direction && (
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12 }}
-              style={{ background: scheme.surfaceContainer, cornerRadius: shape.medium }}>
-              <View layout={{ width: 10, height: 10 }} style={{ background: scheme.primary, cornerRadius: 5 }} />
-              <View layout={{ flex: 1, gap: 1 }}>
-                <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{s.lineTimetable.direction}</Text>
-                <Text fontSize={type.bodyMedium.fontSize} fontWeight="semibold" color={scheme.onSurface}>{params.direction}</Text>
+        </View>
+        {!fullscreen && <IconButton icon="open-in-full" label={t.openFullScreen}
+          onPress={() => navigation.replace('Departures', { ...params, index, fullscreen: true })} />}
+        <IconButton icon="close" label={s.common.close} onPress={navigation.goBack} />
+      </View>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', marginHorizontal: 14, gap: 6, padding: 4 }}
+        style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
+        <IconButton icon="chevron-left" label={t.previousStop} disabled={previous < 0} onPress={() => setIndex(previous)} />
+        <View layout={{ flex: 1, gap: 3, alignItems: 'center' }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View layout={{ width: 8, height: 8 }} style={{ background: color, cornerRadius: 4 }} />
+            <Text layout={{ flexShrink: 1 }} fontSize={13.5} numberOfLines={1} fontWeight="bold" color={scheme.onSurface}>{pattern.headsign}</Text>
+          </View>
+          <Text fontSize={11.5} numberOfLines={1} color={scheme.onSurfaceVariant}>
+            {String(physicalStopOrdinal(pattern.stops, index))} / {String(countPhysicalLineStops(pattern.stops))} · {formatTimetableDateCompact(date, getLocaleSync())}
+          </Text>
+        </View>
+        <IconButton icon="chevron-right" label={t.nextStop} disabled={terminal} onPress={() => setIndex(next)} />
+      </View>
+      <ScrollView key={index} layout={{ flex: 1 }} isNestedScrollingEnabled contentInsetAdjustmentBehavior="never">
+        <ScrollViewContent layout={{ paddingHorizontal: 14, paddingBottom: insets.bottom + 24, gap: 14 }}>
+          {terminal ? <View layout={{ padding: 16, gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: 24 }}>
+            <Text fontSize={16} fontWeight="bold" color={scheme.onSurface}>{t.terminal}</Text>
+            <Text color={scheme.onSurfaceVariant}>{t.terminalHint}</Text>
+          </View> : <>
+            {today && <View layout={{ padding: 16, gap: 12 }} style={{ background: scheme.surfaceContainer, cornerRadius: 24 }}>
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Icon name="schedule" color={scheme.primary} size={16} />
+                <Text fontSize={14} fontWeight="bold" color={scheme.onSurface}>{t.nextDepartures}</Text>
               </View>
-            </View>
-          )}
-        </Card>
-        <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>{s.lineTimetable.scheduled}</Text>
-        {!groups.length && <Text color={scheme.onSurfaceVariant}>{s.lineTimetable.noMoreToday}</Text>}
-        {groups.map((group) => (
-          <View key={`${group.dayOffset}:${group.hour}`} layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 12, borderWidth: 0.5 }}
-            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.large }}>
-            <View layout={{ width: 48, minHeight: 36, alignItems: 'center', justifyContent: 'center', padding: 4 }}
-              style={{ background: scheme.surfaceContainerHigh, cornerRadius: 12 }}>
-              <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.primary}>{String(group.hour).padStart(2, '0')}</Text>
-              {group.dayOffset > 0 && <Text textAlign="center" fontSize={type.labelSmall.fontSize}
-                color={scheme.onSurfaceVariant}>{s.lineTimetable.dayOffset(group.dayOffset)}</Text>}
-            </View>
-            <View layout={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-              {group.minutes.map(({ minute, seconds }, index) => (
-                <View key={`${seconds}:${index}`} layout={{ minWidth: 38, height: 34, alignItems: 'center', justifyContent: 'center' }}
-                  style={{ background: scheme.surfaceContainerHigh, cornerRadius: 10 }}>
-                  <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.onSurface}>{minute}</Text>
+              {!upcoming.length && <Text color={scheme.onSurfaceVariant}>{t.noMoreToday}</Text>}
+              <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {upcoming.map((time, i) => {
+                  const minutes = Math.round((time - now) / 60);
+                  return (
+                    <View key={time + ':' + i} layout={{ paddingHorizontal: 14, paddingVertical: 10, gap: 3, minWidth: 90 }}
+                      style={{ background: i === 0 ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: 18 }}>
+                      <Text fontSize={18} fontWeight="bold" color={i === 0 ? scheme.onPrimaryContainer : scheme.onSurface}>{timetableClock(time)}</Text>
+                      <Text fontSize={11} fontWeight="semibold" color={i === 0 ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
+                        {minutes <= 0 ? s.common.departNow : s.common.departIn(minutes)}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>}
+            <View layout={{ padding: 16, gap: 6 }} style={{ background: scheme.surfaceContainer, cornerRadius: 24 }}>
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                <View layout={{ flex: 1, gap: 4 }}>
+                  <Text fontSize={15} fontWeight="bold" color={scheme.onSurface}>{t.fullSchedule}</Text>
+                  <Text fontSize={12} color={scheme.onSurfaceVariant}>{t.scheduled}</Text>
                 </View>
-              ))}
+                <StopCode label={t.departuresCount(stop.departures.length)} />
+              </View>
+              {groups.map((group) => {
+                const current = today && Math.floor(now / 3600) === group.hour;
+                return (
+                  <View key={group.hour} layout={{ gap: 6 }}>
+                    <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
+                    <View layout={{ flexDirection: 'row', gap: 6, alignItems: 'center', minHeight: 40 }}>
+                      <View layout={{ width: 3, height: 18 }} style={{ background: current ? scheme.primary : color, opacity: current ? 1 : 0.4 }} />
+                      <View layout={{ width: 48, gap: 2 }}>
+                        <Text fontSize={20} fontWeight="bold" color={current ? scheme.primary : scheme.onSurface}>
+                          {String(group.displayHour).padStart(2, '0')}
+                        </Text>
+                        {group.dayOffset > 0 && <Text fontSize={10} color={scheme.onSurfaceVariant}>{t.dayOffset(group.dayOffset)}</Text>}
+                      </View>
+                      <View layout={{ flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                        {group.minutes.map(({ minute, seconds }) => {
+                          const active = seconds === upcoming[0];
+                          const marked = planned === timetableClock(seconds);
+                          return (
+                            <View key={minute} layout={{ minWidth: 38, height: 30, alignItems: 'center', justifyContent: 'center', borderWidth: 1 }}
+                              style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerLow,
+                                borderColor: marked ? scheme.primary : 'transparent', cornerRadius: 10 }}>
+                              <Text fontSize={14} fontWeight="bold" color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{minute}</Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
             </View>
-          </View>
-        ))}
-      </Page>
+          </>}
+        </ScrollViewContent>
+      </ScrollView>
     </View>
   );
 }

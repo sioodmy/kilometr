@@ -1,8 +1,8 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { JourneyLinks } from 'app-journeylinks';
 import { OfflineFiles } from 'app-offlinefiles';
 import { SystemPreferences } from 'app-systempreferences';
-import { GestureRecognizerState, Image, PanGestureRecognizer, ScrollView, ScrollViewContent, Text, View,
+import { Image, ScrollView, ScrollViewContent, Text, View,
   useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
 import { getLocaleSync } from '../../src/i18n/locale';
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
@@ -16,6 +16,7 @@ import { useStrings } from './locale';
 import { RouteLineBadge } from './ConnectionVisuals';
 import { Icon, type IconName } from './icons';
 import { useEntrance } from './Motion';
+import { useSheetPan } from './RouteSheet';
 import brand from '../../assets/android-icon-monochrome.png';
 import arrow from './assets/route-arrow.svg';
 
@@ -185,20 +186,7 @@ export function ShareSheet({ journey, onClose }: { journey: SharedConnection; on
     const timeout = setTimeout(() => setCopied(false), 2400);
     return () => clearTimeout(timeout);
   }, [copied]);
-  const pan = useMemo(() => {
-    const gesture = new PanGestureRecognizer();
-    gesture.onPan = (recognizer, view) => {
-      const current = sheet.current;
-      if (!current || busy) return;
-      const dy = recognizer.translation(view).y;
-      if (recognizer.state === GestureRecognizerState.Changed) current.setTranslation(0, Math.max(0, dy), 0);
-      if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
-        if (recognizer.state === GestureRecognizerState.Ended && (dy > 96 || recognizer.velocity(view).y > 760)) close();
-        else current.animateSpring(0.3, 0.9, () => { current.setTranslation(0, 0, 0); }).startAnimation();
-      }
-    };
-    return gesture;
-  }, [busy, close, sheet]);
+  const pan = useSheetPan(sheet, close, busy);
 
   async function send(kind: 'link' | 'card' | 'both') {
     if (busy || !url || !card.current) return;

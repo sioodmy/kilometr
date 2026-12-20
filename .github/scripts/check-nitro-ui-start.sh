@@ -144,6 +144,14 @@ capture() {
   local card='[0-9]{1,2}:[0-9]{2}.*[0-9]{1,2}:[0-9]{2}'
   find_control "$label-results" "$card" 90 >/dev/null || return
   snapshot "$label-results" || return
+  tap_control "$label-results" '^(route filters|filtry połączeń|filters|filtry)$' || return
+  find_control "$label-filters" '^(done|gotowe)' >/dev/null || return
+  snapshot "$label-filters" || return
+  tap_control "$label-filters" '^(done|gotowe)' || return
+  tap_control "$label-results" '^(departure time:|czas odjazdu:|now$|teraz$)' || return
+  find_control "$label-time" '^(show connections|pokaż połączenia)$' >/dev/null || return
+  snapshot "$label-time" || return
+  adb shell input keyevent BACK || return
   tap_control "$label-results" "$card" || return
   sleep 2
   snapshot "$label-details" || return

@@ -5,7 +5,9 @@ import { useEntrance } from './Motion';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Image, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { secondsToTimeString } from '../../src/gtfs/geo';
-import { formatWalkTime } from '../../src/services/settings';
+import { analyzeConnection, type ConnectionInsights } from '../../src/components/connectionInsights';
+import { interchangeStops, journeyStripModel } from '../../src/components/journeyStripModel';
+import { formatDistance, formatWalkTime, useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
 import { RoutingService } from '../../src/services/api';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
@@ -165,7 +167,8 @@ function Pill({ text, tone = 'neutral', icon }: {
   );
 }
 
-export function RouteLineBadge({ leg, compact = false, cityId }: {
+export function RouteLineBadge({ leg, compact = false, cityId, large = false }: {
+  large?: boolean;
   cityId?: string;
   leg: Pick<Leg, 'mode' | 'line' | 'railAgency' | 'railLine' | 'trainNumber' | 'railColor'>;
   compact?: boolean;
@@ -174,43 +177,85 @@ export function RouteLineBadge({ leg, compact = false, cityId }: {
     mode: leg.mode, line: railBadgeLine(leg), compact, cityId, railColorOverride: leg.railColor,
   });
   return (
-    <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: compact ? 7 : 9,
-      minHeight: compact ? 26 : 34, gap: 5, flexShrink: 0 }}
+    <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: large ? 13 : compact ? 7 : 9,
+      minHeight: large ? 40 : compact ? 26 : 34, gap: 5, flexShrink: 0 }}
       style={{ background: bg, cornerRadius: compact ? 8 : 10 }}>
-      <Icon name={modeIcons[resolvedMode]} size={compact ? 14 : 18} color={fg} />
-      {normalizedLine && <Text fontSize={compact ? 12 : 14} fontWeight="bold" numberOfLines={1}
+      <Icon name={modeIcons[resolvedMode]} size={large ? 21 : compact ? 14 : 18} color={fg} />
+      {normalizedLine && <Text fontSize={large ? 20 : compact ? 12 : 14} fontWeight="bold" numberOfLines={1}
         color={fg}>{normalizedLine}</Text>}
     </View>
   );
 }
 
-function JourneyStrip({ connection }: { connection: Connection }) {
+function useInsights(connection: Connection) {
+  const walkMps = useWalkSpeedMps();
+  const thresholds = useTransferThresholds();
+  return analyzeConnection(connection, walkMps, thresholds);
+}
+
+function JourneyStrip({ insights, connection }: { insights: ConnectionInsights; connection: Connection }) {
+  const s = useStrings();
+  const cityId = useActiveCityId();
+  const { steps, segments, pinFinalWalk } = journeyStripModel(insights, false, (leg) => resolveLineBadgeIdentity({
+    mode: leg.mode, line: railBadgeLine(leg), railColorOverride: leg.railColor, compact: true, cityId,
+  }).bg);
+  if (!steps.length) {
+    const meters = connection.legs[0]?.walkM;
+    const color = insights.hasLongDestinationWalk ? scheme.onWarningContainer : scheme.onSurfaceVariant;
+    return (
+      <View layout={{ flexDirection: 'row', alignItems: 'center', padding: 14, gap: 8 }}
+        style={{ background: insights.hasLongDestinationWalk ? scheme.warningContainer : scheme.surfaceContainerLow, cornerRadius: 18 }}>
+        <Icon name="directions-walk" size={18} color={color} />
+        <Text fontSize={14} color={color}>{s.connection.walkAll}{meters ? ' · ' + formatDistance(meters) : ''}</Text>
+      </View>
+    );
+  }
   return (
     <View layout={{ gap: 9, padding: 10, borderWidth: 0.5 }}
       style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: 18 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-        {connection.legs.map((leg) => leg.mode === 'walk'
-          ? <View key={leg.id} layout={{ flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 8, minHeight: 26 }}
-            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-            <Icon name="directions-walk" size={13} color={scheme.onSurfaceVariant} />
-            <Text fontSize={12} lineHeight={14} fontWeight="bold" color={scheme.onSurfaceVariant}>{`${legDurationMin(leg)}'`}</Text>
-          </View>
-          : <RouteLineBadge key={leg.id} leg={leg} compact />)}
+        {steps.map((step) => {
+          if (step.kind === 'leg') return <RouteLineBadge key={step.key} leg={step.leg} compact />;
+          const risk = step.kind === 'risk' ? step.risk : undefined;
+          const critical = risk?.level === 'critical';
+          const color = risk ? critical ? scheme.onErrorContainer : scheme.onWarningContainer : scheme.onSurfaceVariant;
+          const text = risk ? risk.slackMin <= 0 ? '<1' : String(risk.slackMin) : String(step.walkMin);
+          return (
+            <View key={step.key} layout={{ flexDirection: 'row', alignItems: 'center', gap: 3, paddingHorizontal: 8, minHeight: 26 }}
+              style={{ background: risk ? critical ? scheme.errorContainer : scheme.warningContainer : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+              {risk && <Icon name="warning" size={12} color={color} />}
+              {step.walkMin > 0 && <Icon name="directions-walk" size={13} color={color} />}
+              <Text fontSize={12} lineHeight={14} fontWeight="bold" color={color}>{text + "'"}</Text>
+            </View>
+          );
+        })}
+        {pinFinalWalk && <View layout={{ marginLeft: 'auto' }}>
+          <Pill text={s.connection.finalWalkPill(insights.finalWalkMin)} tone="warning" icon="directions-walk" />
+        </View>}
       </View>
       <View layout={{ flexDirection: 'row', gap: 3, height: 5 }}>
-        {connection.legs.map((leg) => {
-          const color = leg.mode === 'walk' ? scheme.outlineVariant : resolveLineBadgeIdentity({
-            mode: leg.mode, line: railBadgeLine(leg), railColorOverride: leg.railColor,
-          }).bg;
-          return <View key={leg.id} layout={{ flex: legDurationMin(leg), minWidth: 4 }}
-            style={{ background: color, cornerRadius: shape.full }} />;
+        {segments.map((seg) => {
+          const color = seg.kind === 'leg' ? seg.color : seg.kind === 'riskCritical' ? scheme.error
+            : seg.kind === 'riskTight' ? scheme.warning : scheme.outlineVariant;
+          return seg.kind === 'longWalk' ? (
+            <View key={seg.key} layout={{ flex: seg.min, flexDirection: 'row', overflow: 'hidden', gap: 3 }}>
+              {Array.from({ length: 20 }, (_, i) => <View key={i} layout={{ width: 5, height: 5 }}
+                style={{ background: scheme.warning, cornerRadius: 3 }} />)}
+            </View>
+          ) : <View key={seg.key} layout={{ flex: seg.min, minWidth: 4 }} style={{ background: color, cornerRadius: shape.full }} />;
         })}
       </View>
     </View>
   );
 }
 
-export function ConnectionCard({ connection, onPress }: { connection: Connection; onPress: () => void }) {
+export function ConnectionCard({ connection, onPress, alternatives, onSelect }: {
+  connection: Connection; onPress: () => void; alternatives?: ConnectionGroupOption[]; onSelect?: (value: Connection) => void;
+}) {
+  const insights = useInsights(connection);
+  const transfers = interchangeStops(connection.interchange);
+  const risk = insights.worstTransferRisk;
+  const longWalk = insights.hasLongDestinationWalk && !connection.boarded;
   const s = useStrings();
   const departure = secondsToTimeString(boardingDepartureSec(connection));
   const walkOnly = connection.legs.every((leg) => leg.mode === 'walk');
@@ -230,13 +275,17 @@ export function ConnectionCard({ connection, onPress }: { connection: Connection
   const firstStop = transit[0]?.fromStop;
   const lastStop = transit.at(-1)?.toStop;
   const transferSummary = walkOnly ? s.connection.walkLeg : s.connection.transfers(connection.transfers);
-  const contextRight = connection.boarded && lastStop
+  const contextRight = !walkOnly && transfers.length ? [transferSummary, ...transfers].join(' · ')
+    : connection.boarded && lastStop
     ? `${transferSummary} · ${s.connection.exitStopLabel(lastStop)}`
     : firstStop ? `${transferSummary} · ${s.connection.fromStopLabel(firstStop)}` : transferSummary;
   return (
-    <Pressable label={`${departure}, ${connection.arriveAt}, ${s.common.durMin(connection.durationMin)}`}
-      onPress={onPress} layout={{ paddingHorizontal: 16, paddingVertical: 14, gap: 10, borderWidth: 0.5 }}
-      style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+    <View layout={{ borderWidth: longWalk ? 1 : 0.5, overflow: 'hidden' }}
+      style={{ background: scheme.surfaceContainer, borderColor: longWalk ? scheme.warning : scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+      <Pressable label={[departure, connection.arriveAt, s.common.durMin(connection.durationMin), contextRight,
+        risk && s.connection.riskyTransferA11y(risk.stopName, risk.slackMin),
+        longWalk && s.connection.longWalkA11y(insights.destinationWalkMin)].filter(Boolean).join(', ')}
+        onPress={onPress} layout={{ paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, flexShrink: 1 }}>
           <Text fontSize={25} lineHeight={29} fontWeight="bold" color={connection.boarded || liveOnTime ? scheme.primary : scheme.onSurface}>
@@ -247,6 +296,10 @@ export function ConnectionCard({ connection, onPress }: { connection: Connection
             <Pill text={delay > 0 ? `+${delay} min` : `${delay} min`} tone={delay > 0 ? 'error' : 'warning'} />
           )}
         </View>
+        {risk && <View layout={{ width: 27, height: 27, marginLeft: 'auto', alignItems: 'center', justifyContent: 'center' }}
+          style={{ background: risk.level === 'critical' ? scheme.errorContainer : scheme.warningContainer, cornerRadius: 14 }}>
+          <Icon name="warning" size={15} color={risk.level === 'critical' ? scheme.onErrorContainer : scheme.onWarningContainer} />
+        </View>}
         <View layout={{ paddingHorizontal: 12, paddingVertical: 7 }} style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
           <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.onSecondaryContainer}>
             {s.common.durMin(connection.durationMin)}
@@ -268,9 +321,19 @@ export function ConnectionCard({ connection, onPress }: { connection: Connection
           {contextRight}
         </Text>
       </View>
-      <JourneyStrip connection={connection} />
+      <JourneyStrip connection={connection} insights={insights} />
       {notice && <Text fontSize={11.5} fontWeight="semibold" color={scheme.error}>{notice}</Text>}
-    </Pressable>
+      </Pressable>
+      {alternatives && alternatives.length > 0 && onSelect && (
+        <View layout={{ paddingHorizontal: 16, paddingBottom: 14, gap: 8 }}>
+          <View layout={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <Text fontSize={11} fontWeight="semibold" color={scheme.onSurfaceVariant}>{s.connection.variantAlternativeHeading}</Text>
+            <View layout={{ flex: 1, height: 0.5 }} style={{ background: scheme.outlineVariant }} />
+          </View>
+          <ConnectionVariants options={alternatives} onSelect={onSelect} />
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -290,16 +353,16 @@ export function ConnectionVariants({ options, selectedId, onSelect }: {
           <Pressable key={connection.id} onPress={() => onSelect(connection)} selected={selected}
             label={s.connection.variantOptionSelectedA11y(label, connection.arriveAt, s.common.durMin(connection.durationMin))}
             layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 8, minHeight: 52, gap: 8 }}
-            style={{ background: selected ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: 16 }}>
+            style={{ background: selected ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: 16 }}>
             {selectedId !== undefined && <Icon name={selected ? 'check-circle' : 'radio-button-unchecked'}
               color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />}
             <View layout={{ flex: 1, gap: 4 }}>
+              {savedMin > 0 && <Text fontSize={12} fontWeight="bold" color={scheme.primary}>{s.connection.variantFasterBy(savedMin)}</Text>}
               <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                 {transitSteps.map(({ leg }) => <RouteLineBadge key={leg.id} leg={leg} compact />)}
               </View>
-              <Text fontSize={type.labelMedium.fontSize} color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
-                {savedMin > 0 ? s.transferGuard.optionEarlier(savedMin) : label}
-              </Text>
+              {selectedId !== undefined && <Text fontSize={type.labelMedium.fontSize}
+                color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{label}</Text>}
             </View>
             <View layout={{ alignItems: 'flex-end' }}>
               <Text fontSize={type.titleMedium.fontSize} fontWeight="bold"
@@ -315,6 +378,7 @@ export function ConnectionVariants({ options, selectedId, onSelect }: {
 }
 
 export function ConnectionSummary({ connection }: { connection: Connection }) {
+  const insights = useInsights(connection);
   const s = useStrings();
   const vehicles = connection.legs.filter((leg) => leg.mode !== 'walk');
   const first = vehicles[0];
@@ -367,7 +431,7 @@ export function ConnectionSummary({ connection }: { connection: Connection }) {
             color={scheme.onSurface}>{connection.toTitle}</Text>
         </View>
       </View>
-      <JourneyStrip connection={connection} />
+      <JourneyStrip connection={connection} insights={insights} />
     </View>
   );
 }

@@ -455,7 +455,10 @@ export function App() {
         <Stack.Screen name="Place" component={EditPlace} options={{ headerShown: false }} />
         <Stack.Screen name="Lines" component={Lines} options={{ headerShown: false }} />
         <Stack.Screen name="Line" component={LineTimetable} options={{ headerShown: false }} />
-        <Stack.Screen name="Departures" component={Departures} options={{ headerShown: false }} />
+        <Stack.Screen name="Departures" component={Departures} options={({ route }) => ({
+          headerShown: false, presentation: 'modal', sheetAllowedDetents: [route.params.fullscreen ? 1 : 0.74],
+          sheetGrabberVisible: !route.params.fullscreen, sheetCornerRadius: route.params.fullscreen ? 0 : 28,
+        })} />
         <Stack.Screen name="News" component={News} options={{ headerShown: false }} />
         <Stack.Screen name="Article" component={Article} options={{ headerShown: false }} />
         <Stack.Screen name="TripMap" component={TripMap} options={{ headerShown: false }} />

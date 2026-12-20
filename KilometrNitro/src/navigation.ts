@@ -1,3 +1,4 @@
+import type { LinePattern } from '../../src/services/lineTimetable';
 import { useNavigation, useRoute, type StackNavigationProp } from 'nitro-ui-navigation';
 import type { Connection, Leg, LegMode, RouteQuery, Suggestion } from '../../src/types/models';
 import type { MpkNewsItem } from '../../src/services/mpkNews';
@@ -19,7 +20,10 @@ export type Routes = {
   Place: { id?: string };
   Lines: undefined;
   Line: { routeId: string; line: string; leg?: Leg };
-  Departures: { line: { name: string; mode?: LegMode }; stop: string; direction: string; code: string; departures: number[] };
+  Departures: {
+    line: string; mode: LegMode; pattern: LinePattern; index: number; date: string;
+    boarding?: number; alighting?: number; planned?: string; fullscreen?: boolean;
+  };
   News: undefined;
   Article: { item: MpkNewsItem };
   TripMap: { connection: Connection };

@@ -111,6 +111,25 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Przygotuj osobny wariant do porównań na telefonie
+        if: matrix.abi == 'arm64-v8a'
+        working-directory: KilometrNitro/android
+        run: |
+          ./gradlew :app:recordReleaseNitroUIApk -PnitroUIAbis=arm64-v8a -PkilometrPreview=true --console=plain
+          apk="$RUNNER_TEMP/Kilometr-NitroUI-Preview.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/preview-badging.txt"
+          grep -F "package: name='app.kilometr.nitro.preview'" "$RUNNER_TEMP/preview-badging.txt"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.abi == 'arm64-v8a'
+        with:
+          name: kilometr-nitro-preview
+          path: ${{ runner.temp }}/Kilometr-NitroUI-Preview.apk
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Włącz akcelerację emulatora
         if: matrix.abi == 'x86_64'
         run: sudo chmod a+rw /dev/kvm

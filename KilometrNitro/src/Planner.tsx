@@ -26,7 +26,7 @@ import type { BoardedTripOrigin, Connection, RouteQuery, Suggestion } from '../.
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { Action, IconButton, Page, Pressable } from './layout';
-import { Button, Card, IconWell } from './Controls';
+import { Card, IconWell } from './Controls';
 import { Toggle } from './Controls';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
@@ -37,6 +37,8 @@ import { createSharedConnection, type SharedConnection } from '../../src/sharing
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
 import { TripTracking } from './TripTracking';
 import { routeQuery } from './routeQuery';
+import { availableTransitModes, filterConnections, type ModeFilter, type TransferFilter } from '../../src/services/routing/routeFilters';
+import { RouteSheet } from './RouteSheet';
 import { TripTime } from './TripTime';
 import { RouteReliability } from './RouteReliability';
 import { ConnectionCard, ConnectionSummary, ConnectionVariants, LegCard, RouteControls, ScreenHeader } from './ConnectionVisuals';
@@ -582,7 +584,9 @@ type ResultState = { connections: Connection[]; loading: boolean; issue?: 'rail'
 
 export function Connections() {
   const { params } = useKilometrRoute<'Connections'>();
-  const route = useRef<RouteQuery>(params);
+  const route = useRef<RouteQuery>({ ...params, modes: 'all' });
+  const [modeFilter, setModeFilter] = useState<ModeFilter>(params.modes ?? 'all');
+  const [transferFilter, setTransferFilter] = useState<TransferFilter>('all');
   const s = useStrings();
   const navigation = useKilometrNavigation();
   const [retry, setRetry] = useState(0);
@@ -607,10 +611,11 @@ export function Connections() {
   }, [editing]);
 
   useEffect(() => {
-    navigation.setOptions({ onAndroidBackPress: editing ? () => {
+    navigation.setOptions({ onAndroidBackPress: filters ? () => setFilters(false)
+      : choosingTime ? () => setChoosingTime(false) : editing ? () => {
       setEditing(undefined); setEditQuery(''); setEditResults([]);
     } : undefined });
-  }, [navigation, editing]);
+  }, [navigation, editing, choosingTime, filters]);
 
   useEffect(() => {
     if (!editing) return;
@@ -721,9 +726,13 @@ export function Connections() {
   const liveConnections = useRailLiveConnections(result.connections, delays, focused);
   const walkMps = useWalkSpeedMps();
   const thresholds = useTransferThresholds();
+  const modes = useMemo(() => availableTransitModes(result.connections), [result.connections]);
+  useEffect(() => {
+    if (modeFilter !== 'all' && modes.length && !modes.includes(modeFilter)) setModeFilter('all');
+  }, [modes, modeFilter]);
   const groups = useMemo(() => groupConnections(
-    liveConnections.filter((connection) => !liveOnly || connection.live), walkMps, thresholds,
-  ), [liveConnections, liveOnly, walkMps, thresholds]);
+    filterConnections(liveConnections, transferFilter, liveOnly, modeFilter), walkMps, thresholds,
+  ), [liveConnections, transferFilter, liveOnly, modeFilter, walkMps, thresholds]);
 
   function openConnection(group: ConnectionGroup, connection: Connection) {
     rememberPlannedConnection(connection);
@@ -731,8 +740,7 @@ export function Connections() {
   }
 
   const query = route.current;
-  const filterCount = Number(query.modes !== undefined && query.modes !== 'all') +
-    Number(query.maxTransfers !== undefined && query.maxTransfers !== params.maxTransfers) + Number(liveOnly);
+  const filterCount = Number(modeFilter !== 'all') + Number(transferFilter !== 'all') + Number(liveOnly);
 
   function reverse() {
     recorded.current = false;
@@ -750,7 +758,7 @@ export function Connections() {
         {result.connections.length > 0 && !result.loading && (
           <View layout={{ paddingHorizontal: 10, paddingVertical: 5 }}>
             <Text fontSize={12} fontWeight="bold" color={scheme.onSurface}>
-              {s.connection.connections(result.connections.length)}
+              {s.connection.connections(groups.length)}
             </Text>
           </View>
         )}
@@ -774,24 +782,6 @@ export function Connections() {
             setChoosingTime(false);
             setFilters(!filters);
           }} />
-        {choosingTime && <TripTime onCancel={() => setChoosingTime(false)}
-          selected={query.arriveBySec !== undefined ? { mode: 'arrival', seconds: query.arriveBySec }
-            : query.departureTimeSec !== undefined ? { mode: 'departure', seconds: query.departureTimeSec } : undefined}
-          onConfirm={({ mode, seconds }) => {
-            setChoosingTime(false);
-            changeQuery({ departureTimeSec: mode === 'departure' ? seconds : undefined,
-              arriveBySec: mode === 'arrival' ? seconds : undefined });
-          }} />}
-        {filters && <RouteFiltersPanel
-          mode={route.current.modes ?? 'all'}
-          maxTransfers={route.current.maxTransfers}
-          liveOnly={liveOnly}
-          resultCount={result.connections.length}
-          onMode={(modes) => changeQuery({ modes })}
-          onTransfers={(value) => changeQuery({ maxTransfers: value === 'all' ? params.maxTransfers : value === 'max1' ? 1 : 0 })}
-          onLiveOnly={setLiveOnly}
-          onReset={() => { setLiveOnly(false); changeQuery({ modes: 'all', maxTransfers: params.maxTransfers }); }}
-          onClose={() => setFilters(false)} />}
         {result.loading && <Caption text={s.routes.searching} />}
         {result.issue === 'failed' && <Action title={s.common.retry} detail={s.routes.calcFail} onPress={() => setRetry(retry + 1)} />}
         {(result.issue === 'local' || result.issue === 'rail') && (
@@ -800,7 +790,7 @@ export function Connections() {
             onPress={() => navigation.push('Timetable')} />
         )}
         {!result.loading && !result.issue && !result.connections.length && <Caption text={s.routes.emptyNone} />}
-        {liveOnly && result.connections.length > 0 && !groups.length && <Caption text={s.routes.emptyFiltered} />}
+        {filterCount > 0 && result.connections.length > 0 && !groups.length && <Caption text={s.routes.emptyFiltered} />}
         {result.connections.length > 0 && !result.loading && route.current.arriveBySec === undefined && older !== 'empty' && (
           <LoadMorePill icon="expand-less"
             title={older === 'loading' ? s.routes.earlierLoading
@@ -808,11 +798,8 @@ export function Connections() {
             disabled={older === 'loading' || more === 'loading'} onPress={() => { void loadMore(true); }} />
         )}
         {groups.map((group) => (
-          <View key={group.key} layout={{ gap: 3 }}>
-            <ConnectionCard connection={group.primary} onPress={() => openConnection(group, group.primary)} />
-            {group.alternatives.length > 0 &&
-              <ConnectionVariants options={group.alternatives} onSelect={(connection) => openConnection(group, connection)} />}
-          </View>
+          <ConnectionCard key={group.key} connection={group.primary} onPress={() => openConnection(group, group.primary)}
+            alternatives={group.alternatives} onSelect={(connection) => openConnection(group, connection)} />
         ))}
         {result.connections.length > 0 && !result.loading && more !== 'empty' && (
           <LoadMorePill icon="expand-more"
@@ -820,6 +807,19 @@ export function Connections() {
             disabled={more === 'loading' || older === 'loading'} onPress={() => { void loadMore(false); }} />
         )}
       </Page>
+      {choosingTime && <TripTime onCancel={() => setChoosingTime(false)}
+        selected={query.arriveBySec !== undefined ? { mode: 'arrival', seconds: query.arriveBySec }
+          : query.departureTimeSec !== undefined ? { mode: 'departure', seconds: query.departureTimeSec } : undefined}
+        onConfirm={({ mode, seconds }) => {
+          setChoosingTime(false);
+          changeQuery({ departureTimeSec: mode === 'departure' ? seconds : undefined,
+            arriveBySec: mode === 'arrival' ? seconds : undefined });
+        }} />}
+      {filters && <RouteFiltersPanel
+        mode={modeFilter} modes={modes} transfer={transferFilter} liveOnly={liveOnly}
+        resultCount={groups.length} onMode={setModeFilter} onTransfers={setTransferFilter} onLiveOnly={setLiveOnly}
+        onReset={() => { setLiveOnly(false); setModeFilter('all'); setTransferFilter('all'); }}
+        onClose={() => setFilters(false)} />}
       {editing && (
         <SearchSheet key={editing}
           query={editQuery}
@@ -864,49 +864,52 @@ function LoadMorePill({ icon, title, disabled, onPress }: {
   );
 }
 
-function RouteFiltersPanel({ mode, maxTransfers, liveOnly, resultCount, onMode, onTransfers, onLiveOnly, onReset, onClose }: {
-  mode: 'all' | 'tram' | 'bus';
-  maxTransfers: number | undefined;
+function RouteFiltersPanel({ mode, modes, transfer, liveOnly, resultCount, onMode, onTransfers, onLiveOnly, onReset, onClose }: {
+  mode: ModeFilter;
+  modes: ModeFilter[];
+  transfer: TransferFilter;
   liveOnly: boolean;
   resultCount: number;
-  onMode: (mode: 'all' | 'tram' | 'bus') => void;
-  onTransfers: (value: 'all' | 'max1' | 'direct') => void;
+  onMode: (mode: ModeFilter) => void;
+  onTransfers: (value: TransferFilter) => void;
   onLiveOnly: (value: boolean) => void;
   onReset: () => void;
   onClose: () => void;
 }) {
   const s = useStrings();
-  const transfer = maxTransfers === 0 ? 'direct' : maxTransfers === 1 ? 'max1' : 'all';
+  const labels = { all: s.routesFilters.allVehicles, tram: s.settings.modeTram, bus: s.settings.modeBus,
+    train: s.settings.modeTrain, cable: s.settings.modeCable, trolleybus: s.settings.modeTrolleybus,
+    subway: s.settings.modeSubway, walk: s.connection.walkLeg };
   const activeCount = Number(mode !== 'all') + Number(transfer !== 'all') + Number(liveOnly);
   const done = `${s.routesFilters.done} · ${s.connection.connections(resultCount)}`;
   return (
-    <View layout={{ gap: 10, padding: 14, borderWidth: 0.5 }}
-      style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+    <RouteSheet height={526 + Math.max(0, Math.ceil((modes.length - 2) / 2)) * 52}
+      action={done} onClose={onClose} onConfirm={onClose} header={
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <IconWell icon="tune" size={32} iconSize={17} background={scheme.primaryContainer} color={scheme.onPrimaryContainer} />
         <Text fontSize={20} fontWeight="bold" layout={{ flex: 1 }} color={scheme.onSurface}>{s.routesFilters.title}</Text>
         {activeCount > 0 && (
           <Pressable label={s.routesFilters.resetA11y} onPress={onReset}
-            layout={{ minHeight: 38, justifyContent: 'center', paddingHorizontal: 12 }}
+            layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
             style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
             <Text fontSize={type.labelMedium.fontSize} fontWeight="bold" color={scheme.onSecondaryContainer}>{s.routesFilters.reset}</Text>
           </Pressable>
         )}
         <IconButton icon="close" label={s.routesFilters.closeA11y} onPress={onClose} />
-      </View>
+      </View>}>
       <Card gap={12} padding={14}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <IconWell icon="layers" size={28} iconSize={15} background={scheme.secondaryContainer} color={scheme.onSecondaryContainer} />
           <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.routesFilters.vehiclesSection}</Text>
         </View>
         <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {(['all', 'tram', 'bus'] as const).map((value) => {
+          {(['all' as const, ...modes]).map((value) => {
             const active = mode === value;
-            const label = value === 'all' ? s.routesFilters.allVehicles : value === 'tram' ? s.settings.modeTram : s.settings.modeBus;
+            const label = labels[value];
             return (
               <Pressable key={value} label={label} selected={active} onPress={() => onMode(active ? 'all' : value)}
                 layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14 }}
-                style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+                style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: shape.full }}>
                 <Icon name={value === 'all' ? 'layers' : modeIcons[value]} size={16}
                   color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />
                 <Text fontSize={type.labelLarge.fontSize} fontWeight={active ? 'bold' : 'medium'}
@@ -931,9 +934,9 @@ function RouteFiltersPanel({ mode, maxTransfers, liveOnly, resultCount, onMode, 
             return (
               <Pressable key={value} label={label} selected={active} onPress={() => onTransfers(value)}
                 layout={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}
-                style={{ background: active ? scheme.secondaryContainer : 'transparent', cornerRadius: shape.full }}>
+                style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: shape.full }}>
                 <Text fontSize={type.labelMedium.fontSize} fontWeight={active ? 'bold' : 'semibold'} numberOfLines={1}
-                  color={active ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>{label}</Text>
+                  color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{label}</Text>
               </Pressable>
             );
           })}
@@ -941,6 +944,7 @@ function RouteFiltersPanel({ mode, maxTransfers, liveOnly, resultCount, onMode, 
       </Card>
       <Card gap={10} padding={14}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <IconWell icon="sensors" size={38} iconSize={18} background={scheme.secondaryContainer} color={scheme.onSecondaryContainer} />
           <View layout={{ flex: 1, gap: 2 }}>
             <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.routesFilters.liveOnly}</Text>
             <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{s.routesFilters.liveOnlyHint}</Text>
@@ -948,8 +952,7 @@ function RouteFiltersPanel({ mode, maxTransfers, liveOnly, resultCount, onMode, 
           <Toggle value={liveOnly} label={s.routesFilters.liveOnly} onChange={onLiveOnly} />
         </View>
       </Card>
-      <Button variant="filled" title={done} onPress={onClose} />
-    </View>
+    </RouteSheet>
   );
 }
 
