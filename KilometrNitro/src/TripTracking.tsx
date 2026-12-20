@@ -20,6 +20,28 @@ import { useStrings } from './locale';
 import { requestForegroundPermissionsAsync } from './platform/location';
 import { Linking } from './platform/runtime';
 
+export function startConnectionTracking(connection: Connection, protectionEnabled = false) {
+  const first = connection.legs[0];
+  const last = connection.legs.at(-1);
+  const fallback = defaultLocationForCity(getActiveCityIdSync());
+  return startTracking({
+    id: connection.id,
+    fromTitle: connection.fromTitle,
+    fromLat: first?.fromLat ?? fallback.lat,
+    fromLon: first?.fromLon ?? fallback.lon,
+    toId: connection.toTitle,
+    toTitle: connection.toTitle,
+    toLat: last?.toLat ?? fallback.lat,
+    toLon: last?.toLon ?? fallback.lon,
+    anchorStopId: first?.fromStopId,
+    anchorStopLat: first?.fromLat,
+    anchorStopLon: first?.fromLon,
+    connection,
+    startedAt: Date.now(),
+    protectionEnabled,
+  });
+}
+
 export function TripTracking({ connection, trackedId = connection.id, shared = false, guard = false }: {
   connection: Connection;
   trackedId?: string;
@@ -55,25 +77,7 @@ export function TripTracking({ connection, trackedId = connection.id, shared = f
         if (!(await setTransferProtectionEnabled(true))) setError('failed');
         return;
       }
-      const first = connection.legs[0];
-      const last = connection.legs.at(-1);
-      const fallback = defaultLocationForCity(getActiveCityIdSync());
-      await startTracking({
-        id: connection.id,
-        fromTitle: connection.fromTitle,
-        fromLat: first?.fromLat ?? fallback.lat,
-        fromLon: first?.fromLon ?? fallback.lon,
-        toId: connection.toTitle,
-        toTitle: connection.toTitle,
-        toLat: last?.toLat ?? fallback.lat,
-        toLon: last?.toLon ?? fallback.lon,
-        anchorStopId: first?.fromStopId,
-        anchorStopLat: first?.fromLat,
-        anchorStopLon: first?.fromLon,
-        connection,
-        startedAt: Date.now(),
-        protectionEnabled: protect,
-      });
+      await startConnectionTracking(connection, protect);
     } catch {
       setError('failed');
     } finally {
