@@ -12,4 +12,11 @@ fi
 
 bun scripts/rail-icons.ts
 bun scripts/patch-navigation.ts
-exec bun run nitro-ui prepare
+bun run nitro-ui prepare
+
+if [ "$(uname -s)" = Darwin ]; then
+  # Domyślne minimum generatora musi uwzględniać pakiet TripRuntime.
+  manifest=.nitro/app/Package.swift
+  sed -i '' 's/\.iOS(\.v16)/.iOS("16.4")/' "$manifest"
+  grep -Fq 'platforms: [.iOS("16.4")],' "$manifest"
+fi
