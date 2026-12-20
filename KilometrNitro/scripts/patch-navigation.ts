@@ -26,41 +26,28 @@ const animDir = join(runtimeRoot, 'android/src/main/res/anim');
 mkdirSync(animDir, { recursive: true });
 
 const header = '<?xml version="1.0" encoding="utf-8"?>\n';
+// Pełna wysokość obu ekranów zapobiega odsłanianiu krawędzi okna podczas przejścia.
 const animations: Record<string, string> = {
   kilometr_push_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
     android:duration="250"
     android:interpolator="@android:interpolator/fast_out_slow_in">
     <translate android:fromXDelta="12%p" android:toXDelta="0" />
-    <scale android:fromXScale="0.985" android:toXScale="1"
-        android:fromYScale="0.985" android:toYScale="1"
-        android:pivotX="50%" android:pivotY="50%" />
 </set>
 `,
   kilometr_push_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:duration="220"
-    android:interpolator="@android:interpolator/fast_out_linear_in">
-    <translate android:fromXDelta="0" android:toXDelta="-8%p" />
-    <scale android:fromXScale="1" android:toXScale="0.992"
-        android:fromYScale="1" android:toYScale="0.992"
-        android:pivotX="50%" android:pivotY="50%" />
+    android:duration="250">
+    <alpha android:fromAlpha="1" android:toAlpha="1" />
 </set>
 `,
   kilometr_pop_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:duration="230"
+    android:duration="205"
     android:interpolator="@android:interpolator/fast_out_slow_in">
     <translate android:fromXDelta="-10%p" android:toXDelta="0" />
-    <scale android:fromXScale="0.985" android:toXScale="1"
-        android:fromYScale="0.985" android:toYScale="1"
-        android:pivotX="50%" android:pivotY="50%" />
 </set>
 `,
   kilometr_pop_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:duration="205"
-    android:interpolator="@android:interpolator/fast_out_linear_in">
-    <translate android:fromXDelta="0" android:toXDelta="14%p" />
-    <scale android:fromXScale="1" android:toXScale="0.985"
-        android:fromYScale="1" android:toYScale="0.985"
-        android:pivotX="50%" android:pivotY="50%" />
+    android:duration="205">
+    <alpha android:fromAlpha="1" android:toAlpha="1" />
 </set>
 `,
 };

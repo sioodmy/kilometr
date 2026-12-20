@@ -3,9 +3,10 @@ import { JourneyLinks } from 'app-journeylinks';
 import { Linking } from 'nitro-links';
 import { Platform } from 'nitro-ui-core';
 import {
+  AndroidBackSwipeEdge,
   createStackNavigator,
   NavigationContainer,
-  zoomBackTransition,
+  type AndroidBackTransition,
 } from 'nitro-ui-navigation';
 import { Text, View } from 'nitro-ui-renderer';
 import { LANGUAGE_OPTIONS } from '../../src/i18n/locale';
@@ -63,6 +64,16 @@ import { ScreenHeader } from './ConnectionVisuals';
 type LinkError = Routes['LinkError'];
 
 const Stack = createStackNavigator<Routes>();
+const slideBackTransition: AndroidBackTransition = ({ progress, completion, swipeEdge, width }) => {
+  const direction = swipeEdge === AndroidBackSwipeEdge.Left ? 1 : -1;
+  const eased = 1 - (1 - progress) ** 2;
+  return {
+    outgoing: {
+      translateX: direction * width * (0.28 * eased + 0.1 * completion),
+      opacity: 1 - completion,
+    },
+  };
+};
 
 function useOpenLink() {
   const navigation = useKilometrNavigation();
@@ -437,7 +448,7 @@ export function App() {
   return (
     <NavigationContainer ref={navigator} onReady={() => setNavigatorReady(true)}>
       <TripLocation />
-      <Stack.Navigator initialRouteName={initialRoute} screenOptions={{ androidBackTransition: zoomBackTransition }}>
+      <Stack.Navigator initialRouteName={initialRoute} screenOptions={{ androidBackTransition: slideBackTransition }}>
         <Stack.Screen name="Welcome" component={Welcome} options={{ headerShown: false }} />
         <Stack.Screen name="City" component={CityPicker} options={({ route }) => ({
           title: s.onboarding.cityTitle, headerShown: !route.params.onboarding,
