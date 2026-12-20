@@ -1,0 +1,1341 @@
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
+import { ScrollView, Text, TextInput, View, type ViewRef } from 'nitro-ui-renderer';
+import { type CityId } from '../../src/cities';
+import { defaultLocationForCity } from '../../src/config';
+import { secondsToTimeString } from '../../src/gtfs/geo';
+import { useLegAlternatives, type LegSwapSlotState, type SwapDirection } from '../../src/hooks/useLegAlternatives';
+import { useActiveCityId } from '../../src/services/cityStore';
+import { findAnchorForLocation } from '../../src/services/anchorService';
+import { checkTimetableForUpdates, ensureActiveCityTimetable, getDataStatus, importGtfsFromNetwork, subscribeDataStatus } from '../../src/services/dataManager';
+import { consumePendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
+import { isDepartureAlarmSupported, useDepartureAlarm } from '../../src/services/departureAlarm';
+import { ensureNationalTimetable, nationalTimetableReady } from '../../src/services/nationalTimetable';
+import { RailDownload } from './RailInfo';
+import { RailTicketPanel, TicketTile, useRailTicket } from './RailTicket';
+import { liveTracker } from '../../src/services/liveTracker';
+import { updateTrackedConnection } from '../../src/services/notifications/tripMonitor';
+import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
+import { isTrainLeg } from '../../src/services/railIdentity';
+import { getSmartDestinationsForLocation, loadCachedSmartDestinations, recordTripSearch, saveCachedSmartDestinations } from '../../src/services/smartRanker';
+import { mergeConnections, normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
+import { groupConnections, type ConnectionGroup } from '../../src/services/routing/connectionGroups';
+import { loadEarlierConnections } from '../../src/services/routing/earlierConnections';
+import { beginUiScroll, endUiScroll } from '../../src/services/routing/yieldFrame';
+import { isOutsideServiceArea } from '../../src/services/serviceArea';
+import { getSettingsSync, useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
+import { useRailLiveConnections } from '../../src/services/useRailLiveConnections';
+import { buildRoutesLink, mergeWidgetSnapshot } from '../../src/services/widgetSnapshot';
+import { deleteOfflineMap, downloadOfflineMap, getOfflineMapState } from '../../src/services/offlineMap';
+import { FavoritesService, LocationService, RoutingService, SearchService, isIntercityRouteQuery, rememberPlannedConnection, subscribeSavedRoutes } from '../../src/services/api';
+import type { SavedPlace, SavedRoute, SmartDestination } from '../../src/types/models';
+import type { BoardedTripOrigin, Connection, RouteQuery, Suggestion } from '../../src/types/models';
+import { scheme } from '../../src/theme/scheme';
+import { shape, type } from '../../src/theme/material';
+import { Action, IconButton, Page, Pressable } from './layout';
+import { Card, IconWell } from './Controls';
+import { Toggle } from './Controls';
+import { useStrings } from './locale';
+import { useKilometrNavigation, useKilometrRoute } from './navigation';
+import { getForegroundPermissionsAsync, requestForegroundPermissionsAsync } from './platform/location';
+import { useFocusEffect } from './platform/focus';
+import { ShareSheet } from './ShareSheet';
+import { createSharedConnection, type SharedConnection } from '../../src/sharing/connection';
+import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
+import { hasTransfer } from '../../src/services/notifications/transferTypes';
+import { TripTracking } from './TripTracking';
+import { routeQuery } from './routeQuery';
+import { departurePreview, getDeparturePreviews, rememberDeparturePreviews } from './departurePreview';
+import { availableTransitModes, filterConnections, type ModeFilter, type TransferFilter } from '../../src/services/routing/routeFilters';
+import { RouteSheet } from './RouteSheet';
+import { TripTime } from './TripTime';
+import { RouteReliability } from './RouteReliability';
+import { ConnectionCard, ConnectionSummary, ConnectionVariants, LegCard, RouteControls, ScreenHeader } from './ConnectionVisuals';
+import { RouteMapCard } from './Maps';
+import { ConnectionPeek } from './ConnectionPeek';
+import { HomePull } from './HomePull';
+import { Reveal } from './Motion';
+import { HomeDock, HomeTabs, HomeTopBar, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
+import { SearchSheet } from './SearchSheet';
+import { Icon, modeIcons, type IconName } from './icons';
+
+function Caption({ text }: { text: string }) {
+  return <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurfaceVariant}>{text}</Text>;
+}
+
+export function SearchField({
+  label,
+  value,
+  onChange,
+  autoFocus,
+}: {
+  label: string;
+  value?: string;
+  onChange: (text: string) => void;
+  autoFocus?: boolean;
+}) {
+  const s = useStrings();
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  useFocusEffect(useCallback(() => {
+    if (!autoFocus) return;
+    const handle = requestAnimationFrame(() => { input.current?.focus(); });
+    return () => cancelAnimationFrame(handle);
+  }, [autoFocus]));
+
+  return (
+    <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, borderWidth: 0.5, gap: 8 }}
+      style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
+      <Icon name="search" color={scheme.primary} />
+      <TextInput ref={input} defaultValue={value} placeholder={label} onTextChanged={({ text }) => onChange(text)}
+        layout={{ minHeight: 52, flex: 1 }} />
+      {value && <IconButton icon="close" label={s.search.clearA11y} onPress={() => {
+        input.current?.setText('');
+        onChange('');
+        input.current?.focus();
+      }} />}
+    </View>
+  );
+}
+
+type SearchState = {
+  items: Suggestion[];
+  status: 'loading' | 'ready' | 'failed';
+};
+
+export function LocationPicker({
+  label, selected, onSelect, scope, cityId, autoFocus,
+}: {
+  label: string;
+  selected: Suggestion | undefined;
+  onSelect: (item: Suggestion | undefined) => void;
+  scope: string;
+  cityId: CityId;
+  autoFocus?: boolean;
+}) {
+  const s = useStrings();
+  const [query, setQuery] = useState('');
+  const [state, setState] = useState<SearchState>({ items: [], status: 'loading' });
+  useEffect(() => {
+    if (selected) return;
+    let active = true;
+    const search = query.trim();
+    setState({ items: [], status: 'loading' });
+    const update = (items: Suggestion[]) => {
+      if (active) setState({ items, status: 'ready' });
+    };
+    void (search ? SearchService.search(search, undefined, scope, (items) => {
+      if (items.length) update(items);
+    }) : SearchService.recent())
+      .then(update)
+      .catch(() => { if (active) setState({ items: [], status: 'failed' }); });
+    return () => {
+      active = false;
+      SearchService.cancel(scope);
+    };
+  }, [cityId, query, scope, selected]);
+
+  if (selected) {
+    return <Action icon="location-on" title={selected.title} detail={selected.address} onPress={() => onSelect(undefined)} />;
+  }
+  const trimmed = query.trim();
+  return (
+    <View layout={{ gap: 8 }}>
+      <SearchField label={label} value={query} onChange={setQuery} autoFocus={autoFocus} />
+      {state.status !== 'loading' && state.items.length === 0 && (
+        <View layout={{ paddingHorizontal: 22, paddingVertical: 28, gap: 12, alignItems: 'center', borderWidth: 0.5 }}
+          style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+          <View layout={{ width: 56, height: 56, alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
+            <Icon name="search" size={26} color={scheme.onPrimaryContainer} />
+          </View>
+          <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" textAlign="center" color={scheme.onSurface}>
+            {state.status === 'failed' ? s.search.errorTitle : trimmed ? s.search.noResultsFor(trimmed) : s.search.emptyTitle}
+          </Text>
+          <Text fontSize={type.bodyMedium.fontSize} lineHeight={20} textAlign="center" color={scheme.onSurfaceVariant}>
+            {state.status === 'failed' ? s.search.errorHint : trimmed ? s.search.noResultsHint(cityId) : s.search.emptyHint}
+          </Text>
+        </View>
+      )}
+      {!trimmed && state.items.length > 0 &&
+        <Text fontSize={type.labelLarge.fontSize} color={scheme.onSurfaceVariant}>{s.home.historyTitle}</Text>}
+      {state.items.slice(0, 20).map((item) => (
+        <Action key={item.id} icon={item.kind === 'stop' ? 'directions-bus' : item.kind === 'history' ? 'history' : 'location-on'}
+          title={item.title} detail={item.address} onPress={() => {
+          void SearchService.recordRecent(item).catch(() => undefined);
+          onSelect(item);
+        }} />
+      ))}
+    </View>
+  );
+}
+
+function isDefaultLocation(fix: { title: string; lat: number; lon: number }, city: CityId) {
+  const fallback = defaultLocationForCity(city);
+  return fix.lat === fallback.lat && fix.lon === fallback.lon && fix.title === fallback.title;
+}
+
+function savedSuggestion(place: SavedPlace): Suggestion {
+  return {
+    id: place.placeId || 'saved:' + place.id, title: place.name, address: place.address,
+    kind: 'place', savedIcon: place.icon, lat: place.lat, lon: place.lon,
+  };
+}
+
+export function Planner() {
+  const { params } = useKilometrRoute<'Planner'>();
+  const s = useStrings();
+  const navigation = useKilometrNavigation();
+  const city = useActiveCityId();
+  const [from, setFrom] = useState<Suggestion & { source: 'manual' | 'gps' }>();
+  const [boarded, setBoarded] = useState<BoardedTripOrigin>();
+  const [to, setTo] = useState<Suggestion | undefined>(params?.destination);
+  const [places, setPlaces] = useState<SavedPlace[]>([]);
+  const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
+  const [savedTab, setSavedTab] = useState(false);
+  const [departureClockActive, setDepartureClockActive] = useState(false);
+  const [smart, setSmart] = useState<SmartDestination[]>([]);
+  const { trip } = useTrackedTrip();
+  const [gps, setGps] = useState<'idle' | 'locating' | 'failed'>('idle');
+  const [sheet, setSheet] = useState<'from' | 'to' | null>(null);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<Suggestion[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState(false);
+  const [history, setHistory] = useState<Suggestion[]>([]);
+  const customStart = useRef(false);
+  const returnToDestination = useRef(false);
+  const data = useSyncExternalStore(subscribeDataStatus, getDataStatus);
+  const consumed = useRef<typeof params>(undefined);
+
+  useFocusEffect(useCallback(() => {
+    setDepartureClockActive(true);
+    return () => setDepartureClockActive(false);
+  }, []));
+
+  useEffect(() => {
+    if (params?.destination) setTo(params.destination);
+  }, [params?.destination]);
+
+  useEffect(() => {
+    void ensureActiveCityTimetable({ checkUpdates: true });
+    const refresh = () => {
+      void FavoritesService.list().then(setPlaces).catch(() => undefined);
+      void RoutingService.getSavedRoutes().then(setSavedRoutes).catch(() => undefined);
+      const pending = consumePendingBoardedOrigin('home');
+      const origin = pending?.origin;
+      if (origin && origin.currentLat != null && origin.currentLon != null) {
+        customStart.current = true;
+        setGps('idle');
+        setBoarded(origin);
+        if (pending?.openDestination) {
+          setQuery('');
+          setResults([]);
+          setSheet('to');
+        }
+        setFrom({
+          id: origin.tripId, title: s.routes.boardedOriginLabel(origin.line, origin.direction ?? ''),
+          address: '', kind: 'place', source: 'manual', lat: origin.currentLat, lon: origin.currentLon,
+        });
+      }
+    };
+    refresh();
+    return navigation.addListener('focus', refresh);
+  }, [city, navigation, s]);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = () => {
+      const request = from ? getSmartDestinationsForLocation(from.lat, from.lon) : loadCachedSmartDestinations();
+      void request.then((items) => {
+        if (!active) return;
+        setSmart(items);
+        if (from) void saveCachedSmartDestinations(items);
+      }).catch(() => undefined);
+    };
+    refresh();
+    const unsubscribe = navigation.addListener('focus', refresh);
+    return () => { active = false; unsubscribe(); };
+  }, [city, from, navigation]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const apply = (fix: { title: string; lat: number; lon: number; stopId?: string | null }) => {
+      if (cancelled || customStart.current) return;
+      if (isDefaultLocation(fix, city) || isOutsideServiceArea(fix.lat, fix.lon, city)) {
+        setFrom(undefined);
+        setGps('failed');
+        return;
+      }
+      setFrom({
+        id: fix.stopId ? `stop-${fix.stopId}` : 'gps', title: fix.title, address: '', kind: 'place',
+        lat: fix.lat, lon: fix.lon, source: 'gps',
+      });
+      setGps('idle');
+    };
+    if (!customStart.current) {
+      setGps('locating');
+      void getForegroundPermissionsAsync().then(async ({ granted }) => {
+        if (cancelled || customStart.current) return;
+        if (!granted) {
+          setFrom(undefined);
+          setGps('idle');
+          return;
+        }
+        apply(await LocationService.getCurrentLocation());
+      }).catch(() => { if (!cancelled && !customStart.current) setGps('failed'); });
+    }
+    const unsubscribe = LocationService.subscribe(apply);
+    return () => { cancelled = true; unsubscribe(); };
+  }, [city]);
+
+  useEffect(() => {
+    if (!sheet) return;
+    void SearchService.recent().then(setHistory).catch(() => undefined);
+  }, [sheet, city]);
+
+  useEffect(() => {
+    if (!sheet) return;
+    const seq = query.trim();
+    if (!seq) {
+      setResults([]);
+      setSearching(false);
+      setSearchError(false);
+      return;
+    }
+    let active = true;
+    setSearching(true);
+    setSearchError(false);
+    const coords = from ? { lat: from.lat, lon: from.lon } : undefined;
+    void SearchService.search(seq, coords, 'nitro-home-sheet', (partial) => {
+      if (active && partial.length) setResults(partial);
+    }).then((items) => {
+      if (!active) return;
+      setResults(items);
+      setSearching(false);
+    }).catch(() => {
+      if (!active) return;
+      setSearchError(true);
+      setSearching(false);
+    });
+    return () => {
+      active = false;
+      SearchService.cancel('nitro-home-sheet');
+    };
+  }, [sheet, query, from, city]);
+
+  useEffect(() => {
+    navigation.setOptions({
+      onAndroidBackPress: sheet ? () => { setSheet(null); setQuery(''); } : undefined,
+    });
+  }, [navigation, sheet]);
+
+  useEffect(() => {
+    const origin = from ? { fromTitle: from.title, fromLat: from.lat, fromLon: from.lon } : { fromGps: true };
+    const widgetPlaces = places.slice(0, 12).map(({ id, name, icon, placeId, lat, lon }) => ({
+      id, name, icon,
+      deepLink: buildRoutesLink({ ...origin, toId: placeId, toTitle: name, toLat: lat, toLon: lon }),
+    }));
+    void mergeWidgetSnapshot({
+      origin: from?.title ?? '',
+      places: widgetPlaces,
+      quick: smart.slice(0, 4).map(({ id, title, lat, lon }) => ({
+        id, title, icon: places.find((place) => place.placeId === id)?.icon ?? 'history',
+        deepLink: buildRoutesLink({ ...origin, toId: id, toTitle: title, toLat: lat, toLon: lon }),
+      })),
+    });
+  }, [from, places, s, smart]);
+
+  async function setStartFromGps(destination?: Suggestion) {
+    customStart.current = false;
+    setGps('locating');
+    setBoarded(undefined);
+    try {
+      if (!(await requestForegroundPermissionsAsync()).granted) {
+        setGps('failed');
+        return;
+      }
+      const loc = await LocationService.getCurrentLocation({ force: true });
+      if (customStart.current) return;
+      if (isDefaultLocation(loc, city) || isOutsideServiceArea(loc.lat, loc.lon, city)) {
+        setFrom(undefined);
+        setGps('failed');
+        return;
+      }
+      const start: Suggestion = {
+        id: loc.stopId ? `stop-${loc.stopId}` : 'gps', title: loc.title, address: '', kind: 'place',
+        lat: loc.lat, lon: loc.lon,
+      };
+      setFrom({ ...start, source: 'gps' });
+      setGps('idle');
+      if (destination) openRoutes(start, destination, true);
+    } catch {
+      setGps('failed');
+    }
+  }
+
+  function planFrom(origin: Suggestion, destination: Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>, gpsOrigin: boolean) {
+    const query = routeQuery(origin, destination);
+    const anchor = gpsOrigin
+      ? findAnchorForLocation(origin.lat, origin.lon, origin.title, places, getSettingsSync().anchorRadiusM)
+      : null;
+    return anchor ? { ...query, anchorStopId: anchor.stopId, anchorStopLat: anchor.lat, anchorStopLon: anchor.lon } : query;
+  }
+
+  function openRoutes(origin: Suggestion, destination: Suggestion, gpsOrigin = false) {
+    const query = planFrom(origin, destination, gpsOrigin);
+    navigation.push('Connections', {
+      ...query,
+      boardedTrip: origin.id === boarded?.tripId ? boarded : undefined,
+    });
+  }
+
+  function selectDestination(destination: Suggestion) {
+    setTo(from ? undefined : destination);
+    setSheet(null);
+    setQuery('');
+    if (from) openRoutes(from, destination, from.source === 'gps');
+    else setSheet('from');
+  }
+
+  function openSheet(field: 'from' | 'to', returnToSearch = false) {
+    returnToDestination.current = returnToSearch;
+    setTo(undefined);
+    setQuery('');
+    setResults([]);
+    setSheet(field);
+  }
+
+  useEffect(() => {
+    if (!params?.selection || consumed.current === params) return;
+    consumed.current = params;
+    const selection = params.selection;
+    if ('gps' in selection) {
+      void setStartFromGps(to);
+    } else if (selection.field === 'to') {
+      selectDestination(selection.place);
+    } else {
+      customStart.current = true;
+      setBoarded(undefined);
+      setFrom({ ...selection.place, source: 'manual' });
+      setGps('idle');
+      if (to) openRoutes(selection.place, to);
+    }
+  }, [params, from, to]);
+
+  const recent = smart.filter((item) => !places.some((place) => place.placeId === item.id));
+  const placeDepartures = {
+    active: departureClockActive,
+    previews: (item: Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>) =>
+      from && !boarded ? getDeparturePreviews(city, planFrom(from, item, from.source === 'gps')) : undefined,
+  };
+  const updating = data.state === 'downloading' || data.state === 'importing'
+    ? s.settings.dataDownloading(Math.round(data.progress * 100)) : undefined;
+
+  return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <HomePull enabled={!sheet}>
+        <HomeTopBar city={city} onCity={() => navigation.push('City', { onboarding: false })}
+          onMap={() => navigation.push('LiveMap')} onNews={() => navigation.push('News')}
+          onSettings={() => navigation.push('Settings')} />
+        <Text fontSize={36} lineHeight={42} fontWeight="bold" color={scheme.onSurface}>{s.home.title}</Text>
+        {trip && (
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View layout={{ flex: 1 }}>
+              <Action icon="near-me" title={s.widgets.trackingTitle} detail={trip.toTitle} selected
+                onPress={() => navigation.push('Connection', { connection: trip.connection })} />
+            </View>
+            <IconButton icon={trip.protectionEnabled ? 'shield' : 'notifications-off'}
+              label={trip.protectionEnabled ? s.transferGuard.title : s.routes.stopTrackingTripA11y}
+              onPress={() => navigation.push('TransferProtection')} />
+          </View>
+        )}
+        {data.state !== 'ready' && !updating && <TimetableStatus />}
+        {gps === 'failed' && <Action icon="my-location" title={s.routes.gpsFailTitle} detail={s.routes.gpsFailBody}
+          onPress={() => openSheet('from')} />}
+        <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')} departures={placeDepartures}
+          onAdd={() => navigation.push('Place', {})} onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })} />
+        <HomeTabs saved={savedTab} count={savedRoutes.length} onChange={setSavedTab} />
+        {savedTab ? (
+          savedRoutes.length ? savedRoutes.map((item, index) => (
+            <Reveal key={item.id} index={index} y={12}>
+              <SavedTripCard item={item} active={departureClockActive} />
+            </Reveal>
+          )) : <Reveal key="saved-empty" y={10}>
+            <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
+          </Reveal>
+        ) : (
+          recent.length ? <RecentPlacesList items={recent} places={places} departures={placeDepartures}
+            onSelect={(item) => selectDestination({ ...item, kind: 'place' })} />
+            : <Reveal key="recent-empty" y={10}>
+              <HomeEmpty icon="history" title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
+            </Reveal>
+        )}
+      </HomePull>
+      <HomeDock origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
+        customOrigin={from?.source === 'manual'} needsOrigin={gps === 'failed'} updating={updating}
+        onSearch={() => openSheet('to')}
+        onOrigin={() => openSheet('from')}
+        onReset={() => { void setStartFromGps(); }} />
+      {sheet && (
+        <SearchSheet key={sheet}
+          query={query}
+          loading={searching}
+          error={searchError}
+          results={results}
+          recent={sheet === 'from'
+            ? [{ id: '__gps', title: s.home.gpsTitle, address: s.home.gpsAddressHome, kind: 'history', lat: 0, lon: 0 }, ...history]
+            : history}
+          savedQuick={places.map(savedSuggestion)}
+          placeholder={sheet === 'from' ? s.home.searchPlaceholderFrom : s.home.searchPlaceholderTo}
+          originTitle={sheet === 'to' ? from?.title ?? s.home.locationFallback : undefined}
+          onChangeOrigin={sheet === 'to' ? () => openSheet('from', true) : undefined}
+          onOpenLiveMap={sheet === 'from' ? () => { setSheet(null); navigation.push('LiveMap'); } : undefined}
+          onSelectLine={(line) => { setSheet(null); navigation.push('Line', { routeId: line.routeId, line: line.shortName }); }}
+          onQuery={setQuery}
+          onClose={() => { setSheet(null); setQuery(''); }}
+          onSelect={(place) => {
+            if (place.id === '__gps') {
+              setSheet(returnToDestination.current ? 'to' : null);
+              void setStartFromGps(to);
+              return;
+            }
+            void SearchService.recordRecent(place).then(() => SearchService.recent()).then(setHistory).catch(() => undefined);
+            if (sheet === 'from') {
+              customStart.current = true;
+              setBoarded(undefined);
+              setFrom({ ...place, source: 'manual' });
+              setGps('idle');
+              setQuery('');
+              if (to) {
+                setSheet(null);
+                openRoutes(place, to);
+                setTo(undefined);
+              } else setSheet(returnToDestination.current ? 'to' : null);
+              return;
+            }
+            selectDestination(place);
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+function HomeEmpty({ icon, title, body }: { icon: IconName; title: string; body: string }) {
+  return (
+    <View layout={{ flexDirection: 'row', alignItems: 'center', padding: 18, gap: 14, borderWidth: 0.5, minHeight: 98 }}
+      style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+      <View layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
+        style={{ background: scheme.secondaryContainer, cornerRadius: 16 }}>
+        <Icon name={icon} size={22} color={scheme.onSecondaryContainer} />
+      </View>
+      <View layout={{ flex: 1, gap: 4 }}>
+        <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{title}</Text>
+        <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{body}</Text>
+      </View>
+    </View>
+  );
+}
+
+export function PlannerSearch() {
+  const { params: { field } } = useKilometrRoute<'PlannerSearch'>();
+  const navigation = useKilometrNavigation();
+  const s = useStrings();
+  const city = useActiveCityId();
+  return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader title={field === 'from' ? s.search.fromPrefix : s.home.searchLabel} back={navigation.goBack} />
+      <Page horizontal={14} gap={10}>
+        <LocationPicker label={field === 'from' ? s.home.searchPlaceholderFrom : s.search.defaultPlaceholder(s.city.name(city))}
+          cityId={city} scope={`nitro-${field}`} selected={undefined} autoFocus onSelect={(place) => {
+            if (place) navigation.popTo('Planner', { selection: { field, place } });
+          }} />
+        {field === 'from' && <Action icon="my-location" title={s.routes.gpsAddress}
+          onPress={() => navigation.popTo('Planner', { selection: { field: 'from', gps: true } })} />}
+        <Action icon="departure-board" title={s.lineTimetable.title} onPress={() => navigation.push('Lines')} />
+      </Page>
+    </View>
+  );
+}
+
+function TimetableStatus() {
+  const s = useStrings();
+  const data = useSyncExternalStore(subscribeDataStatus, getDataStatus);
+  if (data.state === 'ready') return <Caption text={s.settings.dataReady(data.stops, data.trips)} />;
+  if (data.state === 'importing') return <Caption text={s.settings.dataStep(data.step, Math.round(data.progress * 100))} />;
+  if (data.state === 'downloading') return <Caption text={s.settings.dataDownloading(Math.round(data.progress * 100))} />;
+  return (
+    <Action
+      title={data.state === 'error' ? s.common.retry : s.routes.downloadAction}
+      detail={data.state === 'error' ? data.message : s.settings.dataEmpty}
+      onPress={() => { void importGtfsFromNetwork().catch(() => undefined); }}
+    />
+  );
+}
+
+export function Timetable() {
+  const s = useStrings();
+  const city = useActiveCityId();
+  return (
+    <Page>
+      <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>{s.settings.dataTitle(s.city.operator(city))}</Text>
+      <TimetableStatus />
+      <Action title={s.settings.downloadReady} onPress={() => { void checkTimetableForUpdates().catch(() => undefined); }} />
+      <RailDownload />
+      <OfflineMaps cityId={city} />
+    </Page>
+  );
+}
+
+function OfflineMaps({ cityId }: { cityId: CityId }) {
+  const s = useStrings();
+  const [state, setState] = useState<'missing' | 'ready' | 'invalid'>('missing');
+  const [progress, setProgress] = useState<number>();
+  const [failed, setFailed] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const city = s.city.name(cityId);
+  useEffect(() => {
+    let active = true;
+    void getOfflineMapState(cityId).then((value) => { if (active) setState(value); });
+    return () => { active = false; };
+  }, [cityId]);
+  async function download() {
+    setFailed(false);
+    setProgress(0);
+    try {
+      const result = await downloadOfflineMap((event) => setProgress(event.progress), cityId);
+      setFailed(!result.ok);
+      setState(await getOfflineMapState(cityId));
+    } catch {
+      setFailed(true);
+    } finally {
+      setProgress(undefined);
+    }
+  }
+  return (
+    <View layout={{ gap: 8 }}>
+      <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>{s.settings.offlineMapTitle(city)}</Text>
+      {failed && <Caption text={s.map.offlineTitle} />}
+      {progress !== undefined ? (
+        <Caption text={s.settings.offlineMapDownloading(Math.round(progress * 100))} />
+      ) : state === 'ready' ? (
+        <>
+          <Caption text={s.settings.offlineMapReady(city)} />
+          <Action title={confirm ? s.settings.offlineMapDeleteTitle : s.settings.offlineMapDelete}
+            onPress={() => {
+              if (!confirm) setConfirm(true);
+              else void deleteOfflineMap(cityId).then(() => setState('missing')).catch(() => setFailed(true));
+            }} />
+          {confirm && <Action title={s.common.cancel} onPress={() => setConfirm(false)} />}
+        </>
+      ) : (
+        <Action title={s.settings.offlineMapDownload} onPress={() => { void download(); }} />
+      )}
+    </View>
+  );
+}
+
+type ResultState = { connections: Connection[]; loading: boolean; issue?: 'rail' | 'local' | 'failed' };
+
+export function Connections() {
+  const { params } = useKilometrRoute<'Connections'>();
+  const route = useRef<RouteQuery>({ ...params, modes: 'all' });
+  const [modeFilter, setModeFilter] = useState<ModeFilter>(params.modes ?? 'all');
+  const [transferFilter, setTransferFilter] = useState<TransferFilter>('all');
+  const s = useStrings();
+  const navigation = useKilometrNavigation();
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<ResultState>({ connections: [], loading: true });
+  const [more, setMore] = useState<'idle' | 'loading' | 'failed' | 'empty'>('idle');
+  const [older, setOlder] = useState<'idle' | 'loading' | 'failed' | 'empty'>('idle');
+  const [filters, setFilters] = useState(false);
+  const [preview, setPreview] = useState<{ connection: Connection; armed: boolean }>();
+  const [choosingTime, setChoosingTime] = useState(false);
+  const [editing, setEditing] = useState<'from' | 'to'>();
+  const [editQuery, setEditQuery] = useState('');
+  const [editResults, setEditResults] = useState<Suggestion[]>([]);
+  const [editLoading, setEditLoading] = useState(false);
+  const [editError, setEditError] = useState(false);
+  const [editSaved, setEditSaved] = useState<Suggestion[]>([]);
+  const [gpsIssue, setGpsIssue] = useState<'outside' | 'unavailable'>();
+  const gpsTicket = useRef(0);
+  const city = useActiveCityId();
+  const [editRecent, setEditRecent] = useState<Suggestion[]>([]);
+  const [liveOnly, setLiveOnly] = useState(false);
+  const revision = useRef(0);
+  const recorded = useRef(false);
+
+  useEffect(() => {
+    if (!editing) return;
+    let valid = true;
+    void SearchService.recent().then((items) => { if (valid) setEditRecent(items); }).catch(() => undefined);
+    void FavoritesService.list().then((items) => { if (valid) setEditSaved(items.map(savedSuggestion)); }).catch(() => undefined);
+    return () => { valid = false; };
+  }, [editing]);
+
+  useEffect(() => {
+    navigation.setOptions({ onAndroidBackPress: filters ? () => setFilters(false)
+      : choosingTime ? () => setChoosingTime(false) : editing ? () => {
+      setEditing(undefined); setEditQuery(''); setEditResults([]);
+    } : undefined });
+  }, [navigation, editing, choosingTime, filters]);
+
+  useEffect(() => {
+    if (!editing) return;
+    setEditError(false);
+    const seq = editQuery.trim();
+    if (!seq) {
+      setEditResults([]);
+      setEditLoading(false);
+      return;
+    }
+    let active = true;
+    setEditLoading(true);
+    void SearchService.search(seq, { lat: route.current.fromLat, lon: route.current.fromLon }, 'nitro-route-sheet', (partial) => {
+      if (active && partial.length) setEditResults(partial);
+    }).then((items) => {
+      if (!active) return;
+      setEditResults(items);
+      setEditLoading(false);
+    }).catch(() => { if (active) { setEditLoading(false); setEditError(true); } });
+    return () => {
+      active = false;
+      SearchService.cancel('nitro-route-sheet');
+    };
+  }, [editing, editQuery]);
+
+  useEffect(() => {
+    let active = true;
+    revision.current++;
+    setMore('idle');
+    setOlder('idle');
+    const query = route.current;
+    const update = (value: ResultState) => { if (active) setResult(value); };
+    function finish(connections: Connection[]) {
+      if (!active) return;
+      update({ connections, loading: false });
+      rememberDeparturePreviews(city, query, connections);
+      if (!recorded.current && connections.length) {
+        recorded.current = true;
+        void recordTripSearch(query.fromLat, query.fromLon, query.fromTitle, {
+          id: query.toId, title: query.toTitle, lat: query.toLat, lon: query.toLon,
+        }, connections[0].durationMin);
+      }
+    }
+    update({ connections: [], loading: true });
+    void (async () => {
+      if (isIntercityRouteQuery(query)) {
+        if (!(await nationalTimetableReady())) {
+          if (!active) return;
+          void ensureNationalTimetable();
+          update({ connections: [], loading: false, issue: 'rail' });
+          return;
+        }
+        const connections = await RoutingService.getConnections(query);
+        finish(connections);
+      } else {
+        const { hasCityDb } = await import('../../src/services/gtfsDatabase');
+        const { getActiveCityIdSync } = await import('../../src/services/cityStore');
+        if (!(await hasCityDb(getActiveCityIdSync()))) {
+          update({ connections: [], loading: false, issue: 'local' });
+          return;
+        }
+        const connections = await RoutingService.getConnections(query, (partial) => {
+          update({ connections: partial, loading: true });
+        });
+        finish(connections);
+      }
+    })().catch(() => update({ connections: [], loading: false, issue: 'failed' }));
+    return () => { active = false; revision.current++; };
+  }, [retry]);
+
+  async function selectGpsOrigin() {
+    const ticket = ++gpsTicket.current;
+    try {
+      if (!(await requestForegroundPermissionsAsync()).granted) {
+        if (ticket === gpsTicket.current) setGpsIssue('unavailable');
+        return;
+      }
+      const fix = await LocationService.getCurrentLocation({ force: true });
+      if (ticket !== gpsTicket.current) return;
+      if (isDefaultLocation(fix, city)) {
+        setGpsIssue('unavailable');
+        return;
+      }
+      if (isOutsideServiceArea(fix.lat, fix.lon)) {
+        setGpsIssue('outside');
+        return;
+      }
+      recorded.current = false;
+      changeQuery({ fromId: fix.stopId ? 'stop-' + fix.stopId : 'gps', fromTitle: fix.title,
+        fromLat: fix.lat, fromLon: fix.lon, boardedTrip: undefined });
+    } catch {
+      if (ticket === gpsTicket.current) setGpsIssue('unavailable');
+    }
+  }
+
+  function changeQuery(value: Partial<RouteQuery>) {
+    gpsTicket.current++;
+    setGpsIssue(undefined);
+    route.current = { ...route.current, ...value };
+    setRetry((count) => count + 1);
+  }
+
+  async function loadMore(earlier: boolean) {
+    const { connections, loading } = result;
+    if (loading || !connections.length || more === 'loading' || older === 'loading') return;
+    const ticket = revision.current;
+    const setStatus = earlier ? setOlder : setMore;
+    const query = route.current;
+    setStatus('loading');
+    try {
+      const result = earlier && query.arriveBySec === undefined
+        ? await loadEarlierConnections(connections, (departureTimeSec, searchAheadSec) =>
+          RoutingService.getConnections({ ...query, departureTimeSec, searchAheadSec }), () => revision.current !== ticket)
+        : mergeConnections(connections, await RoutingService.getConnections({
+          ...query,
+          departureTimeSec: query.arriveBySec === undefined ? connections.at(-1)!.departureSec + 60 : undefined,
+          arriveBySec: query.arriveBySec === undefined ? undefined
+            : Math.min(...connections.map((connection) => connection.arrivalSec ?? connection.departureSec + connection.durationMin * 60)) - 1,
+        }));
+      if (ticket !== revision.current) return;
+      setStatus(result?.added ? 'idle' : 'empty');
+      if (result?.added) setResult({ connections: result.list, loading: false });
+    } catch {
+      if (ticket === revision.current) setStatus('failed');
+    }
+  }
+
+  const [focused, setFocused] = useState(false);
+  const [delays, setDelays] = useState(() => liveTracker.getTripDelays());
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    const origin = consumePendingBoardedOrigin('routes')?.origin;
+    if (origin && origin.currentLat != null && origin.currentLon != null) {
+      recorded.current = false;
+      changeQuery({ fromId: origin.tripId, fromTitle: s.routes.boardedOriginLabel(origin.line, origin.direction ?? ''),
+        fromLat: origin.currentLat, fromLon: origin.currentLon, boardedTrip: origin });
+    }
+    liveTracker.acquire();
+    const refresh = () => setDelays(liveTracker.getLiveState() === 'stale' ? new Map() : liveTracker.getTripDelays());
+    const unsubscribe = liveTracker.subscribe(refresh);
+    refresh();
+    return () => { gpsTicket.current++; setFocused(false); unsubscribe(); liveTracker.release(); };
+  }, [s]));
+  const liveConnections = useRailLiveConnections(result.connections, delays, focused);
+  const walkMps = useWalkSpeedMps();
+  const thresholds = useTransferThresholds();
+  const modes = useMemo(() => availableTransitModes(result.connections), [result.connections]);
+  useEffect(() => {
+    if (modeFilter !== 'all' && modes.length && !modes.includes(modeFilter)) setModeFilter('all');
+  }, [modes, modeFilter]);
+  const groups = useMemo(() => groupConnections(
+    filterConnections(liveConnections, transferFilter, liveOnly, modeFilter), walkMps, thresholds,
+  ), [liveConnections, transferFilter, liveOnly, modeFilter, walkMps, thresholds]);
+
+  function openConnection(group: ConnectionGroup, connection: Connection) {
+    rememberPlannedConnection(connection);
+    navigation.push('Connection', { connection, options: group.options });
+  }
+
+  const query = route.current;
+  const railReady = useCallback(() => setRetry((value) => value + 1), []);
+  const filterCount = Number(modeFilter !== 'all') + Number(transferFilter !== 'all') + Number(liveOnly);
+
+  function reverse() {
+    recorded.current = false;
+    setEditing(undefined);
+    changeQuery({
+      fromId: query.toId, fromTitle: query.toTitle, fromLat: query.toLat, fromLon: query.toLon,
+      toId: query.fromId, toTitle: query.fromTitle, toLat: query.fromLat, toLon: query.fromLon,
+      boardedTrip: undefined,
+    });
+  }
+
+  return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader title={s.routes.title} back={navigation.goBack}>
+        {result.connections.length > 0 && !result.loading && (
+          <View layout={{ paddingHorizontal: 10, paddingVertical: 5 }}>
+            <Text fontSize={12} fontWeight="bold" color={scheme.onSurface}>
+              {s.connection.connections(groups.length)}
+            </Text>
+          </View>
+        )}
+      </ScreenHeader>
+      <Page horizontal={16} gap={10} top={2}>
+        <RouteControls query={query} filterCount={filterCount} onReverse={reverse}
+          onEdit={(field) => {
+            setChoosingTime(false);
+            setFilters(false);
+            setEditQuery('');
+            setEditResults([]);
+            setEditing(editing === field ? undefined : field);
+          }}
+          onTime={() => {
+            setEditing(undefined);
+            setFilters(false);
+            setChoosingTime(!choosingTime);
+          }}
+          onFilters={() => {
+            setEditing(undefined);
+            setChoosingTime(false);
+            setFilters(!filters);
+          }} />
+        {gpsIssue && <Action icon="location-off" onPress={() => setEditing('from')}
+          title={gpsIssue === 'outside' ? s.home.gpsBlockedTitle : s.routes.gpsFailTitle}
+          detail={gpsIssue === 'outside' ? s.home.gpsBlockedBodyUnknown(s.city.gen(city)) : s.routes.gpsFailBody} />}
+        {result.loading && <Caption text={s.routes.searching} />}
+        {result.issue === 'failed' && <Action title={s.common.retry} detail={s.routes.calcFail} onPress={() => setRetry(retry + 1)} />}
+        {result.issue === 'rail' && <RailDownload onReady={railReady} />}
+        {result.issue === 'local' && (
+          <Action title={s.routes.downloadAction}
+            detail={s.routes.noTimetable}
+            onPress={() => navigation.push('Timetable')} />
+        )}
+        {!result.loading && !result.issue && !result.connections.length && (isIntercityRouteQuery(query)
+          ? <Action icon="train" title={s.intercity.noTrainsTitle} detail={s.intercity.noTrainsHint} onPress={() => setChoosingTime(true)} />
+          : <Caption text={s.routes.emptyNone} />)}
+        {filterCount > 0 && result.connections.length > 0 && !groups.length && <Caption text={s.routes.emptyFiltered} />}
+        {result.connections.length > 0 && !result.loading && route.current.arriveBySec === undefined && older !== 'empty' && (
+          <LoadMorePill icon="expand-less"
+            title={older === 'loading' ? s.routes.earlierLoading
+              : older === 'failed' ? s.routes.earlierRetry : s.routes.earlierAction}
+            disabled={older === 'loading' || more === 'loading'} onPress={() => { void loadMore(true); }} />
+        )}
+        {groups.map((group, index) => (
+          <Reveal key={group.key} index={index} y={16}>
+            <ConnectionCard connection={group.primary} onPress={() => openConnection(group, group.primary)}
+              onPreview={(phase) => {
+                if (phase === 'show' || phase === 'arm') setPreview({ connection: group.primary, armed: phase === 'arm' });
+                else {
+                  setPreview(undefined);
+                  if (phase === 'open') openConnection(group, group.primary);
+                }
+              }}
+              alternatives={group.alternatives} onSelect={(connection) => openConnection(group, connection)} />
+          </Reveal>
+        ))}
+        {result.connections.length > 0 && !result.loading && more !== 'empty' && (
+          <LoadMorePill icon="expand-more"
+            title={more === 'loading' ? s.routes.loadingMore : route.current.arriveBySec === undefined ? s.leg.swapLater : s.routes.earlierAction}
+            disabled={more === 'loading' || older === 'loading'} onPress={() => { void loadMore(false); }} />
+        )}
+      </Page>
+      {preview && <ConnectionPeek connection={preview.connection} armed={preview.armed} />}
+      {choosingTime && <TripTime onCancel={() => setChoosingTime(false)}
+        selected={query.arriveBySec !== undefined ? { mode: 'arrival', seconds: query.arriveBySec }
+          : query.departureTimeSec !== undefined ? { mode: 'departure', seconds: query.departureTimeSec } : undefined}
+        onConfirm={({ mode, seconds }) => {
+          setChoosingTime(false);
+          changeQuery({ departureTimeSec: mode === 'departure' ? seconds : undefined,
+            arriveBySec: mode === 'arrival' ? seconds : undefined });
+        }} />}
+      {filters && <RouteFiltersPanel
+        mode={modeFilter} modes={modes} transfer={transferFilter} liveOnly={liveOnly}
+        resultCount={groups.length} onMode={setModeFilter} onTransfers={setTransferFilter} onLiveOnly={setLiveOnly}
+        onReset={() => { setLiveOnly(false); setModeFilter('all'); setTransferFilter('all'); }}
+        onClose={() => setFilters(false)} />}
+      {editing && (
+        <SearchSheet key={editing}
+          query={editQuery}
+          loading={editLoading}
+          error={editError}
+          results={editResults}
+          recent={editing === 'from' && gpsIssue !== 'outside' ? [
+            { id: '__gps', title: s.home.gpsTitle, address: s.routes.gpsAddress, kind: 'history', lat: 0, lon: 0 }, ...editRecent,
+          ] : editRecent}
+          savedQuick={editSaved}
+          onOpenLiveMap={editing === 'from' ? () => {
+            setEditing(undefined);
+            navigation.push('LiveMap', { returnTo: 'routes' });
+          } : undefined}
+          placeholder={editing === 'from' ? s.home.searchPlaceholderFrom : s.home.searchPlaceholderTo}
+          originTitle={editing === 'to' ? query.fromTitle : undefined}
+          onQuery={setEditQuery}
+          onClose={() => { setEditing(undefined); setEditQuery(''); setEditResults([]); }}
+          onSelect={(place) => {
+            if (place.id === '__gps') {
+              setEditing(undefined);
+              setEditQuery('');
+              setEditResults([]);
+              void selectGpsOrigin();
+              return;
+            }
+            recorded.current = false;
+            void SearchService.recordRecent(place).catch(() => undefined);
+            changeQuery(editing === 'from'
+              ? { fromId: place.id, fromTitle: place.title, fromLat: place.lat, fromLon: place.lon, boardedTrip: undefined }
+              : { toId: place.id, toTitle: place.title, toLat: place.lat, toLon: place.lon });
+            setEditing(undefined);
+            setEditQuery('');
+            setEditResults([]);
+          }}
+        />
+      )}
+    </View>
+  );
+}
+
+function LoadMorePill({ icon, title, disabled, onPress }: {
+  icon: IconName;
+  title: string;
+  disabled?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable label={title} disabled={disabled} onPress={onPress}
+      layout={{ alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 46, paddingHorizontal: 18, borderWidth: 0.5 }}
+      style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: shape.full, opacity: disabled ? 0.6 : 1 }}>
+      <Icon name={icon} size={18} color={scheme.onSurfaceVariant} />
+      <Text fontSize={15} fontWeight="semibold" color={scheme.onSurface}>{title}</Text>
+    </Pressable>
+  );
+}
+
+function RouteFiltersPanel({ mode, modes, transfer, liveOnly, resultCount, onMode, onTransfers, onLiveOnly, onReset, onClose }: {
+  mode: ModeFilter;
+  modes: ModeFilter[];
+  transfer: TransferFilter;
+  liveOnly: boolean;
+  resultCount: number;
+  onMode: (mode: ModeFilter) => void;
+  onTransfers: (value: TransferFilter) => void;
+  onLiveOnly: (value: boolean) => void;
+  onReset: () => void;
+  onClose: () => void;
+}) {
+  const s = useStrings();
+  const labels = { all: s.routesFilters.allVehicles, tram: s.settings.modeTram, bus: s.settings.modeBus,
+    train: s.settings.modeTrain, cable: s.settings.modeCable, trolleybus: s.settings.modeTrolleybus,
+    subway: s.settings.modeSubway, walk: s.connection.walkLeg };
+  const activeCount = Number(mode !== 'all') + Number(transfer !== 'all') + Number(liveOnly);
+  const done = `${s.routesFilters.done} · ${s.connection.connections(resultCount)}`;
+  return (
+    <RouteSheet height={526 + Math.max(0, Math.ceil((modes.length - 2) / 2)) * 52}
+      action={done} onClose={onClose} onConfirm={onClose} header={
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <IconWell icon="tune" size={32} iconSize={17} background={scheme.primaryContainer} color={scheme.onPrimaryContainer} />
+        <Text fontSize={20} fontWeight="bold" layout={{ flex: 1 }} color={scheme.onSurface}>{s.routesFilters.title}</Text>
+        {activeCount > 0 && (
+          <Pressable label={s.routesFilters.resetA11y} onPress={onReset}
+            layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 }}
+            style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
+            <Text fontSize={type.labelMedium.fontSize} fontWeight="bold" color={scheme.onSecondaryContainer}>{s.routesFilters.reset}</Text>
+          </Pressable>
+        )}
+        <IconButton icon="close" label={s.routesFilters.closeA11y} onPress={onClose} />
+      </View>}>
+      <Card gap={12} padding={14}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <IconWell icon="layers" size={28} iconSize={15} background={scheme.secondaryContainer} color={scheme.onSecondaryContainer} />
+          <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.routesFilters.vehiclesSection}</Text>
+        </View>
+        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {(['all' as const, ...modes]).map((value) => {
+            const active = mode === value;
+            const label = labels[value];
+            return (
+              <Pressable key={value} label={label} selected={active} onPress={() => onMode(active ? 'all' : value)}
+                layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14 }}
+                style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: shape.full }}>
+                <Icon name={value === 'all' ? 'layers' : modeIcons[value]} size={16}
+                  color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />
+                <Text fontSize={type.labelLarge.fontSize} fontWeight={active ? 'bold' : 'medium'}
+                  color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{label}</Text>
+                {active && <Icon name="check" size={15} color={scheme.onPrimaryContainer} />}
+              </Pressable>
+            );
+          })}
+        </View>
+      </Card>
+      <Card gap={12} padding={14}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <IconWell icon="swap-vert" size={28} iconSize={15} background={scheme.secondaryContainer} color={scheme.onSecondaryContainer} />
+          <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.routesFilters.transfersSection}</Text>
+        </View>
+        <View layout={{ flexDirection: 'row', padding: 4, gap: 2 }}
+          style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.full }}>
+          {(['all', 'max1', 'direct'] as const).map((value) => {
+            const active = transfer === value;
+            const label = value === 'all' ? s.routesFilters.transfersAll
+              : value === 'max1' ? s.routesFilters.transfersMax1 : s.routesFilters.transfersDirect;
+            return (
+              <Pressable key={value} label={label} selected={active} onPress={() => onTransfers(value)}
+                layout={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 }}
+                style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: shape.full }}>
+                <Text fontSize={type.labelMedium.fontSize} fontWeight={active ? 'bold' : 'semibold'} numberOfLines={1}
+                  color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </Card>
+      <Card gap={10} padding={14}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <IconWell icon="sensors" size={38} iconSize={18} background={scheme.secondaryContainer} color={scheme.onSecondaryContainer} />
+          <View layout={{ flex: 1, gap: 2 }}>
+            <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.routesFilters.liveOnly}</Text>
+            <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{s.routesFilters.liveOnlyHint}</Text>
+          </View>
+          <Toggle value={liveOnly} label={s.routesFilters.liveOnly} onChange={onLiveOnly} />
+        </View>
+      </Card>
+    </RouteSheet>
+  );
+}
+
+export function ConnectionDetails() {
+  const { params } = useKilometrRoute<'Connection'>();
+  const { trip } = useTrackedTrip();
+  const [sharing, setSharing] = useState<SharedConnection>();
+  const [ticketConnection, setTicketConnection] = useState<Connection>();
+  const closeTicket = useCallback(() => setTicketConnection(undefined), []);
+  const [selected, setSelected] = useState(params.connection);
+  const [swapped, setSwapped] = useState<Connection>();
+  const [delays, setDelays] = useState(() => liveTracker.getTripDelays());
+  const [focused, setFocused] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const [previewReady, setPreviewReady] = useState(false);
+  const page = useRef<ComponentRef<typeof ScrollView>>(null);
+  const mapPreview = useRef<ViewRef>(null);
+  const scrollIdleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pendingLiveRefresh = useRef(false);
+  const base = useMemo(() => [swapped ?? selected], [selected, swapped]);
+  const [live] = useRailLiveConnections(base, delays, focused);
+  const isTracked = trip && (trip.id === selected.id || trip.id === swapped?.id);
+  const connection = isTracked ? trip.connection : live ?? base[0];
+  const showTicket = connection.legs.some(isTrainLeg);
+  const showProtection = hasTransfer(connection) && !(trip?.sharedJourney && (isTracked || trip.id === connection.id));
+  const railTicket = useRailTicket(ticketConnection ?? (showTicket ? connection : undefined));
+  const { swapStates, swapLeg, retryLeg } = useLegAlternatives({
+    connection, routeKey: selected.id, tripDelays: delays, ready: focused && settled,
+    onApplySwap: (next) => {
+      rememberPlannedConnection(next);
+      setSwapped(next);
+      if (isTracked) void updateTrackedConnection(next, { reason: 'legSwap' }).catch(() => undefined);
+    },
+  });
+  const s = useStrings();
+  const nav = useKilometrNavigation();
+  const city = useActiveCityId();
+  const [saved, setSaved] = useState(false);
+  const alarm = useDepartureAlarm();
+  const currentAlarm = alarm?.connectionId === connection.id ? alarm : null;
+  const openMap = useCallback((stageId?: string) => nav.push('TripMap', { connection, stageId }), [connection, nav]);
+  const checkMapPreview = useCallback(() => {
+    if (!settled || previewReady) return;
+    const viewport = page.current?.getFrameInWindow();
+    const preview = mapPreview.current?.getFrameInWindow();
+    if (viewport?.height && preview?.height && preview.y < viewport.y + viewport.height + 120 &&
+      preview.y + preview.height > viewport.y) setPreviewReady(true);
+  }, [previewReady, settled]);
+  const latestPreviewCheck = useRef(checkMapPreview);
+  latestPreviewCheck.current = checkMapPreview;
+  const stopScrolling = useCallback(() => {
+    if (scrollIdleTimer.current === undefined) return;
+    clearTimeout(scrollIdleTimer.current);
+    scrollIdleTimer.current = undefined;
+    endUiScroll();
+  }, []);
+  const onDetailsScroll = useCallback(() => {
+    if (scrollIdleTimer.current === undefined) beginUiScroll();
+    else clearTimeout(scrollIdleTimer.current);
+    scrollIdleTimer.current = setTimeout(() => {
+      stopScrolling();
+      if (pendingLiveRefresh.current) {
+        pendingLiveRefresh.current = false;
+        const nextDelays = liveTracker.getTripDelays();
+        startTransition(() => setDelays(nextDelays));
+      }
+      latestPreviewCheck.current();
+    }, 110);
+  }, [stopScrolling]);
+  useEffect(() => {
+    if (!focused || !settled || previewReady || scrollIdleTimer.current !== undefined) return;
+    const frame = requestAnimationFrame(checkMapPreview);
+    return () => cancelAnimationFrame(frame);
+  }, [checkMapPreview, focused, previewReady, settled]);
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    // Pierwsze klatki należą do przejścia, zanim uruchomi się mapa i skan rozkładu.
+    const timer = setTimeout(() => setSettled(true), 250);
+    liveTracker.acquire();
+    const refresh = () => {
+      if (scrollIdleTimer.current !== undefined) {
+        pendingLiveRefresh.current = true;
+        return;
+      }
+      const next = liveTracker.getTripDelays();
+      startTransition(() => setDelays(next));
+    };
+    const unsubscribe = liveTracker.subscribe(refresh);
+    refresh();
+    return () => {
+      clearTimeout(timer);
+      setFocused(false);
+      stopScrolling();
+      pendingLiveRefresh.current = false;
+      unsubscribe();
+      liveTracker.release();
+    };
+  }, [stopScrolling]));
+  useEffect(() => {
+    let active = true;
+    setSaved(false);
+    const refresh = () => {
+      void RoutingService.isRouteSaved(connection.id).then((value) => {
+        if (active) setSaved(value);
+      }).catch(() => undefined);
+    };
+    refresh();
+    const unsubscribe = subscribeSavedRoutes(refresh);
+    return () => { active = false; unsubscribe(); };
+  }, [connection.id]);
+  return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader title={s.routeDetails.title} back={nav.goBack}>
+        <IconButton grouped icon="share" label={s.share.title} onPress={() => {
+          try { setSharing(createSharedConnection(connection, city)); }
+          catch { nav.push('LinkError', { title: s.share.title, message: s.share.error }); }
+        }} />
+        {isDepartureAlarmSupported() && connection.legs.some((leg) => leg.mode !== 'walk') &&
+          <IconButton grouped icon="alarm" label={currentAlarm ? s.alarm.edit : s.alarm.set} selected={Boolean(currentAlarm)}
+            onPress={() => nav.push('DepartureAlarm', { connection })} />}
+        <IconButton grouped icon="push-pin" label={saved ? s.home.unpinRouteA11y(connection.toTitle) : s.home.pinRouteA11y(connection.toTitle)}
+          selected={saved} onPress={() => {
+            const toggle = saved ? RoutingService.deleteSavedRoute(connection.id) : RoutingService.saveRoute(connection);
+            void toggle.then(() => setSaved(!saved)).catch(() => undefined);
+          }} />
+      </ScreenHeader>
+      <Page scrollRef={page} onScroll={focused ? onDetailsScroll : undefined}
+        horizontal={14} gap={14} top={4}>
+        <Reveal key={selected.id} y={7}><ConnectionSummary connection={connection} /></Reveal>
+        {currentAlarm && <Action icon="alarm" title={s.alarm.title} detail={s.alarm.ringsAt(currentAlarm.time)} selected
+          onPress={() => nav.push('DepartureAlarm', { connection })} />}
+        {params.options && params.options.length > 1 && <ConnectionVariants options={params.options} selectedId={selected.id}
+          onSelect={(next) => {
+            if (normalizeConnectionId(next.id) === normalizeConnectionId(selected.id)) return;
+            rememberPlannedConnection(next);
+            setSwapped(undefined);
+            setSelected(next);
+          }} />}
+        {(showTicket || showProtection) && <View layout={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
+          {showTicket && <View layout={{ flex: 1, minWidth: 0 }}>
+            <TicketTile connection={connection} ticket={railTicket.ticket} onPress={() => setTicketConnection(connection)} />
+          </View>}
+          {showProtection && <View layout={{ flex: 1, minWidth: 0 }}>
+            <TripTracking guard connection={connection} trackedId={isTracked ? trip.id : undefined} />
+          </View>}
+        </View>}
+        {connection.legs.map((leg, index) => (
+          <LegCard key={leg.id + (leg.tripId ?? '')} leg={leg} legs={connection.legs} index={index}
+            onHeaderPress={leg.line && leg.routeId
+              ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}>
+            <LegAlternatives slot={swapStates.get(leg.id)}
+              onSwap={(direction) => swapLeg(leg.id, direction)} retry={() => retryLeg(leg.id)} />
+          </LegCard>
+        ))}
+        <RouteMapCard connection={connection} onOpenMap={openMap} previewRef={mapPreview} previewReady={previewReady} />
+        {settled && <RouteReliability connection={connection} city={city} />}
+      </Page>
+      {sharing && <ShareSheet journey={sharing} onClose={() => setSharing(undefined)} />}
+      {ticketConnection && <RailTicketPanel connection={ticketConnection} {...railTicket} onClose={closeTicket} sheet />}
+    </View>
+  );
+}
+
+function LegAlternatives({ slot, onSwap, retry }: {
+  slot: LegSwapSlotState | undefined;
+  onSwap: (direction: SwapDirection) => void;
+  retry: () => void;
+}) {
+  const s = useStrings();
+  const t = s.leg;
+  if (slot?.status === 'error') {
+    return (
+      <View>
+        <View layout={{ height: 1 }} style={{ background: scheme.outlineVariant }} />
+        <View layout={{ paddingHorizontal: 14, paddingVertical: 10 }}
+          style={{ background: scheme.surfaceContainerLow }}>
+          <Pressable label={t.swapRetry} onPress={retry} layout={{ minHeight: 44, justifyContent: 'center' }}>
+            <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.primary}>{t.swapRetry}</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+  if (slot?.status !== 'ready' && slot?.status !== 'loading') return null;
+  const earlier = Boolean(slot?.hasEarlier || slot?.canLoadMoreEarlier);
+  const later = Boolean(slot?.hasLater || slot?.canLoadMoreLater);
+  if (slot?.status === 'ready' && !earlier && !later) return null;
+  const badge = (alt: LegSwapSlotState['earlierAlt']) => {
+    if (!alt) return null;
+    const { bg, fg, normalizedLine } = resolveLineBadgeIdentity({ mode: alt.mode, line: alt.line, compact: true });
+    return <View layout={{ paddingHorizontal: 6, paddingVertical: 2 }} style={{ background: bg, cornerRadius: 4 }}>
+      <Text fontSize={10} fontWeight="bold" numberOfLines={1} color={fg}>{normalizedLine}</Text>
+    </View>;
+  };
+  const earlierTime = slot?.earlierAlt ? secondsToTimeString(slot.earlierAlt.effectiveDepartureSec) : undefined;
+  const laterTime = slot?.laterAlt ? secondsToTimeString(slot.laterAlt.effectiveDepartureSec) : undefined;
+  return (
+    <View>
+      <View layout={{ height: 1 }} style={{ background: scheme.outlineVariant }} />
+      <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 8 }}
+        style={{ background: scheme.surfaceContainerLow }}>
+        <Pressable label={t.swapEarlier} disabled={!earlier || Boolean(slot?.loadingDirection)} onPress={() => onSwap('earlier')}
+          layout={{ flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 6 }}
+          style={{ opacity: earlier ? 1 : 0.36 }}>
+          <Icon name="chevron-left" size={15} color={scheme.onSurfaceVariant} />
+          <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>{t.swapEarlier}</Text>
+          {badge(slot.earlierAlt)}
+          {earlierTime && <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{earlierTime}</Text>}
+        </Pressable>
+        <View layout={{ width: 1, height: 18 }} style={{ background: scheme.outlineVariant }} />
+        <Pressable label={t.swapLater} disabled={!later || Boolean(slot?.loadingDirection)} onPress={() => onSwap('later')}
+          layout={{ flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 5, paddingHorizontal: 6 }}
+          style={{ opacity: later ? 1 : 0.36 }}>
+          {laterTime && <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{laterTime}</Text>}
+          {badge(slot.laterAlt)}
+          <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>{t.swapLater}</Text>
+          <Icon name="chevron-right" size={15} color={scheme.onSurfaceVariant} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function SavedTripCard({ item, active }: { item: SavedRoute; active: boolean }) {
+  const nav = useKilometrNavigation();
+  const preview = useMemo(() => departurePreview(item.connection, item.savedAt), [item.connection, item.savedAt]);
+  const now = Date.now();
+  return <ConnectionCard connection={item.connection} onPress={() => nav.push('Connection', { connection: item.connection })}
+    departurePill={preview && preview.leaveBy >= now - 30_000 && preview.boardingAt <= now + 3 * 3600_000
+      ? { previews: [preview], active } : undefined} />;
+}
+
+export function SavedTrips() {
+  const s = useStrings();
+  const nav = useKilometrNavigation();
+  const [items, setItems] = useState<SavedRoute[]>([]);
+  const [active, setActive] = useState(false);
+  useFocusEffect(useCallback(() => {
+    setActive(true);
+    return () => setActive(false);
+  }, []));
+  useEffect(() => {
+    const refresh = () => { void RoutingService.getSavedRoutes().then(setItems).catch(() => undefined); };
+    refresh();
+    return nav.addListener('focus', refresh);
+  }, [nav]);
+  return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.home.tabSaved} back={nav.goBack} />
+      <Page horizontal={14} gap={10}>
+        {!items.length && <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />}
+        {items.map((item) => (
+          <SavedTripCard key={item.id} item={item} active={active} />
+        ))}
+      </Page>
+    </View>
+  );
+}

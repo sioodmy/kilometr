@@ -24,7 +24,6 @@ jobs:
       APP_VERSION: ${{ inputs.version }}
       FDROID_BUILD: '1'
       BUILD_NUMBER: '1'
-      EXPO_NO_TELEMETRY: '1'
     steps:
       - name: Validate F-Droid version input
         run: |
@@ -49,70 +48,15 @@ jobs:
           npm run check:permission-gate
           node --test scripts/check-android-version-code.test.mjs
 
-      - name: Prebuild & verify F-Droid configuration
+      - name: Build and verify unsigned Nitro APK
+        env:
+          APK_NAME: app-release-unsigned.apk
         run: |
-          set -euo pipefail
-          npm run prebuild:fdroid
-          npm run check:fdroid
-
-      - name: Tune Gradle for CI
-        run: |
-          set -euo pipefail
-          GP=android/gradle.properties
-          printf '\n' >> "$GP"
-          cat >> "$GP" <<'EOF'
-          org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8
-          org.gradle.caching=true
-          EOF
-
-      - name: Build unsigned APK
-        working-directory: android
-        run: |
-          ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64,x86 \
-            -x lint --no-daemon --console=plain --stacktrace
-
-      - name: Verify unsigned APK, manifest, ABIs and dependencies
-        run: |
-          set -euo pipefail
-          APK=android/app/build/outputs/apk/release/app-release-unsigned.apk
-          if [ ! -f "$APK" ]; then
-            echo "::error::Nie znaleziono $APK"
-            exit 1
-          fi
-
-          "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/aapt" dump permissions "$APK" > "$RUNNER_TEMP/permissions.txt"
-          npm run check:android-permissions -- "$RUNNER_TEMP/permissions.txt"
-
-          if "${ANDROID_HOME}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner" verify "$APK" 2>/dev/null; then
-            echo '::error::APK F-Droid musi być niepodpisane.'
-            exit 1
-          fi
-
-          python3 - "$APK" <<'PY'
-          import json
-          import os
-          import sys
-          import zipfile
-
-          with zipfile.ZipFile(sys.argv[1]) as apk:
-              embedded = json.loads(apk.read('assets/app.config'))
-              assert embedded['version'] == os.environ['APP_VERSION'], (
-                  f"Nieprawidłowa wersja w assets/app.config: {embedded.get('version')}"
-              )
-              abis = {
-                  path.split('/')[1]
-                  for path in apk.namelist()
-                  if path.startswith('lib/') and path.endswith('/libkilometr_raptor.so')
-              }
-          expected = {'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'}
-          assert abis == expected, f'Niepełne architektury silnika RAPTOR: {abis}'
-          print(f'F-Droid APK OK: version={os.environ["APP_VERSION"]}, arch={sorted(abis)}')
-          PY
-
-          cd android
-          ./gradlew :app:dependencies --configuration releaseRuntimeClasspath --console=plain > "$RUNNER_TEMP/dependencies.txt"
-          if grep -E 'com\.google\.(firebase|android\.gms)|com\.android\.installreferrer' "$RUNNER_TEMP/dependencies.txt"; then
-            echo '::error::W APK pozostały zależności Google.'
+          bash scripts/build-nitro-android.sh apk all fdroid-dist
+          KilometrNitro/android/gradlew -p KilometrNitro/android :app:dependencies \
+            --configuration releaseRuntimeClasspath --console=plain > "$RUNNER_TEMP/dependencies.txt"
+          if grep -Eq 'com\.google\.(android\.gms|firebase)|com\.android\.installreferrer' "$RUNNER_TEMP/dependencies.txt"; then
+            echo "::error::Wykryto GMS, Firebase lub Install Referrer w APK F-Droid."
             exit 1
           fi
 
@@ -120,6 +64,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kilometr-fdroid-unsigned
-          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          path: fdroid-dist/*
           if-no-files-found: error
           retention-days: 30

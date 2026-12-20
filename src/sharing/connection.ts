@@ -4,7 +4,8 @@ import type { ShareStrings } from '../i18n/share/pl';
 import type { Connection, LegMode } from '../types/models';
 import { decodePath, encodePath } from './geometry';
 
-const SHARE_BASE_URL = 'https://kilometr.app/t';
+export const shareDomain = 'kilometr.app';
+const SHARE_BASE_URL = 'https://' + shareDomain + '/t';
 const EPOCH_2026_MS = Date.UTC(2026, 0, 1);
 const DAY_MS = 86_400_000;
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';

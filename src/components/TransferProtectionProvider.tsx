@@ -14,6 +14,7 @@ import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { ArrowRight, ShieldAlert, X } from './icons';
+import { sanitizeFreshness } from '../services/notifications/transferPresentation';
 import { useStrings } from '../i18n';
 import { scheme } from '../theme/tokens';
 import { useCurrentLocation } from '../services/currentLocation';
@@ -21,7 +22,6 @@ import { useTrackedTrip } from '../services/notifications/useTrackedTrip';
 import { usesNativeTransferProtection } from '../services/notifications/module';
 import {
   hasTransfer,
-  type TransferProtectionState,
 } from '../services/notifications/transferTypes';
 import {
   formatSlackLabel,
@@ -37,58 +37,10 @@ const TransferProtectionSheet = lazy(() =>
 const OpenTransfer = createContext<() => void>(() => {});
 export const useTransferProtection = () => useContext(OpenTransfer);
 
-const STALE_ALERT_MS = 90_000;
-const STABLE_STATUSES = new Set([
-  'preparing',
-  'waiting',
-  'safe',
-  'changed',
-  'conductor',
-  'complete',
-]);
-
 function ForegroundLocation() {
   // Przesiadka wymaga dokładnego GPS, bo liczy się dojście do słupka.
   useCurrentLocation(true, true);
   return null;
-}
-
-function sanitizeFreshness(
-  transfer: TransferProtectionState | undefined,
-  now: number,
-): TransferProtectionState | undefined {
-  if (!transfer) return undefined;
-  const ageMs = now - transfer.updatedAt;
-  if (ageMs > STALE_ALERT_MS && !STABLE_STATUSES.has(transfer.status)) {
-    return {
-      ...transfer,
-      status: 'unavailable',
-      alternative: undefined,
-      alternatives: undefined,
-    };
-  }
-  const freshAlts = (
-    transfer.alternatives && transfer.alternatives.length > 0
-      ? transfer.alternatives
-      : transfer.alternative
-        ? [transfer.alternative]
-        : []
-  ).filter((alt) => alt.validUntil > now);
-  if (transfer.status === 'alternative' && freshAlts.length === 0) {
-    return {
-      ...transfer,
-      alternative: undefined,
-      alternatives: undefined,
-    };
-  }
-  if (freshAlts.length > 0) {
-    return {
-      ...transfer,
-      alternative: freshAlts[0],
-      alternatives: freshAlts,
-    };
-  }
-  return transfer;
 }
 
 export function TransferProtectionProvider({ children }: { children: ReactNode }) {

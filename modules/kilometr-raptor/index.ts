@@ -24,7 +24,6 @@ type NativeKilometrRaptorModule = {
   runQuerySync(packedQuery: Uint8Array): Uint8Array | null;
   hasFootTileSync(tx: number, ty: number): boolean;
   loadFootTileSync(tx: number, ty: number, mvtBytes: Uint8Array): boolean;
-  loadFootTileFromPackSync(tx: number, ty: number): boolean;
   clearFootTilesSync(): void;
   routeFootSync(packedReq: Uint8Array): Uint8Array | null;
   invokeSync(cmd: number, payload: Uint8Array): Uint8Array | null;
@@ -67,6 +66,11 @@ let wasmInitPromise: Promise<WasmExports | null> | null = null;
 const nativeLoadedNetIds = new Set<number>();
 const nativeInflightLoads = new Map<number, Promise<boolean>>();
 const wasmLoadedNetIds = new Set<number>();
+
+/** @public Host NitroUI dostarcza własną warstwę natywną. */
+export function installNativeRaptorRuntime(runtime: NativeKilometrRaptorModule): void {
+  cachedNative = runtime;
+}
 
 function getNativeModule(): NativeKilometrRaptorModule | null {
   if (cachedNative !== undefined) return cachedNative;

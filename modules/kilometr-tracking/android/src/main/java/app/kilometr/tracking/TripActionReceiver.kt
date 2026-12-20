@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.app.NotificationManager
-import expo.modules.notifications.service.delegates.ExpoSchedulingDelegate
 
 /**
  * Przycisk „Zakończ" pod powiadomieniem.
@@ -42,10 +41,7 @@ class TripActionReceiver : BroadcastReceiver() {
 internal object TripAlerts {
   fun cancel(context: Context) {
     try {
-      val scheduler = ExpoSchedulingDelegate(context)
-      val ids = scheduler.getAllScheduledNotifications()
-        .map { it.identifier }.filter { it.startsWith("kilometr.alert.") }
-      scheduler.removeScheduledNotifications(ids)
+      runCatching { TripAlertScheduler.cancel(context) }
       val manager = context.getSystemService(NotificationManager::class.java)
       for (notification in manager.activeNotifications) {
         if (notification.tag?.startsWith("kilometr.alert.") == true || notification.tag == "kilometr.tracking.v2") {

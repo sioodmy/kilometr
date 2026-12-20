@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "journeylinks"
+  ],
+  "apple": {
+    "moduleName": "JourneyLinks"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "journeylinks"
+    ],
+    "cxxLibName": "JourneyLinks"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

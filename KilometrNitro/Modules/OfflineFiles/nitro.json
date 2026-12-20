@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "offlinefiles"
+  ],
+  "apple": {
+    "moduleName": "OfflineFiles"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "offlinefiles"
+    ],
+    "cxxLibName": "OfflineFiles"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

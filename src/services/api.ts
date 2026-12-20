@@ -20,8 +20,7 @@ import {
   findCachedConnection,
 } from './offlineCache';
 import { hasSeenOnboarding } from './onboarding';
-import type { PlanOptions } from './routing/engine';
-import { isOutsideServiceArea } from './serviceArea';
+import { needsIntercity, toPlanOptions } from './routing/query';
 import { getCurrentLocationSnapshot, seedCurrentLocation } from './currentLocation';
 import { normalizeConnectionId } from './routing/connectionIdentity';
 import { distanceMeters } from '../gtfs/geo';
@@ -100,7 +99,8 @@ let lastReverseGeo: {
 const REVERSE_GEO_TTL_MS = 5 * 60 * 1000;
 const REVERSE_GEO_RADIUS_M = 80;
 
-async function resolveLocation(lat: number, lon: number, accuracyM?: number | null): Promise<LocationResult> {
+/** @public Wspólny resolver pozycji dla hosta NitroUI. */
+export async function resolveLocation(lat: number, lon: number, accuracyM?: number | null): Promise<LocationResult> {
   const seq = ++cacheWriteSeq;
   const activeCity = activeCityDef();
   const fallback = defaultLocationForCity(activeCity.id);
@@ -372,7 +372,7 @@ export function isIntercityRouteQuery(query: {
   toId?: string;
   trainsEnabled?: boolean;
 }): boolean {
-  return needsIntercity(query as RouteQuery);
+  return needsIntercity(query);
 }
 
 // Serializuje read-modify-write zapisanych tras: dwa równoległe zapisy nie mogą
@@ -382,53 +382,6 @@ function withRoutesLock<T>(fn: () => Promise<T>): Promise<T> {
   const run = routesLock.then(fn, fn);
   routesLock = run.catch(() => {});
   return run;
-}
-
-/**
- * Czy podróż wymaga planera między miastami (noga kolejowa z bazy `polska`):
- * cel to ogólnopolska stacja kolejowa albo punkt/stacja poza strefą miasta,
- * albo zaczynamy poza strefą (dojazd "z najbliższej stacji"). Stacja w
- * granicach aktywnego miasta zostaje na zwykłym wyszukiwaniu (KD siedzi
- * w bazie miasta i dojazd tramwajem liczy ten sam silnik).
- */
-function needsIntercity(query: RouteQuery): boolean {
-  // Wyłączone pociągi w ustawieniach = nie planujemy kolei między miastami.
-  if (query.trainsEnabled === false) return false;
-  const destOutside = isOutsideServiceArea(query.toLat, query.toLon);
-  const originOutside = query.boardedTrip ? false : isOutsideServiceArea(query.fromLat, query.fromLon);
-  // stop-pl: w mieście + start spoza (planReverse) też wymaga planera kolejowego.
-  if (query.toId?.startsWith('stop-pl:')) return destOutside || originOutside;
-  return destOutside || originOutside;
-}
-
-function toPlanOptions(query: RouteQuery, onProgress?: (partial: Connection[]) => void): PlanOptions {
-  return {
-    fromId: query.fromId,
-    fromTitle: query.fromTitle,
-    fromLat: query.fromLat,
-    fromLon: query.fromLon,
-    toTitle: query.toTitle,
-    toLat: query.toLat,
-    toLon: query.toLon,
-    toId: query.toId,
-    departureTimeSec: query.departureTimeSec,
-    arriveBySec: query.arriveBySec,
-    maxTransfers: query.maxTransfers,
-    modes: query.modes,
-    minTransferSec: query.minTransferSec,
-    trainsEnabled: query.trainsEnabled,
-    cableEnabled: query.cableEnabled,
-    allowedTransferModes: query.allowedTransferModes,
-    trainMinTransferSec: query.trainMinTransferSec,
-    maxWalkM: query.maxWalkM,
-    walkSpeedMps: query.walkSpeedMps,
-    searchAheadSec: query.searchAheadSec,
-    anchorStopId: query.anchorStopId,
-    anchorStopLat: query.anchorStopLat,
-    anchorStopLon: query.anchorStopLon,
-    boardedTrip: query.boardedTrip,
-    onProgress,
-  };
 }
 
 export const RoutingService: IRoutingService = {

@@ -7,108 +7,12 @@
 // a nie dekoracja.
 import { Platform, StyleSheet } from 'react-native';
 
-export type SchemeKey =
-  | 'primary'
-  | 'onPrimary'
-  | 'primaryContainer'
-  | 'onPrimaryContainer'
-  | 'secondary'
-  | 'onSecondary'
-  | 'secondaryContainer'
-  | 'onSecondaryContainer'
-  | 'tertiary'
-  | 'onTertiary'
-  | 'tertiaryContainer'
-  | 'onTertiaryContainer'
-  | 'error'
-  | 'onError'
-  | 'errorContainer'
-  | 'onErrorContainer'
-  | 'surface'
-  | 'onSurface'
-  | 'onSurfaceVariant'
-  | 'surfaceDim'
-  | 'surfaceBright'
-  | 'surfaceContainerLowest'
-  | 'surfaceContainerLow'
-  | 'surfaceContainer'
-  | 'surfaceContainerHigh'
-  | 'surfaceContainerHighest'
-  | 'outline'
-  | 'outlineVariant'
-  | 'inverseSurface'
-  | 'inverseOnSurface'
-  | 'inversePrimary'
-  | 'scrim'
-  | 'success'
-  | 'onSuccess'
-  | 'successContainer'
-  | 'onSuccessContainer'
-  | 'warning'
-  | 'onWarning'
-  | 'warningContainer'
-  | 'onWarningContainer';
+import type { SchemeKey } from './material';
+import { onSchemeChanged, scheme } from './scheme';
 
-export const scheme: Record<SchemeKey, string> = {
-  // Primary (vibrant teal in dark mode for high accessibility and contrast)
-  primary: '#5CDBBE',
-  onPrimary: '#003831',
-  primaryContainer: '#005047',
-  onPrimaryContainer: '#7DF8DE',
+export { defaultScheme, shape, type, type SchemeKey } from './material';
 
-  // Secondary (teal-tinted slate for secondary containers & chips)
-  secondary: '#B1CCC5',
-  onSecondary: '#1C3530',
-  secondaryContainer: '#334B46',
-  onSecondaryContainer: '#CDE8E1',
-
-  // Tertiary (atmospheric blue tone for transit links and waypoints)
-  tertiary: '#A5CCE8',
-  onTertiary: '#07354B',
-  tertiaryContainer: '#244C63',
-  onTertiaryContainer: '#C4E7FF',
-
-  // Error (M3 standard dark)
-  error: '#FFB4AB',
-  onError: '#690005',
-  errorContainer: '#93000A',
-  onErrorContainer: '#FFDAD6',
-
-  // Surface scale (M3 dark elevation surfaces: deep obsidian with subtle cool undertones)
-  surface: '#111414',
-  onSurface: '#E0E3E1',
-  onSurfaceVariant: '#BFC9C5',
-  surfaceDim: '#0E1513',
-  surfaceBright: '#373A39',
-  surfaceContainerLowest: '#0C0F0E',
-  surfaceContainerLow: '#171D1C',
-  surfaceContainer: '#1B2120',
-  surfaceContainerHigh: '#252B2A',
-  surfaceContainerHighest: '#303635',
-
-  // Outline & borders
-  outline: '#899390',
-  outlineVariant: '#3F4946',
-
-  // Inverse
-  inverseSurface: '#DEE4E1',
-  inverseOnSurface: '#2B3230',
-  inversePrimary: '#006A5F',
-  scrim: '#000000',
-
-  // Semantic transit statuses (tonal dark mode)
-  success: '#7DD895',
-  onSuccess: '#003914',
-  successContainer: '#005321',
-  onSuccessContainer: '#98F5AF',
-
-  warning: '#FFB957',
-  onWarning: '#452B00',
-  warningContainer: '#633F00',
-  onWarningContainer: '#FFDDB5',
-};
-
-export const defaultScheme: Readonly<Record<SchemeKey, string>> = { ...scheme };
+export { colors, scheme } from './scheme';
 
 // Kopia zachowuje kolory źródłowe także po wielokrotnej zmianie palety.
 type StyleSheetLike = Record<string, Record<string, unknown> | undefined>;
@@ -234,84 +138,7 @@ function repaintStyles(next: Record<SchemeKey, string>): void {
   }
 }
 
-// ─── Back-compat aliases ─────────────────────────────────────────────
-type ColorKey =
-  | 'bg'
-  | 'card'
-  | 'ink'
-  | 'muted'
-  | 'faint'
-  | 'line'
-  | 'primary'
-  | 'primaryDark'
-  | 'primarySoft'
-  | 'accent'
-  | 'accentSoft'
-  | 'success'
-  | 'successSoft'
-  | 'danger'
-  | 'dangerSoft'
-  | 'warning'
-  | 'warningSoft'
-  | 'lineTram'
-  | 'lineBus'
-  | 'lineNight'
-  | 'walk';
-
-export const colors: Record<ColorKey, string> = {
-  bg: scheme.surface,
-  card: scheme.surfaceContainer,
-  ink: scheme.onSurface,
-  muted: scheme.onSurfaceVariant,
-  faint: '#6E7875',
-  line: scheme.outlineVariant,
-  primary: scheme.primary,
-  primaryDark: '#005047',
-  primarySoft: scheme.secondaryContainer,
-  accent: scheme.tertiary,
-  accentSoft: scheme.tertiaryContainer,
-  success: scheme.success,
-  successSoft: scheme.successContainer,
-  danger: scheme.error,
-  dangerSoft: scheme.errorContainer,
-  warning: scheme.warning,
-  warningSoft: scheme.warningContainer,
-  // Functional transit line coding (high legibility on dark surfaces)
-  lineTram: '#71D8C2',
-  lineBus: '#96CCFF',
-  lineNight: '#DAB9FF',
-  walk: scheme.onSurfaceVariant,
-};
-
-/** Podmienia role i arkusze stylów; odświeżeniem ekranów zajmuje się layout. */
-export function applyScheme(next: Partial<Record<SchemeKey, string>>): void {
-  let changed = false;
-  for (const key of Object.keys(next) as SchemeKey[]) {
-    const value = next[key];
-    if (typeof value === 'string' && value && scheme[key] !== value) {
-      scheme[key] = value;
-      changed = true;
-    }
-  }
-  if (!changed) return;
-  colors.bg = scheme.surface;
-  colors.card = scheme.surfaceContainer;
-  colors.ink = scheme.onSurface;
-  colors.muted = scheme.onSurfaceVariant;
-  colors.faint = scheme.outline;
-  colors.line = scheme.outlineVariant;
-  colors.primary = scheme.primary;
-  colors.primaryDark = scheme.primaryContainer;
-  colors.primarySoft = scheme.secondaryContainer;
-  colors.accent = scheme.tertiary;
-  colors.accentSoft = scheme.tertiaryContainer;
-  colors.success = scheme.success;
-  colors.successSoft = scheme.successContainer;
-  colors.danger = scheme.error;
-  colors.dangerSoft = scheme.errorContainer;
-  colors.warning = scheme.warning;
-  colors.warningSoft = scheme.warningContainer;
-  colors.walk = scheme.onSurfaceVariant;
+onSchemeChanged(() => {
   repaintStyles(scheme);
   currentPaletteSnapshot = { ...scheme };
   if (typeof document !== 'undefined') {
@@ -320,24 +147,7 @@ export function applyScheme(next: Partial<Record<SchemeKey, string>>): void {
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', scheme.surface);
   }
-}
-
-// ─── M3 shape scale ──────────────────────────────────────────────────
-export const shape = {
-  extraSmall: 4,
-  small: 8,
-  medium: 12,
-  large: 16,
-  extraLarge: 28,
-  full: 999,
-  // Corner aliases for consistent design system usage
-  cornerExtraSmall: 4,
-  cornerSmall: 8,
-  cornerMedium: 12,
-  cornerLarge: 16,
-  cornerExtraLarge: 28,
-  cornerFull: 999,
-} as const;
+});
 
 export const spacing = { xs: 6, sm: 10, md: 14, lg: 18, xl: 24, xxl: 32 } as const;
 
@@ -365,19 +175,4 @@ export const elev = {
     shadowOffset: { width: 0, height: 5 },
     elevation: 6,
   },
-} as const;
-
-// ─── M3 type scale (sizes + weights; letterSpacing applied inline) ──────────
-export const type = {
-  displaySmall: { fontSize: 36, fontWeight: '400' },
-  headlineSmall: { fontSize: 24, fontWeight: '400' },
-  titleLarge: { fontSize: 22, fontWeight: '400' },
-  titleMedium: { fontSize: 16, fontWeight: '500' },
-  titleSmall: { fontSize: 14, fontWeight: '500' },
-  bodyLarge: { fontSize: 16, fontWeight: '400' },
-  bodyMedium: { fontSize: 14, fontWeight: '400' },
-  bodySmall: { fontSize: 12, fontWeight: '400' },
-  labelLarge: { fontSize: 14, fontWeight: '500' },
-  labelMedium: { fontSize: 12, fontWeight: '500' },
-  labelSmall: { fontSize: 11, fontWeight: '500' },
 } as const;

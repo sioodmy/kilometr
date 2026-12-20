@@ -64,9 +64,6 @@ permissions:
 
 env:
   BUILD_NUMBER: ${{ github.run_attempt }}
-  # Podpis release: hasła i alias muszą widzieć prebuild (wtyczka z bramką
-  # sekretów) i gradle (czyta je w chwili builda). KEY_PASSWORD może zostać
-  # pusty — wtedy użyje hasła keystore.
   ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
   ANDROID_KEYSTORE_ALIAS: ${{ secrets.ANDROID_KEYSTORE_ALIAS }}
   ANDROID_KEYSTORE_KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_KEY_PASSWORD }}
@@ -122,10 +119,10 @@ jobs:
           SKIP_PUBLISH: ${{ inputs.skip_publish }}
           CALLER_WORKFLOW: ${{ inputs.caller_workflow || 'build-aab.yml' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PLAY_PUBLISHED_VERSION_CODE: ${{ vars.PLAY_PUBLISHED_VERSION_CODE }}
         run: |
           set -euo pipefail
           node .github/scripts/resolve-play-version.mjs
-          # ANDROID_VERSION_CODE trafił do GITHUB_ENV, eksportujemy dla app.config.js poniżej
           ANDROID_VERSION_CODE="$(grep -E '^ANDROID_VERSION_CODE=' "$GITHUB_ENV" | tail -n 1 | cut -d= -f2)"
           export ANDROID_VERSION_CODE
 
@@ -143,7 +140,7 @@ jobs:
             VERSION="play-$(date -u +%Y%m%d-%H%M)-${SHORT_SHA}"
           fi
 
-          VERSION_CODE="$(APP_VERSION="$VERSION" node -e "process.stdout.write(String(require('./app.config.js')({}).android.versionCode))")"
+          VERSION_CODE="$ANDROID_VERSION_CODE"
           {
             echo "arch=$ARCH"
             echo "version=$VERSION"
@@ -168,111 +165,13 @@ jobs:
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload-key.jks"
           echo "Klucz upload zdekodowany: $RUNNER_TEMP/upload-key.jks"
 
-      - name: Expo Prebuild
+      - name: Build, verify and stage Nitro AAB
         env:
           APP_VERSION: ${{ steps.version.outputs.version }}
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/upload-key.jks
-        run: npx expo prebuild --platform android --clean --no-install
-
-      - name: Tune Gradle for CI
-        run: |
-          set -euo pipefail
-          GP=android/gradle.properties
-          printf '\n' >> "$GP"
-          cat >> "$GP" <<'EOF'
-          org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8
-          org.gradle.caching=true
-          EOF
-
-      - name: Build Android App Bundle
-        env:
+          ANDROID_UPLOAD_CERT_SHA256: ${{ vars.ANDROID_UPLOAD_CERT_SHA256 }}
           TARGET_ARCH: ${{ steps.version.outputs.arch }}
-          APP_VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          ARCH_FLAG=""
-          if [ "$TARGET_ARCH" = "arm64-v8a" ]; then
-            echo "Szybki build: kompilacja tylko pod arm64-v8a (Play zrobi splity per urządzenie)"
-            ARCH_FLAG="-PreactNativeArchitectures=arm64-v8a"
-          else
-            echo "Pełny build: wszystkie architektury"
-          fi
-
-          cd android
-          chmod +x gradlew
-          ./gradlew bundleRelease -x lint --no-daemon --console=plain --stacktrace $ARCH_FLAG
-
-      - name: Verify signed AAB
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          VERSION_CODE: ${{ steps.version.outputs.version_code }}
-        run: |
-          set -euo pipefail
-          AAB="android/app/build/outputs/bundle/release/app-release.aab"
-          if [ ! -f "$AAB" ]; then
-            echo "::error::Nie znaleziono $AAB"
-            exit 1
-          fi
-          echo "Wersja deklarowana: versionName=$VERSION versionCode=$VERSION_CODE"
-          echo "AAB: $(du -h "$AAB" | cut -f1)"
-          if ! jarsigner -verify "$AAB" 2>&1 | grep -q "jar verified"; then
-            echo "::error::AAB nie jest podpisany kluczem upload. Sprawdź sekrety ANDROID_KEYSTORE_*."
-            exit 1
-          fi
-          echo "jarsigner: podpis ok"
-
-      - name: 'Gate: AAB permissions, version, config & ABIs'
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          VERSION_CODE: ${{ steps.version.outputs.version_code }}
-          TARGET_ARCH: ${{ steps.version.outputs.arch }}
-        run: |
-          set -euo pipefail
-          AAB="android/app/build/outputs/bundle/release/app-release.aab"
-          curl -fL --retry 3 https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar -o "$RUNNER_TEMP/bundletool.jar"
-          java -jar "$RUNNER_TEMP/bundletool.jar" dump manifest --bundle="$AAB" --module=base > "$RUNNER_TEMP/aab-manifest.xml"
-          npm run check:android-permissions -- "$RUNNER_TEMP/aab-manifest.xml" --xml
-          python3 - <<'PY'
-          import json
-          import os
-          import xml.etree.ElementTree as ET
-          import zipfile
-
-          android = '{http://schemas.android.com/apk/res/android}'
-          manifest = ET.parse(os.environ['RUNNER_TEMP'] + '/aab-manifest.xml').getroot()
-          assert manifest.get('package') == 'app.kilometr', 'Nieprawidłowy package AAB'
-          assert manifest.get(android + 'versionName') == os.environ['VERSION'], 'Nieprawidłowy versionName AAB'
-          assert manifest.get(android + 'versionCode') == os.environ['VERSION_CODE'], 'Nieprawidłowy versionCode AAB'
-          with zipfile.ZipFile('android/app/build/outputs/bundle/release/app-release.aab') as bundle:
-              embedded = json.loads(bundle.read('base/assets/app.config'))
-              assert embedded['version'] == os.environ['VERSION'], 'Nieprawidłowa wersja w assets/app.config'
-              abis = {path.split('/')[2] for path in bundle.namelist() if path.startswith('base/lib/') and path.endswith('/libkilometr_raptor.so')}
-          expected = {'arm64-v8a'} if os.environ['TARGET_ARCH'] == 'arm64-v8a' else {'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'}
-          assert abis == expected, f'Niepełne architektury silnika RAPTOR: {abis}, oczekiwano {expected}'
-          print(f'AAB OK: versionName={os.environ["VERSION"]}, versionCode={os.environ["VERSION_CODE"]}, arch={sorted(abis)}')
-          PY
-
-      - name: Stage AAB
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          VERSION_CODE: ${{ steps.version.outputs.version_code }}
-        run: |
-          set -euo pipefail
-          mkdir -p aab-dist
-          cp android/app/build/outputs/bundle/release/app-release.aab aab-dist/app-release.aab
-          MAPPING=android/app/build/outputs/mapping/release/mapping.txt
-          if [ -f "$MAPPING" ]; then
-            cp "$MAPPING" aab-dist/mapping.txt
-          else
-            echo "::error::Brak $MAPPING, R8 nie zostawił pliku mapowania."
-            exit 1
-          fi
-          (cd aab-dist && sha256sum app-release.aab > app-release.aab.sha256)
-          {
-            echo "versionName=$VERSION"
-            echo "versionCode=$VERSION_CODE"
-          } > aab-dist/version.txt
-          ls -lh aab-dist
+        run: bash scripts/build-nitro-android.sh aab "$TARGET_ARCH" aab-dist
 
       - name: Upload AAB Artifact
         uses: actions/upload-artifact@v4

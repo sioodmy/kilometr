@@ -56,7 +56,8 @@ import {
 import type { TransitVehicleMode } from '../src/services/routing/types';
 import { useWebLayout } from '../src/theme/layout';
 import { scheme, shape, type } from '../src/theme/tokens';
-import { tr, useLocaleSetting, useStrings, type LocaleSetting } from '../src/i18n';
+import { tr, useLocaleSetting, useStrings } from '../src/i18n';
+import { LANGUAGE_OPTIONS } from '../src/i18n/locale';
 import { type CityId } from '../src/cities';
 import { CardSkeletonFallback, SheetLoadingFallback } from '../src/components/SkeletonPulse';
 import { useActiveCity } from '../src/services/cityStore';
@@ -210,17 +211,6 @@ function SettingRow({
     </View>
   );
 }
-
-const LANG_OPTIONS: {
-  value: LocaleSetting;
-  label: 'langSystem' | 'langPolish' | 'langEnglish' | 'langGerman' | 'langUkrainian';
-}[] = [
-  { value: 'system', label: 'langSystem' },
-  { value: 'pl', label: 'langPolish' },
-  { value: 'en', label: 'langEnglish' },
-  { value: 'de', label: 'langGerman' },
-  { value: 'uk', label: 'langUkrainian' },
-];
 
 type SettingsSection = 'routing' | 'offline' | 'app' | 'notifications' | 'backup';
 
@@ -580,7 +570,7 @@ export default function SettingsScreen() {
           title={s.settings.sectionApp}
           detail={s.settings.appSummary(
             s.settings[
-              LANG_OPTIONS.find((option) => option.value === langSetting)?.label ?? 'langSystem'
+              LANGUAGE_OPTIONS.find((option) => option.value === langSetting)?.label ?? 'langSystem'
             ],
             s.personalization[themeSetting],
           )}
@@ -694,7 +684,7 @@ export default function SettingsScreen() {
           <View style={styles.card}>
             <Text style={styles.cardTitle}>{s.settings.langTitle}</Text>
             <View style={styles.languageList}>
-              {LANG_OPTIONS.map((opt) => {
+              {LANGUAGE_OPTIONS.map((opt) => {
                 const active = langSetting === opt.value;
                 const label = s.settings[opt.label];
                 return (

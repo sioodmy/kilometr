@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "tripruntime"
+  ],
+  "apple": {
+    "moduleName": "TripRuntime"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "tripruntime"
+    ],
+    "cxxLibName": "TripRuntime"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

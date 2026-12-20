@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "systempreferences"
+  ],
+  "apple": {
+    "moduleName": "SystemPreferences"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "systempreferences"
+    ],
+    "cxxLibName": "SystemPreferences"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

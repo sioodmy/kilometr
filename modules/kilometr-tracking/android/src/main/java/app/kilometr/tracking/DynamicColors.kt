@@ -49,5 +49,5 @@ internal object DynamicColors {
     return if (out.containsKey("neutral1_900") && out.containsKey("accent1_200")) out else emptyMap()
   }
 
-  private fun hex(color: Int): String = String.format("#%08X", color)
+  private fun hex(color: Int): String = String.format("#%08X", Integer.rotateLeft(color, 8))
 }

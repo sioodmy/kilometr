@@ -1,0 +1,22 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "raptorruntime"
+  ],
+  "apple": {
+    "moduleName": "RaptorRuntime"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "raptorruntime"
+    ],
+    "cxxLibName": "RaptorRuntime"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm"
+  ]
+}

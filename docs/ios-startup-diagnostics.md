@@ -1,5 +1,7 @@
 # Diagnostyka błędu startu iOS
 
+Dokument historyczny dla wydań React Native. Obecne logi archiwum Nitro UI i dSYM są w artefakcie `ios-build-logs` w workflow `Build IPA`.
+
 Sześć raportów z 20 października 2026 dotyczy wersji 1.0.0, build 97.1.0.
 Każdy pokazuje `SIGABRT` po `RCTExceptionsManager.reportFatal` i `RCTFatal`.
 Raporty nie zawierają komunikatu wyjątku JavaScript. Wpisy z Konsoli przekazane
