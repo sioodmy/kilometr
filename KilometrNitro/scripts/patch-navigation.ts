@@ -28,16 +28,16 @@ mkdirSync(animDir, { recursive: true });
 const header = '<?xml version="1.0" encoding="utf-8"?>\n';
 const animations: Record<string, string> = {
   kilometr_push_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:duration="340"
+    android:duration="250"
     android:interpolator="@android:interpolator/fast_out_slow_in">
-    <translate android:fromXDelta="14%p" android:toXDelta="0" />
+    <translate android:fromXDelta="12%p" android:toXDelta="0" />
     <scale android:fromXScale="0.985" android:toXScale="1"
         android:fromYScale="0.985" android:toYScale="1"
         android:pivotX="50%" android:pivotY="50%" />
 </set>
 `,
   kilometr_push_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:duration="280"
+    android:duration="220"
     android:interpolator="@android:interpolator/fast_out_linear_in">
     <translate android:fromXDelta="0" android:toXDelta="-8%p" />
     <scale android:fromXScale="1" android:toXScale="0.992"
@@ -46,7 +46,7 @@ const animations: Record<string, string> = {
 </set>
 `,
   kilometr_pop_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:duration="340"
+    android:duration="230"
     android:interpolator="@android:interpolator/fast_out_slow_in">
     <translate android:fromXDelta="-10%p" android:toXDelta="0" />
     <scale android:fromXScale="0.985" android:toXScale="1"
@@ -55,7 +55,7 @@ const animations: Record<string, string> = {
 </set>
 `,
   kilometr_pop_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:duration="270"
+    android:duration="205"
     android:interpolator="@android:interpolator/fast_out_linear_in">
     <translate android:fromXDelta="0" android:toXDelta="14%p" />
     <scale android:fromXScale="1" android:toXScale="0.985"
@@ -70,7 +70,8 @@ for (const [name, xml] of Object.entries(animations)) {
 
 const oldStackBlock = `    if (animated && content.isAttachedToWindow)
       transaction.setCustomAnimations(android.R.anim.fade_in, android.R.anim.fade_out)`;
-const newStackBlock = `    if (animated && content.isAttachedToWindow) {
+const animationGuard = '    if (animated && content.isAttachedToWindow && android.animation.ValueAnimator.areAnimatorsEnabled()) {';
+const newStackBlock = `${animationGuard}
       val popping = previous != null && next != null && previous !in cards && next.fragment.isAdded
       if (popping) {
         transaction.setCustomAnimations(
@@ -113,6 +114,8 @@ stack = stack.replace(
   '      val popping = fromIndex >= 0 && toIndex >= 0 && toIndex < fromIndex',
   '      val popping = previous != null && next != null && previous !in cards && next.fragment.isAdded',
 );
+stack = stack.replace('    if (animated && content.isAttachedToWindow) {\n      val popping',
+  `${animationGuard}\n      val popping`);
 if (!stack.includes('"NavigationStack",')) {
   if (!stack.includes(oldConstructor)) {
     throw new Error('NitroUI navigation stack constructor changed; update scripts/patch-navigation.ts.');

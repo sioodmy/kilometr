@@ -42,11 +42,11 @@ private final class AccessibleControl: UIControl {
   override var isHighlighted: Bool {
     didSet {
       guard oldValue != isHighlighted, !UIAccessibility.isReduceMotionEnabled else { return }
-      let scale: CGFloat = isHighlighted ? 0.955 : 1
+      let scale: CGFloat = isHighlighted ? 0.965 : 1
       UIView.animate(
-        withDuration: isHighlighted ? 0.085 : 0.22,
+        withDuration: isHighlighted ? 0.055 : 0.175,
         delay: 0,
-        usingSpringWithDamping: isHighlighted ? 1 : 0.62,
+        usingSpringWithDamping: isHighlighted ? 1 : 0.72,
         initialSpringVelocity: 0,
         options: [.beginFromCurrentState, .allowUserInteraction]
       ) {

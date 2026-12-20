@@ -1,14 +1,15 @@
 import { isFareBoundary, parseFareBoundary } from '../../src/gtfs/fareBoundary';
 import { reliabilityNotice } from '../../src/components/reliabilityNotice';
 import { resolveRailStrokeColor } from '../../src/theme/colorContrast';
-import { useEntrance } from './Motion';
-import { useEffect, useState, type ReactNode } from 'react';
+import { DisclosureIcon, useEntrance } from './Motion';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Image, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { secondsToTimeString } from '../../src/gtfs/geo';
 import { analyzeConnection, type ConnectionInsights } from '../../src/components/connectionInsights';
 import { interchangeStops, journeyStripModel } from '../../src/components/journeyStripModel';
 import { formatDistance, formatWalkTime, useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
 import { RoutingService } from '../../src/services/api';
+import { waitForUiScrollIdle } from '../../src/services/routing/yieldFrame';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
 import { isRailAgency } from '../../src/services/railIconPaths';
@@ -472,18 +473,23 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
   const scheduledDepart = delayMin !== 0 && leg.scheduledDepartureSec !== undefined
     ? secondsToTimeString(leg.scheduledDepartureSec) : undefined;
   const [vehicle, setVehicle] = useState<ReturnType<typeof liveTracker.findVehicleByTripId>>();
+  const [liveModel, setLiveModel] = useState<string>();
   const [expanded, setExpanded] = useState(false);
   const [loaded, setLoaded] = useState<LegStop[]>();
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
-  const stops = loaded ?? leg.intermediateStops ?? [];
-  const { start, end } = findUserSegment(stops, leg);
-  const intermediate = stops.slice(start + 1, end);
+  const stops = useMemo(() => loaded ?? leg.intermediateStops ?? [], [loaded, leg.intermediateStops]);
+  const { start, end, count, hasIntermediate } = useMemo(() => {
+    const { start, end } = findUserSegment(stops, leg);
+    return {
+      start, end, hasIntermediate: end > start + 1,
+      count: stops.length > 2 ? stops.slice(start + 1, end).filter((stop) => !isFareBoundary(stop.name)).length
+        : Math.max(0, leg.stopsCount - 1),
+    };
+  }, [stops, leg]);
   const train = isTrainLeg(leg);
-  const count = stops.length > 2 ? intermediate.filter((stop) => !isFareBoundary(stop.name)).length
-    : Math.max(0, leg.stopsCount - 1);
   const label = train ? s.leg.intermediateStationsCount(count) : s.leg.intermediateStopsCount(count);
-  const expandable = intermediate.length > 0 || (count > 0 && Boolean(leg.tripId));
+  const expandable = hasIntermediate || (count > 0 && Boolean(leg.tripId));
   function fetchStops() {
     if (!leg.tripId || loading) return;
     setFailed(false);
@@ -499,7 +505,8 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
     if (walking) return;
     const refresh = () => {
       const vehicle = leg.tripId ? liveTracker.findVehicleByTripId(leg.tripId, leg.line, 120_000) : undefined;
-      setVehicle(vehicle);
+      setLiveModel(vehicle?.model);
+      setVehicle(expanded ? vehicle : undefined);
       if (leg.live || vehicle) {
         const delay = Math.round(((vehicle?.delaySec ?? leg.delaySec) ?? 0) / 60);
         const place = vehicle?.currentStopName ?? vehicle?.nextStopName ?? leg.liveNextStop;
@@ -513,7 +520,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
     };
     refresh();
     return liveTracker.subscribe(refresh);
-  }, [leg, s, walking]);
+  }, [expanded, leg, s, walking]);
   if (walking) {
     const sameStop = leg.fromStop.trim().toLowerCase() === leg.toStop.trim().toLowerCase();
     const headline = leg.walkM && leg.walkM > 0 ? `${s.leg.walkStep} · ${Math.round(leg.walkM)} m` : s.leg.walkStep;
@@ -540,7 +547,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
     );
   }
   const platform = formatPlatformLabel(s, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode) ?? undefined;
-  const specs = classifyVehicleModel(vehicle?.model ?? leg.vehicleModel, leg.mode);
+  const specs = classifyVehicleModel(liveModel ?? leg.vehicleModel, leg.mode);
   const chips = [
     specs?.floor === 'low' ? s.vehicleInfo.lowFloor : specs?.floor === 'partial' ? s.vehicleInfo.partialLowFloor
       : specs?.floor === 'high' ? s.vehicleInfo.highFloor : undefined,
@@ -644,12 +651,12 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
               </View>
             )}
             {expandable ? <Pressable label={label} selected={expanded} onPress={() => {
-              if (!expanded && !intermediate.length) fetchStops();
+              if (!expanded && !hasIntermediate) fetchStops();
               setExpanded(!expanded);
             }} layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 14 }}
               style={{ background: expanded ? scheme.secondaryContainer : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
               <Text fontSize={13} fontWeight="bold" layout={{ flex: 1 }} color={expanded ? scheme.onSecondaryContainer : scheme.onSurface}>{label}</Text>
-              <Icon name={expanded ? 'expand-less' : 'expand-more'} size={18} />
+              <DisclosureIcon expanded={expanded} />
             </Pressable> : <Text fontSize={13} layout={{ paddingVertical: 9 }} color={scheme.onSurfaceVariant}>
               {count ? label : train ? s.leg.noIntermediateStations : s.leg.noIntermediateStops}
             </Text>}
@@ -687,8 +694,16 @@ function StopTray({ leg, line, stops, start, end, vehicle, failed, loading, retr
   const [limit, setLimit] = useState(18);
   useEffect(() => {
     if (limit >= end - start - 1) return;
-    const frame = requestAnimationFrame(() => setLimit((value) => value + 18));
-    return () => cancelAnimationFrame(frame);
+    let active = true;
+    const timer = setTimeout(() => {
+      void waitForUiScrollIdle().then(() => {
+        if (active) setLimit((value) => value + 8);
+      });
+    }, 32);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [limit, start, end]);
   return (
     <View ref={tray} layout={{ marginHorizontal: -6, paddingHorizontal: 5, borderWidth: 1 }}

@@ -12,6 +12,7 @@ import { Button, Card, CardTitle, Divider, SectionLabel, Stepper } from './Contr
 import { Icon, modeIcons, type IconName } from './icons';
 import { Page, Pressable } from './layout';
 import { useStrings } from './locale';
+import { DisclosureIcon } from './Motion';
 import { ScreenHeader } from './ConnectionVisuals';
 import { useKilometrNavigation } from './navigation';
 
@@ -151,7 +152,7 @@ export function RoutingPreferences() {
         <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>
           {advanced ? s.advancedHide : s.advancedShow}
         </Text>
-        <Icon name={advanced ? 'expand-less' : 'expand-more'} size={18} color={scheme.onSurfaceVariant} />
+        <DisclosureIcon expanded={advanced} />
       </Pressable>
 
       {advanced && (

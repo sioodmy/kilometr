@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
-import { Text, TextInput, View } from 'nitro-ui-renderer';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
+import { ScrollView, Text, TextInput, View, type ViewRef } from 'nitro-ui-renderer';
 import { type CityId } from '../../src/cities';
 import { defaultLocationForCity } from '../../src/config';
 import { secondsToTimeString } from '../../src/gtfs/geo';
@@ -19,6 +19,7 @@ import { getSmartDestinationsForLocation, loadCachedSmartDestinations, recordTri
 import { mergeConnections, normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { groupConnections, type ConnectionGroup } from '../../src/services/routing/connectionGroups';
 import { loadEarlierConnections } from '../../src/services/routing/earlierConnections';
+import { beginUiScroll, endUiScroll } from '../../src/services/routing/yieldFrame';
 import { isOutsideServiceArea } from '../../src/services/serviceArea';
 import { useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
 import { useRailLiveConnections } from '../../src/services/useRailLiveConnections';
@@ -1069,12 +1070,18 @@ export function ConnectionDetails() {
   const [swapped, setSwapped] = useState<Connection>();
   const [delays, setDelays] = useState(() => liveTracker.getTripDelays());
   const [focused, setFocused] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const [previewReady, setPreviewReady] = useState(false);
+  const page = useRef<ComponentRef<typeof ScrollView>>(null);
+  const mapPreview = useRef<ViewRef>(null);
+  const scrollIdleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pendingLiveRefresh = useRef(false);
   const base = useMemo(() => [swapped ?? selected], [selected, swapped]);
   const [live] = useRailLiveConnections(base, delays, focused);
   const isTracked = trip && (trip.id === selected.id || trip.id === swapped?.id);
   const connection = isTracked ? trip.connection : live ?? base[0];
   const { swapStates, swapLeg, retryLeg } = useLegAlternatives({
-    connection, routeKey: selected.id, tripDelays: delays, ready: focused,
+    connection, routeKey: selected.id, tripDelays: delays, ready: focused && settled,
     onApplySwap: (next) => {
       rememberPlannedConnection(next);
       setSwapped(next);
@@ -1087,14 +1094,64 @@ export function ConnectionDetails() {
   const [saved, setSaved] = useState(false);
   const alarm = useDepartureAlarm();
   const currentAlarm = alarm?.connectionId === connection.id ? alarm : null;
+  const openMap = useCallback((stageId?: string) => nav.push('TripMap', { connection, stageId }), [connection, nav]);
+  const checkMapPreview = useCallback(() => {
+    if (!settled || previewReady) return;
+    const viewport = page.current?.getFrameInWindow();
+    const preview = mapPreview.current?.getFrameInWindow();
+    if (viewport?.height && preview?.height && preview.y < viewport.y + viewport.height + 120 &&
+      preview.y + preview.height > viewport.y) setPreviewReady(true);
+  }, [previewReady, settled]);
+  const latestPreviewCheck = useRef(checkMapPreview);
+  latestPreviewCheck.current = checkMapPreview;
+  const stopScrolling = useCallback(() => {
+    if (scrollIdleTimer.current === undefined) return;
+    clearTimeout(scrollIdleTimer.current);
+    scrollIdleTimer.current = undefined;
+    endUiScroll();
+  }, []);
+  const onDetailsScroll = useCallback(() => {
+    if (scrollIdleTimer.current === undefined) beginUiScroll();
+    else clearTimeout(scrollIdleTimer.current);
+    scrollIdleTimer.current = setTimeout(() => {
+      stopScrolling();
+      if (pendingLiveRefresh.current) {
+        pendingLiveRefresh.current = false;
+        const nextDelays = liveTracker.getTripDelays();
+        startTransition(() => setDelays(nextDelays));
+      }
+      latestPreviewCheck.current();
+    }, 110);
+  }, [stopScrolling]);
+  useEffect(() => {
+    if (!focused || !settled || previewReady || scrollIdleTimer.current !== undefined) return;
+    const frame = requestAnimationFrame(checkMapPreview);
+    return () => cancelAnimationFrame(frame);
+  }, [checkMapPreview, focused, previewReady, settled]);
   useFocusEffect(useCallback(() => {
     setFocused(true);
+    // Pierwsze klatki należą do przejścia, zanim uruchomi się mapa i skan rozkładu.
+    const timer = setTimeout(() => setSettled(true), 250);
     liveTracker.acquire();
-    const refresh = () => setDelays(liveTracker.getTripDelays());
+    const refresh = () => {
+      if (scrollIdleTimer.current !== undefined) {
+        pendingLiveRefresh.current = true;
+        return;
+      }
+      const next = liveTracker.getTripDelays();
+      startTransition(() => setDelays(next));
+    };
     const unsubscribe = liveTracker.subscribe(refresh);
     refresh();
-    return () => { setFocused(false); unsubscribe(); liveTracker.release(); };
-  }, []));
+    return () => {
+      clearTimeout(timer);
+      setFocused(false);
+      stopScrolling();
+      pendingLiveRefresh.current = false;
+      unsubscribe();
+      liveTracker.release();
+    };
+  }, [stopScrolling]));
   useEffect(() => {
     let active = true;
     setSaved(false);
@@ -1119,8 +1176,9 @@ export function ConnectionDetails() {
             void toggle.then(() => setSaved(!saved)).catch(() => undefined);
           }} />
       </ScreenHeader>
-      <Page horizontal={14} gap={14} top={4}>
-        <ConnectionSummary connection={connection} />
+      <Page scrollRef={page} onScroll={focused ? onDetailsScroll : undefined}
+        horizontal={14} gap={14} top={4}>
+        <Reveal key={selected.id} y={7}><ConnectionSummary connection={connection} /></Reveal>
         {currentAlarm && <Action icon="alarm" title={s.alarm.title} detail={s.alarm.ringsAt(currentAlarm.time)} selected
           onPress={() => nav.push('DepartureAlarm', { connection })} />}
         {params.options && params.options.length > 1 && <ConnectionVariants options={params.options} selectedId={selected.id}
@@ -1137,17 +1195,15 @@ export function ConnectionDetails() {
           </View>}
         </View>}
         {connection.legs.map((leg, index) => (
-          <Reveal key={leg.id + (leg.tripId ?? '')} index={index} y={16}>
-            <LegCard leg={leg} legs={connection.legs} index={index}
-              onHeaderPress={leg.line && leg.routeId
-                ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}>
-              <LegAlternatives slot={swapStates.get(leg.id)}
-                onSwap={(direction) => swapLeg(leg.id, direction)} retry={() => retryLeg(leg.id)} />
-            </LegCard>
-          </Reveal>
+          <LegCard key={leg.id + (leg.tripId ?? '')} leg={leg} legs={connection.legs} index={index}
+            onHeaderPress={leg.line && leg.routeId
+              ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}>
+            <LegAlternatives slot={swapStates.get(leg.id)}
+              onSwap={(direction) => swapLeg(leg.id, direction)} retry={() => retryLeg(leg.id)} />
+          </LegCard>
         ))}
-        {focused && <RouteMapCard connection={connection} onOpenMap={(stageId) => nav.push('TripMap', { connection, stageId })} />}
-        {focused && <RouteReliability connection={connection} city={city} />}
+        <RouteMapCard connection={connection} onOpenMap={openMap} previewRef={mapPreview} previewReady={previewReady} />
+        {settled && <RouteReliability connection={connection} city={city} />}
       </Page>
       {sharing && <ShareSheet journey={sharing} onClose={() => setSharing(undefined)} />}
     </View>

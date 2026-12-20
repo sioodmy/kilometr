@@ -4,10 +4,11 @@ import { CITIES, type CityId } from '../../src/cities';
 import { cityDataSource, getDataSourceSections, type DataSource } from '../../src/dataSources';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import { Card, Divider, SectionLabel } from './Controls';
+import { Divider, SectionLabel } from './Controls';
 import { Icon } from './icons';
 import { Page, Pressable } from './layout';
 import { useStrings } from './locale';
+import { DisclosureIcon } from './Motion';
 
 function SourceRow({ name, url, hint, a11y, onOpen }: DataSource & { onOpen: (url: string) => void }) {
   return (
@@ -57,7 +58,7 @@ export function DataSources({ cityId, onOpen }: { cityId: CityId; onOpen: (url: 
             </Text>
             <Text fontSize={type.bodySmall.fontSize} lineHeight={19} color={scheme.onSurfaceVariant}>{d.allCitiesHint}</Text>
           </View>
-          <Icon name={expanded ? 'expand-less' : 'expand-more'} size={18} color={scheme.onSurfaceVariant} />
+          <DisclosureIcon expanded={expanded} />
         </Pressable>
         {expanded && CITIES.map((city) => (
           <View key={city.id}>

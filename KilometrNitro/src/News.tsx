@@ -9,11 +9,12 @@ import {
 import { loadRecentRouteLines, newsTouchesLines } from '../../src/services/recentRouteLines';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import { Button, Card, CardTitle } from './Controls';
+import { Button, Card } from './Controls';
 import { Icon } from './icons';
-import { Action, IconButton, Page, Pressable } from './layout';
+import { IconButton, Page, Pressable } from './layout';
 import { RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
 import { useStrings } from './locale';
+import { DisclosureIcon } from './Motion';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 
 type Feed = { text: string; item: MpkNewsItem };
@@ -252,7 +253,7 @@ export function Article() {
             <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>
               {loadOriginal ? s.detail.originalNoticeHide : s.detail.originalNoticeShow}
             </Text>
-            <Icon name={loadOriginal ? 'expand-less' : 'expand-more'} size={20} color={scheme.onSurfaceVariant} />
+            <DisclosureIcon expanded={loadOriginal} size={20} />
           </Pressable>
         )}
         {url && (

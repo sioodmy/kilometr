@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'nitro-ui-renderer';
 import type { CityId } from '../../src/cities';
 import { fetchBackendRouteInsights, type RouteInsightsData } from '../../src/services/kilometrApi';
+import { waitForUiScrollIdle } from '../../src/services/routing/yieldFrame';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import type { Connection } from '../../src/types/models';
@@ -19,8 +20,10 @@ export function RouteReliability({ connection, city }: { connection: Connection;
     const current = latest.current;
     if (!current.legs.some((leg) => leg.mode !== 'walk')) return;
     const controller = new AbortController();
-    void fetchBackendRouteInsights(city, current, controller.signal).then((data) => {
-      if (!controller.signal.aborted && data?.ready) setResult({ key, data });
+    void fetchBackendRouteInsights(city, current, controller.signal).then(async (data) => {
+      if (!data?.ready || controller.signal.aborted) return;
+      await waitForUiScrollIdle();
+      if (!controller.signal.aborted) setResult({ key, data });
     }).catch(() => undefined);
     return () => controller.abort();
   }, [city, key]);

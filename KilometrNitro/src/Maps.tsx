@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { TransitMap } from 'app-transitmap';
-import { registerView, ScrollView, ScrollViewContent, Text, View, viewPropsSetters, useSafeAreaInsets, type SharedViewProps } from 'nitro-ui-renderer';
+import { registerView, ScrollView, ScrollViewContent, Text, View, viewPropsSetters, useSafeAreaInsets, type SharedViewProps, type ViewRef } from 'nitro-ui-renderer';
 import { getCity } from '../../src/cities';
 import { distanceMeters, warsawNow } from '../../src/gtfs/geo';
 import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
@@ -121,7 +121,6 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
   const stages = useMemo(() => buildMapStages(route), [route]);
   const stage = resolveStageSelection(stages, preview ? selectedLegId : picked);
   const geometry = useMemo(() => new Map<string, Coord[]>(), [route]);
-  const vehicle = useMapVehicle(route, geometry);
   const city = useActiveCityId();
   const insets = useSafeAreaInsets();
   const nav = useKilometrNavigation();
@@ -129,6 +128,7 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<MapStop>();
   const [ready, setReady] = useState(false);
+  const vehicle = useMapVehicle(route, geometry, ready);
   const [failed, setFailed] = useState(false);
   const { resources, failed: resourceError } = useMapResources(route, revision);
   const deckHeight = (collapsed ? 70 : 150) + insets.bottom;
@@ -252,7 +252,12 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
   );
 }
 
-export function RouteMapCard({ connection, onOpenMap }: { connection: Connection; onOpenMap: (stageId?: string) => void }) {
+export const RouteMapCard = memo(function RouteMapCard({ connection, onOpenMap, previewRef, previewReady }: {
+  connection: Connection;
+  onOpenMap: (stageId?: string) => void;
+  previewRef: Ref<ViewRef>;
+  previewReady: boolean;
+}) {
   const s = useStrings();
   const route = useMemo(() => buildMapRoute(connection), [connection]);
   const stages = useMemo(() => buildMapStages(route), [route]);
@@ -280,9 +285,12 @@ export function RouteMapCard({ connection, onOpenMap }: { connection: Connection
           <Text fontSize={type.labelMedium.fontSize} fontWeight="bold" color={scheme.onSecondaryContainer}>{s.map.openFullscreen}</Text>
         </Pressable>
       </View>
-      <View layout={{ overflow: 'hidden', borderWidth: 0.5 }}
+      <View ref={previewRef} layout={{ height: 257, overflow: 'hidden', borderWidth: 0.5 }}
         style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: 22 }}>
-        <RouteMapSurface connection={connection} preview selectedLegId={selected?.legId ?? null} />
+        {previewReady ? <RouteMapSurface connection={connection} preview selectedLegId={selected?.legId ?? null} />
+          : <View layout={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="map" size={28} color={scheme.onSurfaceVariant} />
+          </View>}
       </View>
       {stages.length > 1 && (
         <ScrollView layout={{ height: 48, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
@@ -329,7 +337,7 @@ export function RouteMapCard({ connection, onOpenMap }: { connection: Connection
       )}
     </View>
   );
-}
+});
 
 export function LiveMap() {
   const { params } = useKilometrRoute<'LiveMap'>();

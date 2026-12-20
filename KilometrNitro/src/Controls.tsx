@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
-import { Text, View } from 'nitro-ui-renderer';
+import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { SystemPreferences } from 'app-systempreferences';
+import { Text, View, type ViewRef } from 'nitro-ui-renderer';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { Icon, type IconName } from './icons';
@@ -95,14 +96,30 @@ export function Toggle({ value, label, onChange, disabled = false }: {
   onChange: (next: boolean) => void;
   disabled?: boolean;
 }) {
+  const thumb = useRef<ViewRef>(null);
+  const previous = useRef(value);
+  useLayoutEffect(() => {
+    const view = thumb.current;
+    if (!view) return;
+    const move = () => view.setTranslation(value ? 20 : 0, 0, 0);
+    const changed = previous.current !== value;
+    previous.current = value;
+    if (!changed || !SystemPreferences.motionEnabled()) {
+      move();
+      return;
+    }
+    const animation = view.animateSpring(0.21, 0.78, move);
+    animation.startAnimation();
+    return () => animation.stopAnimation(true);
+  }, [value]);
   return (
     <Pressable label={label} selected={value} disabled={disabled} onPress={() => onChange(!value)}
       layout={{ width: 54, height: 44, alignItems: 'center', justifyContent: 'center' }}
       style={{ opacity: disabled ? 0.5 : 1 }}>
-      <View layout={{ width: 50, height: 30, justifyContent: 'center', padding: 3, borderWidth: value ? 0 : 1.5 }}
+      <View layout={{ width: 50, height: 30, justifyContent: 'center', paddingHorizontal: 3.5, borderWidth: 1.5 }}
         style={{ background: value ? scheme.primary : scheme.surfaceContainerHighest,
-          borderColor: scheme.outline, cornerRadius: shape.full }}>
-        <View layout={{ width: 20, height: 20, alignSelf: value ? 'flex-end' : 'flex-start' }}
+          borderColor: value ? scheme.primary : scheme.outline, cornerRadius: shape.full }}>
+        <View ref={thumb} layout={{ width: 20, height: 20 }}
           style={{ background: value ? scheme.onPrimary : scheme.outline, cornerRadius: shape.full }} />
       </View>
     </Pressable>

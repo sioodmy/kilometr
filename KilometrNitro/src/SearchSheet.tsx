@@ -141,23 +141,23 @@ export function SearchSheet({
       finishClose();
       return;
     }
-    fade?.animate(0.17, AnimationCurve.EaseIn, () => { fade.opacity = 0; }).startAnimation();
-    view.animate(0.17, AnimationCurve.EaseIn, () => { view.setTranslation(0, sheetHeight(), 0); }).startAnimation();
-    timer.current = setTimeout(finishClose, 180);
+    fade?.animate(0.14, AnimationCurve.EaseIn, () => { fade.opacity = 0; }).startAnimation();
+    view.animate(0.15, AnimationCurve.EaseIn, () => { view.setTranslation(0, sheetHeight(), 0); }).startAnimation();
+    timer.current = setTimeout(finishClose, 160);
   }, [finishClose]);
 
   useEffect(() => {
     const view = sheet.current;
     const fade = backdrop.current;
     if (view && fade && SystemPreferences.motionEnabled()) {
-      view.setTranslation(0, sheetHeight(), 0);
-      view.setScale(0.975, 0.975, 1);
-      view.animateSpring(0.44, 0.86, () => {
+      view.setTranslation(0, Math.min(96, sheetHeight()), 0);
+      view.setScale(0.99, 0.99, 1);
+      view.animateSpring(0.26, 0.86, () => {
         view.setTranslation(0, 0, 0);
         view.setScale(1, 1, 1);
       }).startAnimation();
       fade.opacity = 0;
-      fade.animate(0.28, AnimationCurve.EaseOut, () => { fade.opacity = 0.58; }).startAnimation();
+      fade.animate(0.17, AnimationCurve.EaseOut, () => { fade.opacity = 0.58; }).startAnimation();
     }
     const handle = requestAnimationFrame(() => { input.current?.focus(); });
     return () => {
@@ -178,7 +178,7 @@ export function SearchSheet({
         const velocity = recognizer.velocity(view).y;
         if (dy > 96 || velocity > 760) requestClose();
         else {
-          sheet.current?.animateSpring(0.32, 0.9, () => {
+          sheet.current?.animateSpring(0.23, 0.88, () => {
             sheet.current?.setTranslation(0, 0, 0);
             sheet.current?.setScale(1, 1, 1);
           }).startAnimation();

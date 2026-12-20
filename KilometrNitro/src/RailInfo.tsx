@@ -12,6 +12,7 @@ import type { Leg, RailAmenity, StationAmenity } from '../../src/types/models';
 import { Button, Card, IconWell } from './Controls';
 import { Icon, type IconName } from './icons';
 import { useStrings } from './locale';
+import { DisclosureIcon } from './Motion';
 import { Pressable } from './layout';
 
 const railIcons: Record<RailAmenity, IconName> = {
@@ -37,7 +38,7 @@ function Amenities({ title, label, items }: {
       style={{ background: scheme.surfaceContainerLow, cornerRadius: 14 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         <Text layout={{ flex: 1 }} fontSize={12} fontWeight="bold" color={scheme.onSurfaceVariant}>{title}</Text>
-        <Icon name={expanded ? 'expand-less' : 'expand-more'} size={16} />
+        <DisclosureIcon expanded={expanded} size={16} />
       </View>
       <View layout={{ flexDirection: expanded ? 'column' : 'row', flexWrap: 'wrap', gap: 6 }}>
         {items.map(({ text, icon }) => (

@@ -18,6 +18,9 @@ import com.margelo.nitro.renderer.NitroViewGroup
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 
+private val pressCurve = DecelerateInterpolator()
+private val releaseCurve = OvershootInterpolator(0.65f)
+
 private class AccessibleControl(context: Context) : NitroViewGroup(context) {
   var preview: Callback<(String) -> Unit>? = null
   private var downX = 0f
@@ -79,10 +82,10 @@ private class AccessibleControl(context: Context) : NitroViewGroup(context) {
     val changed = isPressed != pressed
     super.setPressed(pressed)
     if (!changed || !isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled()) return
-    val scale = if (pressed) 0.955f else 1f
+    val scale = if (pressed) 0.965f else 1f
     animate().scaleX(scale).scaleY(scale)
-      .setDuration(if (pressed) 85L else 210L)
-      .setInterpolator(if (pressed) DecelerateInterpolator() else OvershootInterpolator(0.55f))
+      .setDuration(if (pressed) 55L else 175L)
+      .setInterpolator(if (pressed) pressCurve else releaseCurve)
       .start()
   }
 

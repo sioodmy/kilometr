@@ -17,13 +17,13 @@ import { useFocusEffect } from './platform/focus';
 import { getCurrentPositionAsync, requestForegroundPermissionsAsync } from './platform/location';
 import { Linking } from './platform/runtime';
 
-export function useMapVehicle(route: MapRoute, geometry: Map<string, Coord[]>) {
+export function useMapVehicle(route: MapRoute, geometry: Map<string, Coord[]>, enabled: boolean) {
   const [vehicle, setVehicle] = useState<MapVehicle | null>(null);
   useFocusEffect(useCallback(() => {
     const legs = route.legs.filter((leg) => leg.mode !== 'walk' && leg.line);
     let preferred: string | null = null;
     setVehicle(null);
-    if (!legs.length) return;
+    if (!enabled || !legs.length) return;
     function update() {
       const nowSec = nowSecOfDay();
       const snapshot = liveTracker.snapshot();
@@ -49,7 +49,7 @@ export function useMapVehicle(route: MapRoute, geometry: Map<string, Coord[]>) {
     const unsubscribe = liveTracker.subscribe(update);
     update();
     return () => { unsubscribe(); liveTracker.release(); };
-  }, [geometry, route]));
+  }, [enabled, geometry, route]));
   return vehicle;
 }
 

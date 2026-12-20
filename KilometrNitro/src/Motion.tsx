@@ -4,6 +4,7 @@ import {
   AnimationCurve, registerView, View, viewPropsSetters, type SharedViewProps, type ViewRef,
 } from 'nitro-ui-renderer';
 import { defaultScheme } from '../../src/theme/material';
+import { Icon } from './icons';
 
 type LogoProps = SharedViewProps & { ink: string; badge: string };
 
@@ -19,65 +20,56 @@ const Logo = registerView('KilometrRouteLogo', () => new RouteLogo(), {
   badge: (view, value) => { view.badge = value; },
 });
 
-/** Delikatne wejście elementu: sprężysty ruch bez odbicia i krótkie rozjaśnienie. */
-export function useEntrance(x = 0, y = 0, scale = 1, delay = 0) {
+export function useEntrance(x = 0, y = 0, scale = 1, delay = 0, enabled = true) {
   const ref = useRef<ViewRef>(null);
-  const faded = useRef(false);
   useLayoutEffect(() => {
     const view = ref.current;
-    if (!view || faded.current || !SystemPreferences.motionEnabled()) return;
-    faded.current = true;
-    view.opacity = 0;
-    const fade = view.animate(0.22, AnimationCurve.EaseOut, () => { view.opacity = 1; });
-    fade.startAnimation(delay);
-    return () => fade.stopAnimation(true);
-  }, [delay]);
-  useLayoutEffect(() => {
-    const view = ref.current;
-    if (!view || !SystemPreferences.motionEnabled()) return;
+    if (!view || !enabled || !SystemPreferences.motionEnabled() || (!x && !y && scale === 1)) return;
     view.setTranslation(x, y, 0);
     view.setScale(scale, scale, 1);
-    const animator = view.animateSpring(0.46, 0.84, () => {
+    const reset = () => {
       view.setTranslation(0, 0, 0);
       view.setScale(1, 1, 1);
-    });
+    };
+    const animator = Math.abs(y) > 80
+      ? view.animate(0.25, AnimationCurve.EaseOut, reset)
+      : view.animateSpring(0.27, 0.83, reset);
     animator.startAnimation(delay);
-    return () => animator.stopAnimation(true);
-  }, [x, y, scale, delay]);
+    return () => animator.stopAnimation(false);
+  }, [x, y, scale, delay, enabled]);
   return ref;
 }
 
-/** Element listy z opóźnieniem kaskadowym, animowany raz przy pierwszym montażu. */
-export function Reveal({ children, index = 0, delay = 0, y = 14, scale = 0.985, style, layout }: {
+export function Reveal({ children, index = 0, y = 10, style, layout }: {
   children: ReactNode;
   index?: number;
-  delay?: number;
   y?: number;
-  scale?: number;
   style?: SharedViewProps['style'];
   layout?: SharedViewProps['layout'];
 }) {
+  const entrance = useRef({ y, index }).current;
+  const ref = useEntrance(0, entrance.y, 1, Math.max(0, entrance.index) * 0.018, entrance.index < 4);
+  return <View ref={ref} layout={layout} style={style}>{children}</View>;
+}
+
+export function DisclosureIcon({ expanded, size = 18, color }: { expanded: boolean; size?: number; color?: string }) {
   const ref = useRef<ViewRef>(null);
+  const previous = useRef(expanded);
   useLayoutEffect(() => {
     const view = ref.current;
-    if (!view || !SystemPreferences.motionEnabled()) return;
-    const startDelay = delay + Math.min(Math.max(index, 0), 8) * 0.035;
-    view.opacity = 0;
-    view.setTranslation(0, y, 0);
-    view.setScale(scale, scale, 1);
-    const fade = view.animate(0.24, AnimationCurve.EaseOut, () => { view.opacity = 1; });
-    const slide = view.animateSpring(0.5, 0.82, () => {
-      view.setTranslation(0, 0, 0);
-      view.setScale(1, 1, 1);
-    });
-    fade.startAnimation(startDelay);
-    slide.startAnimation(startDelay);
-    return () => {
-      fade.stopAnimation(true);
-      slide.stopAnimation(true);
-    };
-  }, []);
-  return <View ref={ref} layout={layout} style={style}>{children}</View>;
+    if (!view) return;
+    const turn = () => view.setRotation(expanded ? 180 : 0);
+    const changed = previous.current !== expanded;
+    previous.current = expanded;
+    if (!changed || !SystemPreferences.motionEnabled()) {
+      turn();
+      return;
+    }
+    const animation = view.animate(0.17, AnimationCurve.EaseOut, turn);
+    animation.startAnimation();
+    return () => animation.stopAnimation(true);
+  }, [expanded]);
+  return <View ref={ref}><Icon name="expand-more" size={size} color={color} /></View>;
 }
 
 export function WelcomeLogo() {
