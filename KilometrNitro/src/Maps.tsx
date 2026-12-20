@@ -11,7 +11,7 @@ import { buildLiveVehiclesMapDocument, type LiveMapDelaySegmentItem, type LiveMa
 import type { MapInMessage, MapOutMessage, MapRoute, MapStop } from '../../src/map/types';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { setPendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
-import { useCurrentLocation } from '../../src/services/currentLocation';
+import { getCurrentLocationSnapshot, useCurrentLocation } from '../../src/services/currentLocation';
 import { routeFootLocal } from '../../src/services/footRouter';
 import { fetchBackendDelayHubs } from '../../src/services/kilometrApi';
 import { getLineColors } from '../../src/services/lineIdentity';
@@ -44,7 +44,7 @@ import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { useFocusEffect } from './platform/focus';
 import { Linking } from './platform/runtime';
 import { MapButtons, StageDeck, useMapVehicle } from './MapTools';
-import { LiveStopBoard, LiveVehicleBoard } from './LiveMapBoards';
+import { LiveStopBoard, LiveVehicleBoard, liveBoardListHeight } from './LiveMapBoards';
 import { LiveMapControls, type LiveModeFilter, normalizeMapSearch, matchesLiveMode } from './LiveMapControls';
 
 type MapHostProps = SharedViewProps & { map: TransitMap; onMessage: (message: string) => void };
@@ -373,6 +373,7 @@ export function LiveMap() {
   const [mode, setMode] = useState<LiveModeFilter>('all');
   const [lineFilter, setLineFilter] = useState<string | null>(null);
   const [follow, setFollow] = useState(false);
+  const [boardExpanded, setBoardExpanded] = useState(false);
   const [now, setNow] = useState(() => warsawNow().sec);
   const [routeStop, setRouteStop] = useState<LiveMapStopItem>();
   const [nationalRoute, setNationalRoute] = useState<{
@@ -560,13 +561,34 @@ export function LiveMap() {
   }, [city, railId]);
   const national = nationalRoute?.vehicleId === vehicleId ? nationalRoute?.data : undefined;
   const vehicleRoute = localRoute ?? national?.route;
-  const localUpcoming = useMemo(() => selected ? getVehicleUpcomingBoard(selected, gtfsStore, now) : [], [selected, now]);
+  const localUpcoming = useMemo(() => selected && schedule ? getVehicleUpcomingBoard(selected, gtfsStore, now) : [],
+    [selected, schedule, now]);
   const upcoming = localUpcoming.length > 0 ? localUpcoming : national?.upcoming ?? [];
   const departures = useMemo(() => selectedStop && schedule ? getStopDepartureBoard(
     selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles, liveTracker.getTripDelays(), now, city,
   ) : [], [city, now, schedule, selectedStop, vehicles]);
-  const boarded = selected && schedule ? buildBoardedOriginFromVehicle(selected, gtfsStore) : null;
+  const boarded = useMemo(() => selected && schedule ? buildBoardedOriginFromVehicle(selected, gtfsStore) : null,
+    [selected, schedule]);
   const matchedTrip = selected?.matchedTripId ? gtfsStore.trips.get(selected.matchedTripId) : undefined;
+  const position = selected ? getCurrentLocationSnapshot().location : null;
+  const vehicleDistance = position && selected
+    ? Math.round(distanceMeters(position.lat, position.lon, selected.lat, selected.lon)) : undefined;
+  const boardSize = {
+    expanded: boardExpanded,
+    onToggle: () => setBoardExpanded((value) => !value),
+    windowHeight: ready ? map.getFrame().height || 800 : 800,
+    bottomInset: insets.bottom,
+  };
+  const departureBoardOpen = Boolean(selected || selectedStop);
+  const rowCount = selected ? upcoming.length : selectedStop ? departures.length : 0;
+  const bodyHeight = rowCount ? liveBoardListHeight(rowCount, !!selected, boardExpanded, boardSize.windowHeight)
+    : selected ? 36 : 44;
+  const boardHeight = departureBoardOpen
+    ? 104 + bodyHeight + (selected ? 84 : 0) + Math.max(insets.bottom, 16) : 0;
+
+  useEffect(() => {
+    if (ready) mailMap(map, { t: 'pad', bottom: boardHeight });
+  }, [boardHeight, map, ready]);
 
   const clearSelection = useCallback(() => {
     setVehicleId(null);
@@ -576,6 +598,7 @@ export function LiveMap() {
     setDelayId(null);
     setRouteStop(undefined);
     setFollow(false);
+    setBoardExpanded(false);
     setNationalRoute(undefined);
   }, []);
 
@@ -662,8 +685,14 @@ export function LiveMap() {
           <Text color={scheme.onSurfaceVariant}>{s.compass.mapLoading}</Text>
         </View>
       )}
-      {ready && !selectedStop && !poi && !disruption && !selected && !delay &&
-        <MapButtons bottom={insets.bottom + 28} send={(message) => mailMap(map, message)} />}
+      {ready && !poi && !disruption && !delay &&
+        <MapButtons bottom={departureBoardOpen ? boardHeight + 14 : insets.bottom + 28}
+          send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
+          {selected && <IconButton icon="my-location" label={s.liveMap.followVehicleA11y} selected={follow}
+            onPress={() => setFollow(!follow)} />}
+          {selected && vehicleRoute && <IconButton icon="route" label={s.liveMap.fitRouteA11y}
+            onPress={() => { setFollow(false); mailMap(map, { t: 'fitRoute' }); }} />}
+        </MapButtons>}
       <View layout={{ position: 'absolute', top: insets.top + 10, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
         <LiveMapControls vehicles={vehicles} visibleCount={mapVehicles.length} stops={stops} mode={mode} line={lineFilter}
           waiting={getCity(city).features.live && !liveWaitExpired && !vehicles.length}
@@ -732,19 +761,17 @@ export function LiveMap() {
             <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
           </Pressable>
         )}
+      </View>
+      {departureBoardOpen && <View layout={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}>
         {selectedStop && (
           <LiveStopBoard key={selectedStop.id} stop={selectedStop} departures={departures} scheduleAvailable={!!schedule}
-            now={now} onVehicle={selectVehicle} onClose={clearSelection} />
+            now={now} onVehicle={selectVehicle} onClose={clearSelection} size={boardSize} cityId={city} />
         )}
         {selected && (
           <>
-            <View layout={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 8 }}>
-              {vehicleRoute && <IconButton icon="route" label={s.liveMap.fitRouteA11y}
-                onPress={() => { setFollow(false); mailMap(map, { t: 'fitRoute' }); }} />}
-              <IconButton icon="my-location" label={s.liveMap.followVehicleA11y} selected={follow} onPress={() => setFollow(!follow)} />
-            </View>
             <LiveVehicleBoard key={selected.vehicleId} vehicle={selected} direction={boarded?.direction ?? matchedTrip?.trip_headsign}
               nextStops={upcoming} now={now} onStop={selectStop} onClose={clearSelection}
+              size={boardSize} distance={vehicleDistance} cityId={city}
               onTimetable={() => nav.push('Line', { routeId: matchedTrip?.route_id ?? '', line: selected.line,
                 vehicle: { mode: selected.type, tripId: national?.route.tripId ?? selected.matchedTripId,
                   direction: boarded?.direction ?? matchedTrip?.trip_headsign } })}
@@ -754,7 +781,7 @@ export function LiveMap() {
               } : undefined} />
           </>
         )}
-      </View>
+      </View>}
     </View>
   );
 }

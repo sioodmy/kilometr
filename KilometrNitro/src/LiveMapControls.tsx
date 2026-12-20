@@ -6,6 +6,7 @@ import type { LegMode } from '../../src/types/models';
 import { shape, type } from '../../src/theme/material';
 import { scheme } from '../../src/theme/scheme';
 import { RouteLineBadge } from './ConnectionVisuals';
+import { liveStopTitle } from './LiveMapBoards';
 import { Icon, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
@@ -71,7 +72,7 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
       .sort((a, b) => Number(normalizeMapSearch(b.line) === q) - Number(normalizeMapSearch(a.line) === q) || b.count - a.count)
       .slice(0, 8);
   }, [q, vehicles]);
-  const stopResults = useMemo(() => q ? stops.filter((stop) => normalizeMapSearch(stop.name).includes(q) || stop.code?.includes(q))
+  const stopResults = useMemo(() => q ? stops.filter((stop) => normalizeMapSearch(liveStopTitle(stop)).includes(q))
     .sort((a, b) => Number(normalizeMapSearch(b.name).startsWith(q)) - Number(normalizeMapSearch(a.name).startsWith(q)))
     .slice(0, 16) : [], [q, stops]);
   const modeFilters: { mode: LiveModeFilter; title: string; icon: IconName }[] = [
@@ -126,10 +127,10 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
             ))}
             {!!stopResults.length && <Text fontSize={type.labelMedium.fontSize} color={scheme.onSurfaceVariant}>{s.searchStopsHeader}</Text>}
             {stopResults.map((stop) => (
-              <Pressable key={stop.id} label={stop.name} onPress={() => { closeSearch(); onStop(stop.id); }}
+              <Pressable key={stop.id} label={liveStopTitle(stop)} onPress={() => { closeSearch(); onStop(stop.id); }}
                 layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <RouteLineBadge leg={{ mode: stop.mode }} compact />
-                <Text color={scheme.onSurface} numberOfLines={1}>{stop.name}</Text>
+                <Text color={scheme.onSurface} numberOfLines={1}>{liveStopTitle(stop)}</Text>
               </Pressable>
             ))}
             {!lineResults.length && !stopResults.length && <Text color={scheme.onSurfaceVariant}>{s.searchNoResults}</Text>}

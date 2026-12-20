@@ -467,8 +467,12 @@ export function App() {
         })} />
         <Stack.Screen name="Timetable" component={Timetable} options={{ headerShown: false }} />
         <Stack.Screen name="SavedTrips" component={SavedTrips} options={{ headerShown: false }} />
-        <Stack.Screen name="Places" component={Places} options={{ headerShown: false }} />
-        <Stack.Screen name="Place" component={EditPlace} options={{ headerShown: false }} />
+        <Stack.Screen name="Places" component={Places} options={{
+          headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.9], sheetGrabberVisible: true, sheetCornerRadius: 28,
+        }} />
+        <Stack.Screen name="Place" component={EditPlace} options={{
+          headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.9], sheetGrabberVisible: true, sheetCornerRadius: 28,
+        }} />
         <Stack.Screen name="Lines" component={Lines} options={{ headerShown: false }} />
         <Stack.Screen name="Line" component={LineTimetable} options={{ headerShown: false }} />
         <Stack.Screen name="TransferProtection" component={TransferProtection} options={{

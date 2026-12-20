@@ -5,6 +5,7 @@ import { defaultLocationForCity } from '../../src/config';
 import { secondsToTimeString } from '../../src/gtfs/geo';
 import { useLegAlternatives, type LegSwapSlotState, type SwapDirection } from '../../src/hooks/useLegAlternatives';
 import { useActiveCityId } from '../../src/services/cityStore';
+import { findAnchorForLocation } from '../../src/services/anchorService';
 import { checkTimetableForUpdates, ensureActiveCityTimetable, getDataStatus, importGtfsFromNetwork, subscribeDataStatus } from '../../src/services/dataManager';
 import { consumePendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
 import { isDepartureAlarmSupported, useDepartureAlarm } from '../../src/services/departureAlarm';
@@ -21,7 +22,7 @@ import { groupConnections, type ConnectionGroup } from '../../src/services/routi
 import { loadEarlierConnections } from '../../src/services/routing/earlierConnections';
 import { beginUiScroll, endUiScroll } from '../../src/services/routing/yieldFrame';
 import { isOutsideServiceArea } from '../../src/services/serviceArea';
-import { useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
+import { getSettingsSync, useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
 import { useRailLiveConnections } from '../../src/services/useRailLiveConnections';
 import { buildRoutesLink, mergeWidgetSnapshot } from '../../src/services/widgetSnapshot';
 import { deleteOfflineMap, downloadOfflineMap, getOfflineMapState } from '../../src/services/offlineMap';
@@ -43,6 +44,7 @@ import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
 import { hasTransfer } from '../../src/services/notifications/transferTypes';
 import { TripTracking } from './TripTracking';
 import { routeQuery } from './routeQuery';
+import { departurePreview, getDeparturePreviews, rememberDeparturePreviews } from './departurePreview';
 import { availableTransitModes, filterConnections, type ModeFilter, type TransferFilter } from '../../src/services/routing/routeFilters';
 import { RouteSheet } from './RouteSheet';
 import { TripTime } from './TripTime';
@@ -189,6 +191,7 @@ export function Planner() {
   const [places, setPlaces] = useState<SavedPlace[]>([]);
   const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
   const [savedTab, setSavedTab] = useState(false);
+  const [departureClockActive, setDepartureClockActive] = useState(false);
   const [smart, setSmart] = useState<SmartDestination[]>([]);
   const { trip } = useTrackedTrip();
   const [gps, setGps] = useState<'idle' | 'locating' | 'failed'>('idle');
@@ -202,6 +205,11 @@ export function Planner() {
   const returnToDestination = useRef(false);
   const data = useSyncExternalStore(subscribeDataStatus, getDataStatus);
   const consumed = useRef<typeof params>(undefined);
+
+  useFocusEffect(useCallback(() => {
+    setDepartureClockActive(true);
+    return () => setDepartureClockActive(false);
+  }, []));
 
   useEffect(() => {
     if (params?.destination) setTo(params.destination);
@@ -358,14 +366,22 @@ export function Planner() {
       };
       setFrom({ ...start, source: 'gps' });
       setGps('idle');
-      if (destination) openRoutes(start, destination);
+      if (destination) openRoutes(start, destination, true);
     } catch {
       setGps('failed');
     }
   }
 
-  function openRoutes(origin: Suggestion, destination: Suggestion) {
+  function planFrom(origin: Suggestion, destination: Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>, gpsOrigin: boolean) {
     const query = routeQuery(origin, destination);
+    const anchor = gpsOrigin
+      ? findAnchorForLocation(origin.lat, origin.lon, origin.title, places, getSettingsSync().anchorRadiusM)
+      : null;
+    return anchor ? { ...query, anchorStopId: anchor.stopId, anchorStopLat: anchor.lat, anchorStopLon: anchor.lon } : query;
+  }
+
+  function openRoutes(origin: Suggestion, destination: Suggestion, gpsOrigin = false) {
+    const query = planFrom(origin, destination, gpsOrigin);
     navigation.push('Connections', {
       ...query,
       boardedTrip: origin.id === boarded?.tripId ? boarded : undefined,
@@ -376,7 +392,7 @@ export function Planner() {
     setTo(from ? undefined : destination);
     setSheet(null);
     setQuery('');
-    if (from) openRoutes(from, destination);
+    if (from) openRoutes(from, destination, from.source === 'gps');
     else setSheet('from');
   }
 
@@ -406,6 +422,11 @@ export function Planner() {
   }, [params, from, to]);
 
   const recent = smart.filter((item) => !places.some((place) => place.placeId === item.id));
+  const placeDepartures = {
+    active: departureClockActive,
+    previews: (item: Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>) =>
+      from && !boarded ? getDeparturePreviews(city, planFrom(from, item, from.source === 'gps')) : undefined,
+  };
   const updating = data.state === 'downloading' || data.state === 'importing'
     ? s.settings.dataDownloading(Math.round(data.progress * 100)) : undefined;
 
@@ -430,19 +451,19 @@ export function Planner() {
         {data.state !== 'ready' && !updating && <TimetableStatus />}
         {gps === 'failed' && <Action icon="my-location" title={s.routes.gpsFailTitle} detail={s.routes.gpsFailBody}
           onPress={() => openSheet('from')} />}
-        <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')}
+        <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')} departures={placeDepartures}
           onAdd={() => navigation.push('Place', {})} onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })} />
         <HomeTabs saved={savedTab} count={savedRoutes.length} onChange={setSavedTab} />
         {savedTab ? (
-          savedRoutes.length ? savedRoutes.map(({ id, connection }, index) => (
-            <Reveal key={id} index={index} y={12}>
-              <ConnectionCard connection={connection} onPress={() => navigation.push('Connection', { connection })} />
+          savedRoutes.length ? savedRoutes.map((item, index) => (
+            <Reveal key={item.id} index={index} y={12}>
+              <SavedTripCard item={item} active={departureClockActive} />
             </Reveal>
           )) : <Reveal key="saved-empty" y={10}>
             <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
           </Reveal>
         ) : (
-          recent.length ? <RecentPlacesList items={recent} places={places}
+          recent.length ? <RecentPlacesList items={recent} places={places} departures={placeDepartures}
             onSelect={(item) => selectDestination({ ...item, kind: 'place' })} />
             : <Reveal key="recent-empty" y={10}>
               <HomeEmpty icon="history" title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
@@ -692,6 +713,7 @@ export function Connections() {
     function finish(connections: Connection[]) {
       if (!active) return;
       update({ connections, loading: false });
+      rememberDeparturePreviews(city, query, connections);
       if (!recorded.current && connections.length) {
         recorded.current = true;
         void recordTripSearch(query.fromLat, query.fromLon, query.fromTitle, {
@@ -1270,10 +1292,24 @@ function LegAlternatives({ slot, onSwap, retry }: {
   );
 }
 
+function SavedTripCard({ item, active }: { item: SavedRoute; active: boolean }) {
+  const nav = useKilometrNavigation();
+  const preview = useMemo(() => departurePreview(item.connection, item.savedAt), [item.connection, item.savedAt]);
+  const now = Date.now();
+  return <ConnectionCard connection={item.connection} onPress={() => nav.push('Connection', { connection: item.connection })}
+    departurePill={preview && preview.leaveBy >= now - 30_000 && preview.boardingAt <= now + 3 * 3600_000
+      ? { previews: [preview], active } : undefined} />;
+}
+
 export function SavedTrips() {
   const s = useStrings();
   const nav = useKilometrNavigation();
   const [items, setItems] = useState<SavedRoute[]>([]);
+  const [active, setActive] = useState(false);
+  useFocusEffect(useCallback(() => {
+    setActive(true);
+    return () => setActive(false);
+  }, []));
   useEffect(() => {
     const refresh = () => { void RoutingService.getSavedRoutes().then(setItems).catch(() => undefined); };
     refresh();
@@ -1284,8 +1320,8 @@ export function SavedTrips() {
       <ScreenHeader plain title={s.home.tabSaved} back={nav.goBack} />
       <Page horizontal={14} gap={10}>
         {!items.length && <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />}
-        {items.map(({ id, connection }) => (
-          <ConnectionCard key={id} connection={connection} onPress={() => nav.push('Connection', { connection })} />
+        {items.map((item) => (
+          <SavedTripCard key={item.id} item={item} active={active} />
         ))}
       </Page>
     </View>

@@ -2,7 +2,7 @@ import { isFareBoundary, parseFareBoundary } from '../../src/gtfs/fareBoundary';
 import { reliabilityNotice } from '../../src/components/reliabilityNotice';
 import { resolveRailStrokeColor } from '../../src/theme/colorContrast';
 import { DisclosureIcon, useEntrance } from './Motion';
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Image, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { secondsToTimeString } from '../../src/gtfs/geo';
 import { analyzeConnection, type ConnectionInsights } from '../../src/components/connectionInsights';
@@ -12,6 +12,7 @@ import { RoutingService } from '../../src/services/api';
 import { waitForUiScrollIdle } from '../../src/services/routing/yieldFrame';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
+import { departureClock, subscribeDepartureClock, type DeparturePreview } from './departurePreview';
 import { isRailAgency } from '../../src/services/railIconPaths';
 import { railLogos } from './assets/rail';
 import { StationAmenities, TrainAmenities } from './RailInfo';
@@ -36,7 +37,7 @@ import { useStrings } from './locale';
 export function ScreenHeader({ title, subtitle, back, children, plain = false }: {
   title: string;
   subtitle?: string;
-  back: () => void;
+  back?: () => void;
   children?: ReactNode;
   plain?: boolean;
 }) {
@@ -46,14 +47,14 @@ export function ScreenHeader({ title, subtitle, back, children, plain = false }:
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: plain ? 12 : 10, paddingVertical: 8,
       paddingTop: insets.top + 8, paddingLeft: insets.left + (plain ? 16 : 14), paddingRight: insets.right + (plain ? 16 : 14) }}
       style={{ background: scheme.surface }}>
-      {plain ? (
+      {back && (plain ? (
         <Pressable label={s.map.backA11y} onPress={back}
           layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginLeft: -4 }}>
           <Icon name="chevron-left" size={24} color={scheme.onSurface} />
         </Pressable>
       ) : (
         <IconButton icon="chevron-left" label={s.map.backA11y} onPress={back} />
-      )}
+      ))}
       <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
         <Text fontSize={plain ? type.titleLarge.fontSize : 17} lineHeight={plain ? 28 : 22}
           fontWeight={plain ? 'medium' : 'bold'} numberOfLines={1}
@@ -258,8 +259,33 @@ function JourneyStrip({ insights, connection }: { insights: ConnectionInsights; 
   );
 }
 
-export function ConnectionCard({ connection, onPress, alternatives, onSelect, onPreview }: {
+const subscribeWhenHidden = () => () => undefined;
+
+export function DeparturePill({ previews, active, fallback = null }: {
+  previews: readonly DeparturePreview[]; active: boolean; fallback?: ReactNode;
+}) {
+  const s = useStrings();
+  const now = useSyncExternalStore(active ? subscribeDepartureClock : subscribeWhenHidden, departureClock);
+  const next = previews.find(({ boardingAt, leaveBy }) => boardingAt + 30_000 >= now &&
+    leaveBy + 30_000 >= now && boardingAt - now <= 3 * 3600_000);
+  if (!next) return fallback;
+  const minutes = Math.max(0, Math.ceil((next.boardingAt - now) / 60_000));
+  const label = minutes === 0 ? s.common.departNow
+    : minutes > 59 ? secondsToTimeString(next.departureSec) : s.common.departIn(minutes);
+  return (
+    <View layout={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6,
+      paddingHorizontal: 5, paddingVertical: 2, maxWidth: '100%' }}
+      style={{ background: minutes <= 5 ? scheme.primaryContainer : scheme.surfaceContainerHighest, cornerRadius: shape.full }}>
+      <RouteLineBadge leg={next.leg} compact />
+      <Text fontSize={type.labelSmall.fontSize} fontWeight="bold" numberOfLines={1} layout={{ flexShrink: 1 }}
+        color={minutes <= 5 ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{label}</Text>
+    </View>
+  );
+}
+
+export function ConnectionCard({ connection, onPress, alternatives, onSelect, onPreview, departurePill }: {
   onPreview?: (phase: string) => void;
+  departurePill?: { previews: readonly DeparturePreview[]; active: boolean };
   connection: Connection; onPress: () => void; alternatives?: ConnectionGroupOption[]; onSelect?: (value: Connection) => void;
 }) {
   const insights = useInsights(connection);
@@ -298,9 +324,13 @@ export function ConnectionCard({ connection, onPress, alternatives, onSelect, on
         onPress={onPress} onPreview={onPreview} layout={{ paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, flexShrink: 1 }}>
-            <Text fontSize={25} lineHeight={29} fontWeight="bold" color={connection.boarded || liveOnTime ? scheme.primary : scheme.onSurface}>
-              {departureLabel}
-            </Text>
+            {departurePill ? <DeparturePill {...departurePill} fallback={
+              <Text fontSize={25} lineHeight={29} fontWeight="bold" color={scheme.onSurface}>{departureLabel}</Text>
+            } /> : (
+              <Text fontSize={25} lineHeight={29} fontWeight="bold" color={connection.boarded || liveOnTime ? scheme.primary : scheme.onSurface}>
+                {departureLabel}
+              </Text>
+            )}
             {liveOnTime && <Pill text={s.connection.onTimeBadge} tone="success" icon="sensors" />}
             {delay !== undefined && (
               <Pill text={delay > 0 ? `+${delay} min` : `${delay} min`} tone={delay > 0 ? 'error' : 'warning'} />

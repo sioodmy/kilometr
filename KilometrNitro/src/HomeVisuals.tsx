@@ -10,6 +10,13 @@ import { Icon, placeIcon, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
 import { Reveal } from './Motion';
+import { DeparturePill } from './ConnectionVisuals';
+import type { DeparturePreview } from './departurePreview';
+
+type PlaceDepartureProps = {
+  active: boolean;
+  previews: (item: Pick<SmartDestination, 'id' | 'title' | 'lat' | 'lon'>) => DeparturePreview[] | undefined;
+};
 
 export function HomeTopBar({ city, onCity, onNews, onMap, onSettings }: {
   city: CityId;
@@ -88,15 +95,17 @@ export function HomeDock({ origin, customOrigin, needsOrigin, updating, onSearch
   );
 }
 
-export function SavedPlacesStrip({ places, onOpen, onAdd, onManage }: {
+export function SavedPlacesStrip({ places, onOpen, onAdd, onManage, departures }: {
   places: SavedPlace[];
   onOpen: (place: SavedPlace) => void;
   onAdd: () => void;
   onManage: () => void;
+  departures: PlaceDepartureProps;
 }) {
   const s = useStrings();
   const tiles = places.map((place) => (
-    <PlaceTile key={place.id} place={place} onPress={() => onOpen(place)} fixed={places.length > 2} />
+    <PlaceTile key={place.id} place={place} onPress={() => onOpen(place)} fixed={places.length > 2}
+      active={departures.active} previews={departures.previews({ ...place, title: place.name })} />
   ));
   return (
     <View layout={{ gap: 8, marginTop: 12, marginBottom: 10 }}>
@@ -147,7 +156,9 @@ function PlaceTileIcon({ icon, background, color }: { icon: IconName; background
   );
 }
 
-function PlaceTile({ place, fixed, onPress }: { place?: SavedPlace; fixed?: boolean; onPress: () => void }) {
+function PlaceTile({ place, fixed, onPress, previews, active = false }: {
+  place?: SavedPlace; fixed?: boolean; onPress: () => void; previews?: DeparturePreview[]; active?: boolean;
+}) {
   const s = useStrings();
   const title = place?.name ?? s.places.addNew;
   const tone = place ? placeIconTone(place.icon) : { bg: 'secondaryContainer', fg: 'onSecondaryContainer' } as const;
@@ -161,8 +172,10 @@ function PlaceTile({ place, fixed, onPress }: { place?: SavedPlace; fixed?: bool
       <View layout={{ gap: 7 }}>
         <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" numberOfLines={1}
           color={place ? scheme.onSurface : scheme.onSurfaceVariant}>{title}</Text>
-        <View layout={{ height: 28, justifyContent: 'center' }}>
-          {place && <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>{place.address}</Text>}
+        <View layout={{ height: 30, justifyContent: 'center' }}>
+          {place && (previews ? <DeparturePill previews={previews} active={active} fallback={
+            <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>{place.address}</Text>
+          } /> : <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>{place.address}</Text>)}
         </View>
       </View>
     </Pressable>
@@ -215,10 +228,11 @@ export function HomeTabs({ saved, count, onChange }: { saved: boolean; count: nu
   );
 }
 
-export function RecentPlacesList({ items, places, onSelect }: {
+export function RecentPlacesList({ items, places, onSelect, departures }: {
   items: SmartDestination[];
   places: SavedPlace[];
   onSelect: (item: SmartDestination) => void;
+  departures: PlaceDepartureProps;
 }) {
   return (
     <View layout={{ gap: 3 }}>
@@ -228,6 +242,7 @@ export function RecentPlacesList({ items, places, onSelect }: {
         const last = index === items.length - 1;
         const icon = saved ? placeIcon(saved.icon) : 'history';
         const tone = saved ? placeIconTone(saved.icon) : { bg: 'secondaryContainer', fg: 'onSecondaryContainer' } as const;
+        const previews = departures.previews(item);
         return (
           <Reveal key={item.id} index={index} y={12}>
             <Pressable label={item.title} onPress={() => onSelect(item)}
@@ -247,10 +262,12 @@ export function RecentPlacesList({ items, places, onSelect }: {
                 <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{item.title}</Text>
                 <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>{item.address}</Text>
               </View>
-              <View layout={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center' }}
-                style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.full }}>
-                <Icon name="chevron-right" size={17} color={scheme.onSurfaceVariant} />
-              </View>
+              {previews ? <DeparturePill previews={previews} active={departures.active} /> : (
+                <View layout={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center' }}
+                  style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.full }}>
+                  <Icon name="chevron-right" size={17} color={scheme.onSurfaceVariant} />
+                </View>
+              )}
             </Pressable>
           </Reveal>
         );
