@@ -1,0 +1,141 @@
+import type { ComponentRef, ReactNode, Ref } from 'react';
+import { ActionControl } from 'app-systempreferences';
+import {
+  ScrollView,
+  ScrollViewContent,
+  Text,
+  View,
+  registerView,
+  useKeyboardInset,
+  useSafeAreaInsets,
+  viewPropsSetters,
+  type SharedViewProps,
+  type ScrollEvent,
+} from 'nitro-ui-renderer';
+import { scheme } from '../../src/theme/scheme';
+import { shape, type } from '../../src/theme/material';
+import { useThemeSetting } from '../../src/theme/personalization';
+import { Icon, type IconName } from './icons';
+
+export function SheetHandle() {
+  return (
+    <View layout={{ height: 24, justifyContent: 'center', alignItems: 'center' }}>
+      <View layout={{ width: 36, height: 4 }} style={{ background: scheme.outlineVariant, cornerRadius: 2 }} />
+    </View>
+  );
+}
+
+export function Page({ children, standalone = false, horizontal = 16, gap = 14, top = 10, onScroll, scrollRef }: {
+  children: ReactNode;
+  standalone?: boolean;
+  horizontal?: number;
+  gap?: number;
+  top?: number;
+  onScroll?: (event: ScrollEvent) => void;
+  scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
+}) {
+  useThemeSetting();
+  const insets = useSafeAreaInsets();
+  const keyboard = useKeyboardInset();
+  return (
+    <ScrollView ref={scrollRef} onScroll={onScroll} layout={{ flex: 1 }} style={{ background: scheme.surface }}
+      contentInsetAdjustmentBehavior="never">
+      <ScrollViewContent
+        layout={{
+          paddingTop: (standalone ? insets.top : 0) + top,
+          paddingBottom: Math.max(insets.bottom, keyboard) + 32,
+          paddingLeft: insets.left + horizontal,
+          paddingRight: insets.right + horizontal,
+          gap,
+        }}
+      >
+        {children}
+      </ScrollViewContent>
+    </ScrollView>
+  );
+}
+
+type ActionProps = {
+  title: string;
+  url?: string;
+  detail?: string;
+  icon?: IconName;
+  selected?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+};
+
+type NativeActionProps = SharedViewProps & {
+  label: string;
+  selected: boolean;
+  enabled: boolean;
+  onPress: () => void;
+  onPreview?: (phase: string) => void;
+};
+
+type PressableProps = SharedViewProps & Pick<NativeActionProps, 'label' | 'onPress' | 'onPreview'> & {
+  selected?: boolean;
+  disabled?: boolean;
+};
+
+declare module 'nitro-ui-renderer' {
+  interface ViewDefinitionMap {
+    KilometrAction: { view: ActionControl; props: NativeActionProps };
+  }
+}
+
+const NativeAction = registerView('KilometrAction', () => new ActionControl(), {
+  ...viewPropsSetters,
+  label: (view, value) => { view.label = value; },
+  selected: (view, value) => { view.selected = value; },
+  enabled: (view, value) => { view.enabled = value; },
+  onPress: (view, value) => { view.onPress = value; },
+  onPreview: (view, value) => { view.onPreview = value; },
+});
+
+export function Pressable({ selected = false, disabled = false, ...props }: PressableProps) {
+  return <NativeAction {...props} enabled={!disabled} selected={selected} />;
+}
+
+export function IconButton({ icon, label, onPress, selected = false, disabled = false, corners, grouped = false }: {
+  icon: IconName;
+  label: string;
+  selected?: boolean;
+  disabled?: boolean;
+  onPress: () => void;
+  grouped?: boolean;
+  corners?: NonNullable<SharedViewProps['style']>['maskedCorners'];
+}) {
+  return (
+    <Pressable label={label} onPress={onPress} selected={selected} disabled={disabled}
+      layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderWidth: grouped ? 0 : 0.5 }}
+      style={{ background: selected ? scheme.primaryContainer : scheme.surfaceContainer, borderColor: scheme.outlineVariant,
+        cornerRadius: corners?.length === 0 ? 8 : shape.full, maskedCorners: corners, opacity: disabled ? 0.6 : 1 }}>
+      <Icon name={icon} color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />
+    </Pressable>
+  );
+}
+
+export function Action({ title, url, detail, icon, selected = false, disabled = false, onPress }: ActionProps) {
+  useThemeSetting();
+  return (
+    <Pressable
+      label={[title, detail, url].filter(Boolean).join('. ')}
+      disabled={disabled}
+      selected={selected}
+      onPress={onPress}
+      layout={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16,
+        paddingVertical: 12, borderWidth: 0.5, gap: 12 }}
+      style={{ background: selected ? scheme.primaryContainer : scheme.surfaceContainer,
+        borderColor: scheme.outlineVariant, cornerRadius: shape.large, opacity: disabled ? 0.6 : 1 }}
+    >
+      {icon && <Icon name={icon} color={selected ? scheme.onPrimaryContainer : scheme.primary} />}
+      <View layout={{ flex: 1, gap: 4 }}>
+        <Text fontSize={type.bodyLarge.fontSize} fontWeight="medium"
+          color={selected ? scheme.onPrimaryContainer : scheme.onSurface}>{title}</Text>
+        {url && <Text fontSize={type.bodySmall.fontSize} color={scheme.primary}>{url}</Text>}
+        {detail && <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{detail}</Text>}
+      </View>
+    </Pressable>
+  );
+}

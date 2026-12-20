@@ -577,7 +577,7 @@ async function cleanupSnapshot(contextPath: string | undefined): Promise<void> {
   if (!contextPath) return;
   try {
     const { removeTransferSnapshot } = await import('./transferSnapshot');
-    removeTransferSnapshot(contextPath);
+    await removeTransferSnapshot(contextPath);
   } catch {
     /* Snapshot już nie istnieje. */
   }

@@ -4,13 +4,18 @@ name: Build IPA
 # Ręczny workflow_dispatch z innej gałęzi buduje tylko artefakt; publikacja wymaga prod.
 on:
   workflow_dispatch:
+    inputs:
+      sign_for_app_store:
+        description: Eksport IPA podpisanego do App Store Connect
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       release_tag:
         type: string
         required: false
         default: ''
-      artifact_only:
+      sign_for_app_store:
         type: boolean
         required: false
         default: false
@@ -29,29 +34,15 @@ concurrency:
 jobs:
   build:
     name: iOS archive
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 90
     env:
       CI: '1'
-      IOS_BUILD_NUMBER: '${{ github.run_number }}.${{ github.run_attempt }}.0'
     steps:
-      - name: Verify release channel
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          ARTIFACT_ONLY: ${{ inputs.artifact_only }}
-        run: |
-          if [ "$GITHUB_REF_NAME" = "prod" ]; then
-            exit 0
-          fi
-          if [ -z "$RELEASE_TAG" ] && { [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$ARTIFACT_ONLY" = "true" ]; }; then
-            echo "Build artefaktu z gałęzi $GITHUB_REF_NAME, bez publikacji w release."
-            exit 0
-          fi
-          echo "::error::Publikacja IPA wymaga gałęzi prod (jest: $GITHUB_REF_NAME)."
-          exit 1
-
-      - uses: actions/checkout@v4
+      - name: Checkout repo
+        uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/setup-node@v6
@@ -59,87 +50,68 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Select Xcode
-        run: |
-          sudo xcode-select -s /Applications/Xcode_26.4.app/Contents/Developer
-          xcodebuild -version
-
-      - run: npm ci
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.2'
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
-      - name: Cache Rust RAPTOR target
-        uses: actions/cache@v5
-        with:
-          path: modules/kilometr-raptor/rust/target
-          key: rust-raptor-ios-${{ runner.os }}-${{ hashFiles('modules/kilometr-raptor/rust/Cargo.toml', 'modules/kilometr-raptor/rust/src/**') }}
-          restore-keys: |
-            rust-raptor-ios-${{ runner.os }}-
-
-      - name: Test Rust
-        run: cargo test --locked --manifest-path modules/kilometr-raptor/rust/Cargo.toml
-
-      - name: Build Rust for iOS
-        run: bash scripts/build-rust-ios.sh
-
-      - name: Test native offline files
-        run: |
-          xcrun swiftc -parse-as-library modules/kilometr-maps/ios/TilePack.swift scripts/check-ios-offline.swift -o "$RUNNER_TEMP/check-ios-offline"
-          "$RUNNER_TEMP/check-ios-offline"
-
-      - name: Test widget snapshot and timeline
-        run: |
-          xcrun swiftc -parse-as-library modules/kilometr-widgets/ios/extension/WidgetSnapshot.swift scripts/check-ios-widgets.swift -o "$RUNNER_TEMP/check-ios-widgets"
-          "$RUNNER_TEMP/check-ios-widgets"
-
-      - name: Check app and translations
-        run: |
-          npm run typecheck
-          npm run check:ios-strings
-          npm run check:ios
-          npm run check:ios-widgets
-          npm run check:widget-strings
-
-      - name: Generate Xcode project
+      - name: Select release version and build number
         env:
-          APP_VERSION: ${{ inputs.release_tag }}
-        run: npx expo prebuild --platform ios --clean --no-install
-
-      - name: Verify iOS configuration
-        run: python3 scripts/check-ios-prebuild.py
-
-      - name: Install pods
-        working-directory: ios
-        run: pod install
-
-      - name: Archive without signing
-        env:
-          APP_VERSION: ${{ inputs.release_tag }}
-          SOURCEMAP_FILE: ${{ runner.temp }}/main.jsbundle.map
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          xcodebuild \
-            -workspace ios/Kilometr.xcworkspace -scheme Kilometr \
-            -configuration Release -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/Kilometr.xcarchive" \
-            -resultBundlePath "$RUNNER_TEMP/Archive.xcresult" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            archive > "$RUNNER_TEMP/xcodebuild.log" 2>&1 || {
-              tail -n 180 "$RUNNER_TEMP/xcodebuild.log"
-              exit 1
-            }
+          if [ -n "$RELEASE_TAG" ] && [ "$GITHUB_REF_NAME" != prod ]; then
+            echo "::error::Tag wydania IPA wymaga gałęzi prod."
+            exit 1
+          fi
+          version="${RELEASE_TAG:-$(node .github/scripts/next-version.mjs)}"
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          now="$(date -u +%s)"
+          days=$(( now / 86400 - 18262 ))
+          slot=$(( (now % 86400) / 10 ))
+          {
+            echo "IOS_VERSION=${version#v}"
+            echo "IOS_BUILD_NUMBER=$days.$((slot / 100)).$((slot % 100))"
+          } >> "$GITHUB_ENV"
+          xcodebuild -version
+          swift --version
 
-      - name: Package and verify IPA
+      - run: npm ci
+
+      - name: Prepare Nitro UI and RAPTOR
+        working-directory: KilometrNitro
         run: |
-          bash scripts/package-ipa.sh "$RUNNER_TEMP/Kilometr.xcarchive" "$RUNNER_TEMP/ipa-dist"
-          python3 scripts/check-ipa.py "$RUNNER_TEMP/ipa-dist/kilometr-unsigned.ipa"
+          bun install --frozen-lockfile
+          bun run typecheck
+
+      - name: Build and verify sideload IPA
+        run: bash scripts/build-nitro-ios.sh unsigned "$RUNNER_TEMP/ipa-dist"
 
       - uses: actions/upload-artifact@v4
         with:
           name: kilometr-ios-unsigned
           path: ${{ runner.temp }}/ipa-dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build and verify App Store IPA
+        if: inputs.sign_for_app_store
+        env:
+          IOS_TEAM_ID: ${{ vars.IOS_TEAM_ID }}
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_APP_PROFILE_BASE64: ${{ secrets.IOS_APP_PROFILE_BASE64 }}
+          IOS_WIDGET_PROFILE_BASE64: ${{ secrets.IOS_WIDGET_PROFILE_BASE64 }}
+        run: bash scripts/build-nitro-ios.sh signed "$RUNNER_TEMP/ipa-store"
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.sign_for_app_store
+        with:
+          name: kilometr-ios-app-store
+          path: ${{ runner.temp }}/ipa-store/*
           if-no-files-found: error
           retention-days: 30
 
@@ -149,11 +121,9 @@ jobs:
         with:
           name: ios-build-logs
           path: |
-            ${{ runner.temp }}/xcodebuild.log
-            ${{ runner.temp }}/Archive.xcresult
-            ${{ runner.temp }}/main.jsbundle.map
-            ${{ runner.temp }}/Kilometr.xcarchive/dSYMs
-            ios/Podfile.lock
+            ${{ runner.temp }}/kilometr-*.log
+            ${{ runner.temp }}/kilometr-*.xcresult
+            ${{ runner.temp }}/kilometr-*.xcarchive/dSYMs
           retention-days: 7
 
       - name: Installation instructions
@@ -161,7 +131,7 @@ jobs:
           cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
           IPA: pobierz artefakt `kilometr-ios-unsigned` i rozpakuj ZIP.
           Plik `kilometr-unsigned.ipa` wymaga podpisania na własne konto Apple.
-          Zachowaj rozszerzenie `KilometrLiveActivity`, aby działała Dynamic Island.
+          Zachowaj rozszerzenie `KilometrWidgets`, aby działała Dynamic Island.
           Instrukcja: [README](https://github.com/sioodmy/kilometr#ios-ipa-do-sideloadowania).
           EOF
 

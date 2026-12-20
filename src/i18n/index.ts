@@ -21,6 +21,9 @@ import {
   getLocaleSettingSync,
   getLocaleSync,
   loadLocaleDict,
+  LOCALE_STORE_KEY,
+  parseLocaleSetting,
+  resolveDeviceLocale,
   setLocaleInternal,
   subscribeLocale,
   type Locale,
@@ -31,19 +34,12 @@ import {
 export type { Locale, LocaleSetting, Strings };
 export { getLocaleSync, getLocaleSettingSync, tr } from './locale';
 
-const STORE_KEY = 'kilometr.locale.v1';
-
 function deviceLocale(): Locale {
   try {
-    for (const l of getLocales()) {
-      const code = (l.languageCode || '').toLowerCase();
-      if (code.startsWith('pl')) return 'pl';
-      if (code.startsWith('en')) return 'en';
-      if (code.startsWith('de')) return 'de';
-      if (code.startsWith('uk') || code.startsWith('ua')) return 'uk';
-    }
-  } catch {}
-  return 'pl';
+    return resolveDeviceLocale(getLocales().map((locale) => locale.languageCode ?? ''));
+  } catch {
+    return 'pl';
+  }
 }
 
 function resolve(setting: LocaleSetting): Locale {
@@ -79,10 +75,7 @@ function ensureAppStateListener(): void {
 export async function initLocale(): Promise<Locale> {
   let setting: LocaleSetting = 'system';
   try {
-    const raw = await kvGet(STORE_KEY);
-    if (raw === 'pl' || raw === 'en' || raw === 'de' || raw === 'uk' || raw === 'system') {
-      setting = raw;
-    }
+    setting = parseLocaleSetting(await kvGet(LOCALE_STORE_KEY));
   } catch {}
   const resolved = resolve(setting);
   await loadLocaleDict(resolved);
@@ -96,7 +89,7 @@ export async function setLocaleSetting(setting: LocaleSetting): Promise<void> {
   await loadLocaleDict(resolved);
   setLocaleInternal(setting, resolved);
   try {
-    await kvSet(STORE_KEY, setting);
+    await kvSet(LOCALE_STORE_KEY, setting);
   } catch {}
 }
 

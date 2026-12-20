@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
 import test, { mock } from 'node:test';
-import type { TransferThresholds } from '../src/components/connectionInsights';
+import { availableTransitModes, filterConnections } from '../src/services/routing/routeFilters';
+import { journeyStripModel, interchangeStops } from '../src/components/journeyStripModel';
+import { analyzeConnection, type TransferThresholds } from '../src/components/connectionInsights';
 import type { CurrentLocation } from '../src/services/currentLocation';
 import {
   boardingTripKey,
@@ -83,6 +85,37 @@ function makeConnection(id: string, legs: Leg[]): Connection {
     legs,
   };
 }
+
+test('filtry trybu, GPS i liczby przesiadek zachowują kolejność rozkładową', () => {
+  const tram = makeLeg({ id: 'a', mode: 'tram', fromStop: 'A', toStop: 'B', depSec: BASE_SEC, arrSec: BASE_SEC + 240 });
+  const bus = makeLeg({ id: 'b', mode: 'bus', fromStop: 'B', toStop: 'C', depSec: BASE_SEC + 300, arrSec: BASE_SEC + 600 });
+  const direct = makeConnection('tram', [tram]);
+  const mixed = { ...makeConnection('mix', [tram, bus]), live: true };
+  const trolley = makeConnection('trolley', [{ ...bus, mode: 'trolleybus' }]);
+  const connections = [trolley, mixed, direct];
+  assert.deepEqual(availableTransitModes(connections), ['tram', 'bus', 'trolleybus']);
+  assert.deepEqual(filterConnections(connections, 'all', false, 'tram'), [direct]);
+  assert.deepEqual(filterConnections(connections, 'all', false, 'bus'), [trolley]);
+  assert.deepEqual(filterConnections(connections, 'max1', true, 'bus'), [mixed]);
+  assert.deepEqual(filterConnections(connections, 'direct', false, 'all'), [direct, trolley]);
+  assert.deepEqual(filterConnections(connections, 'direct', true, 'all'), []);
+  assert.deepEqual(connections, [trolley, mixed, direct]);
+});
+
+test('pasek trasy wyróżnia krótką przesiadkę i długie dojście do celu', () => {
+  const legs = [
+    makeLeg({ id: 'a', fromStop: 'A', toStop: 'B', depSec: BASE_SEC, arrSec: BASE_SEC + 240 }),
+    makeLeg({ id: 'b', fromStop: 'B', toStop: 'C', depSec: BASE_SEC + 270, arrSec: BASE_SEC + 600 }),
+    makeLeg({ id: 'c', mode: 'walk', walkM: 600, fromStop: 'C', toStop: 'D', depSec: BASE_SEC + 600, arrSec: BASE_SEC + 1100 }),
+  ];
+  const insights = analyzeConnection(makeConnection('transfer', legs), WALK_MPS, THRESHOLDS);
+  const strip = journeyStripModel(insights, false, (leg) => leg.id);
+  assert.deepEqual(strip.steps.map((item) => item.kind), ['leg', 'risk', 'leg']);
+  assert.equal(strip.pinFinalWalk, true);
+  assert.equal(strip.segments.at(-1)?.kind, 'longWalk');
+  assert.equal(journeyStripModel(insights, true, (leg) => leg.id).steps.at(-1)?.kind, 'walk');
+  assert.deepEqual(interchangeStops('Przesiadki: B • C'), ['B', 'C']);
+});
 
 test('grupuje bezpośredni kurs z szybszą przesiadką tego samego pojazdu', () => {
   const dep = BASE_SEC + 20 * 60;

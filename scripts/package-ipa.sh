@@ -2,8 +2,8 @@
 set -euo pipefail
 ARCHIVE="${1:?archive path}"
 OUTPUT="${2:?output directory}"
-APP="$ARCHIVE/Products/Applications/Kilometr.app"
-test -d "$APP/PlugIns/KilometrLiveActivity.appex"
+APP="$ARCHIVE/Products/Applications/NitroUI.app"
+test -d "$APP/PlugIns/KilometrWidgets.appex"
 mkdir -p "$OUTPUT"
 STAGING="$(mktemp -d)"
 trap 'rm -rf "$STAGING"' EXIT

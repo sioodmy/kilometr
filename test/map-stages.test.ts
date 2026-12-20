@@ -1,6 +1,7 @@
 import '../scripts/stub-expo.cjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { routeBridgeKey, routeCenter, toGeoJson } from '../src/map/routeViewport';
 import { buildMapStages, resolveStageSelection } from '../src/map/stages';
 import type { MapLeg, MapRoute } from '../src/map/types';
 
@@ -172,4 +173,20 @@ test('buildMapStages: odrzuca pusty spacer 0m na początku lub końcu trasy z in
   assert.equal(stages[0].id, 'train-ic');
   assert.equal(stages[0].stageNumber, 1);
   assert.equal(stages[0].totalStages, 1);
+});
+
+test('MapLibre dostaje GeoJSON w tej samej kolejności co środek mapy', () => {
+  const leg = createMockLeg();
+  const coords = leg.stops.map(({ lat, lon }): [number, number] => [lat, lon]);
+  assert.deepEqual(toGeoJson(coords)[0], [21.0032, 52.2288]);
+  assert.deepEqual(coords[0], [52.2288, 21.0032]);
+  assert.deepEqual(routeCenter(createMockRoute([leg])), [(21.0032 + 19.9479) / 2, (52.2288 + 50.0684) / 2]);
+  assert.equal(routeCenter(createMockRoute([])), null);
+});
+
+test('Zmiana opóźnienia nie resetuje kadru, zmiana przystanków tak', () => {
+  const leg = createMockLeg();
+  const key = routeBridgeKey(createMockRoute([leg]));
+  assert.equal(routeBridgeKey(createMockRoute([{ ...leg, arriveAt: '08:39' }])), key);
+  assert.notEqual(routeBridgeKey(createMockRoute([{ ...leg, stops: leg.stops.slice(1) }])), key);
 });

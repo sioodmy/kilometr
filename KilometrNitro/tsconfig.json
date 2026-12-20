@@ -1,0 +1,9 @@
+{
+  "extends": "nitro-ui-cli/tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "verbatimModuleSyntax": false
+  },
+  "include": ["src"]
+}

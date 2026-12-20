@@ -21,7 +21,8 @@ import { AltRoute, ChevronRight, Footprints, M3SolidArrowDown, M3SolidArrowRight
 import { hapticTap } from '../services/haptics';
 import { motion } from '../theme/motion';
 import { elev, scheme, shape, type } from '../theme/tokens';
-import type { Connection, Leg } from '../types/models';
+import { journeyStripModel, interchangeStops } from './journeyStripModel';
+import type { Connection } from '../types/models';
 import type { ConnectionGroupOption } from '../services/routing/connectionGroups';
 import { LineBadge, resolveLegBadgeColors } from './LineBadge';
 import { VariantLegChain } from './VariantLegChain';
@@ -42,7 +43,6 @@ import { getActiveCityIdSync } from '../services/cityStore';
 import {
   analyzeConnection,
   type ConnectionInsights,
-  type TransferRiskInfo,
 } from './connectionInsights';
 import { tr, useStrings } from '../i18n';
 import {
@@ -57,28 +57,6 @@ import { secondsToTimeString } from '../gtfs/geo';
 const PRESS_SPRING = motion.spring.press;
 const DASH_COUNT = 20;
 const DASH_INDICES = Array.from({ length: DASH_COUNT }, (_, i) => i);
-
-/** Nazwy przystanków przesiadkowych z pola interchange silnika. */
-function interchangeStops(raw?: string): string[] {
-  if (!raw) return [];
-  const colon = raw.indexOf(':');
-  const body = colon >= 0 ? raw.slice(colon + 1) : raw;
-  return body
-    .split('•')
-    .map((s) => s.trim())
-    .filter(Boolean);
-}
-
-type StripStep =
-  | { key: string; kind: 'leg'; leg: Leg }
-  | { key: string; kind: 'walk'; walkMin: number }
-  | { key: string; kind: 'risk'; risk: TransferRiskInfo; walkMin: number };
-
-type BarSegment =
-  | { key: string; kind: 'leg'; min: number; color: string }
-  | { key: string; kind: 'walk'; min: number }
-  | { key: string; kind: 'longWalk'; min: number }
-  | { key: string; kind: 'riskTight' | 'riskCritical'; min: number };
 
 export const JourneyStrip = memo(function JourneyStrip({
   insights,
@@ -105,75 +83,9 @@ export const JourneyStrip = memo(function JourneyStrip({
     [interactive],
   );
 
-  const { steps, segments, pinFinalWalk } = useMemo(() => {
-    const nextSteps: StripStep[] = [];
-    const nextSegments: BarSegment[] = [];
-    if (insights.transitLegs.length === 0) {
-      return { steps: nextSteps, segments: nextSegments, pinFinalWalk: false };
-    }
-
-    if (insights.initialWalkMin > 0) {
-      nextSteps.push({ key: 'initial-walk', kind: 'walk', walkMin: insights.initialWalkMin });
-      nextSegments.push({ key: 'seg-initial-walk', kind: 'walk', min: insights.initialWalkMin });
-    }
-
-    for (let i = 0; i < insights.transitLegs.length; i++) {
-      const item = insights.transitLegs[i];
-      nextSteps.push({ key: item.key, kind: 'leg', leg: item.leg });
-      const badgeColors = resolveLegBadgeColors({ leg: item.leg, compact: true, cityId });
-      nextSegments.push({
-        key: `seg-${item.key}`,
-        kind: 'leg',
-        min: item.durationMin,
-        color: badgeColors.bg,
-      });
-
-      const hasNext = i < insights.transitLegs.length - 1;
-      if (hasNext && item.transferRiskAfter) {
-        nextSteps.push({
-          key: `${item.key}-risk`,
-          kind: 'risk',
-          risk: item.transferRiskAfter,
-          walkMin: item.transferWalkMinAfter,
-        });
-        nextSegments.push({
-          key: `seg-${item.key}-risk`,
-          kind: item.transferRiskAfter.level === 'critical' ? 'riskCritical' : 'riskTight',
-          min: Math.max(1, item.transferWalkMinAfter || 1),
-        });
-      } else if (item.transferWalkMinAfter > 0) {
-        nextSteps.push({
-          key: `${item.key}-walk`,
-          kind: 'walk',
-          walkMin: item.transferWalkMinAfter,
-        });
-        nextSegments.push({
-          key: `seg-${item.key}-walk`,
-          kind: 'walk',
-          min: item.transferWalkMinAfter,
-        });
-      }
-    }
-
-    const pin = insights.hasLongDestinationWalk && insights.finalWalkMin > 0 && !dimmed;
-
-    if (insights.finalWalkMin > 0) {
-      if (!pin) {
-        nextSteps.push({
-          key: 'final-walk',
-          kind: 'walk',
-          walkMin: insights.finalWalkMin,
-        });
-      }
-      nextSegments.push({
-        key: 'seg-final-walk',
-        kind: pin ? 'longWalk' : 'walk',
-        min: insights.finalWalkMin,
-      });
-    }
-
-    return { steps: nextSteps, segments: nextSegments, pinFinalWalk: pin };
-  }, [insights, cityId, dimmed]);
+  const { steps, segments, pinFinalWalk } = useMemo(() =>
+    journeyStripModel(insights, dimmed, (leg) => resolveLegBadgeColors({ leg, compact: true, cityId }).bg),
+    [insights, cityId, dimmed]);
 
   if (insights.transitLegs.length === 0) return null;
 

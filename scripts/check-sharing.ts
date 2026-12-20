@@ -9,6 +9,7 @@ import {
   shareMessage,
   transferCount,
 } from '../src/sharing/connection';
+import { journeyCardModel } from '../src/sharing/journeyCardModel';
 import { selectLegStops, tripShard, type TimetableShard } from '../src/sharing/timetable';
 import {
   scheduledVehiclePosition,
@@ -69,6 +70,12 @@ assert.deepEqual(
   JSON.parse(JSON.stringify(journey)),
 );
 assert.equal(transferCount(journey), 0);
+const midnightCard = journeyCardModel(journey, pl);
+assert.equal(midnightCard.totalMin, 25);
+assert.equal(midnightCard.arrivalDay, 1);
+assert.equal(midnightCard.transfersLabel, pl.transfers(0));
+assert.equal(midnightCard.steps[0].durationMin, 25);
+assert.equal(midnightCard.steps[0].transferAfter, undefined);
 // Dojście lub korekta RT zaczynająca się 1 min przed departAt nie może dodać +1440 min.
 const walkBeforeDepart = createSharedConnection(
   {
@@ -102,6 +109,7 @@ const walkBeforeDepart = createSharedConnection(
 assert.equal(formatShareTime(walkBeforeDepart.departure), '16:21');
 assert.equal(formatShareTime(walkBeforeDepart.arrival), '16:35');
 assert.equal(walkBeforeDepart.arrival - walkBeforeDepart.departure, 14);
+assert.equal(journeyCardModel(walkBeforeDepart, pl).leadingWalk?.walk, 86);
 assert.equal(
   createSharedConnection(
     { ...connection, departureSec: 86400 + 86100 },
@@ -434,6 +442,14 @@ const multiJourney = createSharedConnection(
 );
 assert.equal(multiJourney.legs[0].scheduledDeparture, undefined);
 assert.equal(multiJourney.legs[1].scheduledDeparture, 14 * 60 + 24);
+for (const s of [pl, en, de, uk]) {
+  const card = journeyCardModel(multiJourney, s);
+  assert.equal(card.steps.length, 2);
+  assert.equal(card.transfersLabel, s.transfers(1));
+  assert.equal(card.steps[0].transferAfter?.waitMin, 5);
+  assert.equal(card.steps[0].transferAfter?.nextPlatformText, s.platformLabel('3', '2'));
+  assert.equal(card.steps[1].platformText, s.platformLabel('3', '2'));
+}
 const shortUrl = buildShareUrl(multiJourney, 'pl');
 const decodedMulti = decodeSharedConnection(new URL(shortUrl).hash.slice(1));
 assert.ok(decodedMulti);
