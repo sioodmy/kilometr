@@ -6,69 +6,9 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "platforms": ["android", "ios", "web"],
-    "ios": {
-      "bundleIdentifier": "app.kilometr",
-      "associatedDomains": ["applinks:kilometr.app"],
-      "userInterfaceStyle": "dark",
-      "supportsTablet": true
-    },
-    "android": {
-      "allowBackup": false,
-      "adaptiveIcon": {
-        "backgroundColor": "#00a884",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
-      },
-      "predictiveBackGestureEnabled": true,
-      "permissions": [
-        "android.permission.ACCESS_COARSE_LOCATION",
-        "android.permission.ACCESS_FINE_LOCATION",
-        "android.permission.POST_NOTIFICATIONS",
-        "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
-        "android.permission.FOREGROUND_SERVICE_LOCATION",
-        "android.permission.POST_PROMOTED_NOTIFICATIONS",
-        "android.permission.VIBRATE"
-      ],
-      "blockedPermissions": [
-        "com.google.android.c2dm.permission.RECEIVE",
-        "android.permission.ACCESS_BACKGROUND_LOCATION",
-        "android.permission.ACTIVITY_RECOGNITION",
-        "com.google.android.gms.permission.ACTIVITY_RECOGNITION",
-        "android.permission.HIGH_SAMPLING_RATE_SENSORS",
-        "android.permission.READ_EXTERNAL_STORAGE",
-        "android.permission.WRITE_EXTERNAL_STORAGE",
-        "android.permission.SYSTEM_ALERT_WINDOW",
-        "com.sec.android.provider.badge.permission.READ",
-        "com.sec.android.provider.badge.permission.WRITE",
-        "com.htc.launcher.permission.READ_SETTINGS",
-        "com.htc.launcher.permission.UPDATE_SHORTCUT",
-        "com.sonyericsson.home.permission.BROADCAST_BADGE",
-        "com.sonymobile.home.permission.PROVIDER_INSERT_BADGE",
-        "com.anddoes.launcher.permission.UPDATE_COUNT",
-        "com.majeur.launcher.permission.UPDATE_BADGE",
-        "com.huawei.android.launcher.permission.CHANGE_BADGE",
-        "com.huawei.android.launcher.permission.READ_SETTINGS",
-        "com.huawei.android.launcher.permission.WRITE_SETTINGS",
-        "android.permission.READ_APP_BADGE",
-        "com.oppo.launcher.permission.READ_SETTINGS",
-        "com.oppo.launcher.permission.WRITE_SETTINGS",
-        "me.everything.badger.permission.BADGE_COUNT_READ",
-        "me.everything.badger.permission.BADGE_COUNT_WRITE",
-        "com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE"
-      ],
-      "package": "app.kilometr",
-      "intentFilters": [
-        {
-          "action": "VIEW",
-          "autoVerify": true,
-          "data": [{ "scheme": "https", "host": "kilometr.app", "pathPrefix": "/t" }],
-          "category": ["BROWSABLE", "DEFAULT"]
-        }
-      ]
-    },
+    "platforms": [
+      "web"
+    ],
     "web": {
       "bundler": "metro",
       "output": "single",
@@ -81,14 +21,7 @@
       "orientation": "portrait"
     },
     "scheme": "kilometr",
-    "locales": {
-      "pl": "./src/i18n/native/pl.json",
-      "en": "./src/i18n/native/en.json",
-      "de": "./src/i18n/native/de.json",
-      "uk": "./src/i18n/native/uk.json"
-    },
     "plugins": [
-      "./plugins/with-ios",
       [
         "expo-router",
         {
@@ -96,44 +29,7 @@
             "web": "production"
           }
         }
-      ],
-      "expo-status-bar",
-      [
-        "react-native-bootsplash",
-        {
-          "logo": "./assets/splash-icon.png",
-          "logoWidth": 134,
-          "background": "#111414"
-        }
-      ],
-      "expo-sqlite",
-      "./plugins/with-map-server",
-      "./plugins/with-portrait-optional",
-      [
-        "expo-notifications",
-        {
-          "color": "#5CDBBE"
-        }
-      ],
-      [
-        "expo-location",
-        {
-          "locationWhenInUsePermission": "Zezwól na dostęp do lokalizacji, aby wyszukiwać połączenia z Twojej pozycji.",
-          "locationAlwaysPermission": false,
-          "locationAlwaysAndWhenInUsePermission": false,
-          "motionUsagePermission": false,
-          "isAndroidBackgroundLocationEnabled": false,
-          "isAndroidForegroundServiceEnabled": false,
-          "isAndroidMotionActivityEnabled": false
-        }
-      ],
-      [
-        "expo-localization",
-        {
-          "supportedLocales": ["pl", "en", "de", "uk"]
-        }
-      ],
-      "expo-sharing"
+      ]
     ]
   }
 }

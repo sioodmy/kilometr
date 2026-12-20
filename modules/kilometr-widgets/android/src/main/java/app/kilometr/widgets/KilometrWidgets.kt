@@ -15,7 +15,7 @@ import android.widget.RemoteViews
 import org.json.JSONObject
 
 /** Wspólne odświeżanie: każdy provider przerysowuje wszystkie widgety naraz, bo czytają ten sam snapshot. */
-internal object KilometrWidgets {
+object KilometrWidgets {
 
   /** Dalej niż 12 h w przód nie tykamy co minutę, i tak pokazujemy wtedy godzinę. */
   private const val TICK_HORIZON_MS = 12 * 3_600_000L

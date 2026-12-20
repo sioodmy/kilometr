@@ -1,0 +1,1 @@
+../../../../modules/kilometr-maps/ios/TilePack.swift

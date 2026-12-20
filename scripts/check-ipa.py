@@ -5,11 +5,12 @@ import sys
 import zipfile
 
 
-def verify(path):
+def verify(path, version, build, mode):
     with zipfile.ZipFile(path) as archive:
         names = set(archive.namelist())
-        app = "Payload/Kilometr.app/"
-        extension = app + "PlugIns/KilometrLiveActivity.appex/"
+        (app,) = {"/".join(name.split("/")[:2]) + "/" for name in names
+                  if re.match(r"^Payload/[^/]+\.app/", name)}
+        extension = app + "PlugIns/KilometrWidgets.appex/"
         info = plistlib.loads(archive.read(app + "Info.plist"))
         widget = plistlib.loads(archive.read(extension + "Info.plist"))
         assert info["CFBundleIdentifier"] == "app.kilometr", "Unexpected bundle ID"
@@ -21,15 +22,21 @@ def verify(path):
         assert info.get("NSLocationWhenInUseUsageDescription")
         assert not info.get("UIBackgroundModes"), "No background tracking is requested"
         assert widget["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension"
-        for key in ["CFBundleShortVersionString", "CFBundleVersion"]:
-            assert re.fullmatch(r"\d+(\.\d+){0,2}", info[key]), key
-            assert info[key] == widget[key], "App and extension versions differ"
+        for key, expected in [("CFBundleShortVersionString", version), ("CFBundleVersion", build)]:
+            assert info[key] == widget[key] == expected, f"Unexpected app or extension {key}"
         for directory, metadata in [(app, info), (extension, widget)]:
             binary = archive.read(directory + metadata["CFBundleExecutable"])
             magic, cpu = struct.unpack("<II", binary[:8])
             assert magic == 0xFEEDFACF and cpu == 0x0100000C, "Expected a 64-bit arm64 Mach-O"
-        assert any(name.startswith(app) and name.endswith("main.jsbundle") for name in names), "Missing JS bundle"
-        assert not any(name.endswith("embedded.mobileprovision") for name in names)
+        assert app + "main.hbc" in names, "Missing Nitro UI bundle"
+        assert app + "main.jsbundle" not in names, "Unexpected React Native bundle"
+        assert app + "PrivacyInfo.xcprivacy" in names, "Missing privacy manifest"
+        if mode == "signed":
+            for directory in [app, extension]:
+                assert directory + "embedded.mobileprovision" in names
+                assert directory + "_CodeSignature/CodeResources" in names
+        else:
+            assert not any(name.endswith("embedded.mobileprovision") for name in names)
         for locale in ["pl", "en", "de", "uk"]:
             assert app + locale + ".lproj/InfoPlist.strings" in names, locale
             assert extension + locale + ".lproj/Localizable.strings" in names, locale
@@ -37,4 +44,4 @@ def verify(path):
 
 
 if __name__ == "__main__":
-    verify(sys.argv[1])
+    verify(*sys.argv[1:])

@@ -16,6 +16,7 @@ import { isTrainLeg } from './railIdentity';
 import { normalizeConnectionId, stableConnectionId, scheduledLegDepart } from './routing/connectionIdentity';
 import { secondsToTimeString, timeStringToSeconds } from '../gtfs/geo';
 import { connectionDelayAtAttachSec, fetchDelayAtAttachSec } from './notifications/compensation';
+import { pickTicketDocument } from './ticketDocumentPicker';
 
 export interface AttachedRailTicket {
   id: string;
@@ -512,10 +513,7 @@ export async function importTicketPdf(
   connectionId: string,
   connection?: Connection,
 ): Promise<TicketImportResult> {
-  // require zamiast import(), żeby w testach Node działał stub z Module._load, a na starcie nie ładować modułu.
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const DocumentPicker = require('expo-document-picker') as typeof import('expo-document-picker');
-  const picked = await DocumentPicker.getDocumentAsync({
+  const picked = await pickTicketDocument({
     type: ['application/pdf', 'application/octet-stream'],
     copyToCacheDirectory: true,
     multiple: false,

@@ -14,6 +14,8 @@ export default tseslint.config(
       '.expo/',
       'android/',
       'ios/',
+      'KilometrNitro/.nitro/',
+      'KilometrNitro/Modules/*/nitrogen/',
       'src/map/maplibreAssets.generated.ts',
       'video/.cache/',
       'video/out/',

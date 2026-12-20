@@ -45,7 +45,7 @@ Kilometr wyznacza trasy tramwajem, autobusem, metrem, trolejbusem i pociągiem b
 - **Mapy wektorowe offline (`kilometr-maps`)**: kafelki OpenMapTiles w pakietach `.ktp` serwowane z lokalnego silnika MapLibre, z dopasowanym ciemnym i jasnym stylem Material 3.
 - **Komunikaty bez urzędowego żargonu**: automatycznie przetwarzane komunikaty ZTM/MPK pokazują skrócone podsumowanie zmian, listę dotkniętych linii i trasy zastępcze.
 - **Widgety i Live Activity (`kilometr-widgets`)**: cztery natywne widgety na Androida (RemoteViews, kolory Material You z tapety) oraz iOS (SwiftUI, WidgetKit, Dynamic Island).
-- **Prywatność i brak trackerów**: brak kont użytkowników, brak reklam, brak Firebase Cloud Messaging, Google Play Services Location i Install Referrer. Kopia zapasowa zapisanych miejsc i ustawień eksportuje się do zwykłego pliku JSON. Interfejs dostępny po polsku, angielsku, niemiecku i ukraińsku.
+- **Prywatność i brak trackerów**: brak kont użytkowników, brak reklam, brak Firebase Cloud Messaging i Install Referrer. Wariant F-Droid korzysta z systemowej lokalizacji bez GMS. Kopia zapasowa zapisanych miejsc i ustawień eksportuje się do zwykłego pliku JSON. Interfejs dostępny po polsku, angielsku, niemiecku i ukraińsku.
 
 ## Pobieranie
 
@@ -83,7 +83,7 @@ Kilometr obsługuje **132 miasta i aglomeracje w Polsce** zdefiniowane w [`src/c
 │  u operatorów z pominięciem proxy.                                      │
 └───────────────────────────────────┬─────────────────────────────────────┘
                                     ▼
-┌─ Aplikacja mobilna (Expo / React Native + moduły natywne) ──────────────┐
+┌─ Aplikacja mobilna (Nitro UI + moduły natywne)             ──────────────┐
 │  • kilometr-raptor   : silnik Range RAPTOR (Rust -> JSI / WASM)         │
 │  • kilometr-maps     : lokalny serwer kafelków `.ktp` i styl MapLibre   │
 │  • kilometr-tracking : śledzenie podróży na żywo, GPS i alarmy          │
@@ -93,7 +93,8 @@ Kilometr obsługuje **132 miasta i aglomeracje w Polsce** zdefiniowane w [`src/c
 
 Struktura repozytorium:
 
-- [`app/`](app/) i [`src/`](src/): ekrany Expo Router, klient GTFS/SQLite, logika ochrony przesiadek, style mapy M3 oraz słowniki [`src/i18n/`](src/i18n/) (`pl`, `en`, `de`, `uk`).
+- [`KilometrNitro/`](KilometrNitro/): aplikacja mobilna i konfiguracja wydań Androida oraz iOS.
+- [`app/`](app/) i [`src/`](src/): ekrany Web/PWA na Expo Router oraz współdzielone źródła, klient GTFS/SQLite, logika ochrony przesiadek, style mapy M3 oraz słowniki [`src/i18n/`](src/i18n/) (`pl`, `en`, `de`, `uk`).
 - [`modules/kilometr-raptor/`](modules/kilometr-raptor/): natywny moduł routingu w Rust ([`Cargo.toml`](modules/kilometr-raptor/rust/Cargo.toml)) z fallbackiem WebAssembly.
 - [`modules/kilometr-maps/`](modules/kilometr-maps/): obsługa paczek kafelków offline i lokalnego serwera map.
 - [`modules/kilometr-tracking/`](modules/kilometr-tracking/): serwis pierwszoplanowy Androida i obsługa powiadomień o podróży.
@@ -113,8 +114,11 @@ nix develop
 # Instalacja zależności, nałożenie łatek z patches/ i zbudowanie bundla MapLibre
 npm ci
 
-# Uruchomienie serwera Metro
-npm run start
+# Uruchomienie Web/PWA
+npm run web
+
+# Przygotowanie aplikacji mobilnej
+(cd KilometrNitro && bun install --frozen-lockfile)
 ```
 
 Weryfikacja zmian i testy celowane:
@@ -133,7 +137,7 @@ npm run check:transfers
 npm run check:fdroid
 ```
 
-Aby zbudować wariant F-Droid całkowicie ze źródeł (bez prekompilowanych binariów Expo i zależności GMS), zobacz instrukcję w [`docs/fdroid.md`](docs/fdroid.md).
+Zobacz [konfigurację wydań mobilnych](KilometrNitro/README.md) oraz [wariant F-Droid](docs/fdroid.md).
 
 ## Źródła danych
 
