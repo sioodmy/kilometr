@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if [ "$(uname -s)" = Darwin ]; then
+  bun scripts/ios-release-assets.ts
   ../scripts/build-rust-ios.sh
   mkdir -p Modules/RaptorRuntime/Artifacts
   ln -sfn "$(cd ../modules/kilometr-raptor/ios/build && pwd)/KilometrRust.xcframework" \

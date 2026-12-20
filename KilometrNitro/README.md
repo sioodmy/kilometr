@@ -1,29 +1,36 @@
-# Kilometr na NitroUI
+# Kilometr na Nitro UI
 
-Target iOS i Android używa NitroUI 0.6.1, Yogi i osobnego `bun.lock`. Rewizja referencyjna aplikacji Expo to `44349655fc261127a930219be6a8d65db29b8d0a`. Identyfikator `app.kilometr.nitro` pozwala zainstalować obie aplikacje obok siebie. Dane testowe można przenieść przez eksport i import kopii zapasowej w aplikacji.
+Android i iOS korzystają z Nitro UI 0.6.1. Web/PWA nadal buduje się przez Expo Web w katalogu głównym. `src/` i `modules/` zawierają współdzielony kod rozkładów, routingu, map, biletów, danych użytkownika oraz widgetów.
 
-## Ścieżki aplikacji
+## Budowanie
 
-| Ścieżka w Expo | Implementacja w NitroUI |
+W katalogu głównym uruchom `npm ci`, potem w `KilometrNitro/` uruchom `bun install --frozen-lockfile`. Instalacja generuje konfigurację natywną. Android używa JDK 17, SDK 36, NDK 29.0.14206865 i CMake 3.22.1. iOS potrzebuje Xcode 27 na Apple Silicon. Weryfikacja typów to `npm --prefix KilometrNitro run typecheck`.
+
+| Pipeline | Wynik |
 | --- | --- |
-| `app/onboarding.tsx`, `app/index.tsx` | Wybór miasta, pozycja GPS, wyszukiwanie, zapisane miejsca i ostatnie cele. |
-| `app/routes/`, `app/line.tsx`, `app/line-departures.tsx` | Planer RAPTOR, GTFS offline, wyszukiwanie odjazdu i przyjazdu, zapis tras, rozkłady linii i przystanków. |
-| `app/map.tsx`, `app/live-map.tsx`, nawigacja podróży | MapLibre, pobieranie paczek offline, pojazdy na żywo i nawigacja z GPS. |
-| `app/news.tsx`, `app/article.tsx`, `app/shared.tsx` | Komunikaty miejskie, artykuły, otwieranie i udostępnianie linków podróży. |
-| Powiadomienia i widgety | Wspólny monitor podróży, ochrona przesiadek, Live Updates na Androidzie, Live Activities na iOS i budzik odjazdu. |
-| `app/settings.tsx` i bilety w szczegółach trasy | Ustawienia trasowania, język, motywy, statystyki, grafika podsumowania, kopie zapasowe i bilety PDF. |
+| GitHub `Build & Release` | `kilometr-prod.apk`, `app-release.aab` i `kilometr-unsigned.ipa` na `prod`. Tylko APK na `nightly`. |
+| GitHub `Build Play AAB` | Podpisany AAB do ręcznego uploadu w Google Play Console, razem z mapowaniem R8. |
+| GitHub `Build IPA` | IPA do sideloadu. Podpisany `kilometr-app-store.ipa` opcjonalnie jako osobny artefakt Actions. |
+| Azure APK | Podgląd z komentarza `build machen !!!` na PR `dev → main`, artefakt z dowolnej gałęzi lub APK dla kanału wydania. Podgląd dołącza mapę Hermesa. |
+| GitHub `Build unsigned F-Droid APK` | Niepodpisany APK z platformową lokalizacją bez GMS. |
 
-PWA korzysta z istniejącego targetu Expo. Sprawdzenie aktualizacji w miejscu wymaga wersji NitroUI ze zgodnym identyfikatorem, podpisem i dostępem do danych instalacji Expo. Dla widgetów iOS oba targety Xcode wymagają profilu z grupą `group.app.kilometr.nitro`. Przypisanie linków HTTPS do aplikacji wymaga powiązania tej tożsamości z domeną.
+Android obsługuje `arm64-v8a` i `x86_64`. Minimum to Android 8 (API 26). iOS wymaga 16.4 lub nowszego.
 
-## Przygotowanie i weryfikacja
+## Podpis i wersje
 
-Uruchom polecenia w `KilometrNitro/` na hoście obsługiwanym przez kompilatory Hermes z SDK. Skrypt instalacji generuje powiązania natywne. Na macOS buduje także XCFramework RAPTOR. Android kompiluje RAPTOR ze wspólnej paczki Rust przez CMake i wymaga targetów Rust `aarch64-linux-android` i `x86_64-linux-android`.
+**Android.** Wydania używają `app.kilometr`, istniejących sekretów `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEYSTORE_ALIAS` i opcjonalnego `ANDROID_KEYSTORE_KEY_PASSWORD`. Te same nazwy obowiązują w GitHub i Azure. Opcjonalne `ANDROID_UPLOAD_CERT_SHA256` przypina odcisk SHA-256 certyfikatu uploadu z Play Console. APK bez klucza wydania ma identyfikator `app.kilometr.preview`. AAB i produkcyjne APK wymagają klucza.
 
-```sh
-bun install --frozen-lockfile
-bun run typecheck
-bun run nitro-ui bundle --platform ios --output /tmp/kilometr-nitro-ios.js
-bun run nitro-ui bundle --platform android --output /tmp/kilometr-nitro-android.js
-```
+Produkcja zachowuje format tagów i wersji APK oraz dotychczasowy licznik kodów Play. W repozytorium GitHub można ustawić `PLAY_PUBLISHED_VERSION_CODE` na najwyższy kod użyty w Play Console, także na torach testowych. Workflow przerwie build, jeśli wyliczony kod jest niższy lub równy. Play podpisuje dostarczane użytkownikom aktualizacje swoim kluczem aplikacji. Bezpośredni APK aktualizuje istniejącą instalację podpisaną zgodnym kluczem.
 
-Weryfikacja na Androidzie i iOS powinna objąć pobranie rozkładu, ponowne wyszukanie tej samej trasy bez sieci, zapis trasy, otwarcie mapy i powrót do wyników. Na zgodnych urządzeniach sprawdź też śledzenie w tle, widżet, akcje powiadomień oraz ponowne uruchomienie z podpiętym PDF. Kompilacja bundli JavaScript na dwie platformy i testy wspólnych usług nie sprawdzają tych zachowań systemowych.
+**iOS.** Identyfikator aplikacji to `app.kilometr`, rozszerzenia `app.kilometr.liveactivity`, a grupy danych `group.app.kilometr.widgets`. Oba targety dostają tę samą wersję i numer kompilacji od CI.
+
+Aby włączyć eksport do App Store Connect, ustaw w GitHub zmienną `IOS_TEAM_ID` istniejącego zespołu Apple oraz sekrety:
+
+- `IOS_DISTRIBUTION_P12_BASE64` i `IOS_DISTRIBUTION_P12_PASSWORD` dla certyfikatu Apple Distribution z kluczem prywatnym.
+- `IOS_APP_PROFILE_BASE64` i `IOS_WIDGET_PROFILE_BASE64` dla dwóch profili App Store wskazanych wyżej identyfikatorów i grupy danych.
+
+Eksport uruchamia ręczna opcja `sign_for_app_store` w `Build IPA` lub zmienna `IOS_APP_STORE_SIGNING=1` dla automatycznego wydania `prod`. Podpisane IPA pojawia się w artefaktach jako `kilometr-ios-app-store`.
+
+## Sprawdzenie przed wydaniem
+
+Wgraj AAB na tor wewnętrzny Google Play i zainstaluj aktualizację na telefonie z dotychczasową wersją oraz danymi. Po aktualizacji sprawdź zapisane miejsca i połączenia, offline, bilety, widgety, alarm oraz link `kilometr://`. Na iOS sprawdź aktualizację z TestFlight, widgety i Live Activity. Wersja Nitro korzysta z istniejących ścieżek plików aplikacji dla ustawień oraz lokalnych baz SQLite.

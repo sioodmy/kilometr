@@ -1,122 +1,35 @@
-name: Kilometr NitroUI APK
+name: Nitro UI Android smoke
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - t3/port-apps-to-nitro-ui
-    paths:
-      - .github/workflows/build-nitro-apk.yml
-      - .github/scripts/check-nitro-ui-start.sh
-      - KilometrNitro/**
-      - modules/**
-      - src/**
 
 permissions:
   contents: read
 
 concurrency:
-  group: nitro-apk-${{ github.ref }}-${{ github.sha }}
+  group: nitro-smoke-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  apk:
+  smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - abi: arm64-v8a
-            rust: aarch64-linux-android
-            artifact: kilometr-nitro-apk
-          - abi: x86_64
-            rust: x86_64-linux-android
-            artifact: kilometr-nitro-apk-x86_64
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-android-toolchain
         with:
-          persist-credentials: false
+          arch: x86_64
+          rust-cache-scope: smoke
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache: gradle
-          cache-dependency-path: KilometrNitro/android/**/*.kts
-
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: '1.4.2'
-
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-          log-accepted-android-sdk-licenses: false
-
-      - name: Przygotuj Android SDK i Rust
+      - name: Build preview APK
         env:
-          RUST_TRIPLE: ${{ matrix.rust }}
-        run: |
-          sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;29.0.14206865' 'cmake;3.22.1'
-          rustup target add "$RUST_TRIPLE"
+          APP_VERSION: 1.0.0
+        run: bash scripts/build-nitro-android.sh apk x86_64 "$RUNNER_TEMP/nitro-smoke"
 
-      - name: Zainstaluj zależności wspólnego kodu
-        run: npm ci
-
-      - name: Zainstaluj NitroUI i sprawdź typy
-        working-directory: KilometrNitro
-        run: |
-          bun install --frozen-lockfile
-          bun run typecheck
-
-      - name: Skompiluj Kotlin
-        working-directory: KilometrNitro/android
-        env:
-          APK_ABI: ${{ matrix.abi }}
-        run: |
-          ./gradlew :tracking-core:compileReleaseKotlin :widgets-core:compileReleaseKotlin :runtime:compileReleaseKotlin \
-            "-PnitroUIAbis=$APK_ABI" --console=plain
-
-      - name: Zbuduj APK
-        working-directory: KilometrNitro
-        env:
-          APK_ABI: ${{ matrix.abi }}
-        run: bun run nitro-ui android --release --build-only --abi "$APK_ABI"
-
-      - name: Sprawdź podpis i biblioteki natywne
-        working-directory: KilometrNitro
-        env:
-          APK_ABI: ${{ matrix.abi }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/kilometr-nitro-apk"
-          apk="$RUNNER_TEMP/kilometr-nitro-apk/Kilometr-NitroUI.apk"
-          cp android/app/build/outputs/apk/release/app-release.apk "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/kilometr-badging.txt"
-          grep -F "package: name='app.kilometr.nitro'" "$RUNNER_TEMP/kilometr-badging.txt"
-          unzip -Z -1 "$apk" > "$RUNNER_TEMP/kilometr-apk-files.txt"
-          grep -Fx "lib/$APK_ABI/libkilometr_raptor.so" "$RUNNER_TEMP/kilometr-apk-files.txt"
-          grep -E '^res/.+\.ttf$' "$RUNNER_TEMP/kilometr-apk-files.txt"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ${{ matrix.artifact }}
-          path: ${{ runner.temp }}/kilometr-nitro-apk/Kilometr-NitroUI.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Włącz akcelerację emulatora
-        if: matrix.abi == 'x86_64'
+      - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
 
-      - name: Porównaj ekrany z referencją Expo
-        if: matrix.abi == 'x86_64'
+      - name: Run Nitro UI smoke test
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -127,9 +40,11 @@ jobs:
           script: bash .github/scripts/check-nitro-ui-start.sh
 
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.abi == 'x86_64'
+        if: always()
         with:
-          name: kilometr-porownanie-android
-          path: ${{ runner.temp }}/kilometr-ui-comparison/
+          name: kilometr-nitro-smoke
+          path: |
+            ${{ runner.temp }}/nitro-smoke/
+            ${{ runner.temp }}/kilometr-ui-smoke/
           if-no-files-found: warn
-          retention-days: 14
+          retention-days: 7

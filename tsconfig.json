@@ -4,5 +4,5 @@
     "strict": true,
     "types": ["node", "react"]
   },
-  "exclude": ["server", "landing", "cloudflare", "KilometrNitro"]
+  "exclude": ["server", "landing", "cloudflare", "KilometrNitro", "dist"]
 }

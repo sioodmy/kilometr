@@ -1,4 +1,4 @@
-package app.kilometr.nitro
+package app.kilometr
 
 import android.content.Intent
 import com.margelo.nitro.app.journeylinks.JourneyLinksInitializer

@@ -7,16 +7,13 @@
     (pkgs.androidenv.composeAndroidPackages {
       cmdLineToolsVersion = "latest";
       platformToolsVersion = "latest";
-      # 36: aktualny toolchain; 35: wymagany przez template Expo SDK 57
-      # (compileSdk 35 + build-tools 35.0.0) - bez tego Gradle próbuje
-      # dociągać komponenty do read-only nix store i build pada.
-      platformVersions = ["35" "36"];
-      buildToolsVersions = ["35.0.0" "36.0.0"];
+      platformVersions = ["36"];
+      buildToolsVersions = ["36.0.0"];
       includeEmulator = false;
       includeCmake = true;
       cmakeVersions = ["3.22.1"];
       includeNDK = true;
-      ndkVersions = ["27.1.12297006"];
+      ndkVersions = ["29.0.14206865"];
     }).androidsdk;
 
   # Sysroot x86_64 dla qemu-user (host ARM nie ma /lib64):

@@ -10,20 +10,7 @@ Android z aktualnym modułem obsługuje ochronę w tle. iOS, Expo Go i starszy m
 
 ## Narzędzia dla developerów i agentów
 
-Do szybkiego testowania i zrzutów ekranu na podłączonym telefonie (ADB + Expo Go):
-
-```bash
-# Trasa kolejowa (Legnica -> Warszawa, KD + IC, tryb konduktora)
-npm run preview:transfer
-# lub
-./scripts/preview-transfer.sh rail conductor --shot
-
-# Trasa miejska (tramwaj 4 -> 10, alternatywa)
-./scripts/preview-transfer.sh tram alternative --shot
-
-# Zwinięty arkusz (widok karty i dolnego paska RouteTravelDeck)
-./scripts/preview-transfer.sh rail conductor --close-sheet --shot
-```
+Scenariusze można otworzyć w Web/PWA pod `/dev/transfer`. Na telefonie z Nitro UI użyj trasy z przesiadką. Poniższe wyniki dotyczą historycznych wydań React Native.
 
 ## Sprawdzone
 

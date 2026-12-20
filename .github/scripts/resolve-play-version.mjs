@@ -111,6 +111,15 @@ async function main() {
     aabRunNumber,
     runAttempt,
   });
+  const published = process.env.PLAY_PUBLISHED_VERSION_CODE;
+  if (published) {
+    if (!/^[1-9]\d*$/.test(published) || Number(published) > 2_100_000_000) {
+      throw new Error('PLAY_PUBLISHED_VERSION_CODE musi zawierać poprawny kod wersji z Play Console.');
+    }
+    if (versionCode <= Number(published)) {
+      throw new Error(`versionCode=${versionCode} nie przekracza kodu z Play Console (${published}).`);
+    }
+  }
 
   if (process.env.GITHUB_ENV) {
     appendFileSync(process.env.GITHUB_ENV, `ANDROID_VERSION_CODE=${versionCode}\n`, 'utf8');

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-results="$RUNNER_TEMP/kilometr-ui-comparison"
+results="$RUNNER_TEMP/kilometr-ui-smoke"
 mkdir -p "$results"
 
 adb shell settings put global sysui_demo_allowed 1
@@ -195,19 +195,9 @@ capture() {
 adb logcat -c
 trap 'adb logcat -d -s AndroidRuntime > "$results/crash.log"' EXIT
 
-adb install "$RUNNER_TEMP/kilometr-nitro-apk/Kilometr-NitroUI.apk"
-nitro_status=0
-capture app.kilometr.nitro nitro || nitro_status=$?
-
-reference="$RUNNER_TEMP/kilometr-expo-reference.apk"
-curl --silent --show-error --fail --location --retry 2 \
-  https://github.com/sioodmy/kilometr/releases/download/v1.21.3/kilometr-prod.apk --output "$reference"
-reference_id="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$reference" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
-adb install "$reference"
-expo_status=0
-capture "$reference_id" expo || expo_status=$?
+adb install "$RUNNER_TEMP/nitro-smoke/app-release.apk"
+capture app.kilometr.preview nitro
 adb logcat -d -s AndroidRuntime > "$results/crash.log"
-if grep -F -e 'Process: app.kilometr.nitro,' -e "Process: $reference_id," "$results/crash.log"; then
+if grep -F 'Process: app.kilometr.preview,' "$results/crash.log"; then
   exit 1
 fi
-(( nitro_status == 0 && expo_status == 0 ))
