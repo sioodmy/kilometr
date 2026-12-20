@@ -9,9 +9,14 @@ function bunPackage(name: string): string {
   return realpathSync(join(store, entry, 'node_modules', name));
 }
 const runtimeRoot = bunPackage('nitro-ui-runtime');
+const navigationRoot = bunPackage('nitro-ui-navigation');
 const stackPath = join(
-  bunPackage('nitro-ui-navigation'),
+  navigationRoot,
   'android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt',
+);
+const screenViewPath = join(
+  navigationRoot,
+  'android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt',
 );
 const animDir = join(runtimeRoot, 'android/src/main/res/anim');
 mkdirSync(animDir, { recursive: true });
@@ -31,7 +36,6 @@ const animations: Record<string, string> = {
   kilometr_push_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
     android:duration="280"
     android:interpolator="@android:interpolator/fast_out_linear_in">
-    <alpha android:fromAlpha="1" android:toAlpha="0" />
     <translate android:fromXDelta="0" android:toXDelta="-8%p" />
     <scale android:fromXScale="1" android:toXScale="0.992"
         android:fromYScale="1" android:toYScale="0.992"
@@ -51,7 +55,6 @@ const animations: Record<string, string> = {
   kilometr_pop_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
     android:duration="270"
     android:interpolator="@android:interpolator/fast_out_linear_in">
-    <alpha android:fromAlpha="1" android:toAlpha="0" />
     <translate android:fromXDelta="0" android:toXDelta="14%p" />
     <scale android:fromXScale="1" android:toXScale="0.985"
         android:fromYScale="1" android:toYScale="0.985"
@@ -63,9 +66,9 @@ for (const [name, xml] of Object.entries(animations)) {
   writeFileSync(join(animDir, `${name}.xml`), xml);
 }
 
-const oldBlock = `    if (animated && content.isAttachedToWindow)
+const oldStackBlock = `    if (animated && content.isAttachedToWindow)
       transaction.setCustomAnimations(android.R.anim.fade_in, android.R.anim.fade_out)`;
-const newBlock = `    if (animated && content.isAttachedToWindow) {
+const newStackBlock = `    if (animated && content.isAttachedToWindow) {
       val fromIndex = previous?.let { cards.indexOf(it) } ?: -1
       val toIndex = next?.let { cards.indexOf(it) } ?: -1
       val popping = fromIndex >= 0 && toIndex >= 0 && toIndex < fromIndex
@@ -81,12 +84,44 @@ const newBlock = `    if (animated && content.isAttachedToWindow) {
         )
       }
     }`;
-const source = readFileSync(stackPath, 'utf8');
-if (source.includes('kilometr_push_enter')) {
-  console.log('Navigation transitions already patched.');
-} else if (!source.includes(oldBlock)) {
-  throw new Error('NitroUI navigation stack layout changed; update scripts/patch-navigation.ts.');
-} else {
-  writeFileSync(stackPath, source.replace(oldBlock, newBlock));
-  console.log('Patched NitroUI screen transitions.');
+const oldConstructor = `    override fun constructor(): HybridNavigationStack {
+      val content = FragmentContainerView(AndroidHost.context)
+      content.id = View.generateViewId()
+      return HybridNavigationStack(content, ViewState(content))
+    }`;
+const newConstructor = `    override fun constructor(): HybridNavigationStack {
+      val content = FragmentContainerView(AndroidHost.context)
+      content.id = View.generateViewId()
+      content.setBackgroundColor(
+        com.google.android.material.color.MaterialColors.getColor(
+          AndroidHost.context, android.R.attr.colorBackground, "NavigationStack",
+        ),
+      )
+      return HybridNavigationStack(content, ViewState(content))
+    }`;
+
+let stack = readFileSync(stackPath, 'utf8');
+if (!stack.includes('kilometr_push_enter')) {
+  if (!stack.includes(oldStackBlock)) {
+    throw new Error('NitroUI navigation transitions changed; update scripts/patch-navigation.ts.');
+  }
+  stack = stack.replace(oldStackBlock, newStackBlock);
 }
+if (!stack.includes('"NavigationStack",')) {
+  if (!stack.includes(oldConstructor)) {
+    throw new Error('NitroUI navigation stack constructor changed; update scripts/patch-navigation.ts.');
+  }
+  stack = stack.replace(oldConstructor, newConstructor);
+}
+writeFileSync(stackPath, stack);
+
+let screenView = readFileSync(screenViewPath, 'utf8');
+screenView = screenView.replace(
+  /    val visibility = if \(shown\) VISIBLE else GONE\n    if \(toolbar\.visibility == visibility\) return false\n    toolbar\.visibility = visibility\n(?:    if \(shown\) setBackgroundColor\(headerBackground\) else background = null\n|    setBackgroundColor\(headerBackground\)\n)    updatePadding\(\)/,
+  `    setBackgroundColor(headerBackground)\n    val visibility = if (shown) VISIBLE else GONE\n    if (toolbar.visibility == visibility) return false\n    toolbar.visibility = visibility\n    updatePadding()`,
+);
+if (!screenView.includes('setBackgroundColor(headerBackground)\n    val visibility')) {
+  throw new Error('NitroUI navigation screen view changed; update scripts/patch-navigation.ts.');
+}
+writeFileSync(screenViewPath, screenView);
+console.log('Patched NitroUI screen transitions and dark surfaces.');

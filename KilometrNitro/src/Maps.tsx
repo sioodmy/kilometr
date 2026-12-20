@@ -255,7 +255,6 @@ export function RouteMapCard({ connection, onOpenMap }: { connection: Connection
   const s = useStrings();
   const route = useMemo(() => buildMapRoute(connection), [connection]);
   const stages = useMemo(() => buildMapStages(route), [route]);
-  const [mounted, setMounted] = useState(false);
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const selected = stages.find((stage) => stage.id === selectedStageId) ?? null;
   const subtitle = `${connection.departAt} → ${connection.arriveAt} • ${s.common.durMin(connection.durationMin)}`;
@@ -282,20 +281,12 @@ export function RouteMapCard({ connection, onOpenMap }: { connection: Connection
       </View>
       <View layout={{ overflow: 'hidden', borderWidth: 0.5 }}
         style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: 22 }}>
-        {mounted ? <RouteMapSurface connection={connection} preview selectedLegId={selected?.legId ?? null} />
-          : <Pressable label={s.compass.mapTapToLoad} onPress={() => setMounted(true)}
-              layout={{ height: 256, gap: 12, justifyContent: 'center', alignItems: 'center' }}>
-              <View layout={{ width: 52, height: 52, alignItems: 'center', justifyContent: 'center' }}
-                style={{ background: scheme.primaryContainer, cornerRadius: 18 }}>
-                <Icon name="place" color={scheme.onPrimaryContainer} size={24} />
-              </View>
-              <Text fontWeight="bold" color={scheme.onSurface}>{s.compass.mapTapToLoad}</Text>
-            </Pressable>}
+        <RouteMapSurface connection={connection} preview selectedLegId={selected?.legId ?? null} />
       </View>
       {stages.length > 1 && (
         <ScrollView layout={{ height: 48, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
           <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Pressable label={s.map.showWholeRoute} selected={!selected} onPress={() => { setMounted(true); setSelectedStageId(null); }}
+            <Pressable label={s.map.showWholeRoute} selected={!selected} onPress={() => setSelectedStageId(null)}
               layout={{ minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', borderWidth: selected ? 0.5 : 1.5 }}
               style={{ background: selected ? scheme.surfaceContainerLow : scheme.primaryContainer,
                 borderColor: selected ? scheme.outlineVariant : scheme.primary, cornerRadius: selected ? 16 : shape.full }}>
@@ -307,7 +298,7 @@ export function RouteMapCard({ connection, onOpenMap }: { connection: Connection
               const walk = stage.leg.mode === 'walk';
               return (
                 <Pressable key={stage.id} label={`${stage.stageNumber}. ${stage.toStop}`} selected={active}
-                  onPress={() => { setMounted(true); setSelectedStageId(active ? null : stage.id); }}
+                  onPress={() => setSelectedStageId(active ? null : stage.id)}
                   layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14,
                     borderWidth: active ? 1.5 : 0.5, maxWidth: 236 }}
                   style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerLow,
