@@ -56,7 +56,7 @@ final class HybridSystemPreferences: HybridSystemPreferencesSpec {
         native.layer.render(in: context.cgContext)
       }
       guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
-      return .resolved(with: ArrayBuffer.copy(data: data))
+      return .resolved(with: try ArrayBuffer.copy(data: data))
     }
   }
 }
