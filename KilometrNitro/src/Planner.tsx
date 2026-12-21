@@ -1031,7 +1031,7 @@ export function Connections() {
         {gpsIssue && <Action icon="location-off" onPress={() => setEditing('from')}
           title={gpsIssue === 'outside' ? s.home.gpsBlockedTitle : s.routes.gpsFailTitle}
           detail={gpsIssue === 'outside' ? s.home.gpsBlockedBodyUnknown(s.city.gen(city)) : s.routes.gpsFailBody} />}
-        {result.loading && <Caption text={s.routes.searching} />}
+        {result.loading && <Caption text={s.routes.loadingConnections} />}
         {result.issue === 'failed' && <Action title={s.common.retry} detail={s.routes.calcFail} onPress={() => setRetry(retry + 1)} />}
         {result.issue === 'rail' && <RailDownload onReady={railReady} />}
         {result.issue === 'trains' && <Caption text={s.settings.cityTrainsRequired} />}

@@ -1652,6 +1652,7 @@ export const de: Strings = {
   routes: {
     gpsAddress: 'Aktuelle Position verwenden',
     destFallback: 'Ziel',
+    loadingConnections: 'Verbindungen werden gesucht…',
     trackUnsupportedTitle: 'Verfolgung nicht verfügbar',
     trackUnsupportedBody:
       'Mitteilungen brauchen einen Entwicklungs-Build. Expo Go unterstützt sie nicht.',
