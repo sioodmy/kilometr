@@ -9,6 +9,7 @@ import { shape } from '../../src/theme/material';
 import { Icon } from './icons';
 import { Page, Pressable } from './layout';
 import { useStrings } from './locale';
+import { haptic } from './Motion';
 import { useKilometrNavigation } from './navigation';
 import { useFocusEffect } from './platform/focus';
 import { routeQuery } from './routeQuery';
@@ -61,6 +62,7 @@ export function HomePull({ children, enabled }: { children: ReactNode; enabled: 
   const [trip, setTrip] = useState<TripHistoryItem>();
   const [reverse, setReverse] = useState(false);
   const page = useRef<ViewRef>(null);
+  const banner = useRef<ViewRef>(null);
   const atTop = useRef(true);
   const scroll = useCallback((event: ScrollEvent) => { atTop.current = event.contentOffset.y <= 1; }, []);
   useFocusEffect(useCallback(() => {
@@ -91,17 +93,40 @@ export function HomePull({ children, enabled }: { children: ReactNode; enabled: 
         threshold = Math.max(100, Math.round(view.getFrame().height * 0.36));
       }
       if (recognizer.state === GestureRecognizerState.Changed) {
-        const height = Math.max(0, Math.min(threshold + 60, recognizer.translation(view).y));
+        const raw = Math.max(0, recognizer.translation(view).y);
+        // Opór gumki po przekroczeniu progu informuje fizycznie o maksymalnym wychyleniu gestu.
+        const height = raw <= threshold ? raw : threshold + 54 * (1 - Math.exp(-(raw - threshold) / 90));
         const next = nextPullOption(option, height, 70, threshold, threshold - 20);
-        if (option !== next) setReverse(next === 2);
+        if (option !== next) {
+          if (next === 2) haptic('medium');
+          else if (next === 1 && option === 0) haptic('threshold');
+          else haptic('thresholdReset');
+          setReverse(next === 2);
+        }
         option = next;
         content.setTranslation(0, height, 0);
+        const reveal = banner.current;
+        if (reveal) {
+          const progress = Math.min(1, height / 70);
+          reveal.opacity = 0.25 + 0.75 * progress;
+          const scale = 0.94 + 0.06 * progress;
+          reveal.setScale(scale, scale, 1);
+        }
       }
       if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
-        const reset = () => content.setTranslation(0, 0, 0);
-        if (SystemPreferences.motionEnabled()) content.animateSpring(0.4, 0.86, reset).startAnimation();
+        const reset = () => {
+          content.setTranslation(0, 0, 0);
+          if (banner.current) {
+            banner.current.opacity = 1;
+            banner.current.setScale(1, 1, 1);
+          }
+        };
+        if (SystemPreferences.motionEnabled()) content.animateSpring(0.36, 0.82, reset).startAnimation();
         else reset();
-        if (recognizer.state === GestureRecognizerState.Ended && option) open(option === 2);
+        if (recognizer.state === GestureRecognizerState.Ended && option) {
+          haptic('confirm');
+          open(option === 2);
+        }
         option = 0;
         setReverse(false);
       }
@@ -111,7 +136,7 @@ export function HomePull({ children, enabled }: { children: ReactNode; enabled: 
   const gestures = useMemo(() => enabled && trip ? [pan] : [], [enabled, trip, pan]);
   return (
     <View layout={{ flex: 1, overflow: 'hidden' }} gestureRecognizers={gestures}>
-      {trip && <View layout={{ position: 'absolute', left: insets.left, right: insets.right, top: insets.top }}>
+      {trip && <View ref={banner} layout={{ position: 'absolute', left: insets.left, right: insets.right, top: insets.top }}>
         <Direction trip={trip} reverse={reverse} activate={() => open(false)} />
       </View>}
       <View ref={page} layout={{ flex: 1 }} style={{ background: scheme.surface }}>

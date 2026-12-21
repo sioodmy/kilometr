@@ -7,8 +7,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.widget.Button
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
@@ -18,8 +18,8 @@ import com.margelo.nitro.renderer.NitroViewGroup
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 
-private val pressCurve = DecelerateInterpolator()
-private val releaseCurve = OvershootInterpolator(0.65f)
+private val pressCurve = PathInterpolator(0.2f, 0f, 0f, 1f)
+private val releaseCurve = OvershootInterpolator(0.85f)
 
 private class AccessibleControl(context: Context) : NitroViewGroup(context) {
   var preview: Callback<(String) -> Unit>? = null
@@ -42,7 +42,18 @@ private class AccessibleControl(context: Context) : NitroViewGroup(context) {
     previewing = false
     parent?.requestDisallowInterceptTouchEvent(false)
     isPressed = false
+    if (open) dispatchHaptic(this, "confirm")
     preview?.callAndForget(if (open) "open" else "close")
+  }
+
+  private fun pressedScale(): Float {
+    val density = resources.displayMetrics.density.coerceAtLeast(1f)
+    val maxDp = maxOf(width, height) / density
+    return when {
+      maxDp <= 64f -> 0.925f
+      maxDp <= 160f -> 0.955f
+      else -> 0.978f
+    }
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -59,7 +70,7 @@ private class AccessibleControl(context: Context) : NitroViewGroup(context) {
           val next = distance >= (if (armed) 58f else 72f)
           if (next != armed) {
             armed = next
-            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+            dispatchHaptic(this, if (armed) "threshold" else "thresholdReset")
             preview?.callAndForget(if (armed) "arm" else "show")
           }
           return true
@@ -82,9 +93,9 @@ private class AccessibleControl(context: Context) : NitroViewGroup(context) {
     val changed = isPressed != pressed
     super.setPressed(pressed)
     if (!changed || !isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled()) return
-    val scale = if (pressed) 0.965f else 1f
+    val scale = if (pressed) pressedScale() else 1f
     animate().scaleX(scale).scaleY(scale)
-      .setDuration(if (pressed) 55L else 175L)
+      .setDuration(if (pressed) 60L else 210L)
       .setInterpolator(if (pressed) pressCurve else releaseCurve)
       .start()
   }
@@ -129,11 +140,16 @@ class HybridActionControl private constructor(
     get() = control.isEnabled
     set(value) { control.isEnabled = value }
 
+  override var haptic: String? = null
+
   init {
     nativeState.bind(this)
     control.isFocusable = true
     control.setOnClickListener {
-      if (enabled) onPress?.callAndForget()
+      if (enabled) {
+        haptic?.let { dispatchHaptic(control, it) }
+        onPress?.callAndForget()
+      }
     }
   }
 
