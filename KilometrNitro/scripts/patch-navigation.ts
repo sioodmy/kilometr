@@ -46,7 +46,13 @@ for (const [name, xml] of Object.entries(interpolators)) {
   writeFileSync(join(interpolatorDir, `${name}.xml`), xml);
 }
 
-// Pełna wysokość obu ekranów zapobiega odsłanianiu krawędzi okna podczas przejścia.
+// Podczas przesuwania górnej karty dolny ekran musi zasłaniać całe okno.
+function hold(duration: number) {
+  return `${header}<alpha xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="${duration}" android:fromAlpha="1.0" android:toAlpha="1.0" />
+`;
+}
+
 const animations: Record<string, string> = {
   kilometr_push_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
     android:shareInterpolator="false">
@@ -62,34 +68,8 @@ const animations: Record<string, string> = {
         android:toAlpha="1.0" />
 </set>
 `,
-  kilometr_push_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shareInterpolator="false">
-    <translate
-        android:duration="270"
-        android:interpolator="@interpolator/kilometr_emphasized_decelerate"
-        android:fromXDelta="0"
-        android:toXDelta="-4%p" />
-    <alpha
-        android:duration="240"
-        android:interpolator="@android:interpolator/fast_out_slow_in"
-        android:fromAlpha="1.0"
-        android:toAlpha="0.86" />
-</set>
-`,
-  kilometr_pop_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shareInterpolator="false">
-    <translate
-        android:duration="230"
-        android:interpolator="@interpolator/kilometr_emphasized_decelerate"
-        android:fromXDelta="-4%p"
-        android:toXDelta="0" />
-    <alpha
-        android:duration="200"
-        android:interpolator="@android:interpolator/fast_out_slow_in"
-        android:fromAlpha="0.86"
-        android:toAlpha="1.0" />
-</set>
-`,
+  kilometr_push_exit: hold(270),
+  kilometr_pop_enter: hold(210),
   kilometr_pop_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
     android:shareInterpolator="false">
     <translate
@@ -115,24 +95,8 @@ const animations: Record<string, string> = {
         android:toAlpha="1.0" />
 </set>
 `,
-  kilometr_shared_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shareInterpolator="false">
-    <alpha
-        android:duration="210"
-        android:interpolator="@android:interpolator/fast_out_slow_in"
-        android:fromAlpha="1.0"
-        android:toAlpha="0.86" />
-</set>
-`,
-  kilometr_shared_pop_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shareInterpolator="false">
-    <alpha
-        android:duration="200"
-        android:interpolator="@interpolator/kilometr_emphasized_decelerate"
-        android:fromAlpha="0.86"
-        android:toAlpha="1.0" />
-</set>
-`,
+  kilometr_shared_exit: hold(245),
+  kilometr_shared_pop_enter: hold(165),
   kilometr_shared_pop_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
     android:shareInterpolator="false">
     <alpha

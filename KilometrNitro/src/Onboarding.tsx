@@ -16,8 +16,7 @@ import { AppState, Linking, Platform } from './platform/runtime';
 import { useFocusEffect } from './platform/focus';
 import { Icon, type IconName } from './icons';
 import { CityTimetableDownload } from './CityTimetableDownload';
-import { haptic, useEntrance, WelcomeLogo } from './Motion';
-import welcomeTrain from './assets/welcome-train.svg';
+import { haptic, KineticRail, StepSegment, useEntrance, WelcomeLogo, WelcomeNetwork } from './Motion';
 import routeArrow from './assets/route-arrow.svg';
 
 function useScreenHeight() {
@@ -33,15 +32,9 @@ function OnboardingHeader({ step }: { step: 0 | 1 | 2 }) {
     <View layout={{ height: 64, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
       {step === 0 ? <WelcomeLogo /> : <IconButton icon="chevron-left" label={t.backA11y} onPress={nav.goBack} />}
       <Text fontSize={21} fontWeight="bold" layout={{ flex: 1 }} color={scheme.onSurface}>{t.brand}</Text>
-      <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
         {t.steps.map((name, index) => (
-          <View key={name} layout={{ flexDirection: 'row', alignItems: 'center' }}>
-            {index > 0 && <View layout={{ width: 23, height: 3 }}
-              style={{ background: index <= step ? scheme.primary : scheme.outline }} />}
-            <View layout={{ width: 14, height: 14, borderWidth: 3 }}
-              style={{ cornerRadius: shape.full, background: index < step ? scheme.primary : scheme.surface,
-                borderColor: index <= step ? scheme.primary : scheme.outline }} />
-          </View>
+          <StepSegment key={name} active={index === step} complete={index < step} />
         ))}
       </View>
     </View>
@@ -56,7 +49,7 @@ function OnboardingButton({ label, onPress, disabled }: {
   return (
     <Pressable label={label} onPress={onPress} disabled={disabled}
       layout={{ minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 22, paddingVertical: 12 }}
-      style={{ background: disabled ? scheme.surfaceContainerHigh : scheme.primary, cornerRadius: 20 }}>
+      style={{ background: disabled ? scheme.surfaceContainerHigh : scheme.primary, cornerRadius: shape.full }}>
       <Text fontSize={17} fontWeight="bold" layout={{ flex: 1 }}
         color={disabled ? scheme.onSurfaceVariant : scheme.onPrimary}>{label}</Text>
       {!disabled && <Image image={routeArrow} layout={{ width: 26, height: 20 }} style={{ tintColor: scheme.onPrimary }} />}
@@ -81,25 +74,24 @@ export function Welcome() {
   const navigation = useKilometrNavigation();
   const insets = useSafeAreaInsets();
   const available = useScreenHeight() - insets.top - insets.bottom;
-  const train = useEntrance(-22, 0, 1, 0, true, true);
-  const copy = useEntrance(0, 14, 1, 0.06);
+  const copy = useEntrance(0, 14, 1, 0.06, true, true);
+  const padding = { paddingLeft: insets.left + 22, paddingRight: insets.right + 22 };
   return (
-    <View layout={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom + 6,
-      paddingLeft: insets.left + 22, paddingRight: insets.right + 22 }} style={{ background: scheme.surface }}>
-      <OnboardingHeader step={0} />
+    <View layout={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom + 6 }} style={{ background: scheme.surface }}>
+      <View layout={padding}><OnboardingHeader step={0} /></View>
       <ScrollView layout={{ flex: 1 }} contentInsetAdjustmentBehavior="never">
         <ScrollViewContent layout={{ gap: 20, paddingTop: 12, paddingBottom: 24 }}>
-          <View ref={train} layout={{ height: Math.max(130, Math.min(380, available - 438)) }}>
-            <Image image={welcomeTrain} resizeMode="contain" layout={{ width: '100%', height: '100%' }} />
-          </View>
-          <View ref={copy} layout={{ gap: 12 }}>
-            <Text fontSize={available < 650 ? 35 : 42} fontWeight="bold" color={scheme.onSurface}>{t.welcomeQuestion}</Text>
-            <Text fontSize={16} lineHeight={23} layout={{ maxWidth: 420 }} color={scheme.onSurfaceVariant}>{t.welcomeBody}</Text>
+          <WelcomeNetwork height={Math.max(150, Math.min(420, available - 426))} />
+          <View ref={copy} layout={{ ...padding, gap: 12 }}>
+            <Text fontSize={available < 650 ? 36 : 46} fontWeight="bold" color={scheme.onSurface}>{t.welcomeQuestion}</Text>
+            <Text fontSize={17} lineHeight={24} layout={{ maxWidth: 420 }} color={scheme.onSurfaceVariant}>{t.welcomeBody}</Text>
           </View>
         </ScrollViewContent>
       </ScrollView>
-      <OnboardingButton label={t.start} onPress={() => navigation.push('City', { onboarding: true })} />
-      <OnboardingPrivacy />
+      <View layout={padding}>
+        <OnboardingButton label={t.start} onPress={() => navigation.push('City', { onboarding: true })} />
+        <OnboardingPrivacy />
+      </View>
     </View>
   );
 }
@@ -148,17 +140,19 @@ function TimetableProgress() {
     : status.state === 'importing' ? t.bgDlImporting(city, pct ?? 0)
       : ready ? t.bgDlReady(city) : failed ? t.bgDlError : t.bgDlPending(city);
   return (
-    <View layout={{ paddingHorizontal: 4, paddingVertical: 6, gap: 8 }}>
+    <View layout={{ paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}
+      style={{ background: ready ? scheme.successContainer : scheme.surfaceContainerHigh, cornerRadius: 22 }}>
       <View layout={{ minHeight: 28, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <View layout={{ width: 26, height: 26, alignItems: 'center', justifyContent: 'center' }}
-          style={{ background: ready ? scheme.successContainer : scheme.surfaceContainerHigh, cornerRadius: 13 }}>
-          <Icon name={ready ? 'check' : failed ? 'error-outline' : 'download'} size={15}
+        <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}
+          style={{ background: ready ? scheme.successContainer : scheme.surface, cornerRadius: 18 }}>
+          <Icon name={ready ? 'check' : failed ? 'error-outline' : 'download'} size={20}
             color={ready ? scheme.onSuccessContainer : failed ? scheme.error : scheme.primary} />
         </View>
-        <Text fontSize={14} fontWeight="medium" layout={{ flex: 1 }} color={scheme.onSurface}>{label}</Text>
+        <Text fontSize={14} fontWeight="medium" layout={{ flex: 1 }} color={ready ? scheme.onSuccessContainer : scheme.onSurface}>{label}</Text>
         {failed && <IconButton icon="refresh" label={s.common.retry}
           onPress={() => { void ensureActiveCityTimetable({ checkUpdates: true }); }} />}
       </View>
+      {status.state === 'empty' && <KineticRail active />}
       {pct !== undefined && <View layout={{ height: 4 }} style={{ background: scheme.surfaceContainerHighest, cornerRadius: 2 }}>
         <View layout={{ height: 4, width: `${pct}%` }} style={{ background: scheme.primary, cornerRadius: 2 }} />
       </View>}
@@ -170,7 +164,7 @@ export function OnboardingPermissions() {
   const s = useStrings();
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
-  const stage = useEntrance(24, 0, 0.99);
+  const stage = useEntrance(0, 14, 1, 0.04, true, true);
   const [location, setLocation] = useState<boolean>();
   const [notifications, setNotifications] = useState<boolean>();
   const [denied, setDenied] = useState({ location: false, notifications: false });
@@ -202,6 +196,8 @@ export function OnboardingPermissions() {
       else setNotifications(granted);
       setDenied((prev) => ({ ...prev, [kind]: !granted }));
       haptic(granted ? 'success' : 'warning');
+    } catch {
+      haptic('warning');
     } finally { setRequested(false); }
   }
 
@@ -209,7 +205,8 @@ export function OnboardingPermissions() {
     <View layout={{ flex: 1, paddingTop: insets.top }} style={{ background: scheme.surface }}>
       <View layout={{ paddingLeft: insets.left + 20, paddingRight: insets.right + 20 }}><OnboardingHeader step={2} /></View>
       <View ref={stage} layout={{ flex: 1 }}>
-        <Page horizontal={20} gap={12} top={14}>
+        <Page horizontal={20} gap={12} top={14} bottom={12}>
+          <TimetableProgress />
           <Text fontSize={32} lineHeight={38} fontWeight="bold" color={scheme.onSurface}>{s.onboarding.travelAssist}</Text>
           <Text fontSize={15} lineHeight={22} layout={{ marginTop: -4, marginBottom: 10 }} color={scheme.onSurfaceVariant}>{s.onboarding.optionalPermissions}</Text>
           <PermissionRow icon="my-location" title={s.onboarding.locTitle}
@@ -226,7 +223,6 @@ export function OnboardingPermissions() {
         </Page>
       </View>
       <View layout={{ paddingLeft: insets.left + 20, paddingRight: insets.right + 20, paddingTop: 10, gap: 10, paddingBottom: insets.bottom + 14 }}>
-        <TimetableProgress />
         <OnboardingButton label={s.onboarding.startUsing} disabled={finishing} onPress={() => {
           setFinishing(true);
           void setOnboardingSeen().then(() => nav.reset({ index: 0, routes: [{ name: 'Planner' }] }))
@@ -248,7 +244,7 @@ export function CityPicker() {
   const insets = useSafeAreaInsets();
   const height = useScreenHeight();
   const compact = keyboardInset > 0 || height - insets.top - insets.bottom < 500;
-  const stage = useEntrance(params.onboarding ? 24 : 0, 0, params.onboarding ? 0.99 : 1);
+  const stage = useEntrance(0, 12, 1, 0.04, params.onboarding, true);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const [picked, setPicked] = useState<CityId | null>(params.onboarding ? null : active);
   const [busy, setBusy] = useState(false);
@@ -257,6 +253,8 @@ export function CityPicker() {
   const [rows] = useState(() => new ListDataSource<CityRows>());
 
   const gpsRequest = useRef(0);
+
+  useFocusEffect(useCallback(() => () => { gpsRequest.current++; }, []));
 
   function cancelGps() {
     gpsRequest.current++;
@@ -283,12 +281,13 @@ export function CityPicker() {
       .filter(({ city }) => !showPopular || !POPULAR_CITY_IDS.includes(city.id))
       .map(({ city, name, feeds, nameNorm }, index, list) => ({
         type: 'city' as const, key: city.id, data: {
-          id: city.id, name, feeds: search && !nameNorm.startsWith(search.toLowerCase()) ? feeds : '',
+          id: city.id, name, feeds: search && !nameNorm.startsWith(search.toLowerCase()) ? feeds
+            : params.onboarding ? s.city.operator(city.id) : '',
           first: index === 0, last: index === list.length - 1,
         },
       }));
     rows.replaceData(showPopular ? [{ type: 'popular', key: 'popular', data: POPULAR_CITY_IDS }, ...cityRows] : cityRows);
-  }, [entries, rows, search, showPopular]);
+  }, [entries, rows, search, showPopular, params.onboarding, s]);
 
   const locateButton = (
     <Pressable label={s.onboarding.detectGpsAction} disabled={gps === 'locating'} onPress={() => { void locateCity(); }}
@@ -304,7 +303,11 @@ export function CityPicker() {
   const renderers: ListRenderers<CityRows> = {
     popular: ({ item }) => (
       <View layout={{ gap: 10, paddingBottom: 8, paddingTop: 4 }}>
-        {locateButton}
+        <View layout={{ paddingHorizontal: 4, paddingVertical: 6, overflow: 'hidden' }}
+          style={{ background: scheme.surfaceContainer, cornerRadius: 20 }}>
+          {locateButton}
+          {gps === 'locating' && <KineticRail active />}
+        </View>
         <Text fontSize={16} fontWeight="bold" color={scheme.onSurface}>{s.onboarding.cityPopularSection}</Text>
         <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {item.data.map((id) => {
@@ -316,8 +319,13 @@ export function CityPicker() {
                   gap: 6, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1.5 }}
                 style={{ background: selected ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: 16,
                   borderColor: selected ? scheme.primary : 'transparent' }}>
-                <Text fontSize={15} fontWeight={selected ? 'bold' : 'semibold'} layout={{ flexShrink: 1 }}
-                  color={selected ? scheme.onPrimaryContainer : scheme.onSurface}>{name}</Text>
+                <View layout={{ flex: 1, gap: 3 }}>
+                  <Text fontSize={15} fontWeight={selected ? 'bold' : 'semibold'}
+                    color={selected ? scheme.onPrimaryContainer : scheme.onSurface}>{name}</Text>
+                  <Text fontSize={12} color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
+                    {s.city.operator(id)}
+                  </Text>
+                </View>
                 <View layout={{ width: 18, height: 18, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' }}
                   style={{ background: selected ? scheme.primary : 'transparent', borderColor: selected ? scheme.primary : scheme.outline,
                     cornerRadius: shape.full }}>
@@ -397,8 +405,8 @@ export function CityPicker() {
             <Text fontSize={15} lineHeight={21} color={scheme.onSurfaceVariant}>{s.onboarding.citySubtitleAuto}</Text>
           </View>
         )}
-        <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 56, gap: 10, paddingLeft: 16, paddingRight: 5, borderWidth: 1.5 }}
-          style={{ background: scheme.surfaceContainer, borderColor: keyboardInset ? scheme.primary : scheme.outline, cornerRadius: 18 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 56, gap: 10, paddingLeft: 16, paddingRight: 5, borderWidth: keyboardInset ? 1.5 : 0 }}
+          style={{ background: scheme.surfaceContainer, borderColor: scheme.primary, cornerRadius: shape.full }}>
           <Icon name="search" size={21} color={scheme.onSurfaceVariant} />
           <TextInput ref={input} placeholder={s.onboarding.citySearchPlaceholder} onTextChanged={({ text }) => updateQuery(text)}
             layout={{ flex: 1, minHeight: 48 }} />
