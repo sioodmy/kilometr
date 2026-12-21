@@ -14,6 +14,7 @@ interface RailAmenitiesQuery {
   trainNumber?: string;
   line?: string;
   trainName?: string;
+  timetableVersion?: string;
 }
 
 interface RailAmenitiesState {
@@ -34,6 +35,7 @@ export function useRailAmenities({
   trainNumber,
   line,
   trainName,
+  timetableVersion,
 }: RailAmenitiesQuery): RailAmenitiesState {
   const [state, setState] = useState<RailAmenitiesState>(() => {
     if (!enabled) return { amenities: null, loading: false };
@@ -93,7 +95,7 @@ export function useRailAmenities({
     return () => {
       alive = false;
     };
-  }, [enabled, deferLoad, tripId, agency, trainNumber, line, trainName]);
+  }, [enabled, deferLoad, tripId, agency, trainNumber, line, trainName, timetableVersion]);
 
   return state;
 }

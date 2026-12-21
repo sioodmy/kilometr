@@ -14,6 +14,8 @@ import { PRIVACY_CONTACT_URL, PRIVACY_SECTIONS } from '../../src/privacy';
 import { loadActiveCity, useActiveCityId } from '../../src/services/cityStore';
 import { getDataStatus, subscribeDataStatus } from '../../src/services/dataManager';
 import { hasSeenOnboarding } from '../../src/services/onboarding';
+import { ensureNationalTimetable } from '../../src/services/nationalTimetable';
+import { AppState } from './platform/runtime';
 import { loadSettings, useRoutingSettings } from '../../src/services/settings';
 import { loadNotificationPreferences, useNotificationPreferences } from '../../src/services/notifications/preferences';
 import {
@@ -394,6 +396,14 @@ export function App() {
   const [navigatorReady, setNavigatorReady] = useState(false);
   const navigator = useRef<ComponentRef<typeof NavigationContainer>>(null);
   const s = useStrings();
+
+  useEffect(() => {
+    void ensureNationalTimetable();
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void ensureNationalTimetable();
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     let active = true;

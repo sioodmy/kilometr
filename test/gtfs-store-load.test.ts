@@ -109,3 +109,50 @@ test('load rozpoczęty przed zmianą miasta nie podmienia danych nowej bazy', as
   assert.equal(store.stops.has('b1'), true);
   assert.equal(store.isLoaded, true);
 });
+
+test('load po resecie w trakcie odczytu sam sięga po nową bazę', async () => {
+  let releaseRead!: () => void;
+  const pendingRead = new Promise<void>((resolve) => { releaseRead = resolve; });
+  let startRead!: () => void;
+  const reading = new Promise<void>((resolve) => { startRead = resolve; });
+  const firstDb = dbWithStops(async () => {
+    startRead();
+    await pendingRead;
+    return [STOP_A];
+  });
+  let db = firstDb;
+  const store = new LocalGtfsStore({ ...backendFor(firstDb), getDb: async () => db });
+  const load = store.load();
+  await reading;
+
+  db = dbWithStops(async () => [STOP_B]);
+  store.reset();
+  releaseRead();
+  await load;
+
+  assert.deepEqual([...store.stops.keys()], ['b1']);
+});
+
+test('wycinek czeka na trwający import przed odczytem aktywnych serwisów', async () => {
+  let finishImport!: () => void;
+  const imported = new Promise<void>((resolve) => { finishImport = resolve; });
+  let importing = true;
+  let serviceReads = 0;
+  const store = new LocalGtfsStore({
+    ...backendFor(dbWithStops(async () => [STOP_A])),
+    awaitReady: () => imported,
+    isImporting: () => importing,
+    getActiveServices: async () => {
+      serviceReads++;
+      return new Set();
+    },
+  });
+
+  const slice = store.getDayIndexSlice(0, undefined, 0, 3600);
+  assert.equal(serviceReads, 0);
+  importing = false;
+  finishImport();
+  await slice;
+
+  assert.equal(serviceReads, 1);
+});
