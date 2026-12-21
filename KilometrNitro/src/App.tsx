@@ -71,7 +71,6 @@ const slideBackTransition: AndroidBackTransition = ({ progress, completion, swip
   const direction = swipeEdge === AndroidBackSwipeEdge.Left ? 1 : -1;
   const eased = 1 - (1 - progress) ** 3;
   const maxY = height * 0.055 * eased;
-  const reveal = Math.min(1, eased * 0.45 + completion * 0.55);
   return {
     outgoing: {
       scale: 1 - 0.1 * eased - 0.04 * completion,
@@ -80,11 +79,7 @@ const slideBackTransition: AndroidBackTransition = ({ progress, completion, swip
       cornerRadius: 28 * Math.min(1, eased * 1.4),
       opacity: 1 - completion * 0.95,
     },
-    incoming: {
-      scale: 0.97 + 0.03 * reveal,
-      translateX: -direction * width * 0.04 * (1 - reveal),
-      opacity: 0.78 + 0.22 * reveal,
-    },
+    incoming: { scale: 1, translateX: 0, opacity: 1 },
   };
 };
 
