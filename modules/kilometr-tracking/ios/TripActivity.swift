@@ -1,6 +1,6 @@
 internal import ActivityKit
-import Foundation
-import UIKit
+internal import Foundation
+internal import UIKit
 
 @MainActor
 enum TripActivity {
