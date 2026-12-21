@@ -300,7 +300,7 @@ export class LocalGtfsStore {
   load(): Promise<void> {
     if (this.isLoaded) return Promise.resolve();
     if (this.loadPromise) return this.loadPromise;
-    const p = this.loadOnce();
+    const p = this.loadCurrentGeneration();
     this.loadPromise = p;
     p.then(
       () => {
@@ -313,19 +313,21 @@ export class LocalGtfsStore {
     return p;
   }
 
-  private async loadOnce(): Promise<void> {
+  private async loadCurrentGeneration(): Promise<void> {
+    const generation = this.generation;
+    await this.loadOnce(generation);
+    if (generation !== this.generation) await this.load();
+  }
+
+  private async loadOnce(generation: number): Promise<void> {
     // Import/podmiana w toku = sklep musi zostać pusty do jego końca (reset()
     // czyści go na końcu). Bez czekania load() wracał „wstecz" z pustymi
     // przystankami, a planer oddawał zero połączeń zamiast „rozkład się
     // importuje" - ekran pokazywał wtedy „nie znaleziono połączeń".
-    if (this.backend.isImporting()) {
-      await this.backend.awaitReady();
-      if (this.isLoaded) return;
-    }
-    console.log(`[LocalGtfsStore] Initializing (${this.backend.cable ? 'miasto' : 'polska'})...`);
-    if (this.backend.isImporting()) return;
     await this.backend.awaitReady();
-    const generation = this.generation;
+    if (this.isLoaded || generation !== this.generation) return;
+    if (this.backend.isImporting()) throw new Error('Timetable import still in progress');
+    console.log(`[LocalGtfsStore] Initializing (${this.backend.cable ? 'miasto' : 'polska'})...`);
     const db = await this.getDb();
 
     // Dane lądują w lokalnych mapach i trafiają do sklepu dopiero na końcu.
@@ -401,7 +403,7 @@ export class LocalGtfsStore {
     this.routes = routes;
     this.footpaths = footpaths;
     this.stopRefsCache = stopRefs;
-    this.isLoaded = true;
+    this.isLoaded = stops.size > 0;
     console.log(`[LocalGtfsStore] Loaded ${this.stops.size} stops, ${this.routes.size} routes.`);
   }
 
@@ -705,6 +707,12 @@ export class LocalGtfsStore {
     fromSec: number,
     toSec: number,
   ): Promise<DayIndex> {
+    if (this.backend.isImporting()) {
+      await this.backend.awaitReady();
+      if (this.backend.isImporting()) throw new Error('Timetable import still in progress');
+      await this.load();
+      return this.getDayIndexSlice(weekday, dateStr, fromSec, toSec);
+    }
     const day = ((weekday % 7) + 7) % 7;
     const qFrom = Math.floor(fromSec / 3600);
     const qTo = Math.floor(toSec / 3600);
@@ -736,7 +744,12 @@ export class LocalGtfsStore {
       return idx;
     }
 
-    const promise = this.buildSlice(day, dateStr, qFrom, qTo).finally(() => {
+    const generation = this.generation;
+    const promise = this.buildSlice(day, dateStr, qFrom, qTo).then(async (index) => {
+      if (generation === this.generation) return index;
+      await this.load();
+      return this.getDayIndexSlice(weekday, dateStr, fromSec, toSec);
+    }).finally(() => {
       if (this.slicePromises.get(cacheKey) !== promise) return;
       this.slicePromises.delete(cacheKey);
       if (!this.sliceIndexes.has(cacheKey)) this.releaseSlice(cacheKey);
@@ -762,7 +775,6 @@ export class LocalGtfsStore {
     const emptyIdx: DayIndex = {
       stopRoutes: new Map(), routeStops: new Map(), routeTrips: new Map(), patterns: new Map(),
     };
-    if (this.backend.isImporting()) return emptyIdx;
     const activeServices = await this.getActiveServices(day, dateStr);
     if (this.generation !== genAtStart) return emptyIdx;
     const db = await this.getDb();
@@ -1031,24 +1043,22 @@ export class LocalGtfsStore {
 
   /** Czy baza ma blob wzorca kursu (nowy builder); wynik cache'owany na sesję. */
   private async hasTripBlobs(db: GtfsDbHandle): Promise<boolean> {
-    if (this.tripBlobSchema === null) {
-      try {
-        const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(trips)');
-        this.tripBlobSchema = cols.some((c) => c.name === 'seq_blob');
-      } catch {
-        this.tripBlobSchema = false;
-      }
-    }
-    return this.tripBlobSchema;
+    if (this.tripBlobSchema !== null) return this.tripBlobSchema;
+    const generation = this.generation;
+    const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(trips)');
+    const hasBlobs = cols.some((c) => c.name === 'seq_blob');
+    if (generation === this.generation) this.tripBlobSchema = hasBlobs;
+    return hasBlobs;
   }
 
   /** Refy stopów: pozycja stop_id po `ORDER BY stop_id` (tak numeruje builder). */
   private async getStopRefs(db: GtfsDbHandle): Promise<string[]> {
-    if (!this.stopRefsCache) {
-      const rows = await db.getAllAsync<{ stop_id: string }>('SELECT stop_id FROM stops ORDER BY stop_id');
-      this.stopRefsCache = rows.map((r) => r.stop_id);
-    }
-    return this.stopRefsCache;
+    if (this.stopRefsCache) return this.stopRefsCache;
+    const generation = this.generation;
+    const rows = await db.getAllAsync<{ stop_id: string }>('SELECT stop_id FROM stops ORDER BY stop_id');
+    const refs = rows.map((r) => r.stop_id);
+    if (generation === this.generation) this.stopRefsCache = refs;
+    return refs;
   }
 
   /**

@@ -652,6 +652,7 @@ export function Connections() {
   const s = useStrings();
   const navigation = useKilometrNavigation();
   const [retry, setRetry] = useState(0);
+  const cityTimetableReady = useSyncExternalStore(subscribeDataStatus, () => getDataStatus().state === 'ready');
   const [result, setResult] = useState<ResultState>({ connections: [], loading: true });
   const [more, setMore] = useState<'idle' | 'loading' | 'failed' | 'empty'>('idle');
   const [older, setOlder] = useState<'idle' | 'loading' | 'failed' | 'empty'>('idle');
@@ -772,7 +773,7 @@ export function Connections() {
       }
     })().catch(() => update({ connections: [], loading: false, issue: 'failed' }));
     return () => { active = false; revision.current++; };
-  }, [retry]);
+  }, [retry, cityTimetableReady]);
 
   async function selectGpsOrigin() {
     const ticket = ++gpsTicket.current;
