@@ -15,7 +15,7 @@ import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
 import { RouteLineBadge } from './ConnectionVisuals';
 import { Icon, type IconName } from './icons';
-import { useEntrance } from './Motion';
+import { haptic, useEntrance } from './Motion';
 import { useSheetPan } from './RouteSheet';
 import brand from '../../assets/icon.png';
 import arrow from './assets/route-arrow.svg';
@@ -219,7 +219,7 @@ export function ShareSheet({ journey, onClose }: { journey: SharedConnection; on
   const link = url.replace(/^https:\/\//, '');
   return (
     <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, justifyContent: 'flex-end' }}>
-      <Pressable label={s.close} onPress={close} layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+      <Pressable label={s.close} haptic="none" onPress={close} layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
         style={{ background: '#000000', opacity: 0.6 }} />
       <View ref={sheet} layout={{ height: '90%', maxHeight: '96%', marginTop: insets.top + 16,
         marginBottom: insets.bottom, flexShrink: 1, overflow: 'hidden' }}
@@ -244,8 +244,9 @@ export function ShareSheet({ journey, onClose }: { journey: SharedConnection; on
         <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant }} />
         <View layout={{ paddingHorizontal: 18, paddingVertical: 14, gap: 10 }}>
           {error && <Text fontSize={13} color={scheme.error}>{error}</Text>}
-          <Pressable label={copied ? s.copied : s.copy} disabled={!url} onPress={() => {
-            try { JourneyLinks.copy(url); setCopied(true); } catch { setError(s.error); }
+          <Pressable label={copied ? s.copied : s.copy} haptic="none" disabled={!url} onPress={() => {
+            try { JourneyLinks.copy(url); setCopied(true); haptic('success'); }
+            catch { setError(s.error); haptic('error'); }
           }} layout={{ flexDirection: 'row', gap: 10, paddingLeft: 14, paddingRight: 8, minHeight: 46, alignItems: 'center' }}
             style={{ background: scheme.surfaceContainer, cornerRadius: 18 }}>
             <Icon name="link" size={16} color={scheme.primary} />

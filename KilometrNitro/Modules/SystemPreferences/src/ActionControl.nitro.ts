@@ -10,6 +10,7 @@ export declare class ActionControl extends View {
   label: string
   selected: boolean
   enabled: boolean
+  haptic?: string
   onPress?: () => void
   onPreview?: (phase: string) => void
 }
