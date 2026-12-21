@@ -34,7 +34,7 @@ import {
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
 import { setupNotifications } from '../../src/services/notifications/setup';
 import { restoreTrackedTrip, startTrackedTripListener, stopTracking } from '../../src/services/notifications/tripMonitor';
-import { getThemePresets, getWallpaperScheme, initTheme, setThemeSetting, THEME_SEEDS, useThemeSetting } from '../../src/theme/personalization';
+import { getThemePresets, getWallpaperScheme, hasWallpaperColors, initTheme, setThemeSetting, THEME_SEEDS, useThemeSetting } from '../../src/theme/personalization';
 import { sharedTripPath } from '../../src/sharing/links';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
@@ -120,8 +120,10 @@ function Settings() {
           </View>
           <Icon name="chevron-right" size={22} color={scheme.primary} />
         </Pressable>
-        <SupportCard title={s.settings.supportTitle} detail={s.settings.supportHint}
-          onPress={() => open('https://buycoffee.to/sioodmy', { title: s.settings.supportTitle, message: s.dataSources.openErrorBody })} />
+        {Platform.OS !== 'ios' && (
+          <SupportCard title={s.settings.supportTitle} detail={s.settings.supportHint}
+            onPress={() => open('https://buycoffee.to/sioodmy', { title: s.settings.supportTitle, message: s.dataSources.openErrorBody })} />
+        )}
         <SettingsGroup rows={[
           { icon: 'navigation', title: s.settings.planningTitle, detail: s.settings.planningSummary(pace[settings.walkPace]),
             onPress: () => navigation.push('RoutingSettings') },
@@ -259,7 +261,7 @@ function AppSettings() {
     <Page horizontal={16} gap={14}>
       <Card gap={16}>
         <Text fontSize={type.titleMedium.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.personalization.colors}</Text>
-        {(
+        {Platform.OS !== 'ios' && (
           <Pressable label={s.personalization.system} selected={theme === 'system'}
             onPress={() => { void choose('system'); }}
             layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, minHeight: 64, borderWidth: 2 }}
@@ -275,7 +277,7 @@ function AppSettings() {
               </Text>
               <Text fontSize={type.bodySmall.fontSize} lineHeight={18}
                 color={theme === 'system' ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
-                {s.personalization.systemDescription}
+                {hasWallpaperColors() ? s.personalization.systemDescription : s.personalization.wallpaperUnavailable}
               </Text>
             </View>
             {theme === 'system' && <Icon name="check" size={20} color={scheme.primary} />}
@@ -447,7 +449,7 @@ export function App() {
         if (link.protocol !== 'kilometr:') return;
         if (link.hostname === 'routes') navigator.current?.navigate('NativeRoute', { url });
         else if (link.searchParams.get('places') === '1') navigator.current?.navigate('Places');
-        else if (link.searchParams.get('search') === '1') navigator.current?.navigate('Planner');
+        else if (link.searchParams.get('search') === '1') navigator.current?.navigate('Planner', { openSearch: Date.now() });
       } catch {
         // System może przekazać URI o schemacie nieobsługiwanym przez aplikację.
       }

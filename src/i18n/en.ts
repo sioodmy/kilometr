@@ -1440,6 +1440,8 @@ export const en: Strings = {
     locShortBody: 'Nearby stops and live trip progress.',
     locDisclosure:
       'Addresses are looked up via OSM Nominatim. During a trip, GPS may run with the screen off.',
+    locDisclosureIos:
+      'Addresses are looked up via OSM Nominatim. Location is used only while the app is open.',
     locOn: 'Location enabled.',
     locAllow: 'Allow location',
     notifTitle: 'Notifications',
