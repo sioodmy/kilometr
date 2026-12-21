@@ -583,6 +583,7 @@ export interface NationalStation {
 
 /** Czy plik bazy krajowej istnieje i ma stacje (tani EXISTS, z pamięcią podręczną). */
 export async function hasNationalDb(): Promise<boolean> {
+  while (nationalSwapGate) await nationalSwapGate;
   if (nationalDbPresence) {
     if (nationalDbPresence.value || Date.now() - nationalDbPresence.at < NATIONAL_NEG_CACHE_TTL_MS) {
       return nationalDbPresence.value;
@@ -620,6 +621,7 @@ export async function hasNationalDb(): Promise<boolean> {
 /** Czy baza innego miasta leży na dysku i ma komplet danych (stops/trips/stop_times + znacznik). */
 export async function hasCityDb(cityId: string): Promise<boolean> {
   try {
+    if (swapGate) await waitForGtfsSwap();
     if (Platform.OS === 'web') {
       if (!(await isWebDbReady(gtfsDbName(cityId)))) return false;
     } else {
@@ -747,7 +749,7 @@ export function openGtfsDbHandle(target?: string): Promise<GtfsDbHandle> {
     return getGtfsDbByName(name).then((db) => dbHandle(db, target));
   };
   if (!closingDb) return open();
-  return closingDb.then(open);
+  return closingDb.then(() => openGtfsDbHandle(target));
 }
 
 // Bramka podmiany pliku bazy. Ustawiana na czas close→delete→move, żeby żaden

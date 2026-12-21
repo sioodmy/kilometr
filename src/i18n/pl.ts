@@ -1867,6 +1867,8 @@ export const pl = {
     locShortBody: 'Najbliższe przystanki i prowadzenie w trasie.',
     locDisclosure:
       'Adresy sprawdzamy w OSM Nominatim. Podczas podróży GPS może działać przy zgaszonym ekranie.',
+    locDisclosureIos:
+      'Adresy sprawdzamy w OSM Nominatim. Lokalizacja jest używana tylko podczas korzystania z aplikacji.',
     locOn: 'Lokalizacja włączona.',
     locAllow: 'Zezwól na lokalizację',
     notifTitle: 'Powiadomienia',
@@ -2117,6 +2119,7 @@ export const pl = {
   routes: {
     gpsAddress: 'Użyj aktualnej pozycji',
     destFallback: 'Cel',
+    loadingConnections: 'Szukam połączeń…',
     trackUnsupportedTitle: 'Śledzenie niedostępne',
     trackUnsupportedBody: 'Powiadomienia wymagają builda deweloperskiego. Expo Go ich nie wspiera.',
     trackFailTitle: 'Nie udało się śledzić',
@@ -2140,12 +2143,8 @@ export const pl = {
     dismissAnchorA11y: 'Usuń zakotwiczenie przystanku i szukaj z GPS',
     swapA11y: 'Odwróć trasę: zamień punkt startowy z docelowym',
     changeToA11y: (t: string) => `Zmień cel, obecnie ${t}`,
-    searching: 'Szukam połączeń…',
-    searchingIntercity: 'Szukam połączeń kolejowych…',
-    searchingTransfers: 'Sprawdzam przesiadki i rozkład…',
-    searchingLong: 'Jeszcze chwila, liczę dalsze warianty…',
-    searchingOfflineHint: 'Liczenie odbywa się na telefonie.',
-    updatingResults: 'Sprawdzam kolejne kursy…',
+    searchingA11y: 'Wyszukiwanie połączeń',
+    searchingIntercityA11y: 'Wyszukiwanie połączeń kolejowych',
     loadingMore: 'Szukam późniejszych połączeń…',
     calcFail: 'Nie udało się policzyć połączeń',
     noTimetable: 'Brak rozkładu',

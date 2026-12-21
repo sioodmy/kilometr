@@ -32,7 +32,6 @@ import Animated, {
   Extrapolation,
   FadeIn,
   FadeOut,
-  ReduceMotion,
   interpolate,
   runOnJS,
   useAnimatedScrollHandler,
@@ -42,7 +41,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { DestinationEntry } from '../../src/components/DestinationEntry';
-import { RouteLoadingView } from '../../src/components/RouteLoadingView';
+import { MorphingLoader } from '../../src/components/MorphingLoader';
 import { SpringPressable } from '../../src/components/SpringPressable';
 import { EarlierConnectionsPull } from '../../src/components/EarlierConnectionsPull';
 import {
@@ -160,12 +159,7 @@ const RouteFilterSheet = lazy(() =>
 // VirtualizedList do przeliczenia komórek od zera przy każdej aktualizacji.
 const groupKey = (group: ConnectionGroup) => group.key;
 
-// Krótkie opóźnienie daje szansę na natychmiastowy hit z cache bez mrugnięcia skeletonem,
-// a na świeżej aplikacji pokazuje skeleton od razu zamiast długiej pustki.
-const INITIAL_LOADING_DELAY_MS = 120;
-// Mały chip „Sprawdzam kolejne kursy” pokazujemy dopiero przy dłuższym odświeżaniu na tle cache,
-// żeby nie mrugał na ułamek sekundy i nie podbijał wysokości nagłówka listy.
-const UPDATING_CHIP_DELAY_MS = 400;
+const ROUTE_SPINNER_DELAY_MS = 320;
 // Pierwszy poll live po starcie apki ma chwilę na odpowiedź, zanim pokażemy chip „brak danych”.
 const INITIAL_LIVE_GRACE_MS = 3500;
 
@@ -269,7 +263,7 @@ export default function RoutesScreen() {
       const nextLon = Number(params.fromLon);
       if (params.fromTitle !== fromTitle || nextLat !== fromLat || nextLon !== fromLon) {
         setItems([]);
-        setLoading(true);
+        setRouteRequest('waiting');
       }
       setFromId(String(params.fromId ?? ''));
       setFromTitle(params.fromTitle);
@@ -287,7 +281,7 @@ export default function RoutesScreen() {
     const nextLon = Number(params.toLon);
     if (nextId !== toId || params.toTitle !== toTitle || nextLat !== toLat || nextLon !== toLon) {
       setItems([]);
-      setLoading(true);
+      setRouteRequest('waiting');
     }
     setToId(nextId);
     setToTitle(params.toTitle);
@@ -362,7 +356,7 @@ export default function RoutesScreen() {
     const gen = ++startSelGen.current;
     setBoardedTrip(null);
     setItems([]);
-    setLoading(true);
+    setRouteRequest('waiting');
     void LocationService.getCurrentLocation()
       .then((loc) => {
         if (gen !== startSelGen.current) return;
@@ -399,7 +393,7 @@ export default function RoutesScreen() {
         setFromLon(pending.origin.currentLon);
       }
       setItems([]);
-      setLoading(true);
+      setRouteRequest('waiting');
     }, [s.home]),
   );
 
@@ -408,26 +402,15 @@ export default function RoutesScreen() {
   const [targetTimeSec, setTargetTimeSec] = useState<number | undefined>(undefined);
   const [timeMode, setTimeMode] = useState<JourneyTimeMode>('departure');
   const arrivalMode = timeMode === 'arrival';
-  const [loading, setLoading] = useState(true);
-  const [showInitialLoading, setShowInitialLoading] = useState(false);
-  const [showUpdatingChip, setShowUpdatingChip] = useState(false);
+  const [routeRequest, setRouteRequest] = useState<number | 'waiting' | null>('waiting');
+  const loading = routeRequest !== null;
+  const [visibleSpinnerRequest, setVisibleSpinnerRequest] = useState<number | null>(null);
   const [loadError, setLoadError] = useState(false);
   useEffect(() => {
-    if (!loading || items.length > 0) {
-      setShowInitialLoading(false);
-      return;
-    }
-    const timer = setTimeout(() => setShowInitialLoading(true), INITIAL_LOADING_DELAY_MS);
+    if (typeof routeRequest !== 'number') return;
+    const timer = setTimeout(() => setVisibleSpinnerRequest(routeRequest), ROUTE_SPINNER_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [items.length, loading]);
-  useEffect(() => {
-    if (!loading || items.length === 0) {
-      setShowUpdatingChip(false);
-      return;
-    }
-    const timer = setTimeout(() => setShowUpdatingChip(true), UPDATING_CHIP_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [items.length, loading]);
+  }, [routeRequest]);
   const [offline, setOffline] = useState(false);
   const [preview, setPreview] = useState<{ item: Connection; sticky: boolean } | null>(null);
   const [previewReady, setPreviewReady] = useState(false);
@@ -1038,7 +1021,7 @@ export default function RoutesScreen() {
     if (sheetFor === 'from') {
       if (sug.lat !== fromLat || sug.lon !== fromLon || sug.title !== fromTitle) {
         setItems([]);
-        setLoading(true);
+        setRouteRequest('waiting');
       }
       setGpsOrigin(false);
       setActiveAnchor(null);
@@ -1050,7 +1033,7 @@ export default function RoutesScreen() {
     } else {
       if (sug.lat !== toLat || sug.lon !== toLon || sug.title !== toTitle) {
         setItems([]);
-        setLoading(true);
+        setRouteRequest('waiting');
       }
       setToId(sug.id);
       setToTitle(sug.title);
@@ -1088,7 +1071,7 @@ export default function RoutesScreen() {
       hasUserScrolledRef.current = false;
       scrolledBeyondThreshold.value = false;
     }
-    setLoading(true);
+    setRouteRequest(seq);
     setLoadError(false);
     setOffline(false);
     setNoMoreEarlier(arrivalMode);
@@ -1127,9 +1110,6 @@ export default function RoutesScreen() {
             hadSeeded = true;
             setItems(seeded);
           }
-        }
-        if (!hadSeeded) {
-          setShowInitialLoading(true);
         }
       }
       // Dla standardowego 1-godzinnego okna miejskiego czekamy na komplet wyników zamiast
@@ -1191,7 +1171,7 @@ export default function RoutesScreen() {
       }
     } finally {
       if (seq === fetchSeq.current) {
-        setLoading(false);
+        setRouteRequest(null);
       }
     }
   };
@@ -1202,6 +1182,7 @@ export default function RoutesScreen() {
    * Używany przy powrocie sieci i zmianie czasu w trybie offline.
    */
   const quietRefresh = async (targetDepSec?: number) => {
+    if (loading) return false;
     const seq = ++fetchSeq.current;
     const depSec = targetDepSec !== undefined ? targetDepSec : targetTimeSec;
     try {
@@ -1406,14 +1387,16 @@ export default function RoutesScreen() {
   useEffect(() => {
     if (samePlace) {
       setItems([]);
-      setLoading(false);
+      setRouteRequest(null);
       setLoadError(false);
       return;
     }
     // Intercity: nie ruszaj RAPTOR-a, dopóki nie wiemy, czy baza polska jest.
     // Inaczej pierwsze wyszukiwanie idzie w kosz (railDbReady: null → true/false).
-    if (intercityQuery && railDbReady === null) return;
-    if (!transitionSettled || !initialAnchorReady) return;
+    if ((intercityQuery && railDbReady === null) || !transitionSettled || !initialAnchorReady) {
+      setRouteRequest('waiting');
+      return;
+    }
     fetchRoutes(targetTimeSec, items.length > 0);
     return () => {
       fetchSeq.current++;
@@ -1456,7 +1439,7 @@ export default function RoutesScreen() {
     // Swap ustawia ręczny start: unieważnia GPS wybrany wcześniej w arkuszu.
     startSelGen.current++;
     setItems([]);
-    setLoading(true);
+    setRouteRequest('waiting');
     // Wyniki po swapie to zupełnie nowa lista: wracamy na górę.
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
     // Start = stary cel (ręczny punkt), więc doprecyzowanie GPS już nie dotyczy.
@@ -1483,7 +1466,7 @@ export default function RoutesScreen() {
     if (targetTimeSec === result.timeSec && timeMode === result.mode) return;
     fetchSeq.current++;
     setItems([]);
-    setLoading(true);
+    setRouteRequest('waiting');
     setTargetTimeSec(result.timeSec);
     setTimeMode(result.mode);
     listRef.current?.scrollToOffset({ offset: 0, animated: false });
@@ -2135,6 +2118,16 @@ export default function RoutesScreen() {
   );
 
   const showResultBadge = !samePlace && !loadError && !loading && groups.length > 0;
+  const routeSpinner = loading && !samePlace && routeRequest === visibleSpinnerRequest ? (
+    <Animated.View entering={reduceMotion ? undefined : FadeIn.duration(150)}>
+      <MorphingLoader
+        variant="contained"
+        size={26}
+        startIndex={intercityQuery ? 2 : 0}
+        accessibilityLabel={intercityQuery ? s.routes.searchingIntercityA11y : s.routes.searchingA11y}
+      />
+    </Animated.View>
+  ) : null;
   const mediumConstrained = webLayout.isMedium && !webLayout.isDesktop;
 
   const topBarContent = (
@@ -2171,7 +2164,7 @@ export default function RoutesScreen() {
           </Text>
         </Animated.View>
       ) : (
-        <View style={styles.topBarSpacer} />
+        (groups.length > 0 ? routeSpinner : null) ?? <View style={styles.topBarSpacer} />
       )}
     </>
   );
@@ -2181,23 +2174,6 @@ export default function RoutesScreen() {
   const listHeader = useMemo(
     () => (
       <View style={styles.listHeader}>
-        {showUpdatingChip && loading && groups.length > 0 && (
-          <Animated.View
-            entering={
-              reduceMotion ? undefined : FadeIn.duration(160).reduceMotion(ReduceMotion.System)
-            }
-            exiting={
-              reduceMotion ? undefined : FadeOut.duration(120).reduceMotion(ReduceMotion.System)
-            }
-            style={styles.countRow}
-            accessibilityLiveRegion="polite"
-          >
-            <View style={styles.statusChip}>
-              <ActivityIndicator size="small" color={scheme.primary} />
-              <Text style={styles.statusChipText}>{s.routes.updatingResults}</Text>
-            </View>
-          </Animated.View>
-        )}
         {(offline || liveStale) && (
           <View style={styles.countRow}>
             {offline && (
@@ -2264,18 +2240,14 @@ export default function RoutesScreen() {
       earlierDisabled,
       earlierFailed,
       earlierFocused,
-      groups.length,
       handleButtonEarlier,
       handleQuietRefresh,
       liveStale,
-      loading,
       loadingEarlier,
       noMoreEarlier,
       offline,
       pullTriggered,
-      reduceMotion,
       s,
-      showUpdatingChip,
     ],
   );
 
@@ -2475,19 +2447,12 @@ export default function RoutesScreen() {
       </View>
     </ScrollView>
   ) : loading && groups.length === 0 ? (
-    <ScrollView
-      contentContainerStyle={[
-        {
-          paddingHorizontal: listPaddingHorizontal,
-          paddingTop: webLayout.isDesktop ? 0 : 8,
-          paddingBottom: insets.bottom + 24,
-        },
-        mediumConstrained && styles.mediumCentered,
-      ]}
-      showsVerticalScrollIndicator={false}
+    <View
+      style={[styles.routeLoading, { paddingBottom: insets.bottom }]}
+      accessibilityState={{ busy: true }}
     >
-      {showInitialLoading && <RouteLoadingView intercity={intercityQuery} />}
-    </ScrollView>
+      {routeSpinner}
+    </View>
   ) : loadError ? (
     <ScrollView
       contentContainerStyle={[
@@ -2740,6 +2705,11 @@ const styles = StyleSheet.create({
   },
   topBarSpacer: {
     width: 4,
+  },
+  routeLoading: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   stickyHeader: {
     paddingHorizontal: 16,

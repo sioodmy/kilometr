@@ -1879,6 +1879,8 @@ export const uk: Strings = {
     locShortBody: 'Найближчі зупинки та супровід у дорозі.',
     locDisclosure:
       'Адреси перевіряємо через OSM Nominatim. Під час поїздки GPS може працювати з вимкненим екраном.',
+    locDisclosureIos:
+      'Адреси перевіряємо через OSM Nominatim. Локація використовується лише під час роботи застосунку.',
     locOn: 'Локацію ввімкнено.',
     locAllow: 'Дозволити локацію',
     notifTitle: 'Сповіщення',
@@ -2129,6 +2131,7 @@ export const uk: Strings = {
   routes: {
     gpsAddress: 'Використати поточну позицію',
     destFallback: 'Ціль',
+    loadingConnections: 'Шукаю сполучення…',
     trackUnsupportedTitle: 'Відстеження недоступне',
     trackUnsupportedBody: 'Сповіщення потребують dev-збірки. Expo Go їх не підтримує.',
     trackFailTitle: 'Не вдалося почати відстеження',
@@ -2151,12 +2154,8 @@ export const uk: Strings = {
     dismissAnchorA11y: 'Прибрати прив’язку зупинки і шукати з GPS',
     swapA11y: 'Обернути маршрут: поміняти старт і ціль',
     changeToA11y: (t: string) => `Змінити ціль, зараз ${t}`,
-    searching: 'Шукаю сполучення…',
-    searchingIntercity: 'Шукаю залізничні сполучення…',
-    searchingTransfers: 'Перевіряю пересадки та розклад…',
-    searchingLong: 'Ще мить, рахую дальші варіанти…',
-    searchingOfflineHint: 'Маршрути рахуються на телефоні.',
-    updatingResults: 'Перевіряю наступні рейси…',
+    searchingA11y: 'Пошук сполучень',
+    searchingIntercityA11y: 'Пошук залізничних сполучень',
     loadingMore: 'Шукаю пізніші сполучення…',
     calcFail: 'Не вдалося порахувати сполучення',
     noTimetable: 'Немає розкладу',

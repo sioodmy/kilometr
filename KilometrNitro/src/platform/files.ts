@@ -94,6 +94,7 @@ export async function writeAsStringAsync(
 export type FileSystemDownloadResult = { uri: string; status: number; headers: Record<string, string> };
 type DownloadOptions = { headers?: Record<string, string> };
 type DownloadProgress = { totalBytesWritten: number; totalBytesExpectedToWrite: number };
+const DOWNLOAD_WRITE_BYTES = 512 * 1024;
 let downloadId = 0;
 
 export function createDownloadResumable(
@@ -117,19 +118,34 @@ export function createDownloadResumable(
     const reader = response.body?.getReader();
     const length = response.headers.get('content-length');
     const total = length === null ? -1 : Number(length);
-    let received = 0;
+    let written = 0;
+    const buffer = new Uint8Array(DOWNLOAD_WRITE_BYTES);
+    let buffered = 0;
+    async function flush(bytes: Uint8Array) {
+      await OfflineFiles.write(temporary, asArrayBuffer(bytes), written > 0);
+      written += bytes.byteLength;
+      progress?.({ totalBytesWritten: written, totalBytesExpectedToWrite: total });
+    }
     try {
-      await OfflineFiles.write(temporary, new ArrayBuffer(0), false);
       if (reader) {
         while (true) {
           const chunk = await reader.read();
           if (chunk.done) break;
-          if (!chunk.value.byteLength) continue;
-          await OfflineFiles.write(temporary, asArrayBuffer(chunk.value), true);
-          received += chunk.value.byteLength;
-          progress?.({ totalBytesWritten: received, totalBytesExpectedToWrite: total });
+          let offset = 0;
+          while (offset < chunk.value.byteLength) {
+            const size = Math.min(buffer.length - buffered, chunk.value.byteLength - offset);
+            buffer.set(chunk.value.subarray(offset, offset + size), buffered);
+            buffered += size;
+            offset += size;
+            if (buffered === buffer.length) {
+              await flush(buffer);
+              buffered = 0;
+            }
+          }
         }
       }
+      if (controller.signal.aborted) throw new Error('Download cancelled');
+      if (buffered || !written) await flush(buffer.subarray(0, buffered));
       if (controller.signal.aborted) throw new Error('Download cancelled');
       await OfflineFiles.move(temporary, uri);
       return result;

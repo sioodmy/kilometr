@@ -1448,6 +1448,8 @@ export const de: Strings = {
     locShortBody: 'Nahe Haltestellen und aktive Fahrtverfolgung.',
     locDisclosure:
       'Adressen werden über OSM Nominatim abgefragt. Während einer Fahrt kann GPS bei ausgeschaltetem Bildschirm laufen.',
+    locDisclosureIos:
+      'Adressen werden über OSM Nominatim abgefragt. Der Standort wird nur während der Nutzung der App verwendet.',
     locOn: 'Standort aktiviert.',
     locAllow: 'Standort erlauben',
     notifTitle: 'Mitteilungen',
@@ -1650,6 +1652,7 @@ export const de: Strings = {
   routes: {
     gpsAddress: 'Aktuelle Position verwenden',
     destFallback: 'Ziel',
+    loadingConnections: 'Verbindungen werden gesucht…',
     trackUnsupportedTitle: 'Verfolgung nicht verfügbar',
     trackUnsupportedBody:
       'Mitteilungen brauchen einen Entwicklungs-Build. Expo Go unterstützt sie nicht.',
@@ -1674,12 +1677,8 @@ export const de: Strings = {
     dismissAnchorA11y: 'Haltestellenanker entfernen und ab GPS suchen',
     swapA11y: 'Route umkehren: Start und Ziel tauschen',
     changeToA11y: (t: string) => `Ziel ändern, aktuell ${t}`,
-    searching: 'Verbindungen werden gesucht…',
-    searchingIntercity: 'Bahnverbindungen werden gesucht…',
-    searchingTransfers: 'Umstiege und Fahrplan werden geprüft…',
-    searchingLong: 'Einen Moment, weitere Optionen werden berechnet…',
-    searchingOfflineHint: 'Die Berechnung läuft auf deinem Telefon.',
-    updatingResults: 'Weitere Abfahrten werden geprüft…',
+    searchingA11y: 'Verbindungen werden gesucht',
+    searchingIntercityA11y: 'Bahnverbindungen werden gesucht',
     loadingMore: 'Spätere Verbindungen werden geladen…',
     calcFail: 'Verbindungen konnten nicht berechnet werden',
     noTimetable: 'Kein Fahrplan',
