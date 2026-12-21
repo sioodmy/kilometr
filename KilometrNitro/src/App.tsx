@@ -66,13 +66,23 @@ import { ScreenHeader } from './ConnectionVisuals';
 type LinkError = Routes['LinkError'];
 
 const Stack = createStackNavigator<Routes>();
-const slideBackTransition: AndroidBackTransition = ({ progress, completion, swipeEdge, width }) => {
+const slideBackTransition: AndroidBackTransition = ({ progress, completion, swipeEdge, touchOffsetY, width, height }) => {
   const direction = swipeEdge === AndroidBackSwipeEdge.Left ? 1 : -1;
-  const eased = 1 - (1 - progress) ** 2;
+  const eased = 1 - (1 - progress) ** 3;
+  const maxY = height * 0.055 * eased;
+  const reveal = Math.min(1, eased * 0.45 + completion * 0.55);
   return {
     outgoing: {
-      translateX: direction * width * (0.28 * eased + 0.1 * completion),
-      opacity: 1 - completion,
+      scale: 1 - 0.1 * eased - 0.04 * completion,
+      translateX: direction * width * (0.14 * eased + 0.24 * completion),
+      translateY: Math.max(-maxY, Math.min(maxY, touchOffsetY * 0.22)),
+      cornerRadius: 28 * Math.min(1, eased * 1.4),
+      opacity: 1 - completion * 0.95,
+    },
+    incoming: {
+      scale: 0.97 + 0.03 * reveal,
+      translateX: -direction * width * 0.04 * (1 - reveal),
+      opacity: 0.78 + 0.22 * reveal,
     },
   };
 };
@@ -260,7 +270,7 @@ function AppSettings() {
       <Card gap={16}>
         <Text fontSize={type.titleMedium.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.personalization.colors}</Text>
         {(
-          <Pressable label={s.personalization.system} selected={theme === 'system'}
+          <Pressable label={s.personalization.system} selected={theme === 'system'} haptic="selection"
             onPress={() => { void choose('system'); }}
             layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, minHeight: 64, borderWidth: 2 }}
             style={{ background: theme === 'system' ? scheme.primaryContainer : scheme.surfaceContainer,
@@ -285,7 +295,7 @@ function AppSettings() {
           {(Object.keys(presets) as (keyof typeof THEME_SEEDS)[]).map((preset) => {
             const active = theme === preset;
             return (
-              <Pressable key={preset} label={s.personalization[preset]} selected={active}
+              <Pressable key={preset} label={s.personalization[preset]} selected={active} haptic="selection"
                 onPress={() => { void choose(preset); }}
                 layout={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderWidth: 2 }}
                 style={{ borderColor: active ? scheme.primary : 'transparent', cornerRadius: 23 }}>
@@ -305,7 +315,7 @@ function AppSettings() {
           {LANGUAGE_OPTIONS.map((option) => {
             const active = option.value === setting;
             return (
-              <Pressable key={option.value} label={s.settings[option.label]} selected={active}
+              <Pressable key={option.value} label={s.settings[option.label]} selected={active} haptic="selection"
                 onPress={() => { if (!active) void selectLocale(option.value); }}
                 layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, paddingVertical: 14 }}
                 style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: shape.medium }}>
@@ -467,7 +477,9 @@ export function App() {
         <Stack.Screen name="Planner" component={Planner} options={{ headerShown: false }} />
         <Stack.Screen name="PlannerSearch" component={PlannerSearch} options={{ headerShown: false, presentation: 'modal' }} />
         <Stack.Screen name="Connections" component={Connections} options={{ headerShown: false }} />
-        <Stack.Screen name="Connection" component={ConnectionDetails} options={{ headerShown: false }} />
+        <Stack.Screen name="Connection" component={ConnectionDetails} options={({ route }) => ({
+          headerShown: false, sharedElementId: route.params.sharedId,
+        })} />
         <Stack.Screen name="DepartureAlarm" component={DepartureAlarm} options={{
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.9], sheetGrabberVisible: true, sheetCornerRadius: 28,
         }} />

@@ -1,9 +1,11 @@
 import { isFareBoundary, parseFareBoundary } from '../../src/gtfs/fareBoundary';
 import { reliabilityNotice } from '../../src/components/reliabilityNotice';
 import { resolveRailStrokeColor } from '../../src/theme/colorContrast';
-import { DisclosureIcon, useEntrance } from './Motion';
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Image, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
+import { DisclosureIcon, LivePulse, SkeletonPulse, useEntrance, useValuePop } from './Motion';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { SystemPreferences } from 'app-systempreferences';
+import { SharedElement } from 'nitro-ui-navigation';
+import { Image, Text, View, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
 import { secondsToTimeString } from '../../src/gtfs/geo';
 import { analyzeConnection, type ConnectionInsights } from '../../src/components/connectionInsights';
 import { interchangeStops, journeyStripModel } from '../../src/components/journeyStripModel';
@@ -78,9 +80,39 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
   onFilters: () => void;
 }) {
   const s = useStrings();
+  const swapIcon = useRef<ViewRef>(null);
+  const fromRow = useRef<ViewRef>(null);
+  const toRow = useRef<ViewRef>(null);
+  const swapTurns = useRef(0);
   const timeSec = query.arriveBySec ?? query.departureTimeSec;
   const time = timeSec === undefined ? s.routes.now : query.arriveBySec !== undefined
     ? s.routesBar.arrivalShort(secondsToTimeString(timeSec)) : secondsToTimeString(timeSec);
+
+  function triggerReverse() {
+    if (SystemPreferences.motionEnabled()) {
+      swapTurns.current += 180;
+      const icon = swapIcon.current;
+      if (icon) {
+        icon.setScale(0.84, 0.84, 1);
+        icon.animateSpring(0.32, 0.68, () => {
+          icon.setRotation(swapTurns.current);
+          icon.setScale(1, 1, 1);
+        }).startAnimation();
+      }
+      const top = fromRow.current;
+      const bottom = toRow.current;
+      if (top) {
+        top.setTranslation(0, 7, 0);
+        top.animateSpring(0.24, 0.78, () => top.setTranslation(0, 0, 0)).startAnimation();
+      }
+      if (bottom) {
+        bottom.setTranslation(0, -7, 0);
+        bottom.animateSpring(0.24, 0.78, () => bottom.setTranslation(0, 0, 0)).startAnimation();
+      }
+    }
+    onReverse();
+  }
+
   return (
     <View layout={{ gap: 8 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10, gap: 10, borderWidth: 0.5 }}
@@ -93,25 +125,31 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
           <View layout={{ width: 10, height: 10 }} style={{ background: scheme.primary, cornerRadius: 5 }} />
         </View>
         <View layout={{ flex: 1, minWidth: 0, gap: 4 }}>
-          <Pressable label={s.routes.changeFromA11y(query.fromTitle)} onPress={() => onEdit('from')}
-            layout={{ minHeight: 46, justifyContent: 'center', paddingHorizontal: 4, paddingVertical: 3, gap: 2 }}>
-            <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{s.routeDetails.origin}</Text>
-            {query.boardedTrip ? <View layout={{ flexDirection: 'row' }}>
-              <RouteLineBadge leg={{ line: query.boardedTrip.line, mode: query.boardedTrip.mode ?? 'bus' }} compact />
-            </View> : <Text fontSize={type.titleMedium.fontSize} fontWeight="semibold" numberOfLines={1}
-              color={scheme.onSurface}>{query.fromTitle}</Text>}
-          </Pressable>
+          <View ref={fromRow}>
+            <Pressable label={s.routes.changeFromA11y(query.fromTitle)} onPress={() => onEdit('from')}
+              layout={{ minHeight: 46, justifyContent: 'center', paddingHorizontal: 4, paddingVertical: 3, gap: 2 }}>
+              <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{s.routeDetails.origin}</Text>
+              {query.boardedTrip ? <View layout={{ flexDirection: 'row' }}>
+                <RouteLineBadge leg={{ line: query.boardedTrip.line, mode: query.boardedTrip.mode ?? 'bus' }} compact />
+              </View> : <Text fontSize={type.titleMedium.fontSize} fontWeight="semibold" numberOfLines={1}
+                color={scheme.onSurface}>{query.fromTitle}</Text>}
+            </Pressable>
+          </View>
           <View layout={{ height: 0.5, marginHorizontal: 4 }} style={{ background: scheme.outlineVariant }} />
-          <Pressable label={s.routes.changeToA11y(query.toTitle)} onPress={() => onEdit('to')}
-            layout={{ minHeight: 46, justifyContent: 'center', paddingHorizontal: 4, paddingVertical: 3, gap: 2 }}>
-            <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{s.routeDetails.destination}</Text>
-            <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{query.toTitle}</Text>
-          </Pressable>
+          <View ref={toRow}>
+            <Pressable label={s.routes.changeToA11y(query.toTitle)} onPress={() => onEdit('to')}
+              layout={{ minHeight: 46, justifyContent: 'center', paddingHorizontal: 4, paddingVertical: 3, gap: 2 }}>
+              <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{s.routeDetails.destination}</Text>
+              <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{query.toTitle}</Text>
+            </Pressable>
+          </View>
         </View>
-        <Pressable label={s.routes.swapA11y} onPress={onReverse}
+        <Pressable label={s.routes.swapA11y} haptic="medium" onPress={triggerReverse}
           layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 0.5 }}
           style={{ background: scheme.secondaryContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
-          <Icon name="swap-vert" color={scheme.onSecondaryContainer} />
+          <View ref={swapIcon}>
+            <Icon name="swap-vert" color={scheme.onSecondaryContainer} />
+          </View>
         </Pressable>
       </View>
       <View layout={{ flexDirection: 'row', gap: 8 }}>
@@ -135,7 +173,7 @@ function RouteControl({ icon, title, label, onPress, active, count }: {
   const background = active ? count ? scheme.secondaryContainer : scheme.primaryContainer : scheme.surfaceContainer;
   const foreground = active ? count ? scheme.onSecondaryContainer : scheme.onPrimaryContainer : scheme.onSurfaceVariant;
   return (
-    <Pressable label={label} onPress={onPress} selected={active}
+    <Pressable label={label} onPress={onPress} selected={active} haptic="selection"
       layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 46, paddingHorizontal: 12, gap: 8, borderWidth: 0.5 }}
       style={{ background, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
       <Icon name={icon} size={17} color={foreground} />
@@ -149,10 +187,11 @@ function RouteControl({ icon, title, label, onPress, active, count }: {
   );
 }
 
-function Pill({ text, tone = 'neutral', icon }: {
+function Pill({ text, tone = 'neutral', icon, pulse = false }: {
   text: string;
   tone?: 'neutral' | 'primary' | 'secondary' | 'tertiary' | 'warning' | 'error' | 'success';
   icon?: IconName;
+  pulse?: boolean;
 }) {
   const [background, foreground] = {
     neutral: [scheme.surfaceContainerLow, scheme.onSurfaceVariant],
@@ -166,9 +205,44 @@ function Pill({ text, tone = 'neutral', icon }: {
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 7, gap: 5 }}
       style={{ background, cornerRadius: shape.full }}>
-      {icon && <Icon name={icon} size={14} color={foreground} />}
+      {icon && (pulse ? <LivePulse><Icon name={icon} size={14} color={foreground} /></LivePulse>
+        : <Icon name={icon} size={14} color={foreground} />)}
       <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" numberOfLines={1}
         color={foreground}>{text}</Text>
+    </View>
+  );
+}
+
+export function ConnectionSkeletonList({ count = 3 }: { count?: number }) {
+  return (
+    <View layout={{ gap: 10 }}>
+      {Array.from({ length: count }, (_, index) => (
+        <SkeletonPulse key={index} delay={index * 110}
+          layout={{ paddingHorizontal: 16, paddingVertical: 14, gap: 12, borderWidth: 0.5 }}
+          style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <View layout={{ width: 112, height: 28 }} style={{ background: scheme.surfaceContainerHighest, cornerRadius: 10 }} />
+            <View layout={{ width: 64, height: 28 }} style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }} />
+          </View>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <View layout={{ width: 124, height: 16 }} style={{ background: scheme.surfaceContainerHigh, cornerRadius: 8 }} />
+            <View layout={{ width: 108, height: 14 }} style={{ background: scheme.surfaceContainerHigh, cornerRadius: 7 }} />
+          </View>
+          <View layout={{ padding: 10, gap: 9, borderWidth: 0.5 }}
+            style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: 18 }}>
+            <View layout={{ flexDirection: 'row', gap: 6 }}>
+              <View layout={{ width: 52, height: 26 }} style={{ background: scheme.surfaceContainerHighest, cornerRadius: 8 }} />
+              <View layout={{ width: 34, height: 26 }} style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }} />
+              <View layout={{ width: 46, height: 26 }} style={{ background: scheme.surfaceContainerHighest, cornerRadius: 8 }} />
+            </View>
+            <View layout={{ flexDirection: 'row', gap: 3, height: 5 }}>
+              <View layout={{ flex: 3 }} style={{ background: scheme.surfaceContainerHighest, cornerRadius: shape.full }} />
+              <View layout={{ flex: 1 }} style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }} />
+              <View layout={{ flex: 2 }} style={{ background: scheme.surfaceContainerHighest, cornerRadius: shape.full }} />
+            </View>
+          </View>
+        </SkeletonPulse>
+      ))}
     </View>
   );
 }
@@ -283,9 +357,10 @@ export function DeparturePill({ previews, active, fallback = null }: {
   );
 }
 
-export function ConnectionCard({ connection, onPress, alternatives, onSelect, onPreview, departurePill }: {
+export function ConnectionCard({ connection, onPress, alternatives, onSelect, onPreview, departurePill, sharedId }: {
   onPreview?: (phase: string) => void;
   departurePill?: { previews: readonly DeparturePreview[]; active: boolean };
+  sharedId?: string;
   connection: Connection; onPress: () => void; alternatives?: ConnectionGroupOption[]; onSelect?: (value: Connection) => void;
 }) {
   const insights = useInsights(connection);
@@ -315,13 +390,13 @@ export function ConnectionCard({ connection, onPress, alternatives, onSelect, on
     : connection.boarded && lastStop
     ? `${transferSummary} · ${s.connection.exitStopLabel(lastStop)}`
     : firstStop ? `${transferSummary} · ${s.connection.fromStopLabel(firstStop)}` : transferSummary;
-  return (
+  const card = (
     <View layout={{ borderWidth: longWalk ? 1 : 0.5, overflow: 'hidden' }}
       style={{ background: scheme.surfaceContainer, borderColor: longWalk ? scheme.warning : scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
       <Pressable label={[departure, connection.arriveAt, s.common.durMin(connection.durationMin), contextRight,
         risk && s.connection.riskyTransferA11y(risk.stopName, risk.slackMin),
         longWalk && s.connection.longWalkA11y(insights.destinationWalkMin)].filter(Boolean).join(', ')}
-        onPress={onPress} onPreview={onPreview} layout={{ paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
+        haptic="light" onPress={onPress} onPreview={onPreview} layout={{ paddingHorizontal: 16, paddingVertical: 14, gap: 10 }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, flexShrink: 1 }}>
             {departurePill ? <DeparturePill {...departurePill} fallback={
@@ -331,7 +406,7 @@ export function ConnectionCard({ connection, onPress, alternatives, onSelect, on
                 {departureLabel}
               </Text>
             )}
-            {liveOnTime && <Pill text={s.connection.onTimeBadge} tone="success" icon="sensors" />}
+            {liveOnTime && <Pill text={s.connection.onTimeBadge} tone="success" icon="sensors" pulse />}
             {delay !== undefined && (
               <Pill text={delay > 0 ? `+${delay} min` : `${delay} min`} tone={delay > 0 ? 'error' : 'warning'} />
             )}
@@ -375,6 +450,7 @@ export function ConnectionCard({ connection, onPress, alternatives, onSelect, on
       )}
     </View>
   );
+  return sharedId ? <SharedElement id={sharedId}>{card}</SharedElement> : card;
 }
 
 export function ConnectionVariants({ options, selectedId, onSelect }: {
@@ -390,7 +466,7 @@ export function ConnectionVariants({ options, selectedId, onSelect }: {
         const direct = connection.transfers === 0;
         const label = direct ? s.connection.variantDirect : s.connection.transfers(connection.transfers);
         return (
-          <Pressable key={connection.id} onPress={() => onSelect(connection)} selected={selected}
+          <Pressable key={connection.id} onPress={() => onSelect(connection)} selected={selected} haptic="selection"
             label={s.connection.variantOptionSelectedA11y(label, connection.arriveAt, s.common.durMin(connection.durationMin))}
             layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 8, minHeight: 52, gap: 8 }}
             style={{ background: selected ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: 16 }}>
@@ -417,7 +493,11 @@ export function ConnectionVariants({ options, selectedId, onSelect }: {
   );
 }
 
-export function ConnectionSummary({ connection, compact = false }: { connection: Connection; compact?: boolean }) {
+export function ConnectionSummary({ connection, compact = false, sharedId }: {
+  connection: Connection;
+  compact?: boolean;
+  sharedId?: string;
+}) {
   const insights = useInsights(connection);
   const s = useStrings();
   const vehicles = connection.legs.filter((leg) => leg.mode !== 'walk');
@@ -435,45 +515,49 @@ export function ConnectionSummary({ connection, compact = false }: { connection:
   const earlyOrLate = (minutes: number) => minutes > 0 ? s.routeDetails.late(minutes) : s.routeDetails.early(-minutes);
   const departureDelay = !connection.boarded && first?.live ? Math.round((first.delaySec ?? 0) / 60) : 0;
   const arrivalDelay = last?.live ? Math.round((last.arrivalDelaySec ?? last.delaySec ?? 0) / 60) : 0;
-  return (
+  const bodyPop = useValuePop(`${connection.id}:${departure}:${connection.arriveAt}`, 'y', 1);
+  const summary = (
     <View layout={{ padding: 16, gap: 14, borderWidth: 0.5 }}
       style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge, borderColor: scheme.outlineVariant }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
         <Pill text={countdown ?? transfers} tone={connection.boarded ? 'tertiary' : countdown ? 'primary' : 'neutral'}
-          icon={countdown && connection.live ? 'sensors' : undefined} />
+          icon={countdown && connection.live ? 'sensors' : undefined} pulse={Boolean(countdown && connection.live)} />
         <Pill text={s.common.durMin(connection.durationMin)} tone="secondary" icon="schedule" />
       </View>
-      <View layout={{ gap: 8 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10 }}>
-          <SummaryTime label={departureLabel} time={departure} />
-          <View layout={{ flex: 1, minWidth: 44, alignItems: 'center', paddingBottom: 4, gap: 4 }}>
-            <Image image={routeArrow} layout={{ width: 36, height: 24 }} style={{ tintColor: scheme.primary }} />
-            {countdown && <View layout={{ paddingHorizontal: 9, paddingVertical: 4 }} style={{ background: scheme.surfaceContainerLow, cornerRadius: 16 }}>
-              <Text fontSize={type.labelSmall.fontSize} fontWeight="bold"
-                color={scheme.onSurfaceVariant} numberOfLines={1}>{transfers}</Text>
-            </View>}
-          </View>
-          <SummaryTime label={s.routeDetails.arrival} time={connection.arriveAt} end />
-        </View>
-        {(departureDelay !== 0 || (arrivalDelay !== 0 && arrivalDelay !== departureDelay)) && (
-          <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <View>
-              {departureDelay !== 0 && <Pill text={earlyOrLate(departureDelay)} tone={departureDelay > 0 ? 'error' : 'warning'} />}
+      <View ref={bodyPop} layout={{ gap: 14 }}>
+        <View layout={{ gap: 8 }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'flex-end', gap: 10 }}>
+            <SummaryTime label={departureLabel} time={departure} />
+            <View layout={{ flex: 1, minWidth: 44, alignItems: 'center', paddingBottom: 4, gap: 4 }}>
+              <Image image={routeArrow} layout={{ width: 36, height: 24 }} style={{ tintColor: scheme.primary }} />
+              {countdown && <View layout={{ paddingHorizontal: 9, paddingVertical: 4 }} style={{ background: scheme.surfaceContainerLow, cornerRadius: 16 }}>
+                <Text fontSize={type.labelSmall.fontSize} fontWeight="bold"
+                  color={scheme.onSurfaceVariant} numberOfLines={1}>{transfers}</Text>
+              </View>}
             </View>
-            {arrivalDelay !== 0 && arrivalDelay !== departureDelay &&
-              <Pill text={earlyOrLate(arrivalDelay)} tone={arrivalDelay > 0 ? 'error' : 'warning'} />}
+            <SummaryTime label={s.routeDetails.arrival} time={connection.arriveAt} end />
           </View>
-        )}
-        <View layout={{ flexDirection: 'row', gap: 12 }}>
-          <Text fontSize={type.bodyMedium.fontSize} fontWeight="semibold" numberOfLines={2} layout={{ flex: 1 }}
-            color={scheme.onSurface}>{connection.boarded ? connection.fromTitle : first?.fromStop ?? connection.fromTitle}</Text>
-          <Text fontSize={type.bodyMedium.fontSize} fontWeight="semibold" numberOfLines={2} layout={{ flex: 1 }} textAlign="end"
-            color={scheme.onSurface}>{connection.toTitle}</Text>
+          {(departureDelay !== 0 || (arrivalDelay !== 0 && arrivalDelay !== departureDelay)) && (
+            <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <View>
+                {departureDelay !== 0 && <Pill text={earlyOrLate(departureDelay)} tone={departureDelay > 0 ? 'error' : 'warning'} />}
+              </View>
+              {arrivalDelay !== 0 && arrivalDelay !== departureDelay &&
+                <Pill text={earlyOrLate(arrivalDelay)} tone={arrivalDelay > 0 ? 'error' : 'warning'} />}
+            </View>
+          )}
+          <View layout={{ flexDirection: 'row', gap: 12 }}>
+            <Text fontSize={type.bodyMedium.fontSize} fontWeight="semibold" numberOfLines={2} layout={{ flex: 1 }}
+              color={scheme.onSurface}>{connection.boarded ? connection.fromTitle : first?.fromStop ?? connection.fromTitle}</Text>
+            <Text fontSize={type.bodyMedium.fontSize} fontWeight="semibold" numberOfLines={2} layout={{ flex: 1 }} textAlign="end"
+              color={scheme.onSurface}>{connection.toTitle}</Text>
+          </View>
         </View>
+        {!compact && <JourneyStrip connection={connection} insights={insights} />}
       </View>
-      {!compact && <JourneyStrip connection={connection} insights={insights} />}
     </View>
   );
+  return sharedId ? <SharedElement id={sharedId}>{summary}</SharedElement> : summary;
 }
 
 function SummaryTime({ label, time, end }: { label: string; time: string; end?: boolean }) {
@@ -487,12 +571,14 @@ function SummaryTime({ label, time, end }: { label: string; time: string; end?: 
   );
 }
 
-export function LegCard({ leg, legs, index, children, onHeaderPress }: {
+export function LegCard({ leg, legs, index, children, onHeaderPress, swapPulseKey, swapDirection = 1 }: {
   leg: Leg; legs: Leg[]; index: number; children?: ReactNode; onHeaderPress?: () => void;
+  swapPulseKey?: string; swapDirection?: -1 | 1;
 }) {
   const s = useStrings();
   const city = useActiveCityId();
   const walking = leg.mode === 'walk';
+  const swapPop = useValuePop(swapPulseKey ?? '', 'x', swapDirection);
   const speed = useWalkSpeedMps();
   const agency = inferRailAgency(leg, city);
   const line = walking ? scheme.outline : resolveRailStrokeColor(
@@ -597,7 +683,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
     </>
   );
   return (
-    <View layout={{ overflow: 'hidden', borderWidth: 0.5 }}
+    <View ref={swapPop} layout={{ overflow: 'hidden', borderWidth: 0.5 }}
       style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
       <View layout={{ paddingHorizontal: 14, paddingTop: 16, paddingBottom: children ? 12 : 16, gap: 0 }}>
         <View layout={{ flexDirection: 'row', gap: 8 }}>
@@ -676,11 +762,11 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
             {liveDetail && (
               <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 9 }}
                 style={{ background: scheme.surfaceContainerLow, cornerRadius: 14 }}>
-                <Icon name="sensors" size={15} color={scheme.primary} />
+                <LivePulse><Icon name="sensors" size={15} color={scheme.primary} /></LivePulse>
                 <Text fontSize={12.5} lineHeight={17.5} color={scheme.onSurfaceVariant} layout={{ flex: 1 }}>{liveDetail}</Text>
               </View>
             )}
-            {expandable ? <Pressable label={label} selected={expanded} onPress={() => {
+            {expandable ? <Pressable label={label} selected={expanded} haptic="selection" onPress={() => {
               if (!expanded && !hasIntermediate) fetchStops();
               setExpanded(!expanded);
             }} layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 14 }}
@@ -719,7 +805,7 @@ function StopTray({ leg, line, stops, start, end, vehicle, failed, loading, retr
   vehicle: ReturnType<typeof liveTracker.findVehicleByTripId>; failed: boolean; loading: boolean; retry: () => void;
 }) {
   const s = useStrings();
-  const tray = useEntrance(0, -8, 0.99);
+  const tray = useEntrance(0, -8, 0.985, 0, true, true);
   const shift = leg.live || leg.delayConfidence === 'estimated' ? leg.delaySec ?? 0 : 0;
   const position = locateLiveStopPosition(stops, leg, vehicle ?? null, null);
   const [limit, setLimit] = useState(18);
