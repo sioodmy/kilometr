@@ -612,6 +612,7 @@ export async function downloadNationalDb(
   onProgress?: (bytesWritten: number, totalBytes: number) => void,
 ): Promise<void> {
   const gtfs = await import('./gtfsDatabase');
+  const { polskaStore } = await import('./routing/store');
 
   if (Platform.OS === 'web') {
     const { memDb, byteLength } = await downloadAndVerifyWebDb(manifest, onProgress);
@@ -620,6 +621,7 @@ export async function downloadNationalDb(
     try {
       await gtfs.closeNationalDb();
       await commitWebDb(gtfs.NATIONAL_DB_FILE, memDb, byteLength, false);
+      polskaStore.reset();
     } catch (err) {
       swapFailed = true;
       await memDb.closeAsync().catch(() => {});
@@ -636,6 +638,7 @@ export async function downloadNationalDb(
     try {
       await gtfs.closeNationalDb();
       await swapDbFile(gtfs.NATIONAL_DB_FILE, tempName);
+      polskaStore.reset();
     } catch (err) {
       swapFailed = true;
       throw err;
@@ -650,10 +653,6 @@ export async function downloadNationalDb(
   await gtfs.setNationalMeta('gtfs_imported_at', new Date().toISOString());
   await gtfs.setNationalMeta('gtfs_source', 'network');
 
-  // Świeży plik = świeży magazyn: wycinki i sieci RAPTOR trzymają się
-  // starej wersji. clearRaptorNetCache jest globalny (rzadka operacja).
-  const { polskaStore } = await import('./routing/store');
-  polskaStore.reset();
   // Udogodnienia też siedzą w tej bazie: cache per pociąg trzymałby stare bity.
   const { resetRailAmenitiesCache } = await import('./railAmenities');
   resetRailAmenitiesCache();

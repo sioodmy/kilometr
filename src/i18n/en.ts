@@ -1440,6 +1440,8 @@ export const en: Strings = {
     locShortBody: 'Nearby stops and live trip progress.',
     locDisclosure:
       'Addresses are looked up via OSM Nominatim. During a trip, GPS may run with the screen off.',
+    locDisclosureIos:
+      'Addresses are looked up via OSM Nominatim. Location is used only while the app is open.',
     locOn: 'Location enabled.',
     locAllow: 'Allow location',
     notifTitle: 'Notifications',
@@ -1639,6 +1641,7 @@ export const en: Strings = {
   routes: {
     gpsAddress: 'Use current position',
     destFallback: 'Destination',
+    loadingConnections: 'Searching connections…',
     trackUnsupportedTitle: 'Tracking unavailable',
     trackUnsupportedBody:
       'Notifications require a development build. Expo Go does not support them.',
@@ -1663,12 +1666,8 @@ export const en: Strings = {
     dismissAnchorA11y: 'Remove stop anchoring and search from GPS',
     swapA11y: 'Reverse route: swap start and destination',
     changeToA11y: (t: string) => `Change destination, currently ${t}`,
-    searching: 'Searching connections…',
-    searchingIntercity: 'Searching rail connections…',
-    searchingTransfers: 'Checking transfers and timetable…',
-    searchingLong: 'Almost there, checking more options…',
-    searchingOfflineHint: 'Routes are computed on your phone.',
-    updatingResults: 'Checking more departures…',
+    searchingA11y: 'Searching connections',
+    searchingIntercityA11y: 'Searching rail connections',
     loadingMore: 'Loading later connections…',
     calcFail: 'Could not compute connections',
     noTimetable: 'No timetable',

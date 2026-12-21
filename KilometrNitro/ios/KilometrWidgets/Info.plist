@@ -12,6 +12,7 @@
   <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
   <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
   <key>KilometrWidgetAppGroup</key><string>group.app.kilometr.widgets</string>
+  <key>NSSupportsLiveActivities</key><true/>
   <key>NSExtension</key>
   <dict>
     <key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string>

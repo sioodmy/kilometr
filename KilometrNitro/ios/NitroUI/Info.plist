@@ -10,6 +10,8 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>KilometrWidgetAppGroup</key>
 	<string>group.app.kilometr.widgets</string>
 	<key>NSSupportsLiveActivities</key>
@@ -28,14 +30,8 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_nitroui._tcp</string>
-	</array>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>Find NitroUI dev servers on your network.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Pokazuje pobliskie przystanki i pomaga znaleźć trasę z bieżącej pozycji.</string>
+	<string>Allow location access to find journeys from your position.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
