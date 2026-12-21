@@ -906,10 +906,29 @@ CREATE INDEX idx_pois_norm ON pois (norm_name);
 
 /* ─── MPK: discovery ──────────────────────────────────────────────────── */
 
-function parseEffectiveDate(name) {
-  const m = /(\d{2})(\d{2})(\d{4})(?!\d)/.exec(name || '');
-  if (!m) return null;
-  return Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+function validUtcDate(year, month, day) {
+  if (year < 2020 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const ms = Date.UTC(year, month - 1, day);
+  const dt = new Date(ms);
+  if (dt.getUTCFullYear() !== year || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== day) {
+    return null;
+  }
+  return ms;
+}
+
+/** Obsługuje nazwy YYYYMMDD (np. 20261228_20270110.zip) oraz DDMMYYYY (także bez .zip). */
+export function parseEffectiveDate(name) {
+  const s = name || '';
+  const ymd = /(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)/.exec(s);
+  if (ymd) {
+    const ms = validUtcDate(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
+    if (ms !== null) return ms;
+  }
+  const dmy = /(?<!\d)(\d{2})(\d{2})(20\d{2})(?!\d)/.exec(s);
+  if (dmy) {
+    return validUtcDate(Number(dmy[3]), Number(dmy[2]), Number(dmy[1]));
+  }
+  return null;
 }
 
 function fmtDateUTC(ms) {
@@ -937,7 +956,10 @@ export function selectMpkFeeds(cands, nowMs = Date.now()) {
   const inForce = withDate
     .filter((c) => c.eff && c.effectiveDate <= todayStr)
     .sort((a, b) => b.eff - a.eff || (b.id || 0) - (a.id || 0));
-  const primary = inForce[0] ?? withDate[0];
+  const earliestFuture = withDate
+    .filter((c) => c.eff && c.effectiveDate > todayStr)
+    .sort((a, b) => a.eff - b.eff || (b.id || 0) - (a.id || 0));
+  const primary = inForce[0] ?? earliestFuture[0] ?? withDate[0];
   const seenDates = new Set([primary.effectiveDate]);
   const upcoming = withDate
     .filter((c) => c.eff && primary.eff && c.eff > primary.eff && c.eff <= maxUpcomingMs)
@@ -953,25 +975,39 @@ export function selectMpkFeeds(cands, nowMs = Date.now()) {
 async function discoverMpk() {
   try {
     const cat = await fetchJson(MPK_CATALOGUE, { Accept: 'application/json' }, 15000);
-    const ids = Array.isArray(cat.pliki) ? cat.pliki.slice(0, 5) : [];
+    // Katalog potrafi mieć ponad 5 zapowiedzi przed bieżącym plikiem, więc skanujemy partiami do 20 pozycji.
+    const ids = Array.isArray(cat.pliki) ? cat.pliki.slice(0, 20) : [];
     const now = Date.now();
+    const todayStr = fmtWarsawDate(now);
     const cands = [];
-    for (const id of ids) {
-      const url = `${MPK_DOWNLOAD_BASE}/${id}/`;
-      try {
-        const ctrl = new AbortController();
-        const t = setTimeout(() => ctrl.abort(), 8000);
-        let filename = '';
-        try {
-          const head = await fetch(url, { method: 'HEAD', headers: MPK_UA, signal: ctrl.signal });
-          const disp = head.headers.get('content-disposition') || '';
-          const mm = /filename="?([^"]+)"?/.exec(disp);
-          filename = mm ? mm[1] : '';
-        } finally {
-          clearTimeout(t);
-        }
-        cands.push({ id, url, filename, eff: parseEffectiveDate(filename) || 0 });
-      } catch { /* pojedynczy kandydat może odpaść */ }
+    for (let offset = 0; offset < ids.length; offset += 5) {
+      const batch = ids.slice(offset, offset + 5);
+      const batchResults = await Promise.all(
+        batch.map(async (id) => {
+          const url = `${MPK_DOWNLOAD_BASE}/${id}/`;
+          try {
+            const ctrl = new AbortController();
+            const t = setTimeout(() => ctrl.abort(), 8000);
+            let filename = '';
+            try {
+              const head = await fetch(url, { method: 'HEAD', headers: MPK_UA, signal: ctrl.signal });
+              const disp = head.headers.get('content-disposition') || '';
+              const mm = /filename="?([^"]+)"?/.exec(disp);
+              filename = mm ? mm[1] : '';
+            } finally {
+              clearTimeout(t);
+            }
+            return { id, url, filename, eff: parseEffectiveDate(filename) || 0 };
+          } catch {
+            return null;
+          }
+        }),
+      );
+      for (const item of batchResults) {
+        if (item) cands.push(item);
+      }
+      const hasInForce = cands.some((c) => c.eff && fmtDateUTC(c.eff) <= todayStr);
+      if (hasInForce && offset + 5 >= 10) break;
     }
     const picked = selectMpkFeeds(cands, now);
     if (picked) return picked;
