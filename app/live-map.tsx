@@ -35,6 +35,7 @@ import {
   ChevronUp,
   Clock3,
   ExternalLink,
+  Layers,
   LocateFixed,
   MapPin,
   Minus,
@@ -223,6 +224,7 @@ export default function LiveVehiclesMapScreen() {
   const [vehicles, setVehicles] = useState<TrackedVehicle[]>(() => liveTracker.snapshot());
   const [filter, setFilter] = useState<ModeFilter>('all');
   const [lineFilter, setLineFilter] = useState<string | null>(null);
+  const [layersOpen, setLayersOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showStops, setShowStops] = useState(true);
@@ -1068,7 +1070,7 @@ export default function LiveVehiclesMapScreen() {
       const anchor = polylineMidpointLonLat(routed);
       out.push({
         id: c.id,
-        label: `+${Math.max(1, Math.round(c.avgDelaySec / 60))}m`,
+        label: s.liveMap.delayBadge(Math.round(c.avgDelaySec / 60)),
         severity: c.severity,
         coords: routed,
         anchorLat: anchor.lat,
@@ -1077,7 +1079,7 @@ export default function LiveVehiclesMapScreen() {
       });
     }
     return out;
-  }, [delayCorridors, roadGeomVersion]);
+  }, [delayCorridors, roadGeomVersion, s]);
 
   const selectedDelaySegment = useMemo(
     () =>
@@ -1737,7 +1739,7 @@ export default function LiveVehiclesMapScreen() {
             </View>
           ) : (
             <SpringPressable
-              onPress={handleOpenSearch}
+              onPress={() => { setLayersOpen(false); handleOpenSearch(); }}
               haptic="selection"
               scaleDelta={0.015}
               accessibilityRole="button"
@@ -1755,6 +1757,18 @@ export default function LiveVehiclesMapScreen() {
               <View style={styles.searchBadgeIcon}>
                 <Search size={18} color={scheme.onSecondaryContainer} />
               </View>
+            </SpringPressable>
+          )}
+          {!searchOpen && (mapStops.length > 0 || poiDbAvailable || mapDelaySegments.length > 0 || disruptionMarkers.length > 0) && (
+            <SpringPressable
+              onPress={() => setLayersOpen((value) => !value)}
+              accessibilityRole="button"
+              accessibilityLabel={s.map.layers}
+              accessibilityState={{ expanded: layersOpen }}
+              style={[styles.circleBtn, layersOpen && styles.filterChipActive]}
+              haptic="selection"
+            >
+              <Layers size={21} color={layersOpen ? scheme.onPrimaryContainer : scheme.onSurface} />
             </SpringPressable>
           )}
         </View>
@@ -1818,142 +1832,147 @@ export default function LiveVehiclesMapScreen() {
               </ScrollView>
             )}
           </Animated.View>
-        ) : (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.filterRow}
-          >
-            {lineFilter && (
-              <SpringPressable
-                onPress={() => setLineFilter(null)}
-                haptic="selection"
-                accessibilityRole="button"
-                accessibilityLabel={s.liveMap.clearSearchA11y}
-                style={[styles.filterChip, styles.filterChipActive]}
-              >
-                <Text style={[styles.filterText, styles.filterTextActive]}>{lineFilter}</Text>
-                <X size={15} color={scheme.onPrimaryContainer} />
-              </SpringPressable>
-            )}
-
-            {(
-              [
-                { id: 'all', label: s.liveMap.filterAll, count: modeCounts.all, Icon: null },
-                { id: 'tram', label: s.liveMap.filterTram, count: modeCounts.tram, Icon: TramFront },
-                { id: 'bus', label: s.liveMap.filterBus, count: modeCounts.bus, Icon: BusFront },
-                {
-                  id: 'train',
-                  label: s.liveMap.filterTrain,
-                  count: modeCounts.train,
-                  Icon: TrainFront,
-                },
-              ] as const
-            ).map(({ id, label, count, Icon }) => {
-              const active = filter === id && !lineFilter;
-              return (
+        ) : !searchOpen && (
+          <View style={[styles.filterGroup, webLayout.isMedium && styles.headerRowDesktop]}>
+            <View style={styles.filterRow}>
+              {lineFilter && (
                 <SpringPressable
-                  key={id}
-                  onPress={() => {
-                    void Haptics.selectionAsync().catch(() => {});
-                    setLineFilter(null);
-                    setFilter(id);
-                  }}
+                  onPress={() => { handleClearSelection(); setLineFilter(null); }}
+                  haptic="selection"
                   accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  style={[styles.filterChip, active && styles.filterChipActive]}
-                  scaleDelta={0.03}
+                  accessibilityLabel={s.liveMap.clearSearchA11y}
+                  style={[styles.modeSegment, styles.filterChipActive]}
                 >
-                  {Icon && (
-                    <Icon
-                      size={15}
-                      color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}
-                    />
-                  )}
-                  <Text style={[styles.filterText, active && styles.filterTextActive]}>{label}</Text>
-                  {count > 0 && (
-                    <Text style={[styles.filterCount, active && styles.filterCountActive]}>
-                      {count}
-                    </Text>
-                  )}
+                  <Text style={[styles.filterText, styles.filterTextActive]}>{lineFilter}</Text>
+                  <X size={15} color={scheme.onPrimaryContainer} />
                 </SpringPressable>
-              );
-            })}
+              )}
 
-            {gtfsLoaded && mapStops.length > 0 && (
-              <SpringPressable
-                onPress={handleToggleStops}
-                accessibilityRole="button"
-                accessibilityState={{ selected: showStops }}
-                style={[styles.filterChip, showStops && styles.secondaryChipActive]}
-                scaleDelta={0.03}
-              >
-                <MapPin
-                  size={15}
-                  color={showStops ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}
-                />
-                <Text style={[styles.filterText, showStops && styles.secondaryChipTextActive]}>
-                  {s.liveMap.filterStops}
-                </Text>
-              </SpringPressable>
-            )}
+              {!lineFilter && (
+                [
+                  { id: 'all', label: s.liveMap.filterAll, count: modeCounts.all, Icon: null },
+                  { id: 'tram', label: s.liveMap.filterTram, count: modeCounts.tram, Icon: TramFront },
+                  { id: 'bus', label: s.liveMap.filterBus, count: modeCounts.bus, Icon: BusFront },
+                  {
+                    id: 'train',
+                    label: s.liveMap.filterTrain,
+                    count: modeCounts.train,
+                    Icon: TrainFront,
+                  },
+                ] as const
+              ).map(({ id, label, count, Icon }) => {
+                if (!count && id !== 'all' && filter !== id) return null;
+                const active = filter === id && !lineFilter;
+                return (
+                  <SpringPressable
+                    key={id}
+                    onPress={() => {
+                      void Haptics.selectionAsync().catch(() => {});
+                      handleClearSelection();
+                      setLineFilter(null);
+                      setFilter(id);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={label + ', ' + s.liveMap.vehiclesCount(count)}
+                    accessibilityState={{ selected: active }}
+                    style={[styles.modeSegment, active && styles.filterChipActive]}
+                    scaleDelta={0.03}
+                  >
+                    {Icon && (
+                      <Icon
+                        size={15}
+                        color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}
+                      />
+                    )}
+                    {!Icon && <Text numberOfLines={1} style={[styles.filterText, active && styles.filterTextActive]}>{label}</Text>}
+                    {Icon && (
+                      <Text style={[styles.filterCount, active && styles.filterCountActive]}>
+                        {count}
+                      </Text>
+                    )}
+                  </SpringPressable>
+                );
+              })}
 
-            {poiDbAvailable && (
-              <SpringPressable
-                onPress={handleTogglePois}
-                accessibilityRole="button"
-                accessibilityState={{ selected: showPois }}
-                style={[styles.filterChip, showPois && styles.secondaryChipActive]}
-                scaleDelta={0.03}
-              >
-                <Store
-                  size={15}
-                  color={showPois ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}
-                />
-                <Text style={[styles.filterText, showPois && styles.secondaryChipTextActive]}>
-                  {s.liveMap.filterPois}
-                </Text>
-              </SpringPressable>
-            )}
+            </View>
+            {layersOpen && (
+              <View style={styles.layerPanel}>
+                {gtfsLoaded && mapStops.length > 0 && (
+                  <SpringPressable
+                    onPress={handleToggleStops}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: showStops }}
+                    style={[styles.filterChip, showStops && styles.secondaryChipActive]}
+                    scaleDelta={0.03}
+                  >
+                    <MapPin
+                      size={15}
+                      color={showStops ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}
+                    />
+                    <Text style={[styles.filterText, showStops && styles.secondaryChipTextActive]}>
+                      {s.liveMap.filterStops}
+                    </Text>
+                  </SpringPressable>
+                )}
 
-            {mapDelaySegments.length > 0 && (
-              <SpringPressable
-                onPress={handleToggleDelays}
-                accessibilityRole="button"
-                accessibilityState={{ selected: showDelays }}
-                style={[styles.filterChip, showDelays && styles.delayChipActive]}
-                scaleDelta={0.03}
-              >
-                <Clock3
-                  size={15}
-                  color={showDelays ? scheme.onWarningContainer : scheme.onSurfaceVariant}
-                />
-                <Text style={[styles.filterText, showDelays && styles.delayChipTextActive]}>
-                  {`${s.liveMap.filterDelays} (${mapDelaySegments.length})`}
-                </Text>
-              </SpringPressable>
-            )}
+                {poiDbAvailable && (
+                  <SpringPressable
+                    onPress={handleTogglePois}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: showPois }}
+                    style={[styles.filterChip, showPois && styles.secondaryChipActive]}
+                    scaleDelta={0.03}
+                  >
+                    <Store
+                      size={15}
+                      color={showPois ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}
+                    />
+                    <Text style={[styles.filterText, showPois && styles.secondaryChipTextActive]}>
+                      {s.liveMap.filterPois}
+                    </Text>
+                  </SpringPressable>
+                )}
 
-            {disruptionMarkers.length > 0 && (
-              <SpringPressable
-                onPress={handleToggleDisruptions}
-                accessibilityRole="button"
-                accessibilityState={{ selected: showDisruptions }}
-                style={[styles.filterChip, showDisruptions && styles.disruptionChipActive]}
-                scaleDelta={0.03}
-              >
-                <TriangleAlert
-                  size={15}
-                  color={showDisruptions ? scheme.onErrorContainer : scheme.onSurfaceVariant}
-                />
-                <Text
-                  style={[styles.filterText, showDisruptions && styles.disruptionChipTextActive]}
-                >
-                  {`${s.liveMap.filterDisruptions} (${disruptionMarkers.length})`}
-                </Text>
-              </SpringPressable>
+                {mapDelaySegments.length > 0 && (
+                  <SpringPressable
+                    onPress={handleToggleDelays}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: showDelays }}
+                    style={[styles.filterChip, showDelays && styles.delayChipActive]}
+                    scaleDelta={0.03}
+                  >
+                    <Clock3
+                      size={15}
+                      color={showDelays ? scheme.onWarningContainer : scheme.onSurfaceVariant}
+                    />
+                    <Text style={[styles.filterText, showDelays && styles.delayChipTextActive]}>
+                      {`${s.liveMap.filterDelays} (${mapDelaySegments.length})`}
+                    </Text>
+                  </SpringPressable>
+                )}
+
+                {disruptionMarkers.length > 0 && (
+                  <SpringPressable
+                    onPress={handleToggleDisruptions}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: showDisruptions }}
+                    style={[styles.filterChip, showDisruptions && styles.disruptionChipActive]}
+                    scaleDelta={0.03}
+                  >
+                    <TriangleAlert
+                      size={15}
+                      color={showDisruptions ? scheme.onErrorContainer : scheme.onSurfaceVariant}
+                    />
+                    <Text
+                      style={[styles.filterText, showDisruptions && styles.disruptionChipTextActive]}
+                    >
+                      {`${s.liveMap.filterDisruptions} (${disruptionMarkers.length})`}
+                    </Text>
+                  </SpringPressable>
+                )}
+              </View>
             )}
-          </ScrollView>
+          </View>
         )}
 
         {/* Subtelna podpowiedź przy oddaleniu (kropki zamiast pigułek) */}
@@ -2978,11 +2997,17 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: scheme.onSurface,
   },
+  filterGroup: { gap: 8 },
   filterRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 2,
+    flexDirection: 'row', alignItems: 'center', padding: 4, gap: 3,
+    borderRadius: 24, backgroundColor: scheme.surfaceContainerHigh, ...elev.level2,
+  },
+  modeSegment: {
+    flex: 1, minHeight: 44, gap: 5, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+  },
+  layerPanel: {
+    flexDirection: 'row', flexWrap: 'wrap', gap: 6, padding: 8, borderRadius: 22,
+    backgroundColor: scheme.surfaceContainer, ...elev.level2,
   },
   filterChip: {
     minHeight: 44,

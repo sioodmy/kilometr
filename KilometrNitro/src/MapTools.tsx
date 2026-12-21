@@ -1,14 +1,8 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
-import type { MapInMessage, MapRoute, MapVehicle } from '../../src/map/types';
+import type { MapInMessage } from '../../src/map/types';
 import type { MapStage } from '../../src/map/stages';
-import { getLineColors, inferTransitMode, mapLineColor } from '../../src/services/lineIdentity';
-import { liveTracker } from '../../src/services/liveTracker';
-import { isLegRunning, matchVehicleToLeg } from '../../src/services/liveVehicle';
-import { getOnboardEstimate } from '../../src/services/onboardGps';
-import { straightGeometry, type Coord } from '../../src/services/routeGeometry';
 import { formatWalkDistance } from '../../src/services/settings';
-import { nowSecOfDay } from '../../src/services/vehiclePosition';
 import { scheme } from '../../src/theme/scheme';
 import { RouteLineBadge } from './ConnectionVisuals';
 import { Icon } from './icons';
@@ -17,71 +11,6 @@ import { useStrings } from './locale';
 import { useFocusEffect } from './platform/focus';
 import { getCurrentPositionAsync, requestForegroundPermissionsAsync } from './platform/location';
 import { Linking } from './platform/runtime';
-
-export function useMapVehicle(
-  route: MapRoute,
-  geometry: Map<string, Coord[]>,
-  enabled: boolean,
-  tracked = false,
-) {
-  const [vehicle, setVehicle] = useState<MapVehicle | null>(null);
-  useFocusEffect(useCallback(() => {
-    const legs = route.legs.filter((leg) => leg.mode !== 'walk' && leg.line);
-    let preferred: string | null = null;
-    setVehicle(null);
-    if (!enabled || !legs.length) return;
-    function update() {
-      const onboard = tracked ? getOnboardEstimate() : null;
-      if (onboard && Date.now() - onboard.fix.timestamp <= 60_000) {
-        const leg = legs.find((item) => item.id === onboard.legId);
-        if (leg) {
-          const line = leg.line || '';
-          const mode = inferTransitMode(leg.mode, line);
-          const vehMode = mode === 'walk' ? 'bus' : mode;
-          preferred = 'onboard';
-          setVehicle({
-            vehicleId: 'onboard',
-            legId: leg.id,
-            line,
-            mode: vehMode,
-            color: mapLineColor(getLineColors(line, leg.mode).bg),
-            lat: onboard.fix.lat,
-            lon: onboard.fix.lon,
-            heading: onboard.fix.heading ?? 0,
-            delaySec: onboard.delaySec ?? 0,
-            updatedAt: onboard.fix.timestamp,
-          });
-          return;
-        }
-      }
-      const nowSec = nowSecOfDay();
-      const snapshot = liveTracker.snapshot();
-      const ordered = [...legs].sort((a, b) => Number(isLegRunning(b, nowSec)) - Number(isLegRunning(a, nowSec)));
-      for (const leg of ordered) {
-        const match = matchVehicleToLeg(snapshot, leg, geometry.get(leg.id) ?? straightGeometry(leg),
-          { nowSec, preferVehicleId: preferred });
-        if (!match) continue;
-        const v = match.vehicle;
-        const line = leg.line || v.line;
-        const mode = inferTransitMode(leg.mode, line);
-        if (mode === 'walk') continue;
-        preferred = v.vehicleId;
-        setVehicle({ vehicleId: preferred, legId: leg.id, line, mode, color: mapLineColor(getLineColors(line, mode).bg),
-          lat: match.projectedLat ?? v.lat, lon: match.projectedLon ?? v.lon, heading: match.heading,
-          delaySec: match.delaySec, updatedAt: v.updatedAt, nextStopName: v.nextStopName, currentStopName: v.currentStopName });
-        return;
-      }
-      preferred = null;
-      setVehicle(null);
-    }
-    liveTracker.acquire();
-    const unsubscribe = liveTracker.subscribe(update);
-    const timer = setInterval(update, 5_000);
-    update();
-    return () => { clearInterval(timer); unsubscribe(); liveTracker.release(); };
-  }, [enabled, geometry, route, tracked]));
-  return vehicle;
-}
 
 type Camera = Extract<MapInMessage, { t: 'center' | 'zoom' | 'user' }>;
 
@@ -150,9 +79,7 @@ export function StageDeck({ stages, selected, onSelect, collapsed, onToggle }: {
         <Text layout={{ flex: 1 }} fontSize={15} color={scheme.onSurface} fontWeight="bold">
           {selected ? s.map.stageCounter(selected.stageNumber, stages.length) : s.map.stagesTitle}
         </Text>
-        {!selected && <View layout={{ paddingHorizontal: 8, paddingVertical: 3 }} style={{ background: scheme.primaryContainer, cornerRadius: 12 }}>
-          <Text fontWeight="bold" fontSize={12} color={scheme.onPrimaryContainer}>{String(stages.length)}</Text>
-        </View>}
+        {selected && <Text fontSize={12} color={scheme.onSurfaceVariant}>{selected.departAt} → {selected.arriveAt}</Text>}
         {stages.length > 1 && <>
           <IconButton icon="chevron-left" haptic="selection" label={s.map.backA11y} onPress={() => step(-1)} />
           <IconButton icon="chevron-right" haptic="selection" label={s.map.stagesTitle} onPress={() => step(1)} />
@@ -169,9 +96,12 @@ export function StageDeck({ stages, selected, onSelect, collapsed, onToggle }: {
             return (
               <Pressable key={stage.id} label={walk ? s.map.walkStageA11y(label) : s.map.lineStageA11y(stage.leg.line ?? '', label)}
                 selected={active} haptic="selection" onPress={() => onSelect(active ? null : stage.id)}
-                layout={{ height: 64, minWidth: 96, maxWidth: 152, gap: 5, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12 }}
+                layout={{ height: 64, minWidth: walk ? 88 : 124, maxWidth: 172, gap: 5, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12 }}
                 style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: 18 }}>
-                {walk ? <Icon name="directions-walk" size={18} /> : <RouteLineBadge compact leg={stage.leg} />}
+                <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  {walk ? <Icon name="directions-walk" size={18} /> : <RouteLineBadge compact leg={stage.leg} />}
+                  <Text fontSize={12} fontWeight="semibold" color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{stage.departAt}</Text>
+                </View>
                 <Text fontSize={11} fontWeight="bold" numberOfLines={1} color={active ? scheme.onPrimaryContainer : scheme.onSurface}>{label}</Text>
               </Pressable>
             );

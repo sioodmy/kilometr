@@ -48,7 +48,8 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
   onLine: (line: string) => void;
   onStop: (id: string) => void;
 }) {
-  const { liveMap: s } = useStrings();
+  const { liveMap: s, map } = useStrings();
+  const [layersOpen, setLayersOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
@@ -102,7 +103,7 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
         ) : (
           <Pressable layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingHorizontal: 14, gap: 8 }}
             style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }} label={s.searchA11y}
-            onPress={() => setSearchOpen(true)}>
+            onPress={() => { setLayersOpen(false); setSearchOpen(true); }}>
             <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
               <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>{s.title}</Text>
               <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>
@@ -112,6 +113,8 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
             <Icon name="search" color={scheme.primary} />
           </Pressable>
         )}
+        {!searchOpen && <IconButton icon="layers" selected={layersOpen} label={map.layers}
+          onPress={() => setLayersOpen(!layersOpen)} />}
       </View>
       {searchOpen && q ? (
         <ScrollView layout={{ height: Math.min(244, Math.max(50, (lineResults.length + stopResults.length) * 44 + 48)), flexGrow: 0 }}
@@ -137,18 +140,31 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
           </ScrollViewContent>
         </ScrollView>
       ) : !searchOpen && (
-        <ScrollView showsHorizontalScrollIndicator={false} layout={{ height: 46, flexGrow: 0 }}>
-          <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            {line && <MapChip title={line} icon="close" active onPress={() => onMode('all')} />}
-            {modeFilters.map((entry) => {
+        <View layout={{ gap: 8 }}>
+          <View layout={{ flexDirection: 'row', gap: 4, padding: 4, alignSelf: line ? 'flex-start' : 'stretch' }}
+            style={{ background: scheme.surfaceContainer, cornerRadius: 24 }}>
+            {line ? <MapChip title={line} icon="close" active onPress={() => onMode('all')} /> : null}
+            {!line && modeFilters.map((entry) => {
               const count = vehicles.filter((vehicle) => matchesLiveMode(vehicle.type, entry.mode)).length;
               if (!count && entry.mode !== 'all' && entry.mode !== mode) return null;
-              return <MapChip key={entry.mode} title={`${entry.title} (${count})`} icon={entry.icon}
-                active={mode === entry.mode && !line} onPress={() => onMode(entry.mode)} />;
+              const active = mode === entry.mode && !line;
+              const color = active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+              return <Pressable key={entry.mode} label={entry.title + ', ' + s.vehiclesCount(count)}
+                selected={active} haptic="selection" onPress={() => onMode(entry.mode)}
+                layout={{ flex: 1, flexDirection: 'row', minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 5 }}
+                style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: 20 }}>
+                {entry.mode !== 'all' && <Icon name={entry.icon} size={18} color={color} />}
+                <Text fontSize={12} numberOfLines={1} color={color} fontWeight="bold">
+                  {entry.mode === 'all' ? entry.title : String(count)}
+                </Text>
+              </Pressable>;
             })}
+          </View>
+          {layersOpen && <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, padding: 8 }}
+            style={{ background: scheme.surfaceContainer, cornerRadius: 22 }}>
             {layers.map(({ title, icon, active, toggle }) => <MapChip key={title} title={title} icon={icon} active={active} onPress={toggle} />)}
-          </ScrollViewContent>
-        </ScrollView>
+          </View>}
+        </View>
       )}
       {offline && <View layout={{ padding: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.medium }}>
         <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.offlineTilesNote}</Text>
