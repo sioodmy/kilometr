@@ -8,11 +8,14 @@ import android.net.Uri
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import app.kilometr.tracking.TrackingCore
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.LocaleList
 import android.os.Looper
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
+import android.view.View
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
@@ -22,7 +25,60 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitroui.runtime.NitroActivity
 import com.margelo.nitroui.runtime.NitroActivityInitializer
 import java.io.ByteArrayOutputStream
+import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
+
+internal fun dispatchHaptic(view: View?, style: String) {
+  if (view == null || style.isEmpty() || style == "none") return
+  val constant = when (style) {
+    "selection", "tick" ->
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+      } else {
+        HapticFeedbackConstants.CLOCK_TICK
+      }
+    "toggleOn" ->
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        HapticFeedbackConstants.TOGGLE_ON
+      } else {
+        HapticFeedbackConstants.CONTEXT_CLICK
+      }
+    "toggleOff" ->
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        HapticFeedbackConstants.TOGGLE_OFF
+      } else {
+        HapticFeedbackConstants.CLOCK_TICK
+      }
+    "threshold" ->
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+      } else {
+        HapticFeedbackConstants.CLOCK_TICK
+      }
+    "thresholdReset" ->
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        HapticFeedbackConstants.GESTURE_THRESHOLD_DEACTIVATE
+      } else {
+        HapticFeedbackConstants.CLOCK_TICK
+      }
+    "confirm", "success" ->
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        HapticFeedbackConstants.CONFIRM
+      } else {
+        HapticFeedbackConstants.CONTEXT_CLICK
+      }
+    "warning", "error" ->
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        HapticFeedbackConstants.REJECT
+      } else {
+        HapticFeedbackConstants.LONG_PRESS
+      }
+    "medium" -> HapticFeedbackConstants.CONTEXT_CLICK
+    "soft", "light" -> HapticFeedbackConstants.KEYBOARD_TAP
+    else -> return
+  }
+  view.performHapticFeedback(constant)
+}
 
 object SystemPreferencesInitializer : NitroActivityInitializer, Application.ActivityLifecycleCallbacks {
   private val handler = Handler(Looper.getMainLooper())
@@ -30,16 +86,23 @@ object SystemPreferencesInitializer : NitroActivityInitializer, Application.Acti
   private var initialized = false
   internal lateinit var context: Context
     private set
+  private var currentActivity: WeakReference<Activity>? = null
   private var visible = 0
   private val background = Runnable { if (visible == 0) setState("background") }
   internal var state = "inactive"
     private set
 
   override fun onCreate(activity: NitroActivity) {
+    currentActivity = WeakReference(activity)
     if (initialized) return
     initialized = true
     context = activity.applicationContext
     activity.application.registerActivityLifecycleCallbacks(this)
+  }
+
+  internal fun triggerHaptic(style: String) {
+    val run = { dispatchHaptic(currentActivity?.get()?.window?.decorView, style) }
+    if (Looper.myLooper() == Looper.getMainLooper()) run() else handler.post(run)
   }
 
   internal fun observe(listener: Callback<(String) -> Unit>): Callback<() -> Unit> {
@@ -57,11 +120,13 @@ object SystemPreferencesInitializer : NitroActivityInitializer, Application.Acti
   }
 
   override fun onActivityStarted(activity: Activity) {
+    currentActivity = WeakReference(activity)
     visible++
     handler.removeCallbacks(background)
   }
 
   override fun onActivityResumed(activity: Activity) {
+    currentActivity = WeakReference(activity)
     setState("active")
   }
 
@@ -76,7 +141,9 @@ object SystemPreferencesInitializer : NitroActivityInitializer, Application.Acti
 
   override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
   override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
-  override fun onActivityDestroyed(activity: Activity) = Unit
+  override fun onActivityDestroyed(activity: Activity) {
+    if (currentActivity?.get() === activity) currentActivity = null
+  }
 }
 
 class HybridSystemPreferences : HybridSystemPreferencesSpec() {
@@ -118,6 +185,10 @@ class HybridSystemPreferences : HybridSystemPreferencesSpec() {
           bitmap.recycle()
         }
       }
+    }
+
+    override fun haptic(style: String) {
+      SystemPreferencesInitializer.triggerHaptic(style)
     }
   }
 }

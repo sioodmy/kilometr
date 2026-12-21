@@ -23,31 +23,123 @@ const modalPath = join(
   'android/src/main/java/com/margelo/nitro/navigation/ModalSheet.kt',
 );
 const animDir = join(runtimeRoot, 'android/src/main/res/anim');
+const interpolatorDir = join(runtimeRoot, 'android/src/main/res/interpolator');
 mkdirSync(animDir, { recursive: true });
+mkdirSync(interpolatorDir, { recursive: true });
 
 const header = '<?xml version="1.0" encoding="utf-8"?>\n';
+const interpolators: Record<string, string> = {
+  kilometr_emphasized_decelerate: `${header}<pathInterpolator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:controlX1="0.05"
+    android:controlY1="0.7"
+    android:controlX2="0.1"
+    android:controlY2="1.0" />
+`,
+  kilometr_emphasized_accelerate: `${header}<pathInterpolator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:controlX1="0.3"
+    android:controlY1="0.0"
+    android:controlX2="0.8"
+    android:controlY2="0.15" />
+`,
+};
+for (const [name, xml] of Object.entries(interpolators)) {
+  writeFileSync(join(interpolatorDir, `${name}.xml`), xml);
+}
+
 // Pełna wysokość obu ekranów zapobiega odsłanianiu krawędzi okna podczas przejścia.
 const animations: Record<string, string> = {
   kilometr_push_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:duration="250"
-    android:interpolator="@android:interpolator/fast_out_slow_in">
-    <translate android:fromXDelta="12%p" android:toXDelta="0" />
+    android:shareInterpolator="false">
+    <translate
+        android:duration="270"
+        android:interpolator="@interpolator/kilometr_emphasized_decelerate"
+        android:fromXDelta="10%p"
+        android:toXDelta="0" />
+    <alpha
+        android:duration="135"
+        android:interpolator="@android:interpolator/fast_out_slow_in"
+        android:fromAlpha="0.0"
+        android:toAlpha="1.0" />
 </set>
 `,
   kilometr_push_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:duration="250">
-    <alpha android:fromAlpha="1" android:toAlpha="1" />
+    android:shareInterpolator="false">
+    <translate
+        android:duration="270"
+        android:interpolator="@interpolator/kilometr_emphasized_decelerate"
+        android:fromXDelta="0"
+        android:toXDelta="-4%p" />
+    <alpha
+        android:duration="240"
+        android:interpolator="@android:interpolator/fast_out_slow_in"
+        android:fromAlpha="1.0"
+        android:toAlpha="0.86" />
 </set>
 `,
   kilometr_pop_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:duration="205"
-    android:interpolator="@android:interpolator/fast_out_slow_in">
-    <translate android:fromXDelta="-10%p" android:toXDelta="0" />
+    android:shareInterpolator="false">
+    <translate
+        android:duration="230"
+        android:interpolator="@interpolator/kilometr_emphasized_decelerate"
+        android:fromXDelta="-4%p"
+        android:toXDelta="0" />
+    <alpha
+        android:duration="200"
+        android:interpolator="@android:interpolator/fast_out_slow_in"
+        android:fromAlpha="0.86"
+        android:toAlpha="1.0" />
 </set>
 `,
   kilometr_pop_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
-    android:duration="205">
-    <alpha android:fromAlpha="1" android:toAlpha="1" />
+    android:shareInterpolator="false">
+    <translate
+        android:duration="210"
+        android:interpolator="@interpolator/kilometr_emphasized_accelerate"
+        android:fromXDelta="0"
+        android:toXDelta="10%p" />
+    <alpha
+        android:duration="155"
+        android:interpolator="@android:interpolator/fast_out_linear_in"
+        android:fromAlpha="1.0"
+        android:toAlpha="0.0" />
+</set>
+`,
+  // Czysty fade dla przejść z morphingiem karty, aby poziomy ruch nie kolidował z lotem karty.
+  kilometr_shared_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shareInterpolator="false">
+    <alpha
+        android:startOffset="35"
+        android:duration="210"
+        android:interpolator="@interpolator/kilometr_emphasized_decelerate"
+        android:fromAlpha="0.0"
+        android:toAlpha="1.0" />
+</set>
+`,
+  kilometr_shared_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shareInterpolator="false">
+    <alpha
+        android:duration="210"
+        android:interpolator="@android:interpolator/fast_out_slow_in"
+        android:fromAlpha="1.0"
+        android:toAlpha="0.86" />
+</set>
+`,
+  kilometr_shared_pop_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shareInterpolator="false">
+    <alpha
+        android:duration="200"
+        android:interpolator="@interpolator/kilometr_emphasized_decelerate"
+        android:fromAlpha="0.86"
+        android:toAlpha="1.0" />
+</set>
+`,
+  kilometr_shared_pop_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shareInterpolator="false">
+    <alpha
+        android:duration="165"
+        android:interpolator="@interpolator/kilometr_emphasized_accelerate"
+        android:fromAlpha="1.0"
+        android:toAlpha="0.0" />
 </set>
 `,
 };
@@ -58,7 +150,7 @@ for (const [name, xml] of Object.entries(animations)) {
 const oldStackBlock = `    if (animated && content.isAttachedToWindow)
       transaction.setCustomAnimations(android.R.anim.fade_in, android.R.anim.fade_out)`;
 const animationGuard = '    if (animated && content.isAttachedToWindow && android.animation.ValueAnimator.areAnimatorsEnabled()) {';
-const newStackBlock = `${animationGuard}
+const previousStackBlock = `${animationGuard}
       val popping = previous != null && next != null && previous !in cards && next.fragment.isAdded
       if (popping) {
         transaction.setCustomAnimations(
@@ -72,6 +164,49 @@ const newStackBlock = `${animationGuard}
         )
       }
     }`;
+const newStackBlock = `${animationGuard}
+      val popping = previous != null && next != null && previous !in cards && next.fragment.isAdded
+      if (sharedTransition != null) {
+        if (popping) {
+          transaction.setCustomAnimations(
+            com.margelo.nitroui.runtime.R.anim.kilometr_shared_pop_enter,
+            com.margelo.nitroui.runtime.R.anim.kilometr_shared_pop_exit,
+          )
+        } else {
+          transaction.setCustomAnimations(
+            com.margelo.nitroui.runtime.R.anim.kilometr_shared_enter,
+            com.margelo.nitroui.runtime.R.anim.kilometr_shared_exit,
+          )
+        }
+      } else if (popping) {
+        transaction.setCustomAnimations(
+          com.margelo.nitroui.runtime.R.anim.kilometr_pop_enter,
+          com.margelo.nitroui.runtime.R.anim.kilometr_pop_exit,
+        )
+      } else {
+        transaction.setCustomAnimations(
+          com.margelo.nitroui.runtime.R.anim.kilometr_push_enter,
+          com.margelo.nitroui.runtime.R.anim.kilometr_push_exit,
+        )
+      }
+    }`;
+const oldSharedTransitionBlock = `    transaction.addSharedElement(source, destinationName)
+    val transition = TransitionSet()
+    val bounds = SharedElementChangeBounds()`;
+const previousSharedTransitionBlock = `    transaction.addSharedElement(source, destinationName)
+    if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return null
+    val transition = TransitionSet()
+    val popping = previous !in screens
+    transition.duration = if (popping) 270L else 340L
+    transition.interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+    val bounds = SharedElementChangeBounds()`;
+const newSharedTransitionBlock = `    if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return null
+    transaction.addSharedElement(source, destinationName)
+    val transition = TransitionSet()
+    val popping = previous !in screens
+    transition.duration = if (popping) 270L else 340L
+    transition.interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+    val bounds = SharedElementChangeBounds()`;
 const oldConstructor = `    override fun constructor(): HybridNavigationStack {
       val content = FragmentContainerView(AndroidHost.context)
       content.id = View.generateViewId()
@@ -89,12 +224,6 @@ const newConstructor = `    override fun constructor(): HybridNavigationStack {
     }`;
 
 let stack = readFileSync(stackPath, 'utf8');
-if (!stack.includes('kilometr_push_enter')) {
-  if (!stack.includes(oldStackBlock)) {
-    throw new Error('NitroUI navigation transitions changed; update scripts/patch-navigation.ts.');
-  }
-  stack = stack.replace(oldStackBlock, newStackBlock);
-}
 stack = stack.replace(
   '      val fromIndex = previous?.let { cards.indexOf(it) } ?: -1\n' +
   '      val toIndex = next?.let { cards.indexOf(it) } ?: -1\n' +
@@ -103,6 +232,24 @@ stack = stack.replace(
 );
 stack = stack.replace('    if (animated && content.isAttachedToWindow) {\n      val popping',
   `${animationGuard}\n      val popping`);
+if (!stack.includes('kilometr_shared_enter')) {
+  if (stack.includes(previousStackBlock)) {
+    stack = stack.replace(previousStackBlock, newStackBlock);
+  } else if (stack.includes(oldStackBlock)) {
+    stack = stack.replace(oldStackBlock, newStackBlock);
+  } else {
+    throw new Error('NitroUI navigation transitions changed; update scripts/patch-navigation.ts.');
+  }
+}
+if (!stack.includes(newSharedTransitionBlock)) {
+  if (stack.includes(previousSharedTransitionBlock)) {
+    stack = stack.replace(previousSharedTransitionBlock, newSharedTransitionBlock);
+  } else if (stack.includes(oldSharedTransitionBlock)) {
+    stack = stack.replace(oldSharedTransitionBlock, newSharedTransitionBlock);
+  } else {
+    throw new Error('NitroUI shared element transition changed; update scripts/patch-navigation.ts.');
+  }
+}
 if (!stack.includes('"NavigationStack",')) {
   if (!stack.includes(oldConstructor)) {
     throw new Error('NitroUI navigation stack constructor changed; update scripts/patch-navigation.ts.');

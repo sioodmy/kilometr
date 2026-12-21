@@ -6,6 +6,7 @@ import { shape, type } from '../../src/theme/material';
 import { Icon, type IconName } from './icons';
 import { Pressable } from './layout';
 import { useStrings } from './locale';
+import { useValuePop, type HapticStyle } from './Motion';
 
 export function Card({ children, gap = 14, padding = 20 }: { children: ReactNode; gap?: number; padding?: number }) {
   return (
@@ -39,17 +40,19 @@ const buttonColors: Record<ButtonVariant, { bg: string; fg: string; border?: str
   error: { bg: scheme.errorContainer, fg: scheme.onErrorContainer },
 };
 
-export function Button({ title, icon, onPress, variant = 'tonal', disabled = false, label }: {
+export function Button({ title, icon, onPress, variant = 'tonal', disabled = false, label, haptic }: {
   title: string;
   icon?: IconName;
   onPress: () => void;
   variant?: ButtonVariant;
   disabled?: boolean;
   label?: string;
+  haptic?: HapticStyle;
 }) {
   const colors = buttonColors[variant];
   return (
     <Pressable label={label ?? title} onPress={onPress} disabled={disabled}
+      haptic={haptic ?? (variant === 'filled' ? 'medium' : 'light')}
       layout={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
         gap: 8, paddingVertical: 12, paddingHorizontal: 16, borderWidth: colors.border ? 0.5 : 0 }}
       style={{ background: colors.bg, borderColor: colors.border, cornerRadius: shape.medium, opacity: disabled ? 0.6 : 1 }}>
@@ -69,18 +72,24 @@ export function Stepper({ label, value, onMinus, onPlus, minusDisabled, plusDisa
   plusDisabled?: boolean;
 }) {
   const s = useStrings();
+  const direction = useRef(1);
+  const valueRef = useValuePop(value, 'x', direction.current);
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4 }}
       style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}>
-      <Pressable label={s.settings.decrease(label)} onPress={onMinus} disabled={minusDisabled}
+      <Pressable label={s.settings.decrease(label)} haptic="selection"
+        onPress={() => { direction.current = -1; onMinus(); }} disabled={minusDisabled}
         layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
         style={{ background: minusDisabled ? scheme.surfaceContainerHigh : scheme.secondaryContainer,
           cornerRadius: shape.medium, opacity: minusDisabled ? 0.6 : 1 }}>
         <Icon name="remove" size={18} color={minusDisabled ? scheme.outline : scheme.onSecondaryContainer} />
       </Pressable>
-      <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" textAlign="center" numberOfLines={1}
-        layout={{ flex: 1, minWidth: 0, paddingHorizontal: 4 }} color={scheme.onSurface}>{value}</Text>
-      <Pressable label={s.settings.increase(label)} onPress={onPlus} disabled={plusDisabled}
+      <View ref={valueRef} layout={{ flex: 1, minWidth: 0, paddingHorizontal: 4 }}>
+        <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" textAlign="center" numberOfLines={1}
+          color={scheme.onSurface}>{value}</Text>
+      </View>
+      <Pressable label={s.settings.increase(label)} haptic="selection"
+        onPress={() => { direction.current = 1; onPlus(); }} disabled={plusDisabled}
         layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
         style={{ background: plusDisabled ? scheme.surfaceContainerHigh : scheme.secondaryContainer,
           cornerRadius: shape.medium, opacity: plusDisabled ? 0.6 : 1 }}>
@@ -101,19 +110,24 @@ export function Toggle({ value, label, onChange, disabled = false }: {
   useLayoutEffect(() => {
     const view = thumb.current;
     if (!view) return;
-    const move = () => view.setTranslation(value ? 20 : 0, 0, 0);
+    const apply = () => {
+      view.setTranslation(value ? 20 : 0, 0, 0);
+      const scale = value ? 1 : 0.78;
+      view.setScale(scale, scale, 1);
+    };
     const changed = previous.current !== value;
     previous.current = value;
     if (!changed || !SystemPreferences.motionEnabled()) {
-      move();
+      apply();
       return;
     }
-    const animation = view.animateSpring(0.21, 0.78, move);
+    const animation = view.animateSpring(0.24, 0.72, apply);
     animation.startAnimation();
     return () => animation.stopAnimation(true);
   }, [value]);
   return (
-    <Pressable label={label} selected={value} disabled={disabled} onPress={() => onChange(!value)}
+    <Pressable label={label} selected={value} disabled={disabled}
+      haptic={value ? 'toggleOff' : 'toggleOn'} onPress={() => onChange(!value)}
       layout={{ width: 54, height: 44, alignItems: 'center', justifyContent: 'center' }}
       style={{ opacity: disabled ? 0.5 : 1 }}>
       <View layout={{ width: 50, height: 30, justifyContent: 'center', paddingHorizontal: 3.5, borderWidth: 1.5 }}
@@ -180,6 +194,7 @@ export function JourneyActionTile({ title, detail, label, icon, iconColor, iconB
   const secondary = tonal ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
   return (
     <Pressable label={label ?? `${title}. ${detail}`} onPress={onPress} selected={selected} disabled={disabled}
+      haptic="light"
       layout={{ flexGrow: 1, minHeight: 70, flexDirection: 'row', alignItems: 'center', padding: 12, gap: 8 }}
       style={{ background: tonal ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: 24 }}>
       <IconWell icon={icon} size={38} radius={14} color={iconColor} background={iconBackground} />

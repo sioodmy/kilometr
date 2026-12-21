@@ -91,7 +91,7 @@ export function RoutingPreferences() {
             const desc = s[option.desc];
             return (
               <Pressable key={option.value} label={`${label}, ${desc}, ${formatWalkSpeed(WALK_PACE_DEFAULTS_MPS[option.value])}`}
-                selected={active} onPress={() => { if (!active) void update({ walkPace: option.value }); }}
+                selected={active} haptic="selection" onPress={() => { if (!active) void update({ walkPace: option.value }); }}
                 layout={{ flex: 1, alignItems: 'center', gap: 4, minHeight: 88, paddingHorizontal: 6, paddingVertical: 12 }}
                 style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerHighest,
                   cornerRadius: shape.medium }}>
@@ -117,7 +117,7 @@ export function RoutingPreferences() {
             const active = settings.allowedModes[mode];
             const locked = active && enabledCount === 1;
             return (
-              <Pressable key={mode} label={s[modeKeys[mode]]} selected={active} disabled={locked}
+              <Pressable key={mode} label={s[modeKeys[mode]]} selected={active} disabled={locked} haptic="selection"
                 onPress={() => { void update({ allowedModes: { ...settings.allowedModes, [mode]: !active } }); }}
                 layout={{ width: '45%', flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: 8,
                   minHeight: 56, padding: 14 }}
@@ -146,7 +146,7 @@ export function RoutingPreferences() {
         )}
       </Card>
 
-      <Pressable label={advanced ? s.advancedHide : s.advancedShow} selected={advanced}
+      <Pressable label={advanced ? s.advancedHide : s.advancedShow} selected={advanced} haptic="selection"
         onPress={() => setAdvanced(!advanced)}
         layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 44, paddingVertical: 8 }}>
         <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>
