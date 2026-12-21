@@ -13,6 +13,7 @@ import { formatDistance, formatWalkTime, useTransferThresholds, useWalkSpeedMps 
 import { RoutingService } from '../../src/services/api';
 import { waitForUiScrollIdle } from '../../src/services/routing/yieldFrame';
 import { useActiveCityId } from '../../src/services/cityStore';
+import { useCurrentLocation } from '../../src/services/currentLocation';
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
 import { departureClock, subscribeDepartureClock, type DeparturePreview } from './departurePreview';
 import { isRailAgency } from '../../src/services/railIconPaths';
@@ -22,15 +23,22 @@ import { shouldShowStationAmenities } from '../../src/components/stationAmenitie
 import { inferRailAgency, railAgencyFullName, railDirectionLabel, isTrainLeg, railBadgeLine } from '../../src/services/railIdentity';
 import { formatPlatformLabel } from '../../src/services/platformLabel';
 import { liveTracker } from '../../src/services/liveTracker';
+import { getOnboardEstimate } from '../../src/services/onboardGps';
+import { ensureTrainTrack, type TrainTrack } from '../../src/services/trainTrack';
 import { classifyVehicleModel } from '../../src/services/vehicleInfo';
 import { useStopHint } from '../../src/services/stopHints';
 import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
 import { normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { boardingDepartureMs, boardingDepartureSec, legDurationMin, scheduledLegTimes } from '../../src/services/routing/connectionTimes';
-import { findUserSegment, locateLiveStopPosition } from '../../src/services/vehiclePosition';
+import {
+  findUserSegment,
+  locateLiveStopPosition,
+  positionToRank,
+  type LiveStopPosition,
+} from '../../src/services/vehiclePosition';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import type { Connection, Leg, LegStop, RouteQuery } from '../../src/types/models';
+import type { Connection, Leg, LegStop, RouteQuery, VehiclePosition } from '../../src/types/models';
 import routeArrow from './assets/route-arrow.svg';
 import { Icon, modeIcons, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
@@ -806,8 +814,73 @@ function StopTray({ leg, line, stops, start, end, vehicle, failed, loading, retr
 }) {
   const s = useStrings();
   const tray = useEntrance(0, -8, 0.985, 0, true, true);
+  const { location: userLocation } = useCurrentLocation(true, false);
+  const [now, setNow] = useState(Date.now);
+  const [track, setTrack] = useState<TrainTrack | null>(null);
+  const train = isTrainLeg(leg);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 5_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!train || stops.length < 2) {
+      setTrack(null);
+      return;
+    }
+    let mounted = true;
+    void ensureTrainTrack(leg, stops, { start, end }).then((nextTrack) => {
+      if (mounted) setTrack(nextTrack);
+    }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, [train, leg, stops, start, end]);
+
+  const effectiveVehicle = useMemo<VehiclePosition | null>(() => {
+    const onboard = getOnboardEstimate();
+    if (onboard && onboard.legId === leg.id && now - onboard.fix.timestamp <= 60_000) {
+      return {
+        vehicleId: 'onboard',
+        line: leg.line ?? '',
+        lat: onboard.fix.lat,
+        lon: onboard.fix.lon,
+        delaySec: onboard.delaySec,
+        matchedTripId: leg.tripId,
+        updatedAt: onboard.fix.timestamp,
+      };
+    }
+    return vehicle ?? null;
+  }, [leg.id, leg.line, leg.tripId, now, vehicle]);
+
+  const lastLegIdRef = useRef(leg.id);
+  const rankRef = useRef(-1);
+  const rankSourceRef = useRef<LiveStopPosition['source']>('vehicle');
+  if (lastLegIdRef.current !== leg.id) {
+    lastLegIdRef.current = leg.id;
+    rankRef.current = -1;
+    rankSourceRef.current = 'vehicle';
+  }
+
   const shift = leg.live || leg.delayConfidence === 'estimated' ? leg.delaySec ?? 0 : 0;
-  const position = locateLiveStopPosition(stops, leg, vehicle ?? null, null);
+  const position = useMemo(() => {
+    const pos = locateLiveStopPosition(
+      stops,
+      leg,
+      effectiveVehicle,
+      userLocation,
+      now,
+      rankRef.current,
+      rankSourceRef.current,
+      track,
+    );
+    if (pos) {
+      rankRef.current = pos.source === 'estimate'
+        ? Math.max(rankRef.current, positionToRank(pos))
+        : positionToRank(pos);
+      rankSourceRef.current = pos.source;
+    }
+    return pos;
+  }, [stops, leg, effectiveVehicle, userLocation, now, track]);
   const [limit, setLimit] = useState(18);
   useEffect(() => {
     if (limit >= end - start - 1) return;

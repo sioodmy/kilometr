@@ -12,7 +12,7 @@ import { Action, IconButton, Page, Pressable } from './layout';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { getCurrentPositionAsync, getForegroundPermissionsAsync, requestForegroundPermissionsAsync } from './platform/location';
-import { AppState, Linking } from './platform/runtime';
+import { AppState, Linking, Platform } from './platform/runtime';
 import { useFocusEffect } from './platform/focus';
 import { Icon, type IconName } from './icons';
 import { CityTimetableDownload } from './CityTimetableDownload';
@@ -210,7 +210,9 @@ export function OnboardingPermissions() {
             detail={notifications ? s.onboarding.notifOn : s.onboarding.notifShortBody} granted={notifications}
             denied={denied.notifications} busy={requested} onPress={() => { void request('notifications'); }} />
           <Text fontSize={12.5} lineHeight={17} layout={{ marginTop: 8, marginHorizontal: 4 }}
-            color={scheme.onSurfaceVariant}>{s.onboarding.locDisclosure}</Text>
+            color={scheme.onSurfaceVariant}>
+            {Platform.OS === 'ios' ? s.onboarding.locDisclosureIos : s.onboarding.locDisclosure}
+          </Text>
           <OnboardingPrivacy />
         </Page>
       </View>

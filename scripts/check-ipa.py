@@ -18,6 +18,10 @@ def verify(path, version, build, mode):
         assert info["DTPlatformName"] == "iphoneos", "IPA must target a physical device"
         assert widget["DTPlatformName"] == "iphoneos"
         assert info.get("NSSupportsLiveActivities") is True
+        assert widget.get("NSSupportsLiveActivities") is True
+        assert info.get("ITSAppUsesNonExemptEncryption") is False, "Export compliance flag missing"
+        assert not info.get("NSBonjourServices"), "Dev Bonjour services must not ship to App Store"
+        assert not info.get("NSLocalNetworkUsageDescription"), "Dev local network description must not ship"
         assert info["KilometrWidgetAppGroup"] == widget["KilometrWidgetAppGroup"] == "group.app.kilometr.widgets"
         assert info.get("NSLocationWhenInUseUsageDescription")
         assert not info.get("UIBackgroundModes"), "No background tracking is requested"
