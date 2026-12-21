@@ -15,7 +15,7 @@ import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
 import { departureClock, subscribeDepartureClock, type DeparturePreview } from './departurePreview';
 import { isRailAgency } from '../../src/services/railIconPaths';
 import { railLogos } from './assets/rail';
-import { StationAmenities, TrainAmenities } from './RailInfo';
+import { StationAmenities, TrainAmenities, TrainArrival } from './RailInfo';
 import { shouldShowStationAmenities } from '../../src/components/stationAmenitiesGate';
 import { inferRailAgency, railAgencyFullName, railDirectionLabel, isTrainLeg, railBadgeLine } from '../../src/services/railIdentity';
 import { formatPlatformLabel } from '../../src/services/platformLabel';
@@ -672,7 +672,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
               </View>
             )}
             </View>
-            {train && <TrainAmenities leg={leg} specs={specs} />}
+            {train && <TrainAmenities leg={leg} agency={agency} specs={specs} />}
             {liveDetail && (
               <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 9 }}
                 style={{ background: scheme.surfaceContainerLow, cornerRadius: 14 }}>
@@ -704,6 +704,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
           </View>
           <View layout={{ flex: 1, gap: 7 }}>
             <Text fontSize={18} lineHeight={22} fontWeight="bold" color={scheme.onSurface}>{leg.toStop}</Text>
+            {train && <TrainArrival leg={leg} stops={stops} />}
             {shouldShowStationAmenities(legs, index, speed) && <StationAmenities leg={leg} />}
           </View>
         </View>

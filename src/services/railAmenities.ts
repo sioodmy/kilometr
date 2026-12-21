@@ -4,7 +4,7 @@
 // Brak wiersza = brak danych, nie "brak udogodnień": karta pokazuje wtedy nic.
 
 import type { Leg, RailAmenity } from '../types/models';
-import { getNationalDb } from './gtfsDatabase';
+import { getNationalDb, hasNationalDb } from './gtfsDatabase';
 import { trainNumberVariants } from './nationalRailLive';
 
 /** Kolejność ikon w karcie: najważniejsze pierwsze (ta sama co w skrypcie). */
@@ -61,66 +61,58 @@ export async function loadRailAmenities(leg: Leg): Promise<RailAmenities | null>
   if (pending) return pending;
 
   const promise = loadRailAmenitiesUncached(leg).then((result) => {
+    if (result === undefined || inflight.get(key) !== promise) return null;
     cache.set(key, result);
     if (cache.size > 500) {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);
     }
     return result;
-  });
-  inflight.set(key, promise);
-  void promise.finally(() => {
+  }).catch(() => null).finally(() => {
     if (inflight.get(key) === promise) inflight.delete(key);
   });
+  inflight.set(key, promise);
   return promise;
 }
 
-async function loadRailAmenitiesUncached(leg: Leg): Promise<RailAmenities | null> {
-  let result: RailAmenities | null = null;
-  try {
-    const db = await getNationalDb();
-    const tripId = leg.tripId?.startsWith('pl:') ? leg.tripId : null;
-    let row = tripId
-      ? await db.getFirstAsync<{ bits: number; numbers: string }>(
-          'SELECT bits, numbers FROM trip_amenities WHERE trip_id = ?',
-          tripId,
-        )
-      : null;
-    if (!row) {
-      const agency = leg.railAgency ?? '';
-      const numbers = trainNumberVariants(leg.trainNumber, leg.line);
-      if (agency && numbers.length > 0) {
-        const placeholders = numbers.map(() => '?').join(',');
-        row = await db.getFirstAsync<{ bits: number; numbers: string }>(
-          `SELECT a.bits AS bits, a.numbers AS numbers
-             FROM trip_amenities a JOIN trips t ON t.trip_id = a.trip_id
-            WHERE t.agency = ? AND t.train_number IN (${placeholders})
-            LIMIT 1`,
-          agency,
-          ...numbers,
-        );
-      }
+async function loadRailAmenitiesUncached(leg: Leg): Promise<RailAmenities | null | undefined> {
+  if (!(await hasNationalDb())) return undefined;
+  const db = await getNationalDb();
+  const tripId = leg.tripId?.startsWith('pl:') ? leg.tripId : null;
+  let row = tripId
+    ? await db.getFirstAsync<{ bits: number; numbers: string }>(
+        'SELECT bits, numbers FROM trip_amenities WHERE trip_id = ?',
+        tripId,
+      )
+    : null;
+  if (!row) {
+    const agency = leg.railAgency ?? '';
+    const numbers = trainNumberVariants(leg.trainNumber, leg.line);
+    if (agency && numbers.length > 0) {
+      const placeholders = numbers.map(() => '?').join(',');
+      row = await db.getFirstAsync<{ bits: number; numbers: string }>(
+        `SELECT a.bits AS bits, a.numbers AS numbers
+           FROM trip_amenities a JOIN trips t ON t.trip_id = a.trip_id
+          WHERE t.agency = ? AND t.train_number IN (${placeholders})
+          LIMIT 1`,
+        agency,
+        ...numbers,
+      );
     }
-    if (row) {
-      const counts: Partial<Record<RailAmenity, number>> = {};
-      if (row.numbers) {
-        const parsed: unknown = JSON.parse(row.numbers);
-        if (parsed && typeof parsed === 'object') {
-          for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-            if (AMENITY_SET.has(k) && typeof v === 'number' && v > 0) {
-              counts[k as RailAmenity] = v;
-            }
-          }
+  }
+  if (!row) return null;
+  const counts: Partial<Record<RailAmenity, number>> = {};
+  if (row.numbers) {
+    const parsed: unknown = JSON.parse(row.numbers);
+    if (parsed && typeof parsed === 'object') {
+      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+        if (AMENITY_SET.has(k) && typeof v === 'number' && v > 0) {
+          counts[k as RailAmenity] = v;
         }
       }
-      result = { keys: decodeAmenities(row.bits), counts };
     }
-  } catch {
-    // Baza kolejowa niedostępna (nie pobrana / stara wersja bez tabeli)
-    result = null;
   }
-
-  return result;
+  return { keys: decodeAmenities(row.bits), counts };
 }
 
 /** Czyści cache po podmianie bazy kolejowej. */
