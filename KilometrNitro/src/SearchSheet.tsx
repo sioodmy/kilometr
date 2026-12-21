@@ -34,7 +34,8 @@ import { Icon, placeIcon, type IconName } from './icons';
 import { Pressable } from './layout';
 import { RouteLineBadge } from './ConnectionVisuals';
 import { useStrings } from './locale';
-import { haptic, Reveal } from './Motion';
+import { haptic, KineticRail, Reveal } from './Motion';
+import { formatStopTitle } from './textFormat';
 
 const QUICK_CHIPS = 4;
 const PERSONAL_MAX = 4;
@@ -71,7 +72,7 @@ function suggestionIcon(item: Suggestion): { icon: IconName; bg: string; fg: str
 }
 
 function displayTitle(item: Suggestion) {
-  return item.kind === 'stop' ? item.title.toUpperCase() : item.title;
+  return formatStopTitle(item.title);
 }
 
 function cleanAddress(item: Suggestion, stopFallback: string) {
@@ -315,162 +316,163 @@ export function SearchSheet({
         <View ref={sheet} layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}
           style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge,
             maskedCorners: ['topLeft', 'topRight'] }}>
-          <View gestureRecognizers={[pan]} layout={{ alignItems: 'center', paddingTop: 12, paddingBottom: 10 }}>
+          <View gestureRecognizers={[pan]} layout={{ alignItems: 'center', paddingTop: 10, paddingBottom: 8 }}>
             <View layout={{ width: 36, height: 4 }} style={{ background: scheme.outlineVariant, cornerRadius: 2 }} />
           </View>
-          {originTitle && onChangeOrigin && (
-            <View layout={{ paddingHorizontal: 16, paddingBottom: 10 }}>
-              <Pressable label={s.search.originA11y(originTitle)} onPress={onChangeOrigin}
-                layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 8,
-                  paddingVertical: 6, borderWidth: 0.5 }}
-                style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
-                <View layout={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}
-                  style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-                  <Icon name="my-location" size={14} color={scheme.onPrimaryContainer} />
-                </View>
-                <Text fontSize={type.labelMedium.fontSize} fontWeight="bold" color={scheme.onSurfaceVariant}>{s.search.fromPrefix}</Text>
-                <Text fontSize={type.bodyMedium.fontSize} fontWeight="semibold" numberOfLines={1} layout={{ flex: 1 }}
-                  color={scheme.onSurface}>{originTitle}</Text>
-                <View layout={{ paddingHorizontal: 10, paddingVertical: 5 }}
-                  style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-                  <Text fontSize={type.labelSmall.fontSize} fontWeight="bold" color={scheme.onPrimaryContainer}>{s.search.change}</Text>
-                </View>
-              </Pressable>
-            </View>
-          )}
-          <View layout={{ paddingHorizontal: 16, paddingTop: 2, paddingBottom: 12 }}>
-            <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 58, paddingLeft: 6, paddingRight: 10, gap: 6,
-              borderWidth: 2 }}
-              style={{ background: scheme.surfaceContainerHigh, borderColor: focused ? scheme.primary : scheme.outlineVariant,
-                cornerRadius: shape.full }}>
-              <Pressable label={s.search.closeA11y} onPress={() => requestClose()}
-                layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-                style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
-                <Icon name="arrow-back" size={21} color={scheme.onSurface} />
-              </Pressable>
-              <TextInput ref={input} defaultValue={query} placeholder={placeholder}
-                onTextChanged={({ text }) => onQuery(text)} layout={{ minHeight: 52, flex: 1 }} />
-              {query ? (
-                <Pressable label={s.search.clearA11y} onPress={() => { input.current?.setText(''); onQuery(''); input.current?.focus(); }}
-                  layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-                  style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-                  <Icon name="close" size={17} color={scheme.onSurfaceVariant} />
-                </Pressable>
+          <View layout={{ paddingHorizontal: 16, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <Pressable label={s.search.closeA11y} onPress={() => requestClose()}
+              layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+              style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
+              <Icon name="arrow-back" size={20} color={scheme.onSurface} />
+            </Pressable>
+            <View layout={{ flex: 1, overflow: 'hidden' }}
+              style={{ background: scheme.surfaceContainerHigh, cornerRadius: 24, cornerCurve: 'continuous' }}>
+              {originTitle && onChangeOrigin ? (
+                <>
+                  <Pressable label={s.search.originA11y(formatStopTitle(originTitle))} onPress={onChangeOrigin}
+                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingLeft: 14, paddingRight: 12 }}>
+                    <View layout={{ width: 14, alignItems: 'center', justifyContent: 'center' }}>
+                      <View layout={{ width: 8, height: 8, borderWidth: 2 }}
+                        style={{ borderColor: scheme.primary, background: scheme.surfaceContainerHigh, cornerRadius: 4 }} />
+                    </View>
+                    <Text fontSize={13.5} fontWeight="medium" numberOfLines={1} layout={{ flex: 1 }}
+                      color={scheme.onSurfaceVariant}>{formatStopTitle(originTitle)}</Text>
+                    <Text fontSize={type.labelSmall.fontSize} fontWeight="semibold" color={scheme.primary}>
+                      {s.search.change}
+                    </Text>
+                  </Pressable>
+                  <View layout={{ height: 0.5, marginLeft: 38, marginRight: 12 }}
+                    style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
+                </>
               ) : null}
+              <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 50, paddingLeft: 14, paddingRight: 6, gap: 10 }}>
+                <View layout={{ width: 14, alignItems: 'center', justifyContent: 'center' }}>
+                  <View layout={{ width: 8, height: 8 }}
+                    style={{ background: scheme.primary, cornerRadius: 4 }} />
+                </View>
+                <TextInput ref={input} defaultValue={query} placeholder={placeholder}
+                  onTextChanged={({ text }) => onQuery(text)} layout={{ minHeight: 46, flex: 1 }} />
+                {query ? (
+                  <Pressable label={s.search.clearA11y}
+                    onPress={() => { input.current?.setText(''); onQuery(''); input.current?.focus(); }}
+                    layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+                    style={{ cornerRadius: shape.full }}>
+                    <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
+                  </Pressable>
+                ) : null}
+              </View>
+              <KineticRail active={loading && Boolean(trimmed)} height={2.5} />
             </View>
           </View>
           {!trimmed && savedQuick.length > 0 && (
-            <ScrollView layout={{ height: 52, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
-              <ScrollViewContent layout={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 6 }}>
-                {savedQuick.slice(0, QUICK_CHIPS).map((item) => (
-                  <Pressable key={item.id} label={s.search.savedA11y(item.title)} onPress={() => onSelect(item)}
-                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 42, paddingHorizontal: 14, borderWidth: 0.5 }}
-                    style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
-                    <Icon name={item.savedIcon ? placeIcon(item.savedIcon) : 'place'} size={14} color={scheme.primary} />
-                    <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" numberOfLines={1} color={scheme.onSurface}>{item.title}</Text>
-                  </Pressable>
-                ))}
+            <ScrollView layout={{ height: 48, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
+              <ScrollViewContent layout={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 4 }}>
+                {savedQuick.slice(0, QUICK_CHIPS).map((item) => {
+                  const tone = item.savedIcon ? placeIconTone(item.savedIcon) : { bg: 'primaryContainer', fg: 'onPrimaryContainer' } as const;
+                  return (
+                    <Pressable key={item.id} label={s.search.savedA11y(item.title)} onPress={() => onSelect(item)}
+                      layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 42, paddingHorizontal: 13 }}
+                      style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
+                      <Icon name={item.savedIcon ? placeIcon(item.savedIcon) : 'place'} size={15} color={scheme[tone.fg]} />
+                      <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" numberOfLines={1} color={scheme.onSurface}>{item.title}</Text>
+                    </Pressable>
+                  );
+                })}
               </ScrollViewContent>
             </ScrollView>
           )}
           <ScrollView layout={{ flex: 1 }}>
-            <ScrollViewContent layout={{ paddingHorizontal: 16, paddingTop: 18, paddingBottom: focused ? 16 : 28 + insets.bottom, gap: 3 }}>
+            <ScrollViewContent layout={{ paddingHorizontal: 16, paddingTop: 10, paddingBottom: focused ? 16 : 28 + insets.bottom, gap: 2 }}>
               {rows.map((row, index) => {
                 if (row.type === 'header') {
                   return (
-                    <Text key={row.label} fontSize={11.5} fontWeight="bold" color={scheme.onSurfaceVariant}
-                      layout={{ marginTop: 8, marginBottom: 4, paddingHorizontal: 10 }}>{row.label.toUpperCase()}</Text>
+                    <Text key={row.label} fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}
+                      layout={{ marginTop: 10, marginBottom: 4, paddingHorizontal: 10 }}>{row.label}</Text>
                   );
                 }
                 if (row.type === 'liveMap') {
                   return (
-                    <Reveal key="live-map" index={index} y={10}>
-                    <Pressable label={s.search.pickOnLiveMap} onPress={() => { requestClose(true); onOpenLiveMap?.(); }}
-                      layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 66, paddingHorizontal: 14,
-                        paddingVertical: 12, borderWidth: 0.5, marginTop: 4 }}
-                      style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: 24 }}>
-                      <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-                        style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-                        <Icon name="map" size={20} color={scheme.onPrimaryContainer} />
-                      </View>
-                      <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-                        <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>
-                          {s.search.pickOnLiveMap}
-                        </Text>
-                        <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>
-                          {s.search.pickOnLiveMapSub}
-                        </Text>
-                      </View>
-                      <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
-                    </Pressable>
+                    <Reveal key="live-map" index={index} y={8}>
+                      <Pressable label={s.search.pickOnLiveMap} onPress={() => { requestClose(true); onOpenLiveMap?.(); }}
+                        layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingHorizontal: 14,
+                          paddingVertical: 10, marginTop: 2 }}
+                        style={{ background: scheme.surfaceContainer, cornerRadius: 22, cornerCurve: 'continuous' }}>
+                        <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}
+                          style={{ background: scheme.primaryContainer, cornerRadius: 13, cornerCurve: 'continuous' }}>
+                          <Icon name="map" size={19} color={scheme.onPrimaryContainer} />
+                        </View>
+                        <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
+                          <Text fontSize={15} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>
+                            {s.search.pickOnLiveMap}
+                          </Text>
+                          <Text fontSize={12.5} numberOfLines={1} color={scheme.onSurfaceVariant}>
+                            {s.search.pickOnLiveMapSub}
+                          </Text>
+                        </View>
+                        <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
+                      </Pressable>
                     </Reveal>
                   );
                 }
                 if (row.type === 'line') {
                   return (
-                    <Reveal key={row.line.routeId} index={index} y={10}>
-                    <Pressable label={s.lineTimetable.open(row.line.shortName)}
-                      onPress={() => onSelectLine?.(row.line)}
-                      layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 66, paddingHorizontal: 14,
-                        paddingVertical: 12 }}
-                      style={{ background: scheme.surfaceContainer, cornerRadius: 16 }}>
-                      <RouteLineBadge leg={{ mode: row.line.mode, line: row.line.shortName }} />
-                      <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-                        <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>
-                          {s.lineTimetable.line(row.line.shortName)}
-                        </Text>
-                        <Text fontSize={type.bodySmall.fontSize} numberOfLines={2} color={scheme.onSurfaceVariant}>
-                          {row.line.longName || s.lineTimetable.searchHint}
-                        </Text>
-                      </View>
-                      <Icon name="chevron-right" size={18} />
-                    </Pressable>
+                    <Reveal key={row.line.routeId} index={index} y={8}>
+                      <Pressable label={s.lineTimetable.open(row.line.shortName)}
+                        onPress={() => onSelectLine?.(row.line)}
+                        layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingHorizontal: 14,
+                          paddingVertical: 10 }}
+                        style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
+                        <RouteLineBadge leg={{ mode: row.line.mode, line: row.line.shortName }} />
+                        <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
+                          <Text fontSize={15} fontWeight="bold" color={scheme.onSurface}>
+                            {s.lineTimetable.line(row.line.shortName)}
+                          </Text>
+                          <Text fontSize={12.5} numberOfLines={1} color={scheme.onSurfaceVariant}>
+                            {formatStopTitle(row.line.longName || s.lineTimetable.searchHint)}
+                          </Text>
+                        </View>
+                        <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
+                      </Pressable>
                     </Reveal>
                   );
                 }
                 const meta = suggestionIcon(row.item);
-                const address = cleanAddress(row.item, s.suggestion.stopFallback);
+                const address = formatStopTitle(cleanAddress(row.item, s.suggestion.stopFallback));
                 const distance = row.item.distanceM != null ? formatDistance(row.item.distanceM) : '';
                 return (
-                  <Reveal key={row.item.id} index={index} y={10}>
-                  <Pressable label={displayTitle(row.item)} onPress={() => onSelect(row.item)}
-                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 74, paddingHorizontal: 14,
-                      paddingVertical: 13 }}
-                    style={{
-                      background: row.prominent ? scheme.secondaryContainer : scheme.surfaceContainer,
-                      cornerRadius: row.first || row.last ? 24 : 6,
-                      maskedCorners: row.first && row.last ? undefined
-                        : row.first ? ['topLeft', 'topRight']
-                          : row.last ? ['bottomLeft', 'bottomRight']
-                            : ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'],
-                    }}>
-                    <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-                      style={{ background: row.prominent ? scheme.primaryContainer : meta.bg, cornerRadius: 16 }}>
-                      <Icon name={meta.icon} size={20} color={row.prominent ? scheme.onPrimaryContainer : meta.fg} />
-                    </View>
-                    <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text fontSize={16} lineHeight={21} fontWeight={row.prominent ? "bold" : "semibold"} numberOfLines={2}
-                        color={row.prominent ? scheme.onSecondaryContainer : scheme.onSurface}>{displayTitle(row.item)}</Text>
-                      {address ? (
-                        <Text fontSize={type.bodySmall.fontSize} numberOfLines={2}
-                          color={row.prominent ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>{address}</Text>
-                      ) : null}
-                    </View>
-                    {distance ? (
-                      <View layout={{ paddingHorizontal: 9, paddingVertical: 4 }}
-                        style={{ background: row.prominent ? scheme.surfaceContainerLow : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-                        <Text fontSize={type.labelSmall.fontSize} fontWeight="bold" color={row.prominent ? scheme.onSurface : scheme.onSurfaceVariant}>{distance}</Text>
+                  <Reveal key={row.item.id} index={index} y={8}>
+                    <Pressable label={displayTitle(row.item)} onPress={() => onSelect(row.item)}
+                      layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingHorizontal: 14,
+                        paddingVertical: 11 }}
+                      style={{
+                        background: row.prominent ? scheme.secondaryContainer : scheme.surfaceContainer,
+                        cornerRadius: row.first || row.last ? 22 : 6,
+                        cornerCurve: 'continuous',
+                        maskedCorners: row.first && row.last ? undefined
+                          : row.first ? ['topLeft', 'topRight']
+                            : row.last ? ['bottomLeft', 'bottomRight']
+                              : ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'],
+                      }}>
+                      <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                        style={{ background: row.prominent ? scheme.primaryContainer : meta.bg, cornerRadius: 13, cornerCurve: 'continuous' }}>
+                        <Icon name={meta.icon} size={18} color={row.prominent ? scheme.onPrimaryContainer : meta.fg} />
                       </View>
-                    ) : null}
-                  </Pressable>
+                      <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
+                        <Text fontSize={15.5} lineHeight={20} fontWeight={row.prominent ? 'bold' : 'semibold'} numberOfLines={2}
+                          color={row.prominent ? scheme.onSecondaryContainer : scheme.onSurface}>{displayTitle(row.item)}</Text>
+                        {address ? (
+                          <Text fontSize={12.5} numberOfLines={1}
+                            color={row.prominent ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>{address}</Text>
+                        ) : null}
+                      </View>
+                      {distance ? (
+                        <Text fontSize={12} fontWeight="semibold"
+                          color={row.prominent ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>{distance}</Text>
+                      ) : null}
+                    </Pressable>
                   </Reveal>
                 );
               })}
-              {loading && trimmed && rows.length > 0 && (
-                <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant} layout={{ padding: 12 }}>
-                  {s.search.searching(s.city.loc(targetCity ?? cityId))}
-                </Text>
-              )}
               {error && (
                 <Text fontSize={type.bodySmall.fontSize} color={scheme.error} layout={{ padding: 12 }}>{s.search.errorHint}</Text>
               )}

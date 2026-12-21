@@ -10,6 +10,7 @@ import { liveStopTitle } from './LiveMapBoards';
 import { Icon, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
+import { formatStopTitle } from './textFormat';
 
 export type LiveModeFilter = 'all' | 'tram' | 'bus' | 'train';
 
@@ -22,14 +23,20 @@ export function matchesLiveMode(mode: LegMode, filter: LiveModeFilter) {
     (filter === 'train' && (mode === 'subway' || mode === 'cable'));
 }
 
-function MapChip({ title, icon, active, onPress }: { title: string; icon: IconName; active: boolean; onPress: () => void }) {
+function LayerTile({ title, icon, active, onPress }: { title: string; icon: IconName; active: boolean; onPress: () => void }) {
   const color = active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
   return (
     <Pressable label={title} selected={active} haptic="selection" onPress={onPress}
-      layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 12, borderWidth: 0.5 }}
-      style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
-      <Icon name={icon} size={16} color={color} />
-      <Text fontSize={type.labelMedium.fontSize} color={color} fontWeight={active ? 'bold' : 'medium'}>{title}</Text>
+      layout={{ width: '46%', flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, paddingHorizontal: 12 }}
+      style={{
+        background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh,
+        cornerRadius: 16,
+        cornerCurve: 'continuous',
+      }}>
+      <Icon name={icon} size={17} color={color} />
+      <Text fontSize={13} color={color} fontWeight={active ? 'bold' : 'medium'} numberOfLines={1} layout={{ flex: 1 }}>
+        {title}
+      </Text>
     </Pressable>
   );
 }
@@ -91,84 +98,134 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
 
   return (
     <View layout={{ gap: 8 }}>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <IconButton icon="arrow-back" label={s.backA11y} onPress={searchOpen ? closeSearch : onBack} />
+      <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingHorizontal: 4, gap: 2 }}
+        style={{
+          background: scheme.surfaceContainer,
+          cornerRadius: shape.full,
+          boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 18, color: '#00000055' }],
+        }}>
+        <IconButton grouped icon="arrow-back" label={s.backA11y} onPress={searchOpen ? closeSearch : onBack} />
         {searchOpen ? (
-          <View layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, borderWidth: 1 }}
-            style={{ background: scheme.surfaceContainer, borderColor: scheme.primary, cornerRadius: shape.full }}>
+          <>
             <TextInput ref={input} placeholder={s.searchPlaceholder} onTextChanged={({ text }) => setQuery(text)}
-              layout={{ flex: 1, minHeight: 48 }} />
-            <IconButton icon="close" label={s.clearSearchA11y} onPress={() => { input.current?.setText(''); setQuery(''); }} />
-          </View>
+              layout={{ flex: 1, minHeight: 46 }} />
+            <IconButton grouped icon="close" label={s.clearSearchA11y}
+              onPress={() => { input.current?.setText(''); setQuery(''); }} />
+          </>
         ) : (
-          <Pressable layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingHorizontal: 14, gap: 8 }}
-            style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }} label={s.searchA11y}
-            onPress={() => { setLayersOpen(false); setSearchOpen(true); }}>
-            <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>{s.title}</Text>
-              <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>
-                {waiting ? s.loadingVehicles : s.vehiclesCount(visibleCount)}
+          <>
+            <Pressable layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', minHeight: 46, paddingHorizontal: 6, gap: 8 }}
+              label={s.searchA11y}
+              onPress={() => { setLayersOpen(false); setSearchOpen(true); }}>
+              <Icon name="search" size={18} color={scheme.onSurfaceVariant} />
+              <Text fontSize={14} fontWeight="medium" color={scheme.onSurface} numberOfLines={1} layout={{ flex: 1 }}>
+                {s.title}
               </Text>
-            </View>
-            <Icon name="search" color={scheme.primary} />
-          </Pressable>
+              <Text fontSize={12} fontWeight="semibold" color={scheme.onSurfaceVariant} numberOfLines={1}>
+                {waiting ? s.loadingVehicles : String(visibleCount)}
+              </Text>
+            </Pressable>
+            <IconButton grouped icon="layers" selected={layersOpen} label={map.layers}
+              onPress={() => setLayersOpen(!layersOpen)} />
+          </>
         )}
-        {!searchOpen && <IconButton icon="layers" selected={layersOpen} label={map.layers}
-          onPress={() => setLayersOpen(!layersOpen)} />}
       </View>
+
       {searchOpen && q ? (
-        <ScrollView layout={{ height: Math.min(244, Math.max(50, (lineResults.length + stopResults.length) * 44 + 48)), flexGrow: 0 }}
-          style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}>
-          <ScrollViewContent layout={{ paddingHorizontal: 10, paddingVertical: 6 }}>
-            {!!lineResults.length && <Text fontSize={type.labelMedium.fontSize} color={scheme.onSurfaceVariant}>{s.searchLinesHeader}</Text>}
-            {lineResults.map((item) => (
-              <Pressable key={item.line} label={item.line} onPress={() => { closeSearch(); onLine(item.line); }}
-                layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <RouteLineBadge leg={item} compact />
-                <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.vehiclesCount(item.count)}</Text>
-              </Pressable>
-            ))}
-            {!!stopResults.length && <Text fontSize={type.labelMedium.fontSize} color={scheme.onSurfaceVariant}>{s.searchStopsHeader}</Text>}
-            {stopResults.map((stop) => (
-              <Pressable key={stop.id} label={liveStopTitle(stop)} onPress={() => { closeSearch(); onStop(stop.id); }}
-                layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <RouteLineBadge leg={{ mode: stop.mode }} compact />
-                <Text color={scheme.onSurface} numberOfLines={1}>{liveStopTitle(stop)}</Text>
-              </Pressable>
-            ))}
-            {!lineResults.length && !stopResults.length && <Text color={scheme.onSurfaceVariant}>{s.searchNoResults}</Text>}
-          </ScrollViewContent>
-        </ScrollView>
+        <View layout={{ overflow: 'hidden' }}
+          style={{
+            background: scheme.surfaceContainer,
+            cornerRadius: 22,
+            cornerCurve: 'continuous',
+            boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 20, color: '#00000055' }],
+          }}>
+          <ScrollView layout={{ height: Math.min(256, Math.max(54, (lineResults.length + stopResults.length) * 46 + 48)), flexGrow: 0 }}>
+            <ScrollViewContent layout={{ paddingHorizontal: 12, paddingVertical: 8, gap: 2 }}>
+              {!!lineResults.length && (
+                <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}
+                  layout={{ paddingVertical: 4 }}>{s.searchLinesHeader}</Text>
+              )}
+              {lineResults.map((item) => (
+                <Pressable key={item.line} label={item.line} onPress={() => { closeSearch(); onLine(item.line); }}
+                  layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <RouteLineBadge leg={item} compact />
+                  <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.vehiclesCount(item.count)}</Text>
+                </Pressable>
+              ))}
+              {!!stopResults.length && (
+                <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}
+                  layout={{ paddingVertical: 4 }}>{s.searchStopsHeader}</Text>
+              )}
+              {stopResults.map((stop) => {
+                const title = formatStopTitle(liveStopTitle(stop));
+                return (
+                  <Pressable key={stop.id} label={title} onPress={() => { closeSearch(); onStop(stop.id); }}
+                    layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <RouteLineBadge leg={{ mode: stop.mode }} compact />
+                    <Text color={scheme.onSurface} fontSize={14} numberOfLines={1} layout={{ flex: 1 }}>{title}</Text>
+                  </Pressable>
+                );
+              })}
+              {!lineResults.length && !stopResults.length && (
+                <Text color={scheme.onSurfaceVariant} layout={{ paddingVertical: 8 }}>{s.searchNoResults}</Text>
+              )}
+            </ScrollViewContent>
+          </ScrollView>
+        </View>
       ) : !searchOpen && (
         <View layout={{ gap: 8 }}>
-          <View layout={{ flexDirection: 'row', gap: 4, padding: 4, alignSelf: line ? 'flex-start' : 'stretch' }}
-            style={{ background: scheme.surfaceContainer, cornerRadius: 24 }}>
-            {line ? <MapChip title={line} icon="close" active onPress={() => onMode('all')} /> : null}
-            {!line && modeFilters.map((entry) => {
+          <View layout={{ flexDirection: 'row', gap: 3, padding: 3, alignSelf: line ? 'flex-start' : 'stretch' }}
+            style={{
+              background: scheme.surfaceContainer,
+              cornerRadius: shape.full,
+              boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 14, color: '#00000044' }],
+            }}>
+            {line ? (
+              <Pressable label={line} selected haptic="selection" onPress={() => onMode('all')}
+                layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: 14 }}
+                style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
+                <Icon name="close" size={16} color={scheme.onPrimaryContainer} />
+                <Text fontSize={13} fontWeight="bold" color={scheme.onPrimaryContainer}>{line}</Text>
+              </Pressable>
+            ) : modeFilters.map((entry) => {
               const count = vehicles.filter((vehicle) => matchesLiveMode(vehicle.type, entry.mode)).length;
               if (!count && entry.mode !== 'all' && entry.mode !== mode) return null;
               const active = mode === entry.mode && !line;
               const color = active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
-              return <Pressable key={entry.mode} label={entry.title + ', ' + s.vehiclesCount(count)}
-                selected={active} haptic="selection" onPress={() => onMode(entry.mode)}
-                layout={{ flex: 1, flexDirection: 'row', minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 5 }}
-                style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: 20 }}>
-                {entry.mode !== 'all' && <Icon name={entry.icon} size={18} color={color} />}
-                <Text fontSize={12} numberOfLines={1} color={color} fontWeight="bold">
-                  {entry.mode === 'all' ? entry.title : String(count)}
-                </Text>
-              </Pressable>;
+              return (
+                <Pressable key={entry.mode} label={entry.title + ', ' + s.vehiclesCount(count)}
+                  selected={active} haptic="selection" onPress={() => onMode(entry.mode)}
+                  layout={{ flex: 1, flexDirection: 'row', minHeight: 40, alignItems: 'center', justifyContent: 'center', gap: 5 }}
+                  style={{ background: active ? scheme.primaryContainer : undefined, cornerRadius: shape.full }}>
+                  {entry.mode !== 'all' && <Icon name={entry.icon} size={17} color={color} />}
+                  <Text fontSize={12.5} numberOfLines={1} color={color} fontWeight="bold">
+                    {entry.mode === 'all' ? entry.title : String(count)}
+                  </Text>
+                </Pressable>
+              );
             })}
           </View>
-          {layersOpen && <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, padding: 8 }}
-            style={{ background: scheme.surfaceContainer, cornerRadius: 22 }}>
-            {layers.map(({ title, icon, active, toggle }) => <MapChip key={title} title={title} icon={icon} active={active} onPress={toggle} />)}
-          </View>}
+          {layersOpen && (
+            <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, padding: 10 }}
+              style={{
+                background: scheme.surfaceContainer,
+                cornerRadius: 22,
+                cornerCurve: 'continuous',
+                boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 20, color: '#00000055' }],
+              }}>
+              {layers.map(({ title, icon, active, toggle }) => (
+                <LayerTile key={title} title={title} icon={icon} active={active} onPress={toggle} />
+              ))}
+            </View>
+          )}
         </View>
       )}
-      {offline && <View layout={{ padding: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.medium }}>
-        <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.offlineTilesNote}</Text>
-      </View>}
+      {offline && (
+        <View layout={{ paddingHorizontal: 12, paddingVertical: 8 }}
+          style={{ background: scheme.surfaceContainer, cornerRadius: 16 }}>
+          <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.offlineTilesNote}</Text>
+        </View>
+      )}
     </View>
   );
 }

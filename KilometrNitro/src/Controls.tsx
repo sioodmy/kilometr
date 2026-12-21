@@ -1,17 +1,26 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
 import { SystemPreferences } from 'app-systempreferences';
-import { Text, View, type ViewRef } from 'nitro-ui-renderer';
+import { GestureRecognizerState, PanGestureRecognizer, Text, View, type ViewRef } from 'nitro-ui-renderer';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { Icon, type IconName } from './icons';
 import { Pressable } from './layout';
 import { useStrings } from './locale';
-import { useValuePop, type HapticStyle } from './Motion';
+import { haptic, KineticRail, useValuePop, type HapticStyle } from './Motion';
 
-export function Card({ children, gap = 14, padding = 20 }: { children: ReactNode; gap?: number; padding?: number }) {
+export function Card({ children, gap = 14, padding = 20, elevated = false }: {
+  children: ReactNode;
+  gap?: number;
+  padding?: number;
+  elevated?: boolean;
+}) {
   return (
     <View layout={{ padding, gap }}
-      style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge }}>
+      style={{
+        background: elevated ? scheme.surfaceContainer : scheme.surfaceContainerLow,
+        cornerRadius: shape.extraLarge,
+        cornerCurve: 'continuous',
+      }}>
       {children}
     </View>
   );
@@ -63,38 +72,131 @@ export function Button({ title, icon, onPress, variant = 'tonal', disabled = fal
   );
 }
 
-export function Stepper({ label, value, onMinus, onPlus, minusDisabled, plusDisabled }: {
+export function TactileSlider({ label, value, min, max, step, formatValue, onChange, disabled = false }: {
   label: string;
-  value: string;
-  onMinus: () => void;
-  onPlus: () => void;
-  minusDisabled?: boolean;
-  plusDisabled?: boolean;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  formatValue: (value: number) => string;
+  onChange: (next: number) => void;
+  disabled?: boolean;
 }) {
   const s = useStrings();
+  const trackRef = useRef<ViewRef>(null);
   const direction = useRef(1);
-  const valueRef = useValuePop(value, 'x', direction.current);
+  const latest = useRef({ value, min, max, step, disabled, onChange });
+  latest.current = { value, min, max, step, disabled, onChange };
+  const valueText = formatValue(value);
+  const valueRef = useValuePop(valueText, 'x', direction.current);
+  const span = Math.max(step, max - min);
+  const ratio = Math.max(0, Math.min(1, (value - min) / span));
+  const stepCount = Math.round((max - min) / step);
+  const showTicks = stepCount > 0 && stepCount <= 8;
+
+  const pan = useMemo(() => {
+    const gesture = new PanGestureRecognizer();
+    let startRatio = 0;
+    let lastValue = 0;
+    let trackWidth = 220;
+    gesture.onPan = (recognizer, view) => {
+      const state = latest.current;
+      if (state.disabled) return;
+      if (recognizer.state === GestureRecognizerState.Began) {
+        const range = Math.max(state.step, state.max - state.min);
+        startRatio = (state.value - state.min) / range;
+        lastValue = state.value;
+        trackWidth = Math.max(80, (trackRef.current?.getFrame().width || view.getFrame().width || 220) - 22);
+      }
+      if (recognizer.state === GestureRecognizerState.Changed) {
+        const dx = recognizer.translation(view).x;
+        const nextRatio = Math.max(0, Math.min(1, startRatio + dx / trackWidth));
+        const raw = state.min + nextRatio * (state.max - state.min);
+        const snapped = Math.min(state.max, Math.max(state.min, state.min + Math.round((raw - state.min) / state.step) * state.step));
+        if (snapped !== lastValue) {
+          direction.current = snapped >= lastValue ? 1 : -1;
+          lastValue = snapped;
+          haptic('selection');
+          state.onChange(snapped);
+        }
+      }
+    };
+    return gesture;
+  }, []);
+
+  const stepBy = (delta: number) => {
+    const next = Math.min(max, Math.max(min, value + delta * step));
+    if (next === value) return;
+    direction.current = delta;
+    onChange(next);
+  };
+
   return (
-    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4 }}
-      style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}>
-      <Pressable label={s.settings.decrease(label)} haptic="selection"
-        onPress={() => { direction.current = -1; onMinus(); }} disabled={minusDisabled}
-        layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
-        style={{ background: minusDisabled ? scheme.surfaceContainerHigh : scheme.secondaryContainer,
-          cornerRadius: shape.medium, opacity: minusDisabled ? 0.6 : 1 }}>
-        <Icon name="remove" size={18} color={minusDisabled ? scheme.outline : scheme.onSecondaryContainer} />
-      </Pressable>
-      <View ref={valueRef} layout={{ flex: 1, minWidth: 0, paddingHorizontal: 4 }}>
-        <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" textAlign="center" numberOfLines={1}
-          color={scheme.onSurface}>{value}</Text>
+    <View layout={{ gap: 8 }} style={{ opacity: disabled ? 0.5 : 1 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <Text fontSize={type.bodyLarge.fontSize} fontWeight="medium" color={scheme.onSurface} layout={{ flex: 1 }}>
+          {label}
+        </Text>
+        <View ref={valueRef} layout={{ paddingHorizontal: 11, paddingVertical: 4 }}
+          style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
+          <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.onPrimaryContainer}>
+            {valueText}
+          </Text>
+        </View>
       </View>
-      <Pressable label={s.settings.increase(label)} haptic="selection"
-        onPress={() => { direction.current = 1; onPlus(); }} disabled={plusDisabled}
-        layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
-        style={{ background: plusDisabled ? scheme.surfaceContainerHigh : scheme.secondaryContainer,
-          cornerRadius: shape.medium, opacity: plusDisabled ? 0.6 : 1 }}>
-        <Icon name="add" size={18} color={plusDisabled ? scheme.outline : scheme.onSecondaryContainer} />
-      </Pressable>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <Pressable label={s.settings.decrease(label)} haptic="selection" disabled={disabled || value <= min}
+          onPress={() => stepBy(-1)}
+          layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+          style={{ opacity: disabled || value <= min ? 0.35 : 1 }}>
+          <View layout={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+            <Icon name="remove" size={16} color={scheme.onSurface} />
+          </View>
+        </Pressable>
+        <View ref={trackRef} gestureRecognizers={[pan]}
+          layout={{ flex: 1, height: 44, justifyContent: 'center', paddingHorizontal: 11 }}>
+          <View layout={{ height: 6, width: '100%' }}
+            style={{ background: scheme.surfaceContainerHighest, cornerRadius: shape.full }}>
+            <View layout={{ height: 6, width: `${Math.round(ratio * 100)}%` }}
+              style={{ background: scheme.primary, cornerRadius: shape.full }} />
+            {showTicks && (
+              <View layout={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0,
+                flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 2 }}>
+                {Array.from({ length: stepCount + 1 }, (_, index) => (
+                  <View key={index} layout={{ width: 3, height: 3 }}
+                    style={{
+                      background: index / stepCount <= ratio ? scheme.onPrimary : scheme.outline,
+                      opacity: index / stepCount <= ratio ? 0.55 : 0.45,
+                      cornerRadius: 1.5,
+                    }} />
+                ))}
+              </View>
+            )}
+          </View>
+          <View layout={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0,
+            justifyContent: 'center', paddingHorizontal: 11 }} isUserInteractionEnabled={false}>
+            <View layout={{ width: `${Math.round(ratio * 100)}%`, flexDirection: 'row', justifyContent: 'flex-end' }}>
+              <View layout={{ width: 22, height: 22, marginRight: -11, borderWidth: 2.5 }}
+                style={{
+                  background: scheme.primary,
+                  borderColor: scheme.surface,
+                  cornerRadius: shape.full,
+                  boxShadow: [{ offsetX: 0, offsetY: 2, blurRadius: 6, color: '#00000055' }],
+                }} />
+            </View>
+          </View>
+        </View>
+        <Pressable label={s.settings.increase(label)} haptic="selection" disabled={disabled || value >= max}
+          onPress={() => stepBy(1)}
+          layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+          style={{ opacity: disabled || value >= max ? 0.35 : 1 }}>
+          <View layout={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+            <Icon name="add" size={16} color={scheme.onSurface} />
+          </View>
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -163,12 +265,28 @@ export function ToggleRow({ icon, title, hint, value, onChange, disabled = false
   );
 }
 
-export function ProgressBar({ progress }: { progress: number }) {
+export function ProgressBar({ progress, indeterminate = false }: { progress: number; indeterminate?: boolean }) {
+  if (indeterminate) {
+    return (
+      <View layout={{ height: 6, overflow: 'hidden' }}
+        style={{ background: scheme.surfaceContainerHighest, cornerRadius: shape.full }}>
+        <KineticRail active height={6} />
+      </View>
+    );
+  }
   return (
-    <View layout={{ height: 8, overflow: 'hidden' }}
+    <View layout={{ height: 6, overflow: 'hidden' }}
       style={{ background: scheme.surfaceContainerHighest, cornerRadius: shape.full }}>
-      <View layout={{ height: '100%', width: `${Math.round(Math.max(0.02, Math.min(1, progress)) * 100)}%` }}
-        style={{ background: scheme.primary, cornerRadius: shape.full }} />
+      <View layout={{ height: '100%', width: `${Math.round(Math.max(0.03, Math.min(1, progress)) * 100)}%` }}
+        style={{
+          cornerRadius: shape.full,
+          background: {
+            type: 'linear-gradient',
+            colors: [scheme.primaryContainer, scheme.primary],
+            start: { x: 0, y: 0.5 },
+            end: { x: 1, y: 0.5 },
+          },
+        }} />
     </View>
   );
 }

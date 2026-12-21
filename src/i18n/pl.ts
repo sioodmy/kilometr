@@ -1548,6 +1548,13 @@ export const pl = {
     openErrorBody: 'Sprawdź połączenie i spróbuj ponownie.',
   },
   settings: {
+    offlineTimetableShort: 'Rozkład',
+    offlineMapShort: 'Mapa',
+    offlineRailShort: 'Kolej',
+    offlineReadyShort: 'Gotowe',
+    offlineMissingShort: 'Pobierz',
+    storageSummaryTitle: 'Pamięć lokalna',
+    languageShort: 'Język',
     planningTitle: 'Planowanie podróży',
     offlineTitle: 'Rozkład i mapy',
     notificationsSummary: 'Śledzenie podróży i alerty',
@@ -1913,6 +1920,11 @@ export const pl = {
     skipTimetable: 'Pomiń, pobiorę rozkład później',
   },
   news: {
+    allLinesChip: 'Wszystkie linie',
+    activeSummary: (n: number) =>
+      n === 1 ? '1 aktywne utrudnienie' : isFew(n) ? `${n} aktywne utrudnienia` : `${n} aktywnych utrudnień`,
+    detourCorridorTitle: 'Schemat objazdu',
+    skippedStopsShort: 'Pominięte',
     chip: 'Utrudnienia',
     fetchFail: 'Nie udało się pobrać aktualności. Sprawdź internet i spróbuj ponownie.',
     title: 'Aktualności',
@@ -2069,6 +2081,8 @@ export const pl = {
     untitled: '(bez tytułu)',
   },
   map: {
+    expandHeroA11y: 'Rozwiń lub zwiń podgląd mapy',
+    focusApproachA11y: 'Pokaż trasę dojazdu pojazdu',
     title: 'Mapa trasy',
     stagesTitle: 'Etapy podróży',
     showWholeRoute: 'Cała trasa',
@@ -2271,6 +2285,10 @@ export const pl = {
       `Pobierz rozkład dla ${city}, aby szukać przystanków i adresów.`,
   },
   places: {
+    previewCaption: 'Podgląd na ekranie głównym',
+    presetsTitle: 'Szybkie szablony',
+    useCurrentLocation: 'Użyj obecnej lokalizacji',
+    useCurrentLocationSub: 'Zapisz miejsce, w którym teraz jesteś',
     editAction: 'Edytuj',
     editA11y: (name: string) => `Edytuj miejsce: ${name}`,
     removeA11y: (name: string) => `Usuń miejsce: ${name}`,

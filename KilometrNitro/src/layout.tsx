@@ -26,12 +26,13 @@ export function SheetHandle() {
   );
 }
 
-export function Page({ children, standalone = false, horizontal = 16, gap = 14, top = 10, onScroll, scrollRef }: {
+export function Page({ children, standalone = false, horizontal = 16, gap = 14, top = 10, bottom, onScroll, scrollRef }: {
   children: ReactNode;
   standalone?: boolean;
   horizontal?: number;
   gap?: number;
   top?: number;
+  bottom?: number;
   onScroll?: (event: ScrollEvent) => void;
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
 }) {
@@ -44,7 +45,7 @@ export function Page({ children, standalone = false, horizontal = 16, gap = 14, 
       <ScrollViewContent
         layout={{
           paddingTop: (standalone ? insets.top : 0) + top,
-          paddingBottom: Math.max(insets.bottom, keyboard) + 32,
+          paddingBottom: bottom !== undefined ? Math.max(bottom, keyboard + 24) : Math.max(insets.bottom, keyboard) + 32,
           paddingLeft: insets.left + horizontal,
           paddingRight: insets.right + horizontal,
           gap,

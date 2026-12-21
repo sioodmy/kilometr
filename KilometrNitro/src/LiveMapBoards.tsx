@@ -12,6 +12,7 @@ import { Icon, modeIcons } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
 import { useEntrance } from './Motion';
+import { formatStopTitle } from './textFormat';
 
 function useDelayStatus() {
   const { liveMap: s } = useStrings();
@@ -65,9 +66,14 @@ function Board({ title, badge, subtitle, color, distance, rows, empty, onClose, 
   const entrance = useEntrance(0, 14);
   const height = liveBoardListHeight(rows.length, !!section, size.expanded, size.windowHeight);
   return (
-    <View ref={entrance} layout={{ paddingHorizontal: 18, paddingBottom: Math.max(size.bottomInset, 16) + 4, gap: 8, borderWidth: 0.5 }}
-      style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge,
-        maskedCorners: ['topLeft', 'topRight'] }}>
+    <View ref={entrance} layout={{ paddingHorizontal: 16, paddingBottom: Math.max(size.bottomInset, 14) + 4, gap: 8 }}
+      style={{
+        background: scheme.surfaceContainerLow,
+        cornerRadius: 28,
+        cornerCurve: 'continuous',
+        maskedCorners: ['topLeft', 'topRight'],
+        boxShadow: [{ offsetX: 0, offsetY: -6, blurRadius: 22, color: '#00000055' }],
+      }}>
       <Pressable label={s.toggleSheetA11y} selected={size.expanded} onPress={size.onToggle}
         layout={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
         <View layout={{ width: 36, height: 4 }} style={{ background: scheme.outline, opacity: 0.45, cornerRadius: shape.full }} />
@@ -123,7 +129,9 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
         {index > 0 && <RowDivider />}
         <RouteLineBadge leg={item} cityId={cityId} />
         <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurface} fontWeight="semibold" numberOfLines={1}>{item.headsign}</Text>
+          <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurface} fontWeight="semibold" numberOfLines={1}>
+            {formatStopTitle(item.headsign)}
+          </Text>
           <Text fontSize={type.labelSmall.fontSize} color={delay.color} numberOfLines={1}>{delay.text} · {time}</Text>
         </View>
         <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={delay.color}>{countdown}</Text>
@@ -137,7 +145,7 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
           onPress={() => onVehicle(vehicleId)}>{info}</Pressable>
       : <View key={key} layout={layout}>{info}</View>;
   });
-  return <Board title={liveStopTitle(stop)} badge={
+  return <Board title={formatStopTitle(liveStopTitle(stop))} badge={
     <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
       style={{ background: stop.bg, cornerRadius: 15 }}>
       <Icon name={modeIcons[stop.mode]} color={stop.fg} />
@@ -181,7 +189,7 @@ export function LiveVehicleBoard({ vehicle, direction, nextStops, now, onStop, o
         <View layout={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           {index > 0 && <RowDivider />}
           <Text layout={{ flex: 1, minWidth: 0 }} color={color} fontSize={type.bodyMedium.fontSize}
-            fontWeight={stop.isNext ? 'bold' : 'regular'} numberOfLines={1}>{stop.stopName}</Text>
+            fontWeight={stop.isNext ? 'bold' : 'regular'} numberOfLines={1}>{formatStopTitle(stop.stopName)}</Text>
           <Text fontSize={type.labelMedium.fontSize} color={scheme.onSurfaceVariant}>{time}</Text>
           <Text layout={{ minWidth: 50 }} textAlign="end" fontSize={type.labelMedium.fontSize}
             fontWeight="bold" color={color}>{countdown}</Text>
@@ -189,7 +197,7 @@ export function LiveVehicleBoard({ vehicle, direction, nextStops, now, onStop, o
       </Pressable>
     );
   });
-  return <Board title={direction ? s.vehicleTowards(direction) : vehicle.line}
+  return <Board title={direction ? s.vehicleTowards(formatStopTitle(direction)) : vehicle.line}
     badge={<RouteLineBadge leg={{ mode: vehicle.type, line: vehicle.line }} cityId={cityId} large />}
     subtitle={delay.text} color={delay.color} distance={distance} rows={rows} section={s.vehicleBoardTitle} size={size}
     empty={vehicle.nextStopName ? s.nextStop(vehicle.nextStopName) : s.vehicleNoStops} onClose={onClose}

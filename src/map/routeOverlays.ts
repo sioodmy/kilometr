@@ -13,12 +13,12 @@ function setupOverlays() {
   var round = { "line-cap": "round", "line-join": "round" };
   map.addSource("approach", { type: "geojson", data: empty });
   map.addLayer({ id: "approach", source: "approach", type: "line", layout: round, paint: {
-    "line-color": ["get", "color"], "line-width": 3.5, "line-opacity": 0.68, "line-dasharray": [2, 1.8]
+    "line-color": ["get", "color"], "line-width": 3.5, "line-opacity": 0.78, "line-dasharray": [1.8, 1.6]
   } }, "trasa-poswiata");
   map.addSource("incidents", { type: "geojson", data: empty });
   map.addLayer({ id: "corridors", source: "incidents", type: "line", layout: round,
     filter: ["==", ["geometry-type"], "LineString"], paint: {
-      "line-color": ["get", "color"], "line-width": 14, "line-opacity": 0.92, "line-dasharray": [0.7, 0.3]
+      "line-color": ["get", "color"], "line-width": 12, "line-opacity": 0.72, "line-dasharray": [0.8, 0.35]
     } }, "trasa-obwodka");
   map.addLayer({ id: "incident-points", source: "incidents", type: "circle",
     filter: ["==", ["geometry-type"], "Point"], paint: {

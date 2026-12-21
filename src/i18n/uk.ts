@@ -1551,6 +1551,13 @@ export const uk: Strings = {
     openErrorBody: 'Перевірте з’єднання і спробуйте ще раз.',
   },
   settings: {
+    offlineTimetableShort: 'Розклад',
+    offlineMapShort: 'Мапа',
+    offlineRailShort: 'Залізниця',
+    offlineReadyShort: 'Готово',
+    offlineMissingShort: 'Завантажити',
+    storageSummaryTitle: 'Локальне сховище',
+    languageShort: 'Мова',
     planningTitle: 'Планування подорожі',
     offlineTitle: 'Розклад і карти',
     notificationsSummary: 'Відстеження подорожі та сповіщення',
@@ -1924,6 +1931,11 @@ export const uk: Strings = {
     skipTimetable: 'Пропустити, розклад завантажу пізніше',
   },
   news: {
+    allLinesChip: 'Усі лінії',
+    activeSummary: (n: number) =>
+      isOne(n) ? '1 активне ускладнення' : isFew(n) ? `${n} активні ускладнення` : `${n} активних ускладнень`,
+    detourCorridorTitle: 'Схема об’їзду',
+    skippedStopsShort: 'Пропущені',
     chip: 'Ускладнення',
     fetchFail: 'Не вдалося завантажити новини. Перевір інтернет і спробуй знову.',
     title: 'Новини',
@@ -2082,6 +2094,8 @@ export const uk: Strings = {
     untitled: '(без назви)',
   },
   map: {
+    expandHeroA11y: 'Розгорнути або згорнути мапу',
+    focusApproachA11y: 'Показати під’їзд транспорту',
     title: 'Мапа маршруту',
     stagesTitle: 'Етапи подорожі',
     showWholeRoute: 'Увесь маршрут',
@@ -2282,6 +2296,10 @@ export const uk: Strings = {
       `Завантаж розклад для ${city}, щоб шукати зупинки й адреси.`,
   },
   places: {
+    previewCaption: 'Попередній перегляд на головному екрані',
+    presetsTitle: 'Швидкі шаблони',
+    useCurrentLocation: 'Використати поточне місце',
+    useCurrentLocationSub: 'Зберегти місце, де ви зараз',
     editAction: 'Редагувати',
     editA11y: (name: string) => `Редагувати місце: ${name}`,
     removeA11y: (name: string) => `Видалити місце: ${name}`,

@@ -1127,6 +1127,13 @@ export const en: Strings = {
     openErrorBody: 'Check your connection and try again.',
   },
   settings: {
+    offlineTimetableShort: 'Timetable',
+    offlineMapShort: 'Map',
+    offlineRailShort: 'Rail',
+    offlineReadyShort: 'Ready',
+    offlineMissingShort: 'Download',
+    storageSummaryTitle: 'Local storage',
+    languageShort: 'Language',
     planningTitle: 'Journey planning',
     offlineTitle: 'Timetable and maps',
     notificationsSummary: 'Journey tracking and alerts',
@@ -1486,6 +1493,11 @@ export const en: Strings = {
     skipTimetable: 'Skip, I will download the timetable later',
   },
   news: {
+    allLinesChip: 'All lines',
+    activeSummary: (n: number) =>
+      n === 1 ? '1 active disruption' : `${n} active disruptions`,
+    detourCorridorTitle: 'Detour corridor',
+    skippedStopsShort: 'Skipped',
     chip: 'Disruptions',
     fetchFail: 'Could not fetch news. Check your connection and try again.',
     title: 'News',
@@ -1592,6 +1604,8 @@ export const en: Strings = {
     untitled: '(untitled)',
   },
   map: {
+    expandHeroA11y: 'Expand or collapse map preview',
+    focusApproachA11y: 'Show vehicle approach path',
     title: 'Route map',
     stagesTitle: 'Journey stages',
     showWholeRoute: 'Whole route',
@@ -1793,6 +1807,10 @@ export const en: Strings = {
       `Download the ${city} timetable to search stops and addresses.`,
   },
   places: {
+    previewCaption: 'Home screen preview',
+    presetsTitle: 'Quick presets',
+    useCurrentLocation: 'Use current location',
+    useCurrentLocationSub: 'Save where you are right now',
     editAction: 'Edit',
     editA11y: (name: string) => `Edit place: ${name}`,
     removeA11y: (name: string) => `Remove place: ${name}`,

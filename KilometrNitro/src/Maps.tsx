@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { TransitMap } from 'app-transitmap';
 import { registerView, ScrollView, ScrollViewContent, Text, View, viewPropsSetters, useSafeAreaInsets, type SharedViewProps, type ViewRef } from 'nitro-ui-renderer';
 import { getCity, type CityId } from '../../src/cities';
@@ -48,6 +48,7 @@ import { useRouteLive } from '../../src/map/useRouteLive';
 import { MapButtons, StageDeck } from './MapTools';
 import { LiveStopBoard, LiveVehicleBoard, liveBoardListHeight } from './LiveMapBoards';
 import { LiveMapControls, type LiveModeFilter, normalizeMapSearch, matchesLiveMode } from './LiveMapControls';
+import { formatStopTitle } from './textFormat';
 
 type MapHostProps = SharedViewProps & { map: TransitMap; onMessage: (message: string) => void };
 
@@ -206,8 +207,8 @@ export function TripMap() {
   return <RouteMapSurface connection={connection ?? params.connection} selectedLegId={params.stageId} />;
 }
 
-export function RouteMapSurface({ connection, preview = false, selectedLegId = null }: {
-  connection: Connection; preview?: boolean; selectedLegId?: string | null;
+export function RouteMapSurface({ connection, preview = false, selectedLegId = null, previewHeight = 256 }: {
+  connection: Connection; preview?: boolean; selectedLegId?: string | null; previewHeight?: number;
 }) {
   const s = useStrings();
   const current = useMemo(() => buildMapRoute(connection), [connection]);
@@ -244,9 +245,11 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
   const [place, setPlace] = useState<MapPoiItem>();
   const [failed, setFailed] = useState(false);
   const { resources, failed: resourceError } = useMapResources(route, revision, warm?.key === key && warm.city === city && revision === 0);
-  const deckHeight = (collapsed ? 70 : 150) + insets.bottom;
+  const showVehicleCtx = Boolean(vehicle && !selected && !place && !failed);
+  const hasContext = Boolean(failed || resourceError || showVehicleCtx || place || selected);
+  const deckHeight = (collapsed ? 66 : 138) + (hasContext ? 68 : 0) + insets.bottom;
   const padding = useMemo<[number, number, number, number]>(() => preview ? [32, 28, 32, 28]
-    : [insets.top + 88, 72, deckHeight + 20, 32], [preview, deckHeight, insets.top]);
+    : [insets.top + 74, 72, deckHeight + 18, 28], [preview, deckHeight, insets.top]);
 
   useEffect(() => {
     if (warm?.ready) setReady(true);
@@ -334,161 +337,233 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
 
   if (preview) {
     return (
-      <View layout={{ height: 256, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
+      <View layout={{ height: previewHeight, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
         <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} isUserInteractionEnabled={false} />
         {(!ready || failed || resourceError) && (
           <View layout={{ position: 'absolute', top: 0, bottom: 0, left: 12, right: 12, justifyContent: 'center' }}>
             {failed || resourceError ? <Action title={s.map.retryMap} detail={s.map.mapLoadFail} onPress={() => setRevision((value) => value + 1)} />
-              : <Text textAlign="center" fontSize={14} color={scheme.onSurfaceVariant}>{s.map.assembling}</Text>}
+              : <Text textAlign="center" fontSize={13.5} color={scheme.onSurfaceVariant}>{s.map.assembling}</Text>}
           </View>
         )}
       </View>
     );
   }
+  const hasApproach = Boolean(vehicle?.approach && vehicle.approach.length > 1);
+  const headerContext = (failed || resourceError) ? (
+    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 }}
+      style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
+      <Icon name="warning" size={18} color={scheme.error} />
+      <Text fontSize={12.5} color={scheme.onSurfaceVariant} layout={{ flex: 1 }} numberOfLines={2}>{s.map.mapLoadFail}</Text>
+      <Pressable label={s.map.retryMap} onPress={() => setRevision((value) => value + 1)}
+        layout={{ minHeight: 40, paddingHorizontal: 12, justifyContent: 'center' }}
+        style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
+        <Text fontSize={12.5} fontWeight="bold" color={scheme.onPrimaryContainer}>{s.map.retryMap}</Text>
+      </Pressable>
+    </View>
+  ) : place ? (
+    <Pressable label={s.map.closePoiA11y} onPress={() => setPlace(undefined)}
+      layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, minHeight: 52 }}
+      style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
+      <Icon name="place" size={19} color={scheme.primary} />
+      <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
+        <Text fontSize={14} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>{place.name}</Text>
+        {!!place.address && <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>{place.address}</Text>}
+      </View>
+      <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
+    </Pressable>
+  ) : selected ? (
+    <Pressable label={formatStopTitle(selected.name)} onPress={() => setSelected(undefined)}
+      layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, minHeight: 52 }}
+      style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
+      <Icon name="directions-bus" size={19} color={scheme.primary} />
+      <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
+        <Text fontSize={14} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>{formatStopTitle(selected.name)}</Text>
+        <Text fontSize={12} color={scheme.onSurfaceVariant}>{s.map.closeStopA11y}</Text>
+      </View>
+      <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
+    </Pressable>
+  ) : showVehicleCtx && vehicle ? (
+    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, minHeight: 52 }}
+      style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
+      <RouteLineBadge compact leg={vehicle} />
+      <Pressable label={s.map.followVehicleA11y} selected={follow} onPress={() => setFollow(!follow)} haptic="selection"
+        layout={{ flex: 1, minWidth: 0, gap: 1, minHeight: 40, justifyContent: 'center' }}>
+        <Text fontSize={13.5} numberOfLines={1} fontWeight="bold" color={scheme.onSurface}>
+          {vehicle.approach ? s.map.approaching : formatStopTitle(vehicle.nextStopName ?? vehicle.line)}
+        </Text>
+        {vehicle.nextStopName && (
+          <Text fontSize={12} numberOfLines={1} color={follow ? scheme.primary : scheme.onSurfaceVariant}>
+            {s.liveMap.nextStop(formatStopTitle(vehicle.nextStopName))}
+          </Text>
+        )}
+      </Pressable>
+      {hasApproach && (
+        <IconButton grouped icon="route" label={s.map.focusApproachA11y}
+          onPress={() => { setFollow(false); map.evaluate('if (typeof fitApproach === "function") fitApproach();true;'); }} />
+      )}
+      <IconButton grouped icon="navigation" selected={follow} label={s.map.followVehicleA11y}
+        onPress={() => setFollow(!follow)} />
+    </View>
+  ) : undefined;
+
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
-      <View layout={{ position: 'absolute', top: insets.top + 10, left: insets.left + 12, right: insets.right + 12,
+      <View layout={{ position: 'absolute', top: insets.top + 8, left: insets.left + 12, right: insets.right + 12,
         flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <IconButton icon="arrow-back" label={s.map.backA11y} onPress={nav.goBack} />
-        <Pressable label={s.map.fitRouteA11y} onPress={() => { choose(null); if (!stage) mailMap(map, { t: 'fit', pad: padding }); }}
-          layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 11 }}
-          style={{ background: scheme.surfaceContainerHigh, cornerRadius: 22 }}>
-          <View layout={{ flex: 1, minWidth: 0, gap: 6 }}>
-            {[[connection.departAt, connection.fromTitle], [connection.arriveAt, connection.toTitle]].map(([time, name], i) => (
-              <View key={i} layout={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                <Text fontSize={14} color={scheme.primary} fontWeight="bold">{time}</Text>
-                <View layout={{ width: 7, height: 7, borderWidth: 1.5 }}
-                  style={{ background: i ? scheme.primary : scheme.surfaceContainerHigh, borderColor: scheme.primary, cornerRadius: 4 }} />
-                <Text layout={{ flex: 1 }} fontSize={13} numberOfLines={1} fontWeight="semibold" color={scheme.onSurface}>{name}</Text>
-              </View>
-            ))}
-          </View>
-          <Text fontSize={12} color={scheme.onSurfaceVariant}>{ready ? s.common.durMin(connection.durationMin) : s.map.assembling}</Text>
-        </Pressable>
+        <View style={{
+          background: scheme.surfaceContainerHigh,
+          cornerRadius: 24,
+          boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 16, color: '#00000055' }],
+        }}>
+          <IconButton grouped icon="arrow-back" label={s.map.backA11y} onPress={nav.goBack} />
+        </View>
+        <View layout={{ flex: 1 }} style={{
+          background: scheme.surfaceContainerHigh,
+          cornerRadius: shape.full,
+          boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 16, color: '#00000055' }],
+        }}>
+          <Pressable label={s.map.fitRouteA11y}
+            onPress={() => { choose(null); if (!stage) mailMap(map, { t: 'fit', pad: padding }); }}
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, paddingHorizontal: 14 }}>
+            <Text fontSize={14} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>
+              {`${connection.departAt} → ${connection.arriveAt}`}
+            </Text>
+            <Text fontSize={12.5} color={scheme.onSurfaceVariant} numberOfLines={1} layout={{ flex: 1 }}>
+              {`· ${ready ? s.common.durMin(connection.durationMin) : s.map.assembling} · ${formatStopTitle(connection.toTitle)}`}
+            </Text>
+          </Pressable>
+        </View>
       </View>
-      {ready && <MapButtons bottom={deckHeight + 20} send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
-        <IconButton icon="center-focus-strong" label={s.map.fitRouteA11y} selected={!stage && !follow}
-          onPress={() => { choose(null); if (!stage) mailMap(map, { t: 'fit', pad: padding }); }} />
-        <IconButton icon="layers" label={s.map.togglePoiA11y} selected={pois} onPress={() => setPois(!pois)} />
-      </MapButtons>}
-      <StageDeck stages={stages} selected={stage} onSelect={choose} collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
-      <View layout={{ position: 'absolute', bottom: deckHeight + 26, left: insets.left + 12, right: insets.right + 72, gap: 8 }}>
-        {(failed || resourceError) && (
-          <View layout={{ padding: 12, gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}>
-            <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.map.mapLoadFail}</Text>
-            <Button variant="tonal" icon="refresh" title={s.map.retryMap} onPress={() => setRevision((value) => value + 1)} />
-          </View>
-        )}
-        {vehicle && !selected && !place && !failed && (
-          <Pressable label={s.map.followVehicleA11y} selected={follow} onPress={() => setFollow(!follow)} haptic="selection"
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, minHeight: 52, borderWidth: 1 }}
-            style={{ background: scheme.surfaceContainerHigh, borderColor: follow ? scheme.primary : scheme.outlineVariant, cornerRadius: 20 }}>
-            <RouteLineBadge compact leg={vehicle} />
-            <View layout={{ flex: 1, gap: 2 }}>
-              <Text fontSize={13} numberOfLines={1} fontWeight="bold" color={scheme.onSurface}>
-                {vehicle.approach ? s.map.approaching : s.map.liveVehiclePill(vehicle.line)}
-              </Text>
-              {vehicle.nextStopName && <Text fontSize={12} numberOfLines={1} color={scheme.onSurfaceVariant}>
-                {s.liveMap.nextStop(vehicle.nextStopName)}
-              </Text>}
-            </View>
-            <Icon name="navigation" size={20} color={scheme.primary} />
-          </Pressable>
-        )}
-        {place && (
-          <Pressable label={s.map.closePoiA11y} onPress={() => setPlace(undefined)}
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14 }}
-            style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
-            <Icon name="place" size={20} color={scheme.primary} />
-            <View layout={{ flex: 1, gap: 2 }}>
-              <Text fontSize={14} fontWeight="bold" color={scheme.onSurface}>{place.name}</Text>
-              {!!place.address && <Text fontSize={12} color={scheme.onSurfaceVariant}>{place.address}</Text>}
-            </View>
-            <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
-          </Pressable>
-        )}
-        {selected && (
-          <Pressable label={selected.name} onPress={() => setSelected(undefined)}
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}
-            style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
-            <Icon name="place" size={20} color={scheme.primary} />
-            <View layout={{ flex: 1, gap: 2 }}>
-              <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{selected.name}</Text>
-              <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.map.closeStopA11y}</Text>
-            </View>
-          </Pressable>
-        )}
-      </View>
+      {ready && (
+        <MapButtons bottom={deckHeight + 16} send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
+          <IconButton grouped icon="center-focus-strong" label={s.map.fitRouteA11y} selected={!stage && !follow}
+            onPress={() => { choose(null); if (!stage) mailMap(map, { t: 'fit', pad: padding }); }} />
+          <IconButton grouped icon="layers" label={s.map.togglePoiA11y} selected={pois} onPress={() => setPois(!pois)} />
+        </MapButtons>
+      )}
+      <StageDeck stages={stages} selected={stage} onSelect={choose}
+        collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} headerContext={headerContext} />
     </View>
   );
 }
 
-export const RouteMapCard = memo(function RouteMapCard({ connection, onOpenMap, previewRef, previewReady }: {
+export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onOpenMap, previewRef, previewReady, actions, centerChip }: {
   connection: Connection;
+  onBack: () => void;
   onOpenMap: (stageId?: string) => void;
-  previewRef: Ref<ViewRef>;
+  previewRef?: Ref<ViewRef>;
   previewReady: boolean;
+  actions?: ReactNode;
+  centerChip?: string;
 }) {
   const s = useStrings();
+  const insets = useSafeAreaInsets();
   const route = useMemo(() => buildMapRoute(connection), [connection]);
   const stages = useMemo(() => buildMapStages(route), [route]);
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const selected = stages.find((stage) => stage.id === selectedStageId) ?? null;
-  const subtitle = `${connection.departAt} → ${connection.arriveAt} • ${s.common.durMin(connection.durationMin)}`;
+  const heroHeight = (expanded ? 340 : 210) + insets.top;
+
   return (
-    <View layout={{ padding: 14, gap: 12, borderWidth: 0.5 }}
-      style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
-          <View layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
-            style={{ background: scheme.primaryContainer, cornerRadius: 14 }}>
-            <Icon name="map" size={19} color={scheme.onPrimaryContainer} />
+    <View layout={{ gap: 8 }}>
+      <View ref={previewRef} layout={{ height: heroHeight, width: '100%', overflow: 'hidden' }}
+        style={{ background: scheme.surfaceContainerLowest }}>
+        {previewReady ? (
+          <RouteMapSurface connection={connection} preview selectedLegId={selected?.legId ?? null} previewHeight={heroHeight} />
+        ) : (
+          <View layout={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="map" size={30} color={scheme.onSurfaceVariant} />
           </View>
-          <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
-            <Text fontSize={16} lineHeight={20} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{s.map.title}</Text>
-            <Text fontSize={type.bodySmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>{subtitle}</Text>
+        )}
+        <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top + 64 }}
+          isUserInteractionEnabled={false}
+          style={{
+            background: {
+              type: 'linear-gradient',
+              colors: ['#00000099', '#00000000'],
+              start: { x: 0.5, y: 0 },
+              end: { x: 0.5, y: 1 },
+            },
+          }} />
+        <View layout={{ position: 'absolute', top: insets.top + 8, left: insets.left + 12, right: insets.right + 12,
+          flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <View style={{
+            background: scheme.surfaceContainerHigh,
+            cornerRadius: 24,
+            boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 12, color: '#00000055' }],
+          }}>
+            <IconButton grouped icon="arrow-back" label={s.map.backA11y} onPress={onBack} />
+          </View>
+          {centerChip ? (
+            <View layout={{ flexShrink: 1, paddingHorizontal: 12, paddingVertical: 8 }}
+              style={{
+                background: scheme.surfaceContainerHigh,
+                cornerRadius: shape.full,
+                boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 12, color: '#00000055' }],
+              }}>
+              <Text fontSize={12.5} fontWeight="semibold" numberOfLines={1} color={scheme.onSurface}>
+                {centerChip}
+              </Text>
+            </View>
+          ) : null}
+          <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2 }}
+            style={{
+              background: scheme.surfaceContainerHigh,
+              cornerRadius: shape.full,
+              boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 12, color: '#00000055' }],
+            }}>
+            {actions}
+            <IconButton grouped icon="open-in-full" label={s.map.openFullscreen} onPress={() => onOpenMap(selected?.id)} />
           </View>
         </View>
-        <Pressable label={s.map.openFullscreen} onPress={() => onOpenMap(selected?.id)}
-          layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14, borderWidth: 0.5 }}
-          style={{ background: scheme.secondaryContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
-          <Icon name="fullscreen" size={16} color={scheme.onSecondaryContainer} />
-          <Text fontSize={type.labelMedium.fontSize} fontWeight="bold" color={scheme.onSecondaryContainer}>{s.map.openFullscreen}</Text>
+        <View layout={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 42 }}
+          isUserInteractionEnabled={false}
+          style={{
+            background: {
+              type: 'linear-gradient',
+              colors: ['#00000000', scheme.surface],
+              start: { x: 0.5, y: 0 },
+              end: { x: 0.5, y: 1 },
+            },
+          }} />
+        <Pressable label={s.map.expandHeroA11y} haptic="selection" onPress={() => setExpanded((prev) => !prev)}
+          layout={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 44, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 6 }}>
+          <View layout={{ width: 38, height: 4 }} style={{ background: scheme.outline, opacity: 0.65, cornerRadius: 2 }} />
         </Pressable>
       </View>
-      <View ref={previewRef} layout={{ height: 257, overflow: 'hidden', borderWidth: 0.5 }}
-        style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: 22 }}>
-        {previewReady ? <RouteMapSurface connection={connection} preview selectedLegId={selected?.legId ?? null} />
-          : <View layout={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="map" size={28} color={scheme.onSurfaceVariant} />
-          </View>}
-      </View>
       {stages.length > 1 && (
-        <ScrollView layout={{ height: 48, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
-          <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Pressable label={s.map.showWholeRoute} selected={!selected} onPress={() => setSelectedStageId(null)}
-              layout={{ minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', borderWidth: selected ? 0.5 : 1.5 }}
-              style={{ background: selected ? scheme.surfaceContainerLow : scheme.primaryContainer,
-                borderColor: selected ? scheme.outlineVariant : scheme.primary, cornerRadius: selected ? 16 : shape.full }}>
+        <ScrollView layout={{ height: 44, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
+          <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14 }}>
+            <Pressable label={s.map.showWholeRoute} selected={!selected} haptic="selection"
+              onPress={() => setSelectedStageId(null)}
+              layout={{ minHeight: 40, paddingHorizontal: 13, justifyContent: 'center' }}
+              style={{
+                background: selected ? scheme.surfaceContainer : scheme.primaryContainer,
+                cornerRadius: shape.full,
+              }}>
               <Text fontSize={type.labelMedium.fontSize} fontWeight="bold"
-                color={selected ? scheme.onSurfaceVariant : scheme.onPrimaryContainer}>{s.map.showWholeRoute}</Text>
+                color={selected ? scheme.onSurfaceVariant : scheme.onPrimaryContainer}>
+                {s.map.showWholeRoute}
+              </Text>
             </Pressable>
             {stages.map((stage) => {
               const active = selected?.id === stage.id;
               const walk = stage.leg.mode === 'walk';
+              const stopLabel = formatStopTitle(stage.toStop);
               return (
-                <Pressable key={stage.id} label={`${stage.stageNumber}. ${stage.toStop}`} selected={active}
+                <Pressable key={stage.id} label={`${stage.stageNumber}. ${stopLabel}`} selected={active} haptic="selection"
                   onPress={() => setSelectedStageId(active ? null : stage.id)}
-                  layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14,
-                    borderWidth: active ? 1.5 : 0.5, maxWidth: 236 }}
-                  style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerLow,
-                    borderColor: active ? scheme.primary : scheme.outlineVariant, cornerRadius: active ? shape.full : 16 }}>
-                  <Text fontSize={type.labelSmall.fontSize} fontWeight="bold"
-                    color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{`${stage.stageNumber}.`}</Text>
+                  layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: 12, maxWidth: 210 }}
+                  style={{
+                    background: active ? scheme.primaryContainer : scheme.surfaceContainer,
+                    cornerRadius: shape.full,
+                  }}>
                   {walk ? (
                     <>
-                      <Icon name="directions-walk" size={14} color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />
+                      <Icon name="directions-walk" size={14}
+                        color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />
                       <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" numberOfLines={1}
                         color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
                         {formatWalkDistance(stage.walkM ?? 0)}
@@ -498,7 +573,9 @@ export const RouteMapCard = memo(function RouteMapCard({ connection, onOpenMap, 
                     <>
                       <RouteLineBadge compact leg={{ mode: stage.leg.mode, line: stage.leg.line }} />
                       <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" numberOfLines={1}
-                        color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{stage.toStop}</Text>
+                        color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
+                        {stopLabel}
+                      </Text>
                     </>
                   )}
                 </Pressable>
@@ -878,43 +955,71 @@ export function LiveMap() {
       </View>
       <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
         {disruption && (
-          <Pressable label={disruption.headline} onPress={() => nav.push('Article', { item: disruption.newsItem })}
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderWidth: 0.5 }}
-            style={{ background: scheme.surfaceContainer, borderColor: scheme.warning, cornerRadius: shape.extraLarge }}>
-            <Icon name="warning" size={20} color={scheme.warning} />
-            <View layout={{ flex: 1, gap: 2 }}>
-              <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{disruption.headline}</Text>
-              <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.liveMap.disruptionOpenArticleCta}</Text>
-            </View>
-            <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
-          </Pressable>
+          <View style={{
+            background: scheme.surfaceContainerLow,
+            cornerRadius: 24,
+            cornerCurve: 'continuous',
+            boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 22, color: '#00000066' }],
+          }}>
+            <Pressable label={disruption.headline} onPress={() => nav.push('Article', { item: disruption.newsItem })}
+              layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
+              <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                style={{ background: scheme.warningContainer, cornerRadius: 13 }}>
+                <Icon name="warning" size={19} color={scheme.onWarningContainer} />
+              </View>
+              <View layout={{ flex: 1, gap: 2 }}>
+                <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>{disruption.headline}</Text>
+                <Text fontSize={type.bodySmall.fontSize} color={scheme.warning}>{s.liveMap.disruptionOpenArticleCta}</Text>
+              </View>
+              <IconButton grouped icon="close" label={s.liveMap.closeSheetA11y} onPress={() => setDisruptionId(null)} />
+            </Pressable>
+          </View>
         )}
         {delay && (
-          <Pressable label={delay.title} onPress={() => setDelayId(null)}
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderWidth: 0.5 }}
-            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
-            <Icon name="traffic" size={20} color={scheme.warning} />
-            <View layout={{ flex: 1, gap: 2 }}>
-              <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{delay.title}</Text>
-              <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.liveMap.delayAvgNow(Math.round(delay.avgDelaySec / 60))}</Text>
-            </View>
-          </Pressable>
+          <View style={{
+            background: scheme.surfaceContainerLow,
+            cornerRadius: 24,
+            cornerCurve: 'continuous',
+            boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 22, color: '#00000066' }],
+          }}>
+            <Pressable label={delay.title} onPress={() => setDelayId(null)}
+              layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
+              <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                style={{ background: scheme.surfaceContainerHigh, cornerRadius: 13 }}>
+                <Icon name="traffic" size={19} color={scheme.warning} />
+              </View>
+              <View layout={{ flex: 1, gap: 2 }}>
+                <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>{formatStopTitle(delay.title)}</Text>
+                <Text fontSize={type.bodySmall.fontSize} color={scheme.warning}>{s.liveMap.delayAvgNow(Math.round(delay.avgDelaySec / 60))}</Text>
+              </View>
+              <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
+            </Pressable>
+          </View>
         )}
         {poi && (
-          <Pressable label={poi.name} onPress={() => {
-            nav.navigate('Planner', { destination: {
-              id: `poi:${poi.id}`, title: poi.name, address: poi.address, lat: poi.lat, lon: poi.lon, kind: 'place',
-            } });
-          }}
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderWidth: 0.5 }}
-            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
-            <Icon name="place" size={20} color={scheme.primary} />
-            <View layout={{ flex: 1, gap: 2 }}>
-              <Text fontSize={type.titleSmall.fontSize} fontWeight="semibold" color={scheme.onSurface}>{poi.name}</Text>
-              <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.liveMap.poiRouteCta}</Text>
-            </View>
-            <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
-          </Pressable>
+          <View style={{
+            background: scheme.surfaceContainerLow,
+            cornerRadius: 24,
+            cornerCurve: 'continuous',
+            boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 22, color: '#00000066' }],
+          }}>
+            <Pressable label={poi.name} onPress={() => {
+              nav.navigate('Planner', { destination: {
+                id: `poi:${poi.id}`, title: poi.name, address: poi.address, lat: poi.lat, lon: poi.lon, kind: 'place',
+              } });
+            }}
+              layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
+              <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                style={{ background: scheme.primaryContainer, cornerRadius: 13 }}>
+                <Icon name="place" size={19} color={scheme.onPrimaryContainer} />
+              </View>
+              <View layout={{ flex: 1, gap: 2 }}>
+                <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>{poi.name}</Text>
+                <Text fontSize={type.bodySmall.fontSize} color={scheme.primary}>{s.liveMap.poiRouteCta}</Text>
+              </View>
+              <IconButton grouped icon="close" label={s.liveMap.poiCloseA11y} onPress={() => setPoiId(null)} />
+            </Pressable>
+          </View>
         )}
       </View>
       {departureBoardOpen && <View layout={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}>
@@ -1054,9 +1159,9 @@ export function Guide() {
     })});`);
   }, [location, map, ready, ride, riding, stop, stopKey, target, walkPath]);
 
-  const stopName = target?.end ? target.leg.toStop : target?.leg.fromStop;
+  const stopName = formatStopTitle((target?.end ? target.leg.toStop : target?.leg.fromStop) ?? '');
   const title = arrived ? s.notification.arrivedTitle
-    : riding ? s.compass.alightAt(stopName ?? '') : s.compass.boardAt(stopName ?? '');
+    : riding ? s.compass.alightAt(stopName) : s.compass.boardAt(stopName);
   const distance = location && stop ? Math.round(distanceMeters(location.lat, location.lon, ...stop)) : null;
 
   function receive(raw: string) {
@@ -1070,13 +1175,23 @@ export function Guide() {
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
-      <View layout={{ position: 'absolute', top: insets.top + 10, left: 12 }}>
-        <IconButton icon="chevron-left" label={s.map.backA11y} onPress={guideNav.goBack} />
+      <View layout={{ position: 'absolute', top: insets.top + 10, left: 12 }}
+        style={{
+          background: scheme.surfaceContainerHigh,
+          cornerRadius: 24,
+          boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 12, color: '#00000055' }],
+        }}>
+        <IconButton grouped icon="chevron-left" label={s.map.backA11y} onPress={guideNav.goBack} />
       </View>
-      <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: 12, right: 12, gap: 10, padding: 16, borderWidth: 0.5 }}
-        style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
+      <View layout={{ position: 'absolute', bottom: Math.max(insets.bottom, 12), left: 12, right: 12, gap: 10, padding: 16 }}
+        style={{
+          background: scheme.surfaceContainerLow,
+          cornerRadius: 28,
+          cornerCurve: 'continuous',
+          boxShadow: [{ offsetX: 0, offsetY: -4, blurRadius: 22, color: '#00000066' }],
+        }}>
         {target && <Text fontSize={type.titleLarge.fontSize} fontWeight="bold" color={scheme.onSurface}>{title}</Text>}
-        {ride?.nextStop && <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurfaceVariant}>{`${s.compass.nextStop} · ${ride.nextStop}`}</Text>}
+        {ride?.nextStop && <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurfaceVariant}>{`${s.compass.nextStop} · ${formatStopTitle(ride.nextStop)}`}</Text>}
         {!riding && !arrived && distance != null && (
           <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurfaceVariant}>{`${s.compass.distanceText(distance)} · ${s.compass.straight}`}</Text>
         )}
