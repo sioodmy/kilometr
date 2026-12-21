@@ -5,6 +5,7 @@ import type { MapStage } from '../../src/map/stages';
 import { getLineColors, inferTransitMode, mapLineColor } from '../../src/services/lineIdentity';
 import { liveTracker } from '../../src/services/liveTracker';
 import { isLegRunning, matchVehicleToLeg } from '../../src/services/liveVehicle';
+import { getOnboardEstimate } from '../../src/services/onboardGps';
 import { straightGeometry, type Coord } from '../../src/services/routeGeometry';
 import { formatWalkDistance } from '../../src/services/settings';
 import { nowSecOfDay } from '../../src/services/vehiclePosition';
@@ -17,7 +18,12 @@ import { useFocusEffect } from './platform/focus';
 import { getCurrentPositionAsync, requestForegroundPermissionsAsync } from './platform/location';
 import { Linking } from './platform/runtime';
 
-export function useMapVehicle(route: MapRoute, geometry: Map<string, Coord[]>, enabled: boolean) {
+export function useMapVehicle(
+  route: MapRoute,
+  geometry: Map<string, Coord[]>,
+  enabled: boolean,
+  tracked = false,
+) {
   const [vehicle, setVehicle] = useState<MapVehicle | null>(null);
   useFocusEffect(useCallback(() => {
     const legs = route.legs.filter((leg) => leg.mode !== 'walk' && leg.line);
@@ -25,6 +31,29 @@ export function useMapVehicle(route: MapRoute, geometry: Map<string, Coord[]>, e
     setVehicle(null);
     if (!enabled || !legs.length) return;
     function update() {
+      const onboard = tracked ? getOnboardEstimate() : null;
+      if (onboard && Date.now() - onboard.fix.timestamp <= 60_000) {
+        const leg = legs.find((item) => item.id === onboard.legId);
+        if (leg) {
+          const line = leg.line || '';
+          const mode = inferTransitMode(leg.mode, line);
+          const vehMode = mode === 'walk' ? 'bus' : mode;
+          preferred = 'onboard';
+          setVehicle({
+            vehicleId: 'onboard',
+            legId: leg.id,
+            line,
+            mode: vehMode,
+            color: mapLineColor(getLineColors(line, leg.mode).bg),
+            lat: onboard.fix.lat,
+            lon: onboard.fix.lon,
+            heading: onboard.fix.heading ?? 0,
+            delaySec: onboard.delaySec ?? 0,
+            updatedAt: onboard.fix.timestamp,
+          });
+          return;
+        }
+      }
       const nowSec = nowSecOfDay();
       const snapshot = liveTracker.snapshot();
       const ordered = [...legs].sort((a, b) => Number(isLegRunning(b, nowSec)) - Number(isLegRunning(a, nowSec)));
@@ -47,9 +76,10 @@ export function useMapVehicle(route: MapRoute, geometry: Map<string, Coord[]>, e
     }
     liveTracker.acquire();
     const unsubscribe = liveTracker.subscribe(update);
+    const timer = setInterval(update, 5_000);
     update();
-    return () => { unsubscribe(); liveTracker.release(); };
-  }, [enabled, geometry, route]));
+    return () => { clearInterval(timer); unsubscribe(); liveTracker.release(); };
+  }, [enabled, geometry, route, tracked]));
   return vehicle;
 }
 

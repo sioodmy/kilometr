@@ -1867,6 +1867,8 @@ export const pl = {
     locShortBody: 'Najbliższe przystanki i prowadzenie w trasie.',
     locDisclosure:
       'Adresy sprawdzamy w OSM Nominatim. Podczas podróży GPS może działać przy zgaszonym ekranie.',
+    locDisclosureIos:
+      'Adresy sprawdzamy w OSM Nominatim. Lokalizacja jest używana tylko podczas korzystania z aplikacji.',
     locOn: 'Lokalizacja włączona.',
     locAllow: 'Zezwól na lokalizację',
     notifTitle: 'Powiadomienia',

@@ -47,12 +47,18 @@ export function NativeRoute() {
       }
       const destination = endpoint(link.searchParams, 'to');
       if (!destination) throw new Error('Destination is missing');
-      let origin = endpoint(link.searchParams, 'from');
-      if (!origin && link.searchParams.get('fromGps') === '1') {
-        if (!(await requestForegroundPermissionsAsync()).granted) throw new Error('Location permission is missing');
-        const { coords } = await getCurrentPositionAsync();
-        const fix = await resolveLocation(coords.latitude, coords.longitude, coords.accuracy);
-        origin = { ...fix, id: fix.stopId ?? 'gps' };
+      const fallbackOrigin = endpoint(link.searchParams, 'from');
+      let origin = fallbackOrigin;
+      if (link.searchParams.get('fromGps') === '1') {
+        try {
+          if ((await requestForegroundPermissionsAsync()).granted) {
+            const { coords } = await getCurrentPositionAsync();
+            const fix = await resolveLocation(coords.latitude, coords.longitude, coords.accuracy);
+            origin = { ...fix, id: fix.stopId ?? 'gps' };
+          }
+        } catch {
+          // Zostajemy przy zapisanym punkcie startu jako awaryjnym, gdy GPS nie odpowiada.
+        }
       }
       if (!origin) throw new Error('Origin is missing');
       if (active) navigation.replace('Connections', routeQuery(origin, destination));
