@@ -27,14 +27,27 @@ interface GtfsArchiveCandidate {
   effectiveDate?: number;
 }
 
+function validUtcDate(year: number, month: number, day: number): number | null {
+  if (year < 2020 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const ms = Date.UTC(year, month - 1, day);
+  const dt = new Date(ms);
+  if (dt.getUTCFullYear() !== year || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== day) {
+    return null;
+  }
+  return ms;
+}
+
 function parseEffectiveDate(name: string): number | null {
-  const match = /(\d{2})(\d{2})(\d{4})(?!\d)/.exec(name);
-  if (!match) return null;
-  const day = Number(match[1]);
-  const month = Number(match[2]);
-  const year = Number(match[3]);
-  if (day < 1 || day > 31 || month < 1 || month > 12) return null;
-  return Date.UTC(year, month - 1, day);
+  const ymd = /(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)/.exec(name);
+  if (ymd) {
+    const ms = validUtcDate(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
+    if (ms !== null) return ms;
+  }
+  const dmy = /(?<!\d)(\d{2})(\d{2})(20\d{2})(?!\d)/.exec(name);
+  if (dmy) {
+    return validUtcDate(Number(dmy[3]), Number(dmy[2]), Number(dmy[1]));
+  }
+  return null;
 }
 
 function baseDir(): string {
@@ -71,36 +84,52 @@ async function discoverBestArchiveUrl(): Promise<string> {
       });
       if (res.ok) {
         const data = (await res.json()) as { pliki?: number[] };
-        const fileIds = Array.isArray(data.pliki) ? data.pliki.slice(0, 5) : [];
+        const fileIds = Array.isArray(data.pliki) ? data.pliki.slice(0, 20) : [];
         const candidates: GtfsArchiveCandidate[] = [];
         const now = Date.now();
-        for (const id of fileIds) {
-          const url = `${GTFS.downloadBase}/${id}/`;
-          try {
-            const headCtrl = new AbortController();
-            const headTimer = setTimeout(() => headCtrl.abort(), 5000);
-            try {
-              const headRes = await fetch(url, {
-                method: 'HEAD',
-                headers: { 'User-Agent': 'Mozilla/5.0' },
-                signal: headCtrl.signal,
-              });
-              const disposition = headRes.headers.get('content-disposition') || '';
-              const filenameMatch = /filename="?([^"]+)"?/.exec(disposition);
-              const filename = filenameMatch ? filenameMatch[1] : '';
-              const effectiveDate = parseEffectiveDate(filename) || 0;
-              candidates.push({ id, url, filename, effectiveDate });
-            } finally {
-              clearTimeout(headTimer);
-            }
-          } catch {
-            // pojedynczy kandydat może odpaść - lecimy dalej
+        for (let offset = 0; offset < fileIds.length; offset += 5) {
+          const batch = fileIds.slice(offset, offset + 5);
+          const resolved = await Promise.all(
+            batch.map(async (id): Promise<GtfsArchiveCandidate | null> => {
+              const url = `${GTFS.downloadBase}/${id}/`;
+              try {
+                const headCtrl = new AbortController();
+                const headTimer = setTimeout(() => headCtrl.abort(), 5000);
+                try {
+                  const headRes = await fetch(url, {
+                    method: 'HEAD',
+                    headers: { 'User-Agent': 'Mozilla/5.0' },
+                    signal: headCtrl.signal,
+                  });
+                  const disposition = headRes.headers.get('content-disposition') || '';
+                  const filenameMatch = /filename="?([^"]+)"?/.exec(disposition);
+                  const filename = filenameMatch ? filenameMatch[1] : '';
+                  const effectiveDate = parseEffectiveDate(filename) || 0;
+                  return { id, url, filename, effectiveDate };
+                } finally {
+                  clearTimeout(headTimer);
+                }
+              } catch {
+                // pojedynczy kandydat może odpaść, skanujemy resztę partii
+                return null;
+              }
+            }),
+          );
+          for (const item of resolved) {
+            if (item) candidates.push(item);
+          }
+          if (candidates.some((c) => c.effectiveDate && c.effectiveDate <= now) && offset + 5 >= 10) {
+            break;
           }
         }
         const inForce = candidates
           .filter((c) => c.effectiveDate && c.effectiveDate <= now)
-          .sort((a, b) => (b.effectiveDate || 0) - (a.effectiveDate || 0));
+          .sort((a, b) => (b.effectiveDate || 0) - (a.effectiveDate || 0) || b.id - a.id);
         if (inForce.length > 0) return inForce[0].url;
+        const earliestFuture = candidates
+          .filter((c) => c.effectiveDate && c.effectiveDate > now)
+          .sort((a, b) => (a.effectiveDate || 0) - (b.effectiveDate || 0) || b.id - a.id);
+        if (earliestFuture.length > 0) return earliestFuture[0].url;
         if (candidates.length > 0) return candidates[0].url;
       }
     } finally {

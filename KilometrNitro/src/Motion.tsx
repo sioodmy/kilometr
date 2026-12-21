@@ -148,9 +148,10 @@ export function KineticRail({ active, color = scheme.primary, height = 2.5 }: {
       anim.startAnimation();
       timer = setTimeout(sweep, 1020);
     };
-    sweep();
+    const startTimer = setTimeout(sweep, 140);
     return () => {
       cancelled = true;
+      clearTimeout(startTimer);
       if (timer !== undefined) clearTimeout(timer);
       anim?.stopAnimation(true);
       runner.opacity = 0;

@@ -14,6 +14,7 @@ import {
   View,
   useKeyboardInset,
   useSafeAreaInsets,
+  type SharedViewProps,
   type ViewRef,
 } from 'nitro-ui-renderer';
 import { distanceMeters, normalizePolish } from '../../src/gtfs/geo';
@@ -42,12 +43,27 @@ const PERSONAL_MAX = 4;
 const SAVED_MIN_SCORE = 65;
 const PERSONAL_MIN_SCORE = 85;
 const SAME_PLACE_M = 60;
+const SEARCH_DEBOUNCE_MS = 55;
+type Corners = NonNullable<NonNullable<SharedViewProps['style']>['maskedCorners']>;
+const TOP_CORNERS: Corners = ['topLeft', 'topRight'];
+const BOTTOM_CORNERS: Corners = ['bottomLeft', 'bottomRight'];
+const ALL_CORNERS: Corners = ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'];
 
 type Row =
   | { type: 'header'; label: string }
   | { type: 'liveMap' }
-  | { type: 'line'; line: TransitLine }
-  | { type: 'item'; item: Suggestion; first: boolean; last: boolean; prominent: boolean };
+  | { type: 'line'; line: TransitLine; subtitle: string }
+  | {
+    type: 'item';
+    item: Suggestion;
+    title: string;
+    address: string;
+    distance: string;
+    meta: { icon: IconName; bg: string; fg: string };
+    first: boolean;
+    last: boolean;
+    prominent: boolean;
+  };
 
 const categoryIcons = {
   Beer: 'sports-bar', Briefcase: 'work', Church: 'church', Coffee: 'local-cafe', Dumbbell: 'fitness-center',
@@ -82,6 +98,11 @@ function cleanAddress(item: Suggestion, stopFallback: string) {
     .trim();
   if (item.kind === 'stop' && (!address || address === 'Przystanek')) address = stopFallback;
   return address;
+}
+
+function isPlausibleLineQuery(value: string): boolean {
+  if (!value || value.length > 10 || /\s/.test(value)) return false;
+  return /\d/.test(value) || value.length <= 4;
 }
 
 export function SearchSheet({
@@ -121,14 +142,40 @@ export function SearchSheet({
   const keyboard = useKeyboardInset();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const debounceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const sheet = useRef<ViewRef>(null);
   const backdrop = useRef<ViewRef>(null);
   const closing = useRef(false);
   const focused = keyboard > 0;
+  const [hasText, setHasText] = useState(() => Boolean(query));
   const [lines, setLines] = useState<TransitLine[]>([]);
   const sheetHeight = () => sheet.current?.getFrame().height || 1;
   const trimmed = query.trim();
-  const targetCity = searchCityScope(trimmed, cityId);
+  const targetCity = useMemo(() => searchCityScope(trimmed, cityId), [trimmed, cityId]);
+  const formattedOrigin = useMemo(
+    () => (originTitle ? formatStopTitle(originTitle) : undefined),
+    [originTitle],
+  );
+
+  // Klawiatura aktualizuje natywny EditText natychmiast; rodzica powiadamiamy po krótkim debounce,
+  // żeby szybkie pisanie nie przerenderowywało całego ekranu pod arkuszem przy każdym znaku.
+  const emitQuery = useCallback((text: string) => {
+    setHasText((prev) => {
+      const next = text.length > 0;
+      return prev === next ? prev : next;
+    });
+    clearTimeout(debounceTimer.current);
+    if (!text.trim()) {
+      onQuery('');
+      return;
+    }
+    debounceTimer.current = setTimeout(() => {
+      debounceTimer.current = undefined;
+      onQuery(text);
+    }, SEARCH_DEBOUNCE_MS);
+  }, [onQuery]);
+
+  useEffect(() => () => clearTimeout(debounceTimer.current), []);
 
   const finishClose = useCallback(() => {
     onClose();
@@ -201,10 +248,10 @@ export function SearchSheet({
     return gesture;
   }, [requestClose]);
 
-  const showLines = Boolean(onSelectLine) && !targetCity;
+  const showLines = Boolean(onSelectLine) && !targetCity && isPlausibleLineQuery(trimmed);
   useEffect(() => {
     if (!showLines || !trimmed) {
-      setLines([]);
+      setLines((prev) => (prev.length === 0 ? prev : []));
       return;
     }
     let active = true;
@@ -215,7 +262,7 @@ export function SearchSheet({
   }, [showLines, trimmed]);
 
   const personal = useMemo(() => {
-    if (!trimmed) return [];
+    if (!trimmed || (savedQuick.length === 0 && recent.length === 0)) return [];
     const seen = new Set<string>();
     const savedKeys = new Set<string>();
     const candidates: Suggestion[] = [];
@@ -233,23 +280,35 @@ export function SearchSheet({
       candidates.push(item);
     }
     const matches = matchSuggestions(trimmed, candidates);
-    return rankWithFrecency(
-      candidates.filter((item, index) => {
-        const key = item.id || suggestionIdentity(item);
-        return matches[index] >= (savedKeys.has(key) ? SAVED_MIN_SCORE : PERSONAL_MIN_SCORE);
-      }),
-      recent,
-      trimmed,
-    ).slice(0, PERSONAL_MAX);
+    const matched = candidates.filter((item, index) => {
+      const key = item.id || suggestionIdentity(item);
+      return matches[index] >= (savedKeys.has(key) ? SAVED_MIN_SCORE : PERSONAL_MIN_SCORE);
+    });
+    if (matched.length === 0) return [];
+    return rankWithFrecency(matched, recent, trimmed).slice(0, PERSONAL_MAX);
   }, [trimmed, savedQuick, recent]);
 
   const ranked = useMemo(() => {
+    if (personal.length === 0) {
+      if (results.length <= 1) return results;
+      const seen = new Set<string>();
+      return results.filter((item) => {
+        if (seen.has(item.id)) return false;
+        seen.add(item.id);
+        return true;
+      });
+    }
     const personalIds = new Set(personal.map((item) => item.id));
+    const personalKeys = personal.map((saved) => ({
+      title: normalizePolish(saved.title),
+      lat: saved.lat,
+      lon: saved.lon,
+    }));
     const rest = results.filter((item) => {
       if (personalIds.has(item.id)) return false;
       const title = normalizePolish(item.title);
-      return !personal.some((saved) =>
-        normalizePolish(saved.title) === title && distanceMeters(saved.lat, saved.lon, item.lat, item.lon) < SAME_PLACE_M);
+      return !personalKeys.some((saved) =>
+        saved.title === title && distanceMeters(saved.lat, saved.lon, item.lat, item.lon) < SAME_PLACE_M);
     });
     const seen = new Set<string>();
     return rankWithFrecency([...personal, ...rest], recent, trimmed).filter((item) => {
@@ -269,6 +328,10 @@ export function SearchSheet({
         out.push({
           type: 'item',
           item,
+          title: displayTitle(item),
+          address: formatStopTitle(cleanAddress(item, s.suggestion.stopFallback)),
+          distance: item.distanceM != null ? formatDistance(item.distanceM) : '',
+          meta: suggestionIcon(item),
           first: index === 0,
           last: index === items.length - 1,
           prominent: Boolean(trimmed) && !hasItem,
@@ -296,7 +359,7 @@ export function SearchSheet({
       for (const line of lines) {
         if (seenRoutes.has(line.routeId)) continue;
         seenRoutes.add(line.routeId);
-        out.push({ type: 'line', line });
+        out.push({ type: 'line', line, subtitle: formatStopTitle(line.longName || s.lineTimetable.searchHint) });
       }
       hasItem = true;
     }
@@ -315,7 +378,7 @@ export function SearchSheet({
       <View layout={{ flex: 1 }}>
         <View ref={sheet} layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}
           style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge,
-            maskedCorners: ['topLeft', 'topRight'] }}>
+            maskedCorners: TOP_CORNERS }}>
           <View gestureRecognizers={[pan]} layout={{ alignItems: 'center', paddingTop: 10, paddingBottom: 8 }}>
             <View layout={{ width: 36, height: 4 }} style={{ background: scheme.outlineVariant, cornerRadius: 2 }} />
           </View>
@@ -327,16 +390,16 @@ export function SearchSheet({
             </Pressable>
             <View layout={{ flex: 1, overflow: 'hidden' }}
               style={{ background: scheme.surfaceContainerHigh, cornerRadius: 24, cornerCurve: 'continuous' }}>
-              {originTitle && onChangeOrigin ? (
+              {formattedOrigin && onChangeOrigin ? (
                 <>
-                  <Pressable label={s.search.originA11y(formatStopTitle(originTitle))} onPress={onChangeOrigin}
+                  <Pressable label={s.search.originA11y(formattedOrigin)} onPress={onChangeOrigin}
                     layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingLeft: 14, paddingRight: 12 }}>
                     <View layout={{ width: 14, alignItems: 'center', justifyContent: 'center' }}>
                       <View layout={{ width: 8, height: 8, borderWidth: 2 }}
                         style={{ borderColor: scheme.primary, background: scheme.surfaceContainerHigh, cornerRadius: 4 }} />
                     </View>
                     <Text fontSize={13.5} fontWeight="medium" numberOfLines={1} layout={{ flex: 1 }}
-                      color={scheme.onSurfaceVariant}>{formatStopTitle(originTitle)}</Text>
+                      color={scheme.onSurfaceVariant}>{formattedOrigin}</Text>
                     <Text fontSize={type.labelSmall.fontSize} fontWeight="semibold" color={scheme.primary}>
                       {s.search.change}
                     </Text>
@@ -351,10 +414,10 @@ export function SearchSheet({
                     style={{ background: scheme.primary, cornerRadius: 4 }} />
                 </View>
                 <TextInput ref={input} defaultValue={query} placeholder={placeholder}
-                  onTextChanged={({ text }) => onQuery(text)} layout={{ minHeight: 46, flex: 1 }} />
-                {query ? (
+                  onTextChanged={({ text }) => emitQuery(text)} layout={{ minHeight: 46, flex: 1 }} />
+                {hasText ? (
                   <Pressable label={s.search.clearA11y}
-                    onPress={() => { input.current?.setText(''); onQuery(''); input.current?.focus(); }}
+                    onPress={() => { input.current?.setText(''); emitQuery(''); input.current?.focus(); }}
                     layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
                     style={{ cornerRadius: shape.full }}>
                     <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
@@ -416,61 +479,55 @@ export function SearchSheet({
                 }
                 if (row.type === 'line') {
                   return (
-                    <Reveal key={row.line.routeId} index={index} y={8}>
-                      <Pressable label={s.lineTimetable.open(row.line.shortName)}
-                        onPress={() => onSelectLine?.(row.line)}
-                        layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingHorizontal: 14,
-                          paddingVertical: 10 }}
-                        style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
-                        <RouteLineBadge leg={{ mode: row.line.mode, line: row.line.shortName }} />
-                        <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
-                          <Text fontSize={15} fontWeight="bold" color={scheme.onSurface}>
-                            {s.lineTimetable.line(row.line.shortName)}
-                          </Text>
-                          <Text fontSize={12.5} numberOfLines={1} color={scheme.onSurfaceVariant}>
-                            {formatStopTitle(row.line.longName || s.lineTimetable.searchHint)}
-                          </Text>
-                        </View>
-                        <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
-                      </Pressable>
-                    </Reveal>
+                    <Pressable key={row.line.routeId} label={s.lineTimetable.open(row.line.shortName)}
+                      onPress={() => onSelectLine?.(row.line)}
+                      layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingHorizontal: 14,
+                        paddingVertical: 10 }}
+                      style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
+                      <RouteLineBadge leg={{ mode: row.line.mode, line: row.line.shortName }} />
+                      <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
+                        <Text fontSize={15} fontWeight="bold" color={scheme.onSurface}>
+                          {s.lineTimetable.line(row.line.shortName)}
+                        </Text>
+                        <Text fontSize={12.5} numberOfLines={1} color={scheme.onSurfaceVariant}>
+                          {row.subtitle}
+                        </Text>
+                      </View>
+                      <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
+                    </Pressable>
                   );
                 }
-                const meta = suggestionIcon(row.item);
-                const address = formatStopTitle(cleanAddress(row.item, s.suggestion.stopFallback));
-                const distance = row.item.distanceM != null ? formatDistance(row.item.distanceM) : '';
+                const { meta, title, address, distance } = row;
                 return (
-                  <Reveal key={row.item.id} index={index} y={8}>
-                    <Pressable label={displayTitle(row.item)} onPress={() => onSelect(row.item)}
-                      layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingHorizontal: 14,
-                        paddingVertical: 11 }}
-                      style={{
-                        background: row.prominent ? scheme.secondaryContainer : scheme.surfaceContainer,
-                        cornerRadius: row.first || row.last ? 22 : 6,
-                        cornerCurve: 'continuous',
-                        maskedCorners: row.first && row.last ? undefined
-                          : row.first ? ['topLeft', 'topRight']
-                            : row.last ? ['bottomLeft', 'bottomRight']
-                              : ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'],
-                      }}>
-                      <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-                        style={{ background: row.prominent ? scheme.primaryContainer : meta.bg, cornerRadius: 13, cornerCurve: 'continuous' }}>
-                        <Icon name={meta.icon} size={18} color={row.prominent ? scheme.onPrimaryContainer : meta.fg} />
-                      </View>
-                      <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
-                        <Text fontSize={15.5} lineHeight={20} fontWeight={row.prominent ? 'bold' : 'semibold'} numberOfLines={2}
-                          color={row.prominent ? scheme.onSecondaryContainer : scheme.onSurface}>{displayTitle(row.item)}</Text>
-                        {address ? (
-                          <Text fontSize={12.5} numberOfLines={1}
-                            color={row.prominent ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>{address}</Text>
-                        ) : null}
-                      </View>
-                      {distance ? (
-                        <Text fontSize={12} fontWeight="semibold"
-                          color={row.prominent ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>{distance}</Text>
+                  <Pressable key={row.item.id} label={title} onPress={() => onSelect(row.item)}
+                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingHorizontal: 14,
+                      paddingVertical: 11 }}
+                    style={{
+                      background: row.prominent ? scheme.secondaryContainer : scheme.surfaceContainer,
+                      cornerRadius: row.first || row.last ? 22 : 6,
+                      cornerCurve: 'continuous',
+                      maskedCorners: row.first && row.last ? undefined
+                        : row.first ? TOP_CORNERS
+                          : row.last ? BOTTOM_CORNERS
+                            : ALL_CORNERS,
+                    }}>
+                    <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                      style={{ background: row.prominent ? scheme.primaryContainer : meta.bg, cornerRadius: 13, cornerCurve: 'continuous' }}>
+                      <Icon name={meta.icon} size={18} color={row.prominent ? scheme.onPrimaryContainer : meta.fg} />
+                    </View>
+                    <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
+                      <Text fontSize={15.5} lineHeight={20} fontWeight={row.prominent ? 'bold' : 'semibold'} numberOfLines={2}
+                        color={row.prominent ? scheme.onSecondaryContainer : scheme.onSurface}>{title}</Text>
+                      {address ? (
+                        <Text fontSize={12.5} numberOfLines={1}
+                          color={row.prominent ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>{address}</Text>
                       ) : null}
-                    </Pressable>
-                  </Reveal>
+                    </View>
+                    {distance ? (
+                      <Text fontSize={12} fontWeight="semibold"
+                        color={row.prominent ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>{distance}</Text>
+                    ) : null}
+                  </Pressable>
                 );
               })}
               {error && (

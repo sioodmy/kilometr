@@ -43,15 +43,68 @@ export function bearingDegrees(lat1: number, lon1: number, lat2: number, lon2: n
   return (toDegrees(theta) + 360) % 360;
 }
 
-/** Normalizacja polskich znakow: minuskuly i bez diakrytykow. */
+const DIACRITIC_MAP: Record<string, string> = {
+  ą: 'a', Ą: 'a', ć: 'c', Ć: 'c', ę: 'e', Ę: 'e', ł: 'l', Ł: 'l',
+  ń: 'n', Ń: 'n', ó: 'o', Ó: 'o', ś: 's', Ś: 's', ź: 'z', Ź: 'z', ż: 'z', Ż: 'z',
+  à: 'a', À: 'a', á: 'a', Á: 'a', â: 'a', Â: 'a', ã: 'a', Ã: 'a', ä: 'a', Ä: 'a', å: 'a', Å: 'a',
+  ç: 'c', Ç: 'c', č: 'c', Č: 'c', ď: 'd', Ď: 'd',
+  è: 'e', È: 'e', é: 'e', É: 'e', ê: 'e', Ê: 'e', ë: 'e', Ë: 'e', ě: 'e', Ě: 'e',
+  ì: 'i', Ì: 'i', í: 'i', Í: 'i', î: 'i', Î: 'i', ï: 'i', Ï: 'i',
+  ñ: 'n', Ñ: 'n', ň: 'n', Ň: 'n',
+  ò: 'o', Ò: 'o', ô: 'o', Ô: 'o', õ: 'o', Õ: 'o', ö: 'o', Ö: 'o',
+  ř: 'r', Ř: 'r', š: 's', Š: 's', ť: 't', Ť: 't',
+  ù: 'u', Ù: 'u', ú: 'u', Ú: 'u', û: 'u', Û: 'u', ü: 'u', Ü: 'u', ů: 'u', Ů: 'u',
+  ý: 'y', Ý: 'y', ÿ: 'y', ž: 'z', Ž: 'z',
+};
+
+/** Normalizacja polskich znakow: minuskuly i bez diakrytykow (bez JNI Normalizer na Hermes Android). */
 export function normalizePolish(str: string): string {
-  return str
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/ł/g, 'l')
-    .replace(/Ł/g, 'l')
-    .trim();
+  const input = str || '';
+  let start = 0;
+  let end = input.length;
+  while (start < end && input.charCodeAt(start) <= 32) start++;
+  while (end > start && input.charCodeAt(end - 1) <= 32) end--;
+  if (start === end) return '';
+
+  let hasNonAscii = false;
+  let needsLower = false;
+  for (let i = start; i < end; i++) {
+    const code = input.charCodeAt(i);
+    if (code >= 128) {
+      hasNonAscii = true;
+      break;
+    }
+    if (code >= 65 && code <= 90) needsLower = true;
+  }
+  if (!hasNonAscii) {
+    const slice = start === 0 && end === input.length ? input : input.slice(start, end);
+    return needsLower ? slice.toLowerCase() : slice;
+  }
+
+  let out = '';
+  for (let i = start; i < end; i++) {
+    const code = input.charCodeAt(i);
+    if (code >= 65 && code <= 90) {
+      out += String.fromCharCode(code + 32);
+    } else if (code < 128) {
+      out += input[i];
+    } else {
+      const ch = input[i];
+      const mapped = DIACRITIC_MAP[ch];
+      if (mapped !== undefined) {
+        out += mapped;
+      } else {
+        // Rzadki znak spoza tabeli: wracamy do pelnego NFD dla poprawnej redukcji.
+        return input
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/ł/g, 'l')
+          .trim();
+      }
+    }
+  }
+  return out.trim();
 }
 
 /** Parsuje "HH:MM:SS" lub "HH:MM" na sekundy od polnocy (obsluguje >24h w GTFS). */

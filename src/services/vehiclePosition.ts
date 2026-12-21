@@ -2,7 +2,7 @@
 // skrypty testowe, a barrel i18n importuje `expo-localization`.
 import { tr } from '../i18n/locale';
 import type { Leg, LegStop, VehiclePosition } from '../types/models';
-import { bearingDegrees, distanceMeters, projectPointToPolyline } from '../gtfs/geo';
+import { bearingDegrees, distanceMeters, normalizePolish, projectPointToPolyline } from '../gtfs/geo';
 import type { CurrentLocation } from './currentLocation';
 import { isFareBoundary } from '../gtfs/fareBoundary';
 import { matchOnTrack, TRAIN_TRACK_CORRIDOR_M, type TrainTrack } from './trainTrack';
@@ -12,18 +12,12 @@ import { matchOnTrack, TRAIN_TRACK_CORRIDOR_M, type TrainTrack } from './trainTr
 // serwis nie powinien importować komponentu (i nie da się go wtedy
 // przetestować bez react-native).
 
-const COMBINING_MARKS = /[\u0300-\u036f]/g;
 const STOP_PROXIMITY_METERS = 65;
 /** Promień, w którym uznajemy telefon za stojący przy stacji kolejowej. */
 export const TRAIN_STATION_RADIUS_M = 350;
 
 export function normalizeName(s: string): string {
-  return (s || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(COMBINING_MARKS, '')
-    .replace(/ł/g, 'l')
-    .trim();
+  return normalizePolish(s || '');
 }
 
 /** '14:02' → sekundy od północy. */
