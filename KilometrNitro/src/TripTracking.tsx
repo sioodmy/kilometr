@@ -17,6 +17,7 @@ import { scheme } from '../../src/theme/scheme';
 import { Action } from './layout';
 import { JourneyActionTile } from './Controls';
 import { useStrings } from './locale';
+import { haptic } from './Motion';
 import { requestForegroundPermissionsAsync } from './platform/location';
 import { Linking } from './platform/runtime';
 
@@ -63,23 +64,33 @@ export function TripTracking({ connection, trackedId = connection.id, shared = f
     try {
       if (active && !protect) {
         await stopTracking();
+        haptic('light');
         return;
       }
       if (!(await ensureNotificationPermission())) {
         setError('notification');
+        haptic('warning');
         return;
       }
       if (protect && (!(await requestForegroundPermissionsAsync()).granted || !LocationAccess.hasPrecisePermission())) {
         setError('location');
+        haptic('warning');
         return;
       }
       if (active) {
-        if (!(await setTransferProtectionEnabled(true))) setError('failed');
+        if (!(await setTransferProtectionEnabled(true))) {
+          setError('failed');
+          haptic('error');
+        } else {
+          haptic('success');
+        }
         return;
       }
       await startConnectionTracking(connection, protect);
+      haptic('success');
     } catch {
       setError('failed');
+      haptic('error');
     } finally {
       setBusy(false);
     }

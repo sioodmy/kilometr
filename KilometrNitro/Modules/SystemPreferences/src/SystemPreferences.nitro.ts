@@ -13,4 +13,5 @@ export declare class SystemPreferences extends HybridObject {
   static observeAppState(listener: (state: string) => void): () => void
   static openSettings(): Promise<boolean>
   static capturePng(view: View): Promise<ArrayBuffer>
+  static haptic(style: string): void
 }

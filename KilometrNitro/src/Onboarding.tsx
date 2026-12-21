@@ -16,7 +16,7 @@ import { AppState, Linking, Platform } from './platform/runtime';
 import { useFocusEffect } from './platform/focus';
 import { Icon, type IconName } from './icons';
 import { CityTimetableDownload } from './CityTimetableDownload';
-import { useEntrance, WelcomeLogo } from './Motion';
+import { haptic, useEntrance, WelcomeLogo } from './Motion';
 import routeArrow from './assets/route-arrow.svg';
 
 function OnboardingProgress({ step, branded = false }: { step: number; branded?: boolean }) {
@@ -192,6 +192,7 @@ export function OnboardingPermissions() {
       if (kind === 'location') setLocation(granted);
       else setNotifications(granted);
       setDenied((prev) => ({ ...prev, [kind]: !granted }));
+      haptic(granted ? 'success' : 'warning');
     } finally { setRequested(false); }
   }
 

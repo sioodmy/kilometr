@@ -9,6 +9,7 @@ import { IconWell } from './Controls';
 import { Icon } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
+import { AnimatedSegment, haptic, useValuePop } from './Motion';
 import { RouteSheet } from './RouteSheet';
 
 type Mode = 'departure' | 'arrival';
@@ -20,7 +21,10 @@ function Wheel({ label, value, max, onChange }: {
   label: string; value: number; max: number; onChange: (value: number) => void;
 }) {
   const state = useRef({ value, onChange });
+  const direction = useRef(1);
+  if (state.current.value !== value) direction.current = value > state.current.value ? 1 : -1;
   state.current = { value, onChange };
+  const centerRef = useValuePop(value, 'y', direction.current);
   const pan = useMemo(() => {
     const gesture = new PanGestureRecognizer();
     let start = 0;
@@ -29,7 +33,10 @@ function Wheel({ label, value, max, onChange }: {
       if (recognizer.state === GestureRecognizerState.Changed || recognizer.state === GestureRecognizerState.Ended) {
         const momentum = recognizer.state === GestureRecognizerState.Ended ? recognizer.velocity(view).y * 0.1 : 0;
         const next = Math.max(0, Math.min(max, start - Math.round((recognizer.translation(view).y + momentum) / 54)));
-        if (state.current.value !== next) state.current.onChange(next);
+        if (state.current.value !== next) {
+          haptic('selection');
+          state.current.onChange(next);
+        }
       }
     };
     return gesture;
@@ -40,9 +47,15 @@ function Wheel({ label, value, max, onChange }: {
         const n = value + delta;
         if (n < 0 || n > max) return <View key={delta} layout={{ height: 54 }} />;
         return (
-          <Pressable key={delta} label={label + ' ' + pad(n)} selected={!delta} onPress={() => onChange(n)}
+          <Pressable key={delta} label={label + ' ' + pad(n)} selected={!delta} haptic="selection" onPress={() => onChange(n)}
             layout={{ height: 54, alignItems: 'center', justifyContent: 'center' }}>
-            <Text fontSize={delta ? 22 : 34} fontWeight="bold" color={delta ? scheme.outline : scheme.onPrimaryContainer}>{pad(n)}</Text>
+            {delta === 0 ? (
+              <View ref={centerRef}>
+                <Text fontSize={34} fontWeight="bold" color={scheme.onPrimaryContainer}>{pad(n)}</Text>
+              </View>
+            ) : (
+              <Text fontSize={22} fontWeight="bold" color={scheme.outline}>{pad(n)}</Text>
+            )}
           </Pressable>
         );
       })}
@@ -128,27 +141,19 @@ export function TripTime({ selected, onConfirm, onCancel }: {
           <Text fontSize={14} fontWeight="semibold" color={scheme.onSurface}>{summary}</Text>
         </View>
       )}>
-      <View layout={{ flexDirection: 'row', padding: 5, gap: 4, borderWidth: 1 }}
-        style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
-        {(['departure', 'arrival'] as const).map((value) => {
-          const active = mode === value;
-          const label = value === 'departure' ? t.modeDeparture : t.modeArrival;
-          const color = active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
-          return (
-            <Pressable key={value} label={label} selected={active} onPress={() => selectMode(value)}
-              layout={{ flex: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }}
-              style={{ background: active ? scheme.primaryContainer : undefined, cornerRadius: shape.full }}>
-              <Icon name={value === 'departure' ? 'schedule' : 'flag'} size={17} color={color} />
-              <Text fontSize={14} fontWeight="bold" color={color}>{label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <AnimatedSegment<Mode>
+        value={mode}
+        onChange={selectMode}
+        options={[
+          { value: 'departure', label: t.modeDeparture, icon: 'schedule' },
+          { value: 'arrival', label: t.modeArrival, icon: 'flag' },
+        ]}
+      />
       <View layout={{ flexDirection: 'row', gap: 8 }}>
         {quick.map((add) => {
           const active = !add && minutes === undefined;
           return (
-            <Pressable key={add} label={labels[add]} selected={active}
+            <Pressable key={add} label={labels[add]} selected={active} haptic="selection"
               onPress={() => add ? setMinutes(Math.min((limit + 1) * 1440 - 1, (minutes ?? nowMinutes()) + add)) : reset()}
               layout={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 0.5 }}
               style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerLow, borderColor: active ? scheme.primary : scheme.outlineVariant, cornerRadius: shape.full }}>
@@ -160,7 +165,7 @@ export function TripTime({ selected, onConfirm, onCancel }: {
       <ScrollView layout={{ height: 64 }} showsHorizontalScrollIndicator={false}>
         <ScrollViewContent layout={{ flexDirection: 'row', gap: 8, width: days.length * 100 }}>
           {days.map(({ title, date }, index) => (
-            <Pressable key={index} label={title + ', ' + date} selected={day === index} onPress={() => setMinutes(index * 1440 + current % 1440)}
+            <Pressable key={index} label={title + ', ' + date} selected={day === index} haptic="selection" onPress={() => setMinutes(index * 1440 + current % 1440)}
               layout={{ minHeight: 62, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', gap: 4, borderWidth: 0.5 }}
               style={{ background: day === index ? scheme.primaryContainer : scheme.surfaceContainerLow,
                 borderColor: day === index ? scheme.primary : scheme.outlineVariant, cornerRadius: 20 }}>
@@ -187,7 +192,7 @@ export function TripTime({ selected, onConfirm, onCancel }: {
           {[0, 15, 30, 45].map((v) => {
             const active = minutes !== undefined && minute === v;
             return (
-              <Pressable key={v} label={t.minutePreset(pad(v))} selected={active} onPress={() => setMinutes(current + v - minute)}
+              <Pressable key={v} label={t.minutePreset(pad(v))} selected={active} haptic="selection" onPress={() => setMinutes(current + v - minute)}
                 layout={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
                 style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
                 <Text fontSize={14} fontWeight="semibold" color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{':' + pad(v)}</Text>
