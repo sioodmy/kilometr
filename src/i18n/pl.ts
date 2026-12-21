@@ -1805,6 +1805,10 @@ export const pl = {
     langSystem: 'Systemowy',
   },
   onboarding: {
+    welcomeQuestion: 'Dokąd dziś\njedziemy?',
+    welcomeBody: 'Planuj podróże komunikacją miejską i koleją. Po pobraniu rozkładu także offline.',
+    travelAssist: 'Pomoc w trasie',
+    optionalPermissions: 'Obie zgody są opcjonalne. Możesz je włączyć później.',
     stepCount: (n: number, total: number) => `${n} / ${total}`,
     intro: 'Rozkłady 132 miast. Działa też offline.',
     openSettings: 'Otwórz ustawienia',
