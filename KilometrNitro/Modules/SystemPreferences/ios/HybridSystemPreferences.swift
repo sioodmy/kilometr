@@ -3,6 +3,47 @@ internal import NitroModules
 internal import NitroUIRenderer
 internal import UIKit
 
+@MainActor
+internal enum NativeHaptics {
+  private static let selection = UISelectionFeedbackGenerator()
+  private static let soft = UIImpactFeedbackGenerator(style: .soft)
+  private static let light = UIImpactFeedbackGenerator(style: .light)
+  private static let medium = UIImpactFeedbackGenerator(style: .medium)
+  private static let rigid = UIImpactFeedbackGenerator(style: .rigid)
+  private static let notification = UINotificationFeedbackGenerator()
+
+  static func prepare(_ style: String?) {
+    guard let style, !style.isEmpty, style != "none" else { return }
+    switch style {
+    case "selection", "tick": selection.prepare()
+    case "toggleOn", "light": light.prepare()
+    case "toggleOff", "thresholdReset", "soft": soft.prepare()
+    case "threshold": rigid.prepare()
+    case "medium": medium.prepare()
+    case "confirm", "success", "warning", "error": notification.prepare()
+    default: break
+    }
+  }
+
+  static func trigger(_ style: String) {
+    switch style {
+    case "", "none": break
+    case "selection", "tick": selection.selectionChanged()
+    case "toggleOn": light.impactOccurred(intensity: 0.78)
+    case "toggleOff": soft.impactOccurred(intensity: 0.52)
+    case "threshold": rigid.impactOccurred(intensity: 0.62)
+    case "thresholdReset": soft.impactOccurred(intensity: 0.42)
+    case "soft": soft.impactOccurred(intensity: 0.68)
+    case "light": light.impactOccurred(intensity: 0.85)
+    case "medium": medium.impactOccurred(intensity: 0.92)
+    case "confirm", "success": notification.notificationOccurred(.success)
+    case "warning": notification.notificationOccurred(.warning)
+    case "error": notification.notificationOccurred(.error)
+    default: break
+    }
+  }
+}
+
 final class HybridSystemPreferences: HybridSystemPreferencesSpec {
   static func getLanguages() throws -> [String] {
     Locale.preferredLanguages
@@ -57,6 +98,16 @@ final class HybridSystemPreferences: HybridSystemPreferencesSpec {
       }
       guard let data = image.pngData() else { throw CocoaError(.fileWriteUnknown) }
       return .resolved(with: ArrayBuffer.copy(data: data))
+    }
+  }
+
+  static func haptic(style: String) throws {
+    if Thread.isMainThread {
+      MainActor.assumeIsolated { NativeHaptics.trigger(style) }
+    } else {
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated { NativeHaptics.trigger(style) }
+      }
     }
   }
 }

@@ -16,6 +16,7 @@ import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { Icon, type IconName } from './icons';
+import type { HapticStyle } from './Motion';
 
 export function SheetHandle() {
   return (
@@ -62,6 +63,7 @@ type ActionProps = {
   icon?: IconName;
   selected?: boolean;
   disabled?: boolean;
+  haptic?: HapticStyle;
   onPress: () => void;
 };
 
@@ -69,6 +71,7 @@ type NativeActionProps = SharedViewProps & {
   label: string;
   selected: boolean;
   enabled: boolean;
+  haptic?: string;
   onPress: () => void;
   onPreview?: (phase: string) => void;
 };
@@ -76,6 +79,7 @@ type NativeActionProps = SharedViewProps & {
 type PressableProps = SharedViewProps & Pick<NativeActionProps, 'label' | 'onPress' | 'onPreview'> & {
   selected?: boolean;
   disabled?: boolean;
+  haptic?: HapticStyle;
 };
 
 declare module 'nitro-ui-renderer' {
@@ -89,25 +93,27 @@ const NativeAction = registerView('KilometrAction', () => new ActionControl(), {
   label: (view, value) => { view.label = value; },
   selected: (view, value) => { view.selected = value; },
   enabled: (view, value) => { view.enabled = value; },
+  haptic: (view, value) => { view.haptic = value; },
   onPress: (view, value) => { view.onPress = value; },
   onPreview: (view, value) => { view.onPreview = value; },
 });
 
-export function Pressable({ selected = false, disabled = false, ...props }: PressableProps) {
-  return <NativeAction {...props} enabled={!disabled} selected={selected} />;
+export function Pressable({ selected = false, disabled = false, haptic = 'soft', ...props }: PressableProps) {
+  return <NativeAction {...props} enabled={!disabled} selected={selected} haptic={haptic} />;
 }
 
-export function IconButton({ icon, label, onPress, selected = false, disabled = false, corners, grouped = false }: {
+export function IconButton({ icon, label, onPress, selected = false, disabled = false, corners, grouped = false, haptic = 'light' }: {
   icon: IconName;
   label: string;
   selected?: boolean;
   disabled?: boolean;
   onPress: () => void;
   grouped?: boolean;
+  haptic?: HapticStyle;
   corners?: NonNullable<SharedViewProps['style']>['maskedCorners'];
 }) {
   return (
-    <Pressable label={label} onPress={onPress} selected={selected} disabled={disabled}
+    <Pressable label={label} onPress={onPress} selected={selected} disabled={disabled} haptic={haptic}
       layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderWidth: grouped ? 0 : 0.5 }}
       style={{ background: selected ? scheme.primaryContainer : scheme.surfaceContainer, borderColor: scheme.outlineVariant,
         cornerRadius: corners?.length === 0 ? 8 : shape.full, maskedCorners: corners, opacity: disabled ? 0.6 : 1 }}>
@@ -116,13 +122,14 @@ export function IconButton({ icon, label, onPress, selected = false, disabled = 
   );
 }
 
-export function Action({ title, url, detail, icon, selected = false, disabled = false, onPress }: ActionProps) {
+export function Action({ title, url, detail, icon, selected = false, disabled = false, haptic = 'light', onPress }: ActionProps) {
   useThemeSetting();
   return (
     <Pressable
       label={[title, detail, url].filter(Boolean).join('. ')}
       disabled={disabled}
       selected={selected}
+      haptic={haptic}
       onPress={onPress}
       layout={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16,
         paddingVertical: 12, borderWidth: 0.5, gap: 12 }}
