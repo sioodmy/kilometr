@@ -82,11 +82,20 @@ interface Stamped<T> {
   data: T;
 }
 
+const jsonCache = new Map<string, { raw: string; value: unknown }>();
+
 async function readJSON<T>(key: string): Promise<T | null> {
   try {
     const raw = await kvGet(key);
-    if (!raw) return null;
-    return JSON.parse(raw) as T;
+    if (!raw) {
+      jsonCache.delete(key);
+      return null;
+    }
+    const cached = jsonCache.get(key);
+    if (cached && cached.raw === raw) return cached.value as T;
+    const value = JSON.parse(raw) as T;
+    jsonCache.set(key, { raw, value });
+    return value;
   } catch {
     return null;
   }
@@ -130,7 +139,7 @@ export function connectionCacheKey(q: RouteQuery): string {
 export async function saveConnections(query: RouteQuery, list: Connection[]): Promise<void> {
   try {
     const savedAt = Date.now();
-    const all = (await readJSON<Record<string, Stamped<Connection[]>>>(KEYS.connections)) ?? {};
+    const all = { ...((await readJSON<Record<string, Stamped<Connection[]>>>(KEYS.connections)) ?? {}) };
     all[connectionCacheKey(query)] = { savedAt, data: list };
     // LRU: wywal najstarsze nad limit
     const keys = Object.keys(all);
@@ -213,7 +222,7 @@ export async function saveSuggestions(query: string, results: Suggestion[], city
   if (!key || results.length === 0) return;
   const storageKey = cityScopedKey(KEYS.suggestions, cityId);
   try {
-    const all = (await readJSON<Record<string, Stamped<Suggestion[]>>>(storageKey)) ?? {};
+    const all = { ...((await readJSON<Record<string, Stamped<Suggestion[]>>>(storageKey)) ?? {}) };
     all[key] = { savedAt: Date.now(), data: results };
     const keys = Object.keys(all);
     if (keys.length > MAX_SUGGESTION_ENTRIES) {

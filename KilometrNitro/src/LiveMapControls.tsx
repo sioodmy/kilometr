@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from 'nitro-ui-renderer';
+import { normalizePolish } from '../../src/gtfs/geo';
 import type { LiveMapStopItem } from '../../src/map/liveVehiclesMapDocument';
 import type { TrackedVehicle } from '../../src/services/liveTracker';
 import type { LegMode } from '../../src/types/models';
@@ -15,7 +16,7 @@ import { formatStopTitle } from './textFormat';
 export type LiveModeFilter = 'all' | 'tram' | 'bus' | 'train';
 
 export function normalizeMapSearch(value: string) {
-  return value.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l');
+  return normalizePolish(value);
 }
 
 export function matchesLiveMode(mode: LegMode, filter: LiveModeFilter) {

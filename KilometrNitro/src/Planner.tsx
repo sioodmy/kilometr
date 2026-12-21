@@ -763,6 +763,8 @@ function OfflineMaps({ cityId }: { cityId: CityId }) {
   );
 }
 
+const EMPTY_DELAYS: ReturnType<typeof liveTracker.getTripDelays> = new Map();
+
 type ResultState = { connections: Connection[]; loading: boolean; issue?: 'rail' | 'local' | 'failed' | 'trains'; missingCities?: CityId[] };
 
 export function Connections() {
@@ -988,7 +990,13 @@ export function Connections() {
         fromLat: origin.currentLat, fromLon: origin.currentLon, boardedTrip: origin });
     }
     liveTracker.acquire();
-    const refresh = () => setDelays(liveTracker.getLiveState() === 'stale' ? new Map() : liveTracker.getTripDelays());
+    const refresh = () => {
+      if (liveTracker.getLiveState() === 'stale') {
+        setDelays((prev) => (prev.size === 0 ? prev : EMPTY_DELAYS));
+        return;
+      }
+      setDelays(liveTracker.getTripDelays());
+    };
     const unsubscribe = liveTracker.subscribe(refresh);
     refresh();
     return () => { gpsTicket.current++; setFocused(false); unsubscribe(); liveTracker.release(); };
