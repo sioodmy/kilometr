@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'nitro-ui-renderer';
 import { Platform } from 'nitro-ui-core';
 import {
@@ -17,6 +17,7 @@ import { shape, type } from '../../src/theme/material';
 import { scheme } from '../../src/theme/scheme';
 import { Action, IconButton, Page, Pressable } from './layout';
 import { useStrings } from './locale';
+import { haptic, useValuePop } from './Motion';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 
 export function DepartureAlarm() {
@@ -34,6 +35,13 @@ export function DepartureAlarm() {
   const [permissions, setPermissions] = useState<AlarmPermissions | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const direction = useRef(1);
+  const counterRef = useValuePop(minutes, 'y', direction.current);
+
+  function updateMinutes(next: number) {
+    direction.current = next >= minutes ? 1 : -1;
+    setMinutes(next);
+  }
 
   useEffect(() => {
     void getAlarmPermissions().then(setPermissions).catch(() => undefined);
@@ -59,18 +67,25 @@ export function DepartureAlarm() {
       );
       if (required) {
         if (required !== 'notifications' || !(await ensureNotificationPermission())) {
-          if (!(await openAlarmPermission(required))) setMessage(s.alarm.error);
+          if (!(await openAlarmPermission(required))) {
+            setMessage(s.alarm.error);
+            haptic('error');
+          }
         }
         setPermissions(await getAlarmPermissions());
       } else if (!timing || timing.at <= Date.now()) {
         setMessage(s.alarm.tooLate);
+        haptic('warning');
       } else if (await setDepartureAlarm(connection, minutes, reference)) {
+        haptic('success');
         goBack();
       } else {
         setMessage(s.alarm.error);
+        haptic('error');
       }
     } catch {
       setMessage(s.alarm.error);
+      haptic('error');
     } finally {
       setBusy(false);
     }
@@ -86,18 +101,20 @@ export function DepartureAlarm() {
         <Text fontSize={type.titleMedium.fontSize} fontWeight="semibold" textAlign="center" color={scheme.onSurface}>{s.alarm.question}</Text>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}
           style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
-          <IconButton icon="remove" label={s.alarm.less} disabled={busy || minutes <= 1} onPress={() => setMinutes(minutes - 1)} />
+          <IconButton icon="remove" label={s.alarm.less} haptic="selection" disabled={busy || minutes <= 1} onPress={() => updateMinutes(minutes - 1)} />
           <View layout={{ flex: 1, alignItems: 'center' }}>
-            <Text fontSize={56} lineHeight={64} fontWeight="bold" color={scheme.onSurface}>{String(minutes)}</Text>
+            <View ref={counterRef}>
+              <Text fontSize={56} lineHeight={64} fontWeight="bold" color={scheme.onSurface}>{String(minutes)}</Text>
+            </View>
             <Text fontSize={type.bodyLarge.fontSize} color={scheme.onSurface}>{s.alarm.minutes(minutes)}</Text>
             <Text fontSize={type.labelLarge.fontSize} color={scheme.onSurfaceVariant}>{s.alarm.before}</Text>
           </View>
-          <IconButton icon="add" label={s.alarm.more} disabled={busy || minutes >= 60} onPress={() => setMinutes(minutes + 1)} />
+          <IconButton icon="add" label={s.alarm.more} haptic="selection" disabled={busy || minutes >= 60} onPress={() => updateMinutes(minutes + 1)} />
         </View>
         <View layout={{ flexDirection: 'row', gap: 6 }}>
           {[5, 10, 15, 30].map((value) => (
-            <Pressable key={value} label={s.alarm.lead(value)} selected={minutes === value} disabled={busy}
-              onPress={() => setMinutes(value)} layout={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
+            <Pressable key={value} label={s.alarm.lead(value)} selected={minutes === value} haptic="selection" disabled={busy}
+              onPress={() => updateMinutes(value)} layout={{ flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}
               style={{ background: minutes === value ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: shape.full }}>
               <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={minutes === value ? scheme.onPrimaryContainer : scheme.onSurface}>
                 {s.common.durMin(value)}
@@ -116,10 +133,12 @@ export function DepartureAlarm() {
         {alarm && !current && <Text color={scheme.onSurfaceVariant}>{s.alarm.replace}</Text>}
         <Text color={scheme.onSurfaceVariant}>{Platform.OS === 'ios' ? s.ios.alarmHint : s.alarm.hint}</Text>
         <Action icon="alarm" title={busy ? s.alarm.saving : missing ? permissionLabel : s.alarm.save}
-          selected disabled={busy} onPress={() => { void submit(); }} />
+          selected haptic="medium" disabled={busy} onPress={() => { void submit(); }} />
         {current && <Action icon="delete" title={s.alarm.remove} disabled={busy} onPress={() => {
           setBusy(true);
-          void cancelDepartureAlarm().then(goBack).catch(() => setMessage(s.alarm.error)).finally(() => setBusy(false));
+          void cancelDepartureAlarm().then(() => { haptic('light'); goBack(); })
+            .catch(() => { setMessage(s.alarm.error); haptic('error'); })
+            .finally(() => setBusy(false));
         }} />}
         {message && <Text color={scheme.error}>{message}</Text>}
       </Page>

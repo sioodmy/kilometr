@@ -1,6 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
-import { SystemPreferences } from 'app-systempreferences';
-import { ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
+import { ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getCity, type CityId } from '../../src/cities';
 import { placeIconTone } from '../../src/services/placeIcons';
 import { scheme } from '../../src/theme/scheme';
@@ -9,7 +7,7 @@ import type { SavedPlace, SmartDestination } from '../../src/types/models';
 import { Icon, placeIcon, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
-import { Reveal } from './Motion';
+import { AnimatedSegment, Reveal } from './Motion';
 import { DeparturePill } from './ConnectionVisuals';
 import type { DeparturePreview } from './departurePreview';
 
@@ -184,47 +182,15 @@ function PlaceTile({ place, fixed, onPress, previews, active = false }: {
 
 export function HomeTabs({ saved, count, onChange }: { saved: boolean; count: number; onChange: (saved: boolean) => void }) {
   const s = useStrings();
-  const indicator = useRef<ViewRef>(null);
-  const previous = useRef(saved);
-  useLayoutEffect(() => {
-    const changed = previous.current !== saved;
-    previous.current = saved;
-    const view = indicator.current;
-    if (!changed || !view || !SystemPreferences.motionEnabled()) return;
-    const distance = view.getFrame().width + 4;
-    view.setTranslation(saved ? -distance : distance, 0, 0);
-    const animator = view.animateSpring(0.32, 0.85, () => view.setTranslation(0, 0, 0));
-    animator.startAnimation();
-    return () => animator.stopAnimation(true);
-  }, [saved]);
   return (
-    <View layout={{ flexDirection: 'row', padding: 5, gap: 4, borderWidth: 0.5 }}
-      style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
-      <View layout={{ position: 'absolute', top: 5, bottom: 5, left: 5, right: 5, gap: 4,
-        flexDirection: saved ? 'row-reverse' : 'row' }}>
-        <View ref={indicator} layout={{ flex: 1 }} style={{ background: scheme.primaryContainer, cornerRadius: shape.full }} />
-        <View layout={{ flex: 1 }} />
-      </View>
-      {[false, true].map((value) => {
-        const selected = value === saved;
-        const title = value ? s.home.tabSaved : s.home.tabRecent;
-        const color = selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
-        return (
-          <Pressable key={title} label={title} selected={selected} onPress={() => onChange(value)}
-            layout={{ flex: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 8 }}
-            style={{ cornerRadius: shape.full }}>
-            <Icon name={value ? 'map' : 'history'} size={17} color={color} />
-            <Text fontSize={type.labelLarge.fontSize} fontWeight={selected ? 'bold' : 'semibold'} numberOfLines={1} layout={{ flexShrink: 1 }}
-              color={color}>{title}</Text>
-            {value && count > 0 &&
-              <View layout={{ minWidth: 22, height: 22, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}
-                style={{ background: selected ? scheme.surfaceContainerLow : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-                <Text fontSize={type.labelSmall.fontSize} color={selected ? scheme.onSurface : scheme.onSurfaceVariant}>{String(count)}</Text>
-              </View>}
-          </Pressable>
-        );
-      })}
-    </View>
+    <AnimatedSegment<'recent' | 'saved'>
+      value={saved ? 'saved' : 'recent'}
+      onChange={(next) => onChange(next === 'saved')}
+      options={[
+        { value: 'recent', label: s.home.tabRecent, icon: 'history' },
+        { value: 'saved', label: s.home.tabSaved, icon: 'map', badge: count },
+      ]}
+    />
   );
 }
 

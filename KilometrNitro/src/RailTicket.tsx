@@ -15,7 +15,7 @@ import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import type { Connection } from '../../src/types/models';
 import { useFocusEffect } from './platform/focus';
-import { useEntrance } from './Motion';
+import { haptic, useEntrance } from './Motion';
 import { useSheetPan } from './RouteSheet';
 
 export function useRailTicket(connection?: Connection) {
@@ -115,10 +115,12 @@ export function RailTicketPanel({ connection, ticket, failed, setTicket, onClose
     if (result.status === 'attached') {
       setTicket(result.ticket);
       setSegment(0);
+      haptic('success');
       await RoutingService.saveRoute(connection).catch(() => undefined);
       void checkTicketCompensation();
       return;
     }
+    haptic('warning');
     const errors = {
       tooLarge: s.rejectTooLargeBody, notTicket: s.rejectNotTicketBody,
       wrongDate: result.ticketDate && result.connectionDate
@@ -205,7 +207,7 @@ export function RailTicketPanel({ connection, ticket, failed, setTicket, onClose
 
   return (
     <View layout={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, justifyContent: 'flex-end' }}>
-      <Pressable label={strings.common.close} onPress={close} disabled={busy}
+      <Pressable label={strings.common.close} haptic="none" onPress={close} disabled={busy}
         layout={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }}
         style={{ background: scheme.scrim, opacity: 0.6 }} />
       <View ref={sheetView} layout={{ height: ticket ? '90%' : '60%', flexShrink: 1,

@@ -89,8 +89,8 @@ export function MapButtons({ bottom, children, send, onPan }: {
     <View layout={{ position: 'absolute', right: insets.right + 14, bottom, alignItems: 'flex-end', gap: 8 }}>
       {children}
       <View style={{ background: scheme.surfaceContainer, cornerRadius: 22 }}>
-        <IconButton grouped icon="add" label={s.liveMap.zoomInA11y} onPress={() => send({ t: 'zoom', delta: 1 })} />
-        <IconButton grouped icon="remove" label={s.liveMap.zoomOutA11y} onPress={() => send({ t: 'zoom', delta: -1 })} />
+        <IconButton grouped icon="add" haptic="selection" label={s.liveMap.zoomInA11y} onPress={() => send({ t: 'zoom', delta: 1 })} />
+        <IconButton grouped icon="remove" haptic="selection" label={s.liveMap.zoomOutA11y} onPress={() => send({ t: 'zoom', delta: -1 })} />
       </View>
       <IconButton icon="my-location" label={s.map.myLocationA11y} selected={locating} disabled={locating} onPress={() => void locate()} />
       {failed && <Pressable label={s.compass.openSettingsA11y} onPress={() => { setFailed(false); void Linking.openSettings(); }}
@@ -124,10 +124,10 @@ export function StageDeck({ stages, selected, onSelect, collapsed, onToggle }: {
           <Text fontWeight="bold" fontSize={12} color={scheme.onPrimaryContainer}>{String(stages.length)}</Text>
         </View>}
         {stages.length > 1 && <>
-          <IconButton icon="chevron-left" label={s.map.backA11y} onPress={() => step(-1)} />
-          <IconButton icon="chevron-right" label={s.map.stagesTitle} onPress={() => step(1)} />
+          <IconButton icon="chevron-left" haptic="selection" label={s.map.backA11y} onPress={() => step(-1)} />
+          <IconButton icon="chevron-right" haptic="selection" label={s.map.stagesTitle} onPress={() => step(1)} />
         </>}
-        <IconButton icon={collapsed ? 'expand-less' : 'expand-more'} label={collapsed ? s.map.expandDeckA11y : s.map.collapseDeckA11y}
+        <IconButton icon={collapsed ? 'expand-less' : 'expand-more'} haptic="selection" label={collapsed ? s.map.expandDeckA11y : s.map.collapseDeckA11y}
           onPress={onToggle} />
       </View>
       {!collapsed && <ScrollView layout={{ height: 68, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
@@ -138,7 +138,7 @@ export function StageDeck({ stages, selected, onSelect, collapsed, onToggle }: {
             const label = walk ? formatWalkDistance(stage.walkM ?? 0) : stage.toStop;
             return (
               <Pressable key={stage.id} label={walk ? s.map.walkStageA11y(label) : s.map.lineStageA11y(stage.leg.line ?? '', label)}
-                selected={active} onPress={() => onSelect(active ? null : stage.id)}
+                selected={active} haptic="selection" onPress={() => onSelect(active ? null : stage.id)}
                 layout={{ height: 64, minWidth: 96, maxWidth: 152, gap: 5, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12 }}
                 style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: 18 }}>
                 {walk ? <Icon name="directions-walk" size={18} /> : <RouteLineBadge compact leg={stage.leg} />}

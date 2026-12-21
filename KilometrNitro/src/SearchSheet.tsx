@@ -34,7 +34,7 @@ import { Icon, placeIcon, type IconName } from './icons';
 import { Pressable } from './layout';
 import { RouteLineBadge } from './ConnectionVisuals';
 import { useStrings } from './locale';
-import { Reveal } from './Motion';
+import { haptic, Reveal } from './Motion';
 
 const QUICK_CHIPS = 4;
 const PERSONAL_MAX = 4;
@@ -170,17 +170,26 @@ export function SearchSheet({
 
   const pan = useMemo(() => {
     const gesture = new PanGestureRecognizer();
+    let armed = false;
     gesture.onPan = (recognizer, view) => {
       const dy = recognizer.translation(view).y;
+      if (recognizer.state === GestureRecognizerState.Began) armed = false;
       if (recognizer.state === GestureRecognizerState.Changed) {
-        sheet.current?.setTranslation(0, Math.max(0, dy), 0);
-        if (backdrop.current) backdrop.current.opacity = 0.58 * Math.max(0, 1 - Math.max(0, dy) / sheetHeight());
+        const offset = dy >= 0 ? dy : Math.max(-14, dy * 0.12);
+        sheet.current?.setTranslation(0, offset, 0);
+        if (backdrop.current) backdrop.current.opacity = 0.58 * Math.max(0, 1 - Math.max(0, offset) / sheetHeight());
+        const nextArmed = dy > 96;
+        if (nextArmed !== armed) {
+          armed = nextArmed;
+          haptic(armed ? 'threshold' : 'thresholdReset');
+        }
       }
       if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
+        armed = false;
         const velocity = recognizer.velocity(view).y;
-        if (dy > 96 || velocity > 760) requestClose();
+        if (recognizer.state === GestureRecognizerState.Ended && (dy > 96 || velocity > 760)) requestClose();
         else {
-          sheet.current?.animateSpring(0.23, 0.88, () => {
+          sheet.current?.animateSpring(0.24, 0.86, () => {
             sheet.current?.setTranslation(0, 0, 0);
             sheet.current?.setScale(1, 1, 1);
           }).startAnimation();
@@ -297,7 +306,7 @@ export function SearchSheet({
   return (
     <View layout={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, paddingTop: insets.top,
       paddingBottom: keyboard > 0 ? keyboard + insets.bottom : 0 }}>
-      <Pressable label={s.search.closeA11y} onPress={() => requestClose()}
+      <Pressable label={s.search.closeA11y} haptic="none" onPress={() => requestClose()}
         layout={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}>
         <View ref={backdrop} layout={{ flex: 1 }} style={{ background: '#000000', opacity: 0.58 }} />
       </Pressable>

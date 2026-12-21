@@ -25,7 +25,7 @@ export function matchesLiveMode(mode: LegMode, filter: LiveModeFilter) {
 function MapChip({ title, icon, active, onPress }: { title: string; icon: IconName; active: boolean; onPress: () => void }) {
   const color = active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
   return (
-    <Pressable label={title} selected={active} onPress={onPress}
+    <Pressable label={title} selected={active} haptic="selection" onPress={onPress}
       layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 12, borderWidth: 0.5 }}
       style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
       <Icon name={icon} size={16} color={color} />
