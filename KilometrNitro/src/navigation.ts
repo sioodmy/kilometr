@@ -1,6 +1,6 @@
 import type { LinePattern } from '../../src/services/lineTimetable';
 import { useNavigation, useRoute, type StackNavigationProp } from 'nitro-ui-navigation';
-import type { Connection, Leg, LegMode, RouteQuery, Suggestion } from '../../src/types/models';
+import type { Connection, Leg, LegMode, RouteQuery, SavedPlaceIcon, Suggestion } from '../../src/types/models';
 import type { MpkNewsItem } from '../../src/services/mpkNews';
 import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
 
@@ -17,7 +17,7 @@ export type Routes = {
   Timetable: undefined;
   SavedTrips: undefined;
   Places: undefined;
-  Place: { id?: string };
+  Place: { id?: string; preset?: { name: string; icon: SavedPlaceIcon } };
   Lines: undefined;
   Line: { routeId: string; line: string; leg?: Leg; vehicle?: Pick<Leg, 'mode' | 'tripId' | 'direction'> };
   TransferProtection: undefined;

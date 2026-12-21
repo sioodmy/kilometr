@@ -1131,6 +1131,13 @@ export const de: Strings = {
     openErrorBody: 'Prüfe die Verbindung und versuche es erneut.',
   },
   settings: {
+    offlineTimetableShort: 'Fahrplan',
+    offlineMapShort: 'Karte',
+    offlineRailShort: 'Bahn',
+    offlineReadyShort: 'Bereit',
+    offlineMissingShort: 'Laden',
+    storageSummaryTitle: 'Lokaler Speicher',
+    languageShort: 'Sprache',
     planningTitle: 'Reiseplanung',
     offlineTitle: 'Fahrplan und Karten',
     notificationsSummary: 'Reiseverfolgung und Meldungen',
@@ -1495,6 +1502,11 @@ export const de: Strings = {
     skipTimetable: 'Überspringen, Fahrplan lade ich später',
   },
   news: {
+    allLinesChip: 'Alle Linien',
+    activeSummary: (n: number) =>
+      n === 1 ? '1 aktive Störung' : `${n} aktive Störungen`,
+    detourCorridorTitle: 'Umleitungsstrecke',
+    skippedStopsShort: 'Ausgelassen',
     chip: 'Störungen',
     fetchFail: 'Meldungen konnten nicht geladen werden. Verbindung prüfen und erneut versuchen.',
     title: 'Neuigkeiten',
@@ -1603,6 +1615,8 @@ export const de: Strings = {
     untitled: '(ohne Titel)',
   },
   map: {
+    expandHeroA11y: 'Kartenvorschau ein- oder ausklappen',
+    focusApproachA11y: 'Anfahrt des Fahrzeugs zeigen',
     title: 'Routenkarte',
     stagesTitle: 'Reiseabschnitte',
     showWholeRoute: 'Ganze Route',
@@ -1807,6 +1821,10 @@ export const de: Strings = {
       `Lade den Fahrplan für ${city}, um Haltestellen und Adressen zu suchen.`,
   },
   places: {
+    previewCaption: 'Vorschau auf dem Startbildschirm',
+    presetsTitle: 'Schnellvorlagen',
+    useCurrentLocation: 'Aktuellen Standort verwenden',
+    useCurrentLocationSub: 'Speichere deinen aktuellen Standort',
     editAction: 'Bearbeiten',
     editA11y: (name: string) => `Ort bearbeiten: ${name}`,
     removeA11y: (name: string) => `Ort löschen: ${name}`,

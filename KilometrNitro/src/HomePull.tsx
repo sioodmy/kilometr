@@ -13,6 +13,7 @@ import { haptic } from './Motion';
 import { useKilometrNavigation } from './navigation';
 import { useFocusEffect } from './platform/focus';
 import { routeQuery } from './routeQuery';
+import { formatStopTitle } from './textFormat';
 
 function Direction({ trip, reverse, activate }: { trip: TripHistoryItem; reverse: boolean; activate: () => void }) {
   const s = useStrings();
@@ -45,11 +46,11 @@ function Direction({ trip, reverse, activate }: { trip: TripHistoryItem; reverse
         ))}
       </View>
       <Text fontSize={14} numberOfLines={1} layout={{ flex: 1 }} color={scheme.onSurfaceVariant}>
-        {reverse ? trip.dest_title : trip.origin_title}
+        {formatStopTitle(reverse ? trip.dest_title : trip.origin_title)}
       </Text>
       <View ref={arrow}><Icon name="arrow-forward" color={scheme.primary} /></View>
       <Text fontSize={15} fontWeight="bold" numberOfLines={1} layout={{ flex: 1 }} color={scheme.onSurface}>
-        {reverse ? trip.origin_title : trip.dest_title}
+        {formatStopTitle(reverse ? trip.origin_title : trip.dest_title)}
       </Text>
     </Pressable>
   );
@@ -140,7 +141,7 @@ export function HomePull({ children, enabled }: { children: ReactNode; enabled: 
         <Direction trip={trip} reverse={reverse} activate={() => open(false)} />
       </View>}
       <View ref={page} layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-        <Page standalone gap={12} top={6} onScroll={scroll}>{children}</Page>
+        <Page standalone gap={12} top={6} bottom={148} onScroll={scroll}>{children}</Page>
       </View>
     </View>
   );
