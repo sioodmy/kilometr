@@ -1,4 +1,4 @@
-import ActivityKit
+internal import ActivityKit
 import ExpoModulesCore
 import UIKit
 

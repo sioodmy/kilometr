@@ -1,4 +1,4 @@
-import ActivityKit
+internal import ActivityKit
 
 struct TripAttributes: ActivityAttributes {
   struct ContentState: Codable, Hashable {
