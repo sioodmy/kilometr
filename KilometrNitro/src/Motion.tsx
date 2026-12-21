@@ -3,7 +3,7 @@ import { RouteLogo, SystemPreferences } from 'app-systempreferences';
 import {
   AnimationCurve, registerView, Text, View, viewPropsSetters, type SharedViewProps, type ViewRef,
 } from 'nitro-ui-renderer';
-import { defaultScheme, shape, type } from '../../src/theme/material';
+import { shape, type } from '../../src/theme/material';
 import { scheme } from '../../src/theme/scheme';
 import { Icon, type IconName } from './icons';
 import { Pressable } from './layout';
@@ -252,9 +252,9 @@ export function DisclosureIcon({ expanded, size = 18, color }: { expanded: boole
 export function WelcomeLogo() {
   const ref = useEntrance(0, 8, 0.84, 0, true, true);
   return (
-    <View ref={ref} layout={{ width: 104, height: 104, alignItems: 'center', justifyContent: 'center' }}
-      style={{ background: defaultScheme.primary, cornerRadius: 28 }}>
-      <Logo ink={defaultScheme.onPrimary} badge={defaultScheme.primary} layout={{ width: 90, height: 90 }} />
+    <View ref={ref} layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}
+      style={{ background: scheme.primary, cornerRadius: 12 }}>
+      <Logo ink={scheme.onPrimary} badge={scheme.primary} layout={{ width: 36, height: 36 }} />
     </View>
   );
 }

@@ -1817,6 +1817,10 @@ export const uk: Strings = {
     langSystem: 'Системна',
   },
   onboarding: {
+    welcomeQuestion: 'Куди сьогодні\nїдемо?',
+    welcomeBody: 'Плануй поїздки міським транспортом і залізницею. Завантаж розклад, щоб планувати й офлайн.',
+    travelAssist: 'Допомога в дорозі',
+    optionalPermissions: 'Обидва дозволи необов’язкові. Їх можна надати пізніше.',
     stepCount: (n: number, total: number) => `${n} / ${total}`,
     intro: 'Розклади 132 міст. Працює й офлайн.',
     openSettings: 'Відкрити налаштування',

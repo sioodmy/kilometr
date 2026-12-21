@@ -1378,6 +1378,10 @@ export const en: Strings = {
     langSystem: 'System',
   },
   onboarding: {
+    welcomeQuestion: 'Where to\ntoday?',
+    welcomeBody: 'Plan trips by public transport and rail. Download a timetable to plan offline too.',
+    travelAssist: 'Along the way',
+    optionalPermissions: 'Both permissions are optional. You can enable them later.',
     stepCount: (n: number, total: number) => `${n} / ${total}`,
     intro: 'Timetables for 132 cities. Works offline too.',
     openSettings: 'Open settings',

@@ -1386,6 +1386,10 @@ export const de: Strings = {
     langSystem: 'System',
   },
   onboarding: {
+    welcomeQuestion: 'Wohin geht’s\nheute?',
+    welcomeBody: 'Plane Fahrten mit Bus und Bahn. Mit dem heruntergeladenen Fahrplan geht das auch offline.',
+    travelAssist: 'Unterwegs',
+    optionalPermissions: 'Beide Berechtigungen sind optional. Du kannst sie später erteilen.',
     stepCount: (n: number, total: number) => `${n} / ${total}`,
     intro: 'Fahrpläne für 132 Städte. Auch offline.',
     openSettings: 'Einstellungen öffnen',
