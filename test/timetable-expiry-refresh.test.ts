@@ -97,7 +97,8 @@ test('getActiveServices cofa się do ostatniego kalendarza tygodnia po wygaśni�
   }
 });
 
-test('checkTimetableForUpdates omija limit 24h i cooldown 12h, gdy lokalny rozkład już wygasł', async () => {
+test('checkTimetableForUpdates omija limit 24h i cooldown 12h, gdy lokalny rozkład już wygasł', async ({ mock }) => {
+  mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-14T12:00:00+01:00') });
   const loader = Module as unknown as {
     _load: (request: string, parent: { filename?: string }, ...rest: unknown[]) => unknown;
   };
@@ -181,7 +182,8 @@ test('checkTimetableForUpdates omija limit 24h i cooldown 12h, gdy lokalny rozk�
   }
 });
 
-test('gdy R2 ma nadal wygasłą wersję Wrocławia, natywny klient sięga po ZIP Open Data i chroni go przed cofnięciem', async () => {
+test('gdy R2 ma nadal wygasłą wersję Wrocławia, natywny klient sięga po ZIP Open Data i chroni go przed cofnięciem', async ({ mock }) => {
+  mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-14T12:00:00+01:00') });
   const loader = Module as unknown as {
     _load: (request: string, parent: { filename?: string }, ...rest: unknown[]) => unknown;
   };

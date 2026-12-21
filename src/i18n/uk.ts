@@ -2131,6 +2131,7 @@ export const uk: Strings = {
   routes: {
     gpsAddress: 'Використати поточну позицію',
     destFallback: 'Ціль',
+    loadingConnections: 'Шукаю сполучення…',
     trackUnsupportedTitle: 'Відстеження недоступне',
     trackUnsupportedBody: 'Сповіщення потребують dev-збірки. Expo Go їх не підтримує.',
     trackFailTitle: 'Не вдалося почати відстеження',

@@ -2119,6 +2119,7 @@ export const pl = {
   routes: {
     gpsAddress: 'Użyj aktualnej pozycji',
     destFallback: 'Cel',
+    loadingConnections: 'Szukam połączeń…',
     trackUnsupportedTitle: 'Śledzenie niedostępne',
     trackUnsupportedBody: 'Powiadomienia wymagają builda deweloperskiego. Expo Go ich nie wspiera.',
     trackFailTitle: 'Nie udało się śledzić',
