@@ -1879,6 +1879,8 @@ export const uk: Strings = {
     locShortBody: 'Найближчі зупинки та супровід у дорозі.',
     locDisclosure:
       'Адреси перевіряємо через OSM Nominatim. Під час поїздки GPS може працювати з вимкненим екраном.',
+    locDisclosureIos:
+      'Адреси перевіряємо через OSM Nominatim. Локація використовується лише під час роботи застосунку.',
     locOn: 'Локацію ввімкнено.',
     locAllow: 'Дозволити локацію',
     notifTitle: 'Сповіщення',
@@ -2129,6 +2131,7 @@ export const uk: Strings = {
   routes: {
     gpsAddress: 'Використати поточну позицію',
     destFallback: 'Ціль',
+    loadingConnections: 'Шукаю сполучення…',
     trackUnsupportedTitle: 'Відстеження недоступне',
     trackUnsupportedBody: 'Сповіщення потребують dev-збірки. Expo Go їх не підтримує.',
     trackFailTitle: 'Не вдалося почати відстеження',

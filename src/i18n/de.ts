@@ -1448,6 +1448,8 @@ export const de: Strings = {
     locShortBody: 'Nahe Haltestellen und aktive Fahrtverfolgung.',
     locDisclosure:
       'Adressen werden über OSM Nominatim abgefragt. Während einer Fahrt kann GPS bei ausgeschaltetem Bildschirm laufen.',
+    locDisclosureIos:
+      'Adressen werden über OSM Nominatim abgefragt. Der Standort wird nur während der Nutzung der App verwendet.',
     locOn: 'Standort aktiviert.',
     locAllow: 'Standort erlauben',
     notifTitle: 'Mitteilungen',
@@ -1650,6 +1652,7 @@ export const de: Strings = {
   routes: {
     gpsAddress: 'Aktuelle Position verwenden',
     destFallback: 'Ziel',
+    loadingConnections: 'Verbindungen werden gesucht…',
     trackUnsupportedTitle: 'Verfolgung nicht verfügbar',
     trackUnsupportedBody:
       'Mitteilungen brauchen einen Entwicklungs-Build. Expo Go unterstützt sie nicht.',
