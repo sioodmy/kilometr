@@ -31,6 +31,7 @@ import { buildMapRoute, resolveGeometry, type Coord } from '../../src/services/r
 import { buildMapStages, resolveStageSelection, useEnrichedConnection } from '../../src/map/stages';
 import { formatWalkDistance } from '../../src/services/settings';
 import { RouteLineBadge } from './ConnectionVisuals';
+import { normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { gtfsStore } from '../../src/services/routing/store';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { scheme } from '../../src/theme/scheme';
@@ -204,7 +205,9 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<MapStop>();
   const [ready, setReady] = useState(() => warm?.ready ?? false);
-  const vehicle = useMapVehicle(route, geometry, ready);
+  const { trip } = useTrackedTrip();
+  const isTracked = Boolean(trip && normalizeConnectionId(trip.id) === normalizeConnectionId(connection.id));
+  const vehicle = useMapVehicle(route, geometry, ready, isTracked);
   const [failed, setFailed] = useState(false);
   const { resources, failed: resourceError } = useMapResources(route, revision, warm?.key === key && warm.city === city && revision === 0);
   const deckHeight = (collapsed ? 70 : 150) + insets.bottom;

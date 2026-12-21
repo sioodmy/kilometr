@@ -91,7 +91,10 @@ final class HybridLocationAccess: HybridLocationAccessSpec {
 
   static func lastKnown() throws -> LocationFix? {
     guard permission.status == "granted" else { return nil }
-    return (latest ?? permission.manager.location).map(makeFix)
+    guard let location = latest ?? permission.manager.location, location.horizontalAccuracy >= 0 else {
+      return nil
+    }
+    return makeFix(location)
   }
 
   static func watch(highAccuracy: Bool, intervalMs: Double, distanceM: Double,
