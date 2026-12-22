@@ -7,7 +7,7 @@ import { scheme } from '../../src/theme/scheme';
 import { Action, Page } from './layout';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
-import { getCurrentPositionAsync, requestForegroundPermissionsAsync } from './platform/location';
+import { getCurrentPositionAsync, getForegroundPermissionsAsync } from './platform/location';
 import { routeQuery } from './routeQuery';
 
 function endpoint(q: URLSearchParams, prefix: 'from' | 'to') {
@@ -51,7 +51,7 @@ export function NativeRoute() {
       let origin = fallbackOrigin;
       if (link.searchParams.get('fromGps') === '1') {
         try {
-          if ((await requestForegroundPermissionsAsync()).granted) {
+          if ((await getForegroundPermissionsAsync()).granted) {
             const { coords } = await getCurrentPositionAsync();
             const fix = await resolveLocation(coords.latitude, coords.longitude, coords.accuracy);
             origin = { ...fix, id: fix.stopId ?? 'gps' };
