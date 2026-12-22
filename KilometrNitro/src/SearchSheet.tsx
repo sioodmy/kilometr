@@ -1,7 +1,6 @@
 import { CityTimetableDownload, searchCityScope } from './CityTimetableDownload';
 import { SystemPreferences } from 'app-systempreferences';
 import { SharedElement } from 'nitro-ui-navigation';
-import { suggestionCategory } from '../../src/theme/suggestionCategories';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   AnimationCurve,
@@ -32,7 +31,7 @@ import { useActiveCityId } from '../../src/services/cityStore';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import type { SavedPlaceIcon, Suggestion } from '../../src/types/models';
-import { Icon, placeIcon, type IconName } from './icons';
+import { Icon, placeIcon, suggestionIconMeta, type IconName } from './icons';
 import { Pressable } from './layout';
 import { RouteLineBadge } from './ConnectionVisuals';
 import { useStrings } from './locale';
@@ -66,26 +65,8 @@ type Row =
     prominent: boolean;
   };
 
-const categoryIcons = {
-  Beer: 'sports-bar', Briefcase: 'work', Church: 'church', Coffee: 'local-cafe', Dumbbell: 'fitness-center',
-  Film: 'theaters', Fuel: 'local-gas-station', GraduationCap: 'school', Hotel: 'hotel', Landmark: 'account-balance',
-  Mountain: 'terrain', Pill: 'medication', Train: 'train', Utensils: 'restaurant',
-} as const;
-
 function suggestionIcon(item: Suggestion): { icon: IconName; bg: string; fg: string } {
-  if (item.id === '__gps') return { icon: 'my-location', bg: scheme.primaryContainer, fg: scheme.onPrimaryContainer };
-  if (item.savedIcon) {
-    const tone = placeIconTone(item.savedIcon);
-    return { icon: placeIcon(item.savedIcon), bg: scheme[tone.bg], fg: scheme[tone.fg] };
-  }
-  const key = item.category || item.kind;
-  const category = suggestionCategory(key);
-  if (category) return { ...category, icon: categoryIcons[category.icon] };
-  if (key === 'shop') return { icon: 'storefront', bg: scheme.primaryContainer, fg: scheme.onPrimaryContainer };
-  if (key === 'stop') return { icon: 'directions-bus', bg: scheme.secondaryContainer, fg: scheme.onSecondaryContainer };
-  if (key === 'history') return { icon: 'history', bg: scheme.surfaceContainerHigh, fg: scheme.onSurfaceVariant };
-  if (key === 'address') return { icon: 'place', bg: scheme.tertiaryContainer, fg: scheme.onTertiaryContainer };
-  return { icon: 'shopping-bag', bg: scheme.primaryContainer, fg: scheme.onPrimaryContainer };
+  return suggestionIconMeta(item);
 }
 
 function displayTitle(item: Suggestion) {
