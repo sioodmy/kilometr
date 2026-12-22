@@ -1376,6 +1376,8 @@ export const de: Strings = {
       'Der geladene Fahrplan enthält keine Züge. Prüfe oben auf Updates, um Zugumstiege zu aktivieren.',
     walkTitle: 'Max. Fußweg',
     walkHintShort: 'Weg zur Starthaltestelle und vom Ziel weg.',
+    maxBikeTitle: 'Max. mit Rad',
+    maxBikeHintShort: 'Limit für einen einzelnen Stadtrad-Abschnitt.',
     speedTitle: 'Gehtempo',
     paceSlow: 'Langsam',
     paceNormal: 'Normal',
@@ -1986,6 +1988,7 @@ export const de: Strings = {
     returnZone: 'Rückgabezone',
     noticeUnavailable: 'Keine aktiven Stadtrad-Stationen in der Nähe dieser Route.',
     noticeOffline: 'Fahrradstationen konnten nicht geladen werden. Internetverbindung prüfen.',
+    noticeLimit: (km: number) => `Keine Radroute innerhalb von ${km} km. Erhöhe das Limit in den Planungseinstellungen.`,
   },
   routesFilters: {
     title: 'Filter',

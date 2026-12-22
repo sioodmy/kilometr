@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Text, View } from 'nitro-ui-renderer';
 import { hasTrainRoutes } from '../../src/services/gtfsDatabase';
 import {
-  formatTransferTime, formatWalkDistance, formatWalkSpeed, SETTINGS_LIMITS,
+  formatBikeDistance, formatTransferTime, formatWalkDistance, formatWalkSpeed, SETTINGS_LIMITS,
   TRANSIT_MODES, WALK_PACE_DEFAULTS_MPS, useWalkSpeedMps, type RoutingSettings as Settings,
   useRoutingSettings,
 } from '../../src/services/settings';
@@ -80,6 +80,21 @@ export function RoutingPreferences() {
             />
             <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>
               {s.walkHintShort}
+            </Text>
+          </View>
+          <Divider />
+          <View layout={{ gap: 4 }}>
+            <TactileSlider
+              label={s.maxBikeTitle}
+              value={settings.maxBikeM}
+              min={limits.maxBikeM.min}
+              max={limits.maxBikeM.max}
+              step={limits.maxBikeM.step}
+              formatValue={formatBikeDistance}
+              onChange={(maxBikeM) => { void update({ maxBikeM }); }}
+            />
+            <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>
+              {s.maxBikeHintShort}
             </Text>
           </View>
           <Divider />

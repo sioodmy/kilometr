@@ -54,6 +54,7 @@ export function toPlanOptions(query: RouteQuery, onProgress?: (partial: Connecti
     allowedTransferModes: query.allowedTransferModes,
     trainMinTransferSec: query.trainMinTransferSec,
     maxWalkM: query.maxWalkM,
+    maxBikeM: query.maxBikeM,
     walkSpeedMps: query.walkSpeedMps,
     searchAheadSec: query.searchAheadSec,
     anchorStopId: query.anchorStopId,

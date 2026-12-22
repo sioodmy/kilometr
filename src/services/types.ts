@@ -27,7 +27,7 @@ export interface ISearchService {
 
 interface BikeConnectionsResult {
   connections: Connection[];
-  status: 'ok' | 'none' | 'offline';
+  status: 'ok' | 'none' | 'offline' | 'limit';
   brandName?: string;
 }
 

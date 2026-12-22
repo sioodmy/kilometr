@@ -360,4 +360,6 @@ export interface RouteQuery {
   searchAheadSec?: number;
   /** Uwzględnij rowery miejskie (przejazd bezpośredni i dojazd/przesiadka na komunikację). */
   bikeMode?: boolean;
+  /** Maksymalny dystans po drodze dla pojedynczego odcinka rowerem miejskim (m). */
+  maxBikeM?: number;
 }
