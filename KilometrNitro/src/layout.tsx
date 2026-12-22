@@ -26,7 +26,8 @@ export function SheetHandle() {
   );
 }
 
-export function Page({ children, standalone = false, horizontal = 16, gap = 14, top = 10, bottom, onScroll, scrollRef }: {
+export function Page({ children, standalone = false, horizontal = 16, gap = 14, top = 10, bottom, onScroll, scrollRef,
+  showsVerticalScrollIndicator }: {
   children: ReactNode;
   standalone?: boolean;
   horizontal?: number;
@@ -35,12 +36,14 @@ export function Page({ children, standalone = false, horizontal = 16, gap = 14, 
   bottom?: number;
   onScroll?: (event: ScrollEvent) => void;
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
+  showsVerticalScrollIndicator?: boolean;
 }) {
   useThemeSetting();
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardInset();
   return (
     <ScrollView ref={scrollRef} onScroll={onScroll} layout={{ flex: 1 }} style={{ background: scheme.surface }}
+      showsVerticalScrollIndicator={showsVerticalScrollIndicator}
       contentInsetAdjustmentBehavior="never">
       <ScrollViewContent
         layout={{

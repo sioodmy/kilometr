@@ -10,7 +10,7 @@ export type Routes = {
   OnboardingPermissions: undefined;
   Planner: { destination?: Suggestion; selection?: PlannerSelection; openSearch?: number } | undefined;
   PlannerSearch: { field: 'from' | 'to' };
-  Connections: RouteQuery;
+  Connections: RouteQuery & { sharedHeaderId?: string };
   Connection: { connection: Connection; options?: ConnectionGroupOption[]; sharedId?: string };
   DepartureAlarm: { connection: Connection };
   RailTicket: { connection: Connection };

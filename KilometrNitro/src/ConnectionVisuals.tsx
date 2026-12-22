@@ -83,7 +83,7 @@ export function ScreenHeader({ title, subtitle, back, children, plain = false, l
   );
 }
 
-export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, onFilters, onBack, loading = false, directOnly = false, onToggleDirect }: {
+export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, onFilters, onBack, loading = false, directOnly = false, onToggleDirect, sharedHeaderId }: {
   query: RouteQuery;
   filterCount: number;
   onEdit: (field: 'from' | 'to') => void;
@@ -94,6 +94,7 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
   loading?: boolean;
   directOnly?: boolean;
   onToggleDirect?: () => void;
+  sharedHeaderId?: string;
 }) {
   const s = useStrings();
   const swapIcon = useRef<ViewRef>(null);
@@ -129,8 +130,7 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
     onReverse();
   }
 
-  return (
-    <View layout={{ gap: 8 }}>
+  const header = (
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4, overflow: 'hidden', borderWidth: 1 }}
         style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.outline, cornerRadius: 24, cornerCurve: 'continuous' }}>
         {onBack && (
@@ -179,6 +179,10 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
           <KineticRail active={loading} height={2.5} />
         </View>
       </View>
+  );
+  return (
+    <View layout={{ gap: 8 }}>
+      {sharedHeaderId ? <SharedElement id={sharedHeaderId}>{header}</SharedElement> : header}
       <View layout={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
         <RouteChip icon={query.arriveBySec === undefined ? 'schedule' : 'flag'} title={time}
           label={s.routesBar.timeA11y(time)} onPress={onTime} active={timeSec !== undefined} trailing="expand-more" />
