@@ -17,6 +17,7 @@ import {
   type SharedConnection,
 } from '../sharing/connection';
 import { LineBadge, resolveLegBadgeColors } from './LineBadge';
+import { RailPlatformSign } from './RailPlatformSign';
 
 function KilometrBrandMark({ size = 24 }: { size?: number }) {
   return (
@@ -256,7 +257,13 @@ export const JourneyShareCard = memo(function JourneyShareCard({
                         <Text style={styles.endpointName} numberOfLines={2}>
                           {step.leg.from}
                         </Text>
-                        {step.platformText ? (
+                        {step.leg.mode === 'train' && (step.leg.platform || step.leg.track) ? (
+                          <RailPlatformSign
+                            platform={step.leg.platform}
+                            track={step.leg.track}
+                            size="compact"
+                          />
+                        ) : step.platformText ? (
                           <View style={styles.platformChip}>
                             <Text style={styles.platformChipText} numberOfLines={1}>
                               {step.platformText}

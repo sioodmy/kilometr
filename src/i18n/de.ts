@@ -2087,6 +2087,8 @@ export const de: Strings = {
     platformPeron: (code: string) => `Bahnsteig ${code}`,
     platformPeronTrack: (code: string, track: string) => `Bahnsteig ${code}, Gleis ${track}`,
     platformTrack: (track: string) => `Gleis ${track}`,
+    railPlatformWord: 'Bahnsteig',
+    railTrackWord: 'Gleis',
     platformPole: (code: string) => `Mast ${code}`,
     platformBay: (code: string) => `Stand ${code}`,
     platformPst: (code: string) => `PST-Mast ${code}`,

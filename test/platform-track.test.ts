@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatPlatformLabel } from '../src/services/platformLabel';
+import { formatPlatformLabel, parseRailPlatformTrack } from '../src/services/platformLabel';
 import { pl } from '../src/i18n/pl';
 import { en } from '../src/i18n/en';
 import { de } from '../src/i18n/de';
@@ -71,4 +71,30 @@ test('notification platform and track strings', () => {
   // UK
   assert.equal(uk.notification.platformPeronTrack('1', '2'), 'платформа 1, колія 2');
   assert.equal(uk.notification.platformTrack('2'), 'колія 2');
+});
+
+test('parseRailPlatformTrack splits raw, prefixed, and combined rail platform/track codes', () => {
+  assert.deepEqual(parseRailPlatformTrack('2', '11'), { platform: '2', track: '11' });
+  assert.deepEqual(parseRailPlatformTrack('Peron 2', 'tor 11'), { platform: '2', track: '11' });
+  assert.deepEqual(parseRailPlatformTrack('Peron 1 tor 2'), { platform: '1', track: '2' });
+  assert.deepEqual(parseRailPlatformTrack('Peron IIa, tor 4ŚR'), { platform: 'IIa', track: '4ŚR' });
+  assert.deepEqual(parseRailPlatformTrack('Platform 3, track 105'), {
+    platform: '3',
+    track: '105',
+  });
+  assert.deepEqual(parseRailPlatformTrack('3', undefined), { platform: '3' });
+  assert.deepEqual(parseRailPlatformTrack(undefined, '4'), { track: '4' });
+  assert.equal(parseRailPlatformTrack('', ''), null);
+  assert.equal(parseRailPlatformTrack(undefined, undefined), null);
+});
+
+test('rail platform sign words are defined across all locales', () => {
+  assert.equal(pl.leg.railPlatformWord, 'peron');
+  assert.equal(pl.leg.railTrackWord, 'tor');
+  assert.equal(en.leg.railPlatformWord, 'platform');
+  assert.equal(en.leg.railTrackWord, 'track');
+  assert.equal(de.leg.railPlatformWord, 'Bahnsteig');
+  assert.equal(de.leg.railTrackWord, 'Gleis');
+  assert.equal(uk.leg.railPlatformWord, 'платформа');
+  assert.equal(uk.leg.railTrackWord, 'колія');
 });

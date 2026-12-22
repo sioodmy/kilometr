@@ -4,6 +4,51 @@ import type { Leg } from '../types/models';
 const POZNAN_PST_STATIONS_RE =
   /^(?:os\.\s*sobieskiego|szymanowskiego|kurpi[nń]skiego|lechicka|al(?:eje|\.)\s*solidarno[sś]ci|s[łl]owia[nń]ska|most\s+teatralny|rondo\s+kaponiera|dworzec\s+zachodni|pozna[nń]\s+g[łl][oó]wny)\b/i;
 
+const RAIL_PLATFORM_PREFIX_RE = /^(?:peron|platform|per\.?|bahnsteig|платформа)\s+/i;
+const RAIL_TRACK_PREFIX_RE = /^(?:tor|track|gleis|колія)\s+/i;
+const RAIL_COMBINED_RE =
+  /^(?:(?:peron|platform|per\.?|bahnsteig|платформа)\s+)?([^\s,]+)\s*[,;]?\s*(?:tor|track|gleis|колія)\s+([^\s,]+)$/i;
+
+export interface ParsedRailPlatform {
+  platform?: string;
+  track?: string;
+}
+
+/**
+ * Rozbija oznaczenia peronu i toru kolejowego na czyste symbole tablicy dworcowej
+ * (np. "Peron 2", "tor 11" -> { platform: "2", track: "11" }).
+ */
+export function parseRailPlatformTrack(
+  platformCode?: string | null,
+  trackCode?: string | null,
+): ParsedRailPlatform | null {
+  const rawPlatform = String(platformCode ?? '').trim();
+  const rawTrack = String(trackCode ?? '').trim();
+
+  let platform = rawPlatform;
+  let track = rawTrack;
+
+  if (platform) {
+    const combined = platform.match(RAIL_COMBINED_RE);
+    if (combined) {
+      platform = combined[1].trim();
+      if (!track) track = combined[2].trim();
+    } else {
+      platform = platform.replace(RAIL_PLATFORM_PREFIX_RE, '').trim();
+    }
+  }
+
+  if (track) {
+    track = track.replace(RAIL_TRACK_PREFIX_RE, '').trim();
+  }
+
+  if (!platform && !track) return null;
+  return {
+    ...(platform ? { platform } : {}),
+    ...(track ? { track } : {}),
+  };
+}
+
 /**
  * Etykieta odjazdu: peron / tor / słupek / stanowisko w języku użytkownika.
  */

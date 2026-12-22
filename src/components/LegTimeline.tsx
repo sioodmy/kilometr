@@ -75,7 +75,8 @@ import { useStopHint } from '../services/stopHints';
 import { getActiveCityIdSync } from '../services/cityStore';
 import { suggestCityForCoords } from '../cities';
 import { isFallbackOrigin } from '../config';
-import { formatPlatformLabel } from '../services/platformLabel';
+import { formatPlatformLabel, parseRailPlatformTrack } from '../services/platformLabel';
+import { RailPlatformSign } from './RailPlatformSign';
 
 // Wspólna geometria 3-kolumnowej osi czasu: lewa kolumna z godzinami (54 px),
 // środkowa szyna z węzłami i markerem pojazdu (28 px), prawa kolumna treści.
@@ -813,6 +814,10 @@ const TransitLegCard = memo(function TransitLegCard({
     () => formatPlatformLabel(t, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode),
     [t, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode],
   );
+  const railDepartureSign = useMemo(
+    () => (isTrain ? parseRailPlatformTrack(leg.platformCode, leg.trackCode) : null),
+    [isTrain, leg.platformCode, leg.trackCode],
+  );
 
   const cacheKey = leg.tripId || leg.id;
   const [stops, setStops] = useState<LegStop[]>(
@@ -912,6 +917,12 @@ const TransitLegCard = memo(function TransitLegCard({
     if (!lastStop || (!lastStop.platform && !lastStop.track)) return null;
     return formatPlatformLabel(t, lastStop.platform, leg.mode, leg.toStop, lastStop.track);
   }, [stops, segment.end, t, leg.mode, leg.toStop]);
+  const railArrivalSign = useMemo(() => {
+    if (!isTrain) return null;
+    const lastStop = stops[segment.end];
+    if (!lastStop) return null;
+    return parseRailPlatformTrack(lastStop.platform, lastStop.track);
+  }, [isTrain, stops, segment.end]);
 
   const durationMin = useMemo(
     () =>
@@ -1278,9 +1289,14 @@ const TransitLegCard = memo(function TransitLegCard({
           </Text>
 
           {!isBoardedLeg &&
-          (departurePlatform || (showFromEntrance && leg.fromEntrance)) ? (
+          (railDepartureSign || departurePlatform || (showFromEntrance && leg.fromEntrance)) ? (
             <View style={s.departureMetaRow}>
-              {departurePlatform ? (
+              {railDepartureSign ? (
+                <RailPlatformSign
+                  platform={railDepartureSign.platform}
+                  track={railDepartureSign.track}
+                />
+              ) : departurePlatform ? (
                 <View style={s.platformBadge}>
                   <Text style={s.platformBadgeText}>{departurePlatform}</Text>
                 </View>
@@ -1542,9 +1558,14 @@ const TransitLegCard = memo(function TransitLegCard({
 
         <View style={s.arrivalContentCol}>
           <Text style={s.endpointTitle}>{leg.toStop}</Text>
-          {arrivalPlatform || doorSide || (showToEntrance && leg.toEntrance) ? (
+          {railArrivalSign || arrivalPlatform || doorSide || (showToEntrance && leg.toEntrance) ? (
             <View style={s.arrivalMetaRow}>
-              {arrivalPlatform ? (
+              {railArrivalSign ? (
+                <RailPlatformSign
+                  platform={railArrivalSign.platform}
+                  track={railArrivalSign.track}
+                />
+              ) : arrivalPlatform ? (
                 <View style={s.platformBadge}>
                   <Text style={s.platformBadgeText}>{arrivalPlatform}</Text>
                 </View>
