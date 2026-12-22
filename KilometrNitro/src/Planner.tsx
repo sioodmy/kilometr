@@ -1056,10 +1056,6 @@ export function Connections() {
     });
   }
 
-  const searchingStatusText = result.connections.length > 0
-    ? s.routes.updatingResults
-    : s.routes.loadingConnections;
-
   return (
     <View ref={resultsView} layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <View layout={{ paddingTop: insets.top + 8, paddingBottom: 8,
@@ -1095,7 +1091,7 @@ export function Connections() {
         <View layout={{ minHeight: 44, justifyContent: 'center', alignItems: 'center' }}>
           {result.loading && (result.connections.length > 0 || showSkeleton) ? (
             <Text fontSize={12.5} fontWeight="medium" color={scheme.onSurfaceVariant}>
-              {searchingStatusText}
+              {s.routes.loadingConnections}
             </Text>
           ) : !result.loading && result.connections.length > 0 && route.current.arriveBySec === undefined && older !== 'empty' ? (
             <LoadMoreLink icon="expand-less"

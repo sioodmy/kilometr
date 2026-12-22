@@ -146,9 +146,10 @@ export function HomeDock({ origin, customOrigin, needsOrigin, updating, onSearch
         },
       }}>
       {trackedTrip}
-      <View layout={{ overflow: 'hidden' }}
+      <View layout={{ overflow: 'hidden', borderWidth: 1 }}
         style={{
           background: scheme.surfaceContainerHigh,
+          borderColor: scheme.outline,
           cornerRadius: 28,
           cornerCurve: 'continuous',
           boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 24, color: '#00000066' }],
