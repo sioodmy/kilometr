@@ -830,7 +830,8 @@ CREATE TABLE stops (
   lat REAL NOT NULL,
   lon REAL NOT NULL,
   norm TEXT NOT NULL,
-  weight INTEGER NOT NULL DEFAULT 0
+  weight INTEGER NOT NULL DEFAULT 0,
+  request_boarding INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_stops_latlon ON stops (lat, lon);
 CREATE INDEX idx_stops_norm ON stops (norm);
@@ -858,6 +859,8 @@ CREATE TABLE stop_times (
   arr_sec INTEGER NOT NULL,
   dep_sec INTEGER NOT NULL,
   seq INTEGER NOT NULL,
+  pickup_type INTEGER NOT NULL DEFAULT 0,
+  drop_off_type INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (trip_id, seq)
 ) WITHOUT ROWID;
 CREATE TABLE calendar (
@@ -1226,7 +1229,7 @@ function importGzmMerged(db, txtDirs, readers, counts, cityStops, cityStopIds) {
   // 6. Czasy: drugi przebieg po stop_times, tylko dla trzymanych wariantów.
   // Ten sam wariant kursu powtarza się w kilku eksportach, więc wiersze
   // wstawiamy raz (klucz = wariant z fazy 4, dobrany po pełnej sygnaturze).
-  const ins = db.prepare('INSERT INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq) VALUES (?, ?, ?, ?, ?)');
+  const ins = db.prepare('INSERT INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq, pickup_type, drop_off_type) VALUES (?, ?, ?, ?, ?, ?, ?)');
   db.exec('BEGIN');
   let batch = 0;
   const inserted = new Set();
@@ -1241,7 +1244,7 @@ function importGzmMerged(db, txtDirs, readers, counts, cityStops, cityStopIds) {
       if (!key || inserted.has(key)) continue;
       inserted.add(key);
       for (const r of rows) {
-        ins.run(key, r[0], r[1], r[2], r[3]);
+        ins.run(key, r[0], r[1], r[2], r[3], r[4] ?? 0, r[5] ?? 0);
         counts.stopTimes++;
         if (++batch >= 50000) { db.exec('COMMIT'); db.exec('BEGIN'); batch = 0; }
       }
@@ -1278,8 +1281,16 @@ export function eachStopTime(stTxt, source, fn) {
     const key = `${tid}\0${seq}`;
     if (seen.has(key)) return;
     seen.add(key);
-    fn([tid, (c[idx.stop_id] || '').trim(), hmsToSec(arr), hmsToSec((c[idx.departure_time] || '').trim() || arr), seq]);
+    const row = [tid, (c[idx.stop_id] || '').trim(), hmsToSec(arr), hmsToSec((c[idx.departure_time] || '').trim() || arr), seq];
+    appendStopRules(row, c, idx.pickup_type, idx.drop_off_type);
+    fn(row);
   });
+}
+
+function appendStopRules(row, cells, pickupIndex, dropOffIndex) {
+  const pickup = Number(cells[pickupIndex]) || 0;
+  const dropOff = Number(cells[dropOffIndex]) || 0;
+  if (pickup || dropOff) row.push(pickup, dropOff);
 }
 
 /**
@@ -1289,9 +1300,9 @@ export function eachStopTime(stTxt, source, fn) {
  */
 export function parseStopTimesByTrip(stTxt, source = 'stop_times.txt') {
   const byTrip = new Map();
-  eachStopTime(stTxt, source, ([tid, stopId, arr, dep, seq]) => {
+  eachStopTime(stTxt, source, ([tid, ...row]) => {
     if (!byTrip.has(tid)) byTrip.set(tid, []);
-    byTrip.get(tid).push([stopId, arr, dep, seq]);
+    byTrip.get(tid).push(row);
   });
   for (const rows of byTrip.values()) rows.sort((a, b) => a[3] - b[3]);
   return byTrip;
@@ -1325,6 +1336,7 @@ function streamTripBlocks(path, onBlock) {
   let rest = Buffer.alloc(0);
   let header = null;
   let ti = 0, si = 2, ai = 3, di = 4, qi = 1;
+  let pickupIndex = -1, dropOffIndex = -1;
   let curTid = null;
   let curRows = [];
   const flush = () => {
@@ -1345,6 +1357,8 @@ function streamTripBlocks(path, onBlock) {
         ai = header.indexOf('arrival_time');
         di = header.indexOf('departure_time');
         qi = header.indexOf('stop_sequence');
+        pickupIndex = header.indexOf('pickup_type');
+        dropOffIndex = header.indexOf('drop_off_type');
         if (ti === -1 || si === -1 || ai === -1 || di === -1 || qi === -1) {
           throw new Error(`stop_times.txt bez wymaganych kolumn (trip_id/stop_id/arrival_time/departure_time/stop_sequence): ${header.join(',')}`);
         }
@@ -1357,7 +1371,9 @@ function streamTripBlocks(path, onBlock) {
     if (curTid !== null && tid !== curTid) flush();
     curTid = tid;
     const arr = (c[ai] || '').trim() || '00:00:00';
-    curRows.push([(c[si] || '').trim(), hmsToSec(arr), hmsToSec((c[di] || '').trim() || arr), Number(c[qi]) || 0]);
+    const row = [(c[si] || '').trim(), hmsToSec(arr), hmsToSec((c[di] || '').trim() || arr), Number(c[qi]) || 0];
+    appendStopRules(row, c, pickupIndex, dropOffIndex);
+    curRows.push(row);
   };
   try {
     let pos = 0;
@@ -1517,7 +1533,7 @@ function importStaticRailFeed(db, o) {
   const insStop = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm) VALUES (?, ?, ?, ?, ?, ?)');
   const insRoute = db.prepare('INSERT OR REPLACE INTO routes (route_id, short, long_name, type) VALUES (?, ?, ?, ?)');
   const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape) VALUES (?, ?, ?, ?, ?, ?)');
-  const insSt = db.prepare('INSERT INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq) VALUES (?, ?, ?, ?, ?)');
+  const insSt = db.prepare('INSERT INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq, pickup_type, drop_off_type) VALUES (?, ?, ?, ?, ?, ?, ?)');
   const insCal = db.prepare('INSERT OR REPLACE INTO calendar (service_id, mon, tue, wed, thu, fri, sat, sun, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const insCalDate = db.prepare('INSERT INTO calendar_dates (service_id, date, exc) VALUES (?, ?, ?)');
   db.exec('BEGIN');
@@ -1557,7 +1573,7 @@ function importStaticRailFeed(db, o) {
     o.counts.trips++;
     stat.trips++;
     for (const r of k.rows) {
-      insSt.run(key, `${o.prefix}:S:${r[0]}`, r[1], r[2], r[3]);
+      insSt.run(key, `${o.prefix}:S:${r[0]}`, r[1], r[2], r[3], r[4] ?? 0, r[5] ?? 0);
       o.counts.stopTimes++;
       stat.stopTimes++;
     }
@@ -1781,12 +1797,12 @@ function importWawCompact(db, txtDir, counts, cityStops, cityStopIds) {
   db.exec('COMMIT');
 
   // 6. Czasy raz na trzymany kurs.
-  const ins = db.prepare('INSERT INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq) VALUES (?, ?, ?, ?, ?)');
+  const ins = db.prepare('INSERT INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq, pickup_type, drop_off_type) VALUES (?, ?, ?, ?, ?, ?, ?)');
   db.exec('BEGIN');
   let batch = 0;
   for (const [key, k] of kept) {
     for (const r of k.rows) {
-      ins.run(key, r[0], r[1], r[2], r[3]);
+      ins.run(key, r[0], r[1], r[2], r[3], r[4] ?? 0, r[5] ?? 0);
       counts.stopTimes++;
       if (++batch >= 50000) { db.exec('COMMIT'); db.exec('BEGIN'); batch = 0; }
     }
@@ -1957,12 +1973,12 @@ function importRadomCompact(db, txtDir, counts, cityStops, cityStopIds) {
   db.exec('COMMIT');
 
   // 6. Czasy raz na trzymany kurs.
-  const ins = db.prepare('INSERT INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq) VALUES (?, ?, ?, ?, ?)');
+  const ins = db.prepare('INSERT INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq, pickup_type, drop_off_type) VALUES (?, ?, ?, ?, ?, ?, ?)');
   db.exec('BEGIN');
   let batch = 0;
   for (const [key, k] of kept) {
     for (const r of k.rows) {
-      ins.run(key, r[0], r[1], r[2], r[3]);
+      ins.run(key, r[0], r[1], r[2], r[3], r[4] ?? 0, r[5] ?? 0);
       counts.stopTimes++;
       if (++batch >= 50000) { db.exec('COMMIT'); db.exec('BEGIN'); batch = 0; }
     }
@@ -2136,12 +2152,12 @@ function importGdaCompact(db, txtDir, counts, cityStops, cityStopIds) {
   db.exec('COMMIT');
 
   // 6. Czasy raz na trzymany kurs.
-  const ins = db.prepare('INSERT INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq) VALUES (?, ?, ?, ?, ?)');
+  const ins = db.prepare('INSERT INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq, pickup_type, drop_off_type) VALUES (?, ?, ?, ?, ?, ?, ?)');
   db.exec('BEGIN');
   let batch = 0;
   for (const [key, k] of kept) {
     for (const r of k.rows) {
-      ins.run(key, r[0], r[1], r[2], r[3]);
+      ins.run(key, r[0], r[1], r[2], r[3], r[4] ?? 0, r[5] ?? 0);
       counts.stopTimes++;
       if (++batch >= 50000) { db.exec('COMMIT'); db.exec('BEGIN'); batch = 0; }
     }
@@ -3109,11 +3125,11 @@ async function main() {
     const stTxt = readTxt('stop_times.txt');
     if (!stTxt) throw new Error(`ZIP ${label} bez stop_times.txt, przerywam.`);
     {
-      const ins = db.prepare('INSERT INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq) VALUES (?, ?, ?, ?, ?)');
+      const ins = db.prepare('INSERT INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq, pickup_type, drop_off_type) VALUES (?, ?, ?, ?, ?, ?, ?)');
       let batch = 0;
       db.exec('BEGIN');
-      eachStopTime(stTxt, `ZIP ${label} stop_times.txt`, ([tid, stopId, arr, dep, seq]) => {
-        ins.run(P(tid), stopId, arr, dep, seq);
+      eachStopTime(stTxt, `ZIP ${label} stop_times.txt`, ([tid, stopId, arr, dep, seq, pickup = 0, dropOff = 0]) => {
+        ins.run(P(tid), stopId, arr, dep, seq, pickup, dropOff);
         counts.stopTimes++;
         if (++batch >= 50000) { db.exec('COMMIT'); db.exec('BEGIN'); batch = 0; }
       });
@@ -4311,6 +4327,9 @@ async function main() {
   log('wagi przystanków…');
   db.exec('UPDATE stops SET weight = 0');
   db.exec('UPDATE stops SET weight = agg.c FROM (SELECT stop_id, COUNT(*) AS c FROM stop_times GROUP BY stop_id) AS agg WHERE agg.stop_id = stops.stop_id');
+  db.exec(`UPDATE stops SET request_boarding = 1 WHERE stop_id IN (
+    SELECT stop_id FROM stop_times WHERE pickup_type IN (0, 3) GROUP BY stop_id HAVING MIN(pickup_type) = 3
+  )`);
   // 7b. Indeks czasowy kursów + blob wzorca. Wycinek aplikacji (GZM: 2,2 mln
   // wierszy stop_times) czytał kursy przez GROUP BY po stop_times; po tym
   // kroku czyta `trips` po (service_id, start_sec) i dostaje czasy kursu

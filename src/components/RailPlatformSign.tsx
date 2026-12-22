@@ -2,15 +2,7 @@ import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useStrings } from '../i18n';
 import { parseRailPlatformTrack } from '../services/platformLabel';
-import { elev } from '../theme/tokens';
-
-// Granat kolejowy inspirowany tablicami PKP PLK (RAL 5003), lekko rozjaśniony dla czytelności na ciemnym tle.
-// Zapis rgb() chroni stałe barwy znaku przed przemalowaniem przez hook dynamicznego motywu.
-const PKP_SIGN_BG = 'rgb(22, 70, 122)';
-const PKP_SIGN_BORDER = 'rgba(186, 217, 255, 0.30)';
-const PKP_SIGN_INK = 'rgb(255, 255, 255)';
-const PKP_SIGN_LABEL = 'rgba(255, 255, 255, 0.94)';
-const PKP_SIGN_DIVIDER = 'rgba(255, 255, 255, 0.90)';
+import { railSign, shape } from '../theme/material';
 
 interface RailPlatformSignProps {
   platform?: string | null;
@@ -82,55 +74,53 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'stretch',
     alignSelf: 'flex-start',
-    backgroundColor: PKP_SIGN_BG,
+    backgroundColor: railSign.background,
     borderWidth: 1,
-    borderColor: PKP_SIGN_BORDER,
-    borderRadius: 6,
-    paddingVertical: 5,
-    paddingLeft: 10,
-    paddingRight: 12,
-    ...elev.level1,
+    borderColor: railSign.border,
+    borderRadius: shape.medium,
+    paddingVertical: 6,
+    paddingLeft: 11,
+    paddingRight: 13,
   },
   signCompact: {
-    borderRadius: 5,
+    borderRadius: shape.small,
     paddingVertical: 4,
     paddingLeft: 8,
     paddingRight: 10,
   },
   numCol: {
-    minWidth: 22,
+    minWidth: 25,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
   },
   numColCompact: {
-    minWidth: 18,
+    minWidth: 19,
     gap: 1,
   },
   numText: {
-    fontSize: 16.5,
-    lineHeight: 20,
+    fontSize: 20,
+    lineHeight: 23,
     fontWeight: '800',
     letterSpacing: -0.3,
-    color: PKP_SIGN_INK,
+    color: railSign.text,
     fontVariant: ['tabular-nums'],
     includeFontPadding: false,
     textAlignVertical: 'center',
   },
   numTextCompact: {
-    fontSize: 13.5,
-    lineHeight: 16,
+    fontSize: 15,
+    lineHeight: 18,
     letterSpacing: -0.2,
   },
   divider: {
-    width: 1.5,
+    width: 1,
     borderRadius: 1,
-    backgroundColor: PKP_SIGN_DIVIDER,
+    backgroundColor: railSign.separator,
     marginHorizontal: 8,
     marginVertical: 1,
   },
   dividerCompact: {
-    width: 1.25,
     marginHorizontal: 6,
     marginVertical: 1,
   },
@@ -144,16 +134,16 @@ const s = StyleSheet.create({
   },
   labelText: {
     fontSize: 13,
-    lineHeight: 20,
+    lineHeight: 23,
     fontWeight: '600',
     letterSpacing: -0.1,
-    color: PKP_SIGN_LABEL,
+    color: railSign.text,
     includeFontPadding: false,
     textAlignVertical: 'center',
   },
   labelTextCompact: {
     fontSize: 11,
-    lineHeight: 16,
+    lineHeight: 18,
     letterSpacing: -0.05,
   },
 });

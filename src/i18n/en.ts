@@ -1718,6 +1718,7 @@ export const en: Strings = {
     downloadingPlain: 'Downloading…',
     downloadAction: 'Download timetable',
     earlierAction: 'Earlier connections',
+    pullRelease: 'Release to load',
     earlierPullHint: 'Pull for earlier',
     earlierReleaseHint: 'Release for earlier',
     earlierLoading: 'Loading earlier connections…',
@@ -2027,13 +2028,13 @@ export const en: Strings = {
     fromStopLabel: (stop: string) => `from: ${stop}`,
     exitStopLabel: (stop: string) => `exit: ${stop}`,
     finalWalkPill: (min: number) => `${min}' to dest.`,
-    variantAlternativeHeading: 'Alternatively',
+    variantAlternativeHeading: 'Other options',
     variantFasterBy: (min: number) => `${min} min faster`,
     variantDirect: 'Direct',
     variantSlackShort: (min: number) => (min <= 0 ? 'tight' : `${min} min spare`),
     variantCardA11y: (label: string, arrAt: string) =>
       `Alternative option ${label}, arrival ${arrAt}`,
-    variantSwitcherA11y: 'Transfer options for this departure',
+    variantSwitcherA11y: 'Journey options',
     variantOptionSelectedA11y: (label: string, arrAt: string, duration: string) =>
       `${label}, arrival ${arrAt}, ${duration}`,
   },
@@ -2165,6 +2166,7 @@ export const en: Strings = {
   },
   suggestion: {
     stopFallback: 'Stop',
+    requestStop: 'On request',
   },
   intercity: {
     stationAddress: 'Railway station',

@@ -2,8 +2,6 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Text, View } from 'nitro-ui-renderer';
 import { useRailAmenities } from '../../src/components/RailAmenities';
 import { RoutingService } from '../../src/services/api';
-import { formatPlatformLabel, parseRailPlatformTrack } from '../../src/services/platformLabel';
-import { RailPlatformSign } from './RailPlatformSign';
 import {
   downloadNationalTimetable, getNationalTimetableState, nationalTimetableReady, nationalTimetableSizeMb,
   subscribeNationalTimetable,
@@ -106,7 +104,6 @@ export function TrainAmenities({ leg, agency, specs, compact = false }: {
 export function TrainArrival({ leg, stops }: { leg: Leg; stops: LegStop[] }) {
   const s = useStrings();
   const timetableVersion = useSyncExternalStore(subscribeNationalTimetable, railTimetableVersion);
-  const [arrival, setArrival] = useState<LegStop>();
   const [side, setSide] = useState<DoorSide | null>(null);
   const legRef = useRef(leg);
   legRef.current = leg;
@@ -114,7 +111,6 @@ export function TrainArrival({ leg, stops }: { leg: Leg; stops: LegStop[] }) {
 
   useEffect(() => {
     let active = true;
-    setArrival(undefined);
     setSide(null);
     void (async () => {
       const currentLeg = legRef.current;
@@ -134,7 +130,6 @@ export function TrainArrival({ leg, stops }: { leg: Leg; stops: LegStop[] }) {
       }
       if (!active || !last || segment.start >= segment.end ||
         (last.stopId !== toStopId && normalizeName(last.name) !== normalizeName(toStop))) return;
-      setArrival(last);
       const track = await ensureTrainTrack(currentLeg, currentStops, segment);
       if (!active) return;
       const result = await loadTrainDoorSide({
@@ -146,29 +141,9 @@ export function TrainArrival({ leg, stops }: { leg: Leg; stops: LegStop[] }) {
     return () => { active = false; };
   }, [stops, tripId, mode, line, fromStop, toStop, fromStopId, toStopId, toLat, toLon, timetableVersion]);
 
-  const railArrivalSign = arrival
-    ? parseRailPlatformTrack(arrival.platform, arrival.track)
-    : null;
-  const platform = !railArrivalSign && (arrival?.platform || arrival?.track)
-    ? formatPlatformLabel(s, arrival.platform, mode, toStop, arrival.track)
-    : null;
-  if (!railArrivalSign && !platform && !side) return null;
-  return (
-    <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-      {railArrivalSign ? (
-        <RailPlatformSign
-          platform={railArrivalSign.platform}
-          track={railArrivalSign.track}
-        />
-      ) : platform ? (
-        <View layout={{ paddingHorizontal: 8, paddingVertical: 3 }}
-          style={{ background: scheme.secondaryContainer, cornerRadius: 8 }}>
-          <Text fontSize={11.5} fontWeight="bold" color={scheme.onSecondaryContainer}>{platform}</Text>
-        </View>
-      ) : null}
-      {side && <Text fontSize={12} color={scheme.onSurfaceVariant}>{side === 'left' ? s.doorSide.left : s.doorSide.right}</Text>}
-    </View>
-  );
+  return side ? <Text fontSize={12} color={scheme.onSurfaceVariant}>
+    {side === 'left' ? s.doorSide.left : s.doorSide.right}
+  </Text> : null;
 }
 
 export function StationAmenities({ leg, boarding = false }: { leg: Leg; boarding?: boolean }) {

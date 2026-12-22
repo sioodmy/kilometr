@@ -2195,6 +2195,7 @@ export const pl = {
     downloadingPlain: 'Pobieranie…',
     downloadAction: 'Pobierz rozkład',
     earlierAction: 'Wcześniejsze połączenia',
+    pullRelease: 'Puść, aby wczytać',
     earlierPullHint: 'Pociągnij po wcześniejsze',
     earlierReleaseHint: 'Puść po wcześniejsze',
     earlierLoading: 'Wczytuję wcześniejsze połączenia…',
@@ -2515,13 +2516,13 @@ export const pl = {
     fromStopLabel: (stop: string) => `z: ${stop}`,
     exitStopLabel: (stop: string) => `wysiadka: ${stop}`,
     finalWalkPill: (min: number) => `${min}' do celu`,
-    variantAlternativeHeading: 'Alternatywnie',
+    variantAlternativeHeading: 'Inne warianty',
     variantFasterBy: (min: number) => `Szybciej o ${min} min`,
     variantDirect: 'Bezpośrednio',
     variantSlackShort: (min: number) => (min <= 0 ? 'na styk' : `${min} min zapasu`),
     variantCardA11y: (label: string, arrAt: string) =>
       `Alternatywny wariant ${label}, przyjazd ${arrAt}`,
-    variantSwitcherA11y: 'Warianty przesiadek tego kursu',
+    variantSwitcherA11y: 'Warianty przejazdu',
     variantOptionSelectedA11y: (label: string, arrAt: string, duration: string) =>
       `${label}, przyjazd ${arrAt}, ${duration}`,
   },
@@ -2657,6 +2658,7 @@ export const pl = {
   },
   suggestion: {
     stopFallback: 'Przystanek',
+    requestStop: 'Na żądanie',
   },
   intercity: {
     stationAddress: 'Stacja kolejowa',

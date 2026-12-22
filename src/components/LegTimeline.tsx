@@ -2,6 +2,8 @@ import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useStat
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { MaterialIcons } from '@expo/vector-icons';
+import { describeRequestStop } from '../gtfs/requestStop';
 import {
   ArrowRight,
   BusFront,
@@ -224,6 +226,7 @@ const IntermediateStopRow = memo(function IntermediateStopRow({
 }) {
   const t = useStrings();
   const boundary = parseFareBoundary(stop.name);
+  const stopDescription = describeRequestStop(stop.name, stop.requestStop);
 
   const arrClock =
     stop.arriveSec != null ? secondsToTimeString(stop.arriveSec + delayShiftSec) : null;
@@ -234,7 +237,7 @@ const IntermediateStopRow = memo(function IntermediateStopRow({
       ? Math.floor((stop.departSec - stop.arriveSec) / 60)
       : 0;
   const stationPlatform =
-    stop.platform || stop.track
+    !showStationArrivals && (stop.platform || stop.track)
       ? formatPlatformLabel(t, stop.platform, vehicleMode, stop.name, stop.track)
       : null;
   const subMeta = [stationPlatform, dwellMin >= 2 ? t.leg.dwellMin(dwellMin) : null]
@@ -323,8 +326,13 @@ const IntermediateStopRow = memo(function IntermediateStopRow({
           ]}
           numberOfLines={2}
         >
-          {stop.name}
+          {stopDescription.name}
         </Text>
+        {stopDescription.onRequest ? (
+          <Text style={s.stopMeta}>
+            <MaterialIcons name="front-hand" size={13} color={scheme.tertiary} /> {t.suggestion.requestStop}
+          </Text>
+        ) : null}
         {subMeta ? (
           <Text style={s.stopMeta} numberOfLines={1}>
             {subMeta}
@@ -942,16 +950,11 @@ const TransitLegCard = memo(function TransitLegCard({
   }, [stops, segment.start, segment.end, leg.stopsCount]);
 
   const arrivalPlatform = useMemo(() => {
+    if (isTrain) return null;
     const lastStop = stops[segment.end];
     if (!lastStop || (!lastStop.platform && !lastStop.track)) return null;
     return formatPlatformLabel(t, lastStop.platform, leg.mode, leg.toStop, lastStop.track);
-  }, [stops, segment.end, t, leg.mode, leg.toStop]);
-  const railArrivalSign = useMemo(() => {
-    if (!isTrain) return null;
-    const lastStop = stops[segment.end];
-    if (!lastStop) return null;
-    return parseRailPlatformTrack(lastStop.platform, lastStop.track);
-  }, [isTrain, stops, segment.end]);
+  }, [isTrain, stops, segment.end, t, leg.mode, leg.toStop]);
 
   const durationMin = useMemo(
     () =>
@@ -1632,7 +1635,6 @@ const TransitLegCard = memo(function TransitLegCard({
               : null;
             const showArrivalMetaRow = Boolean(
               bikeDropoffBadge ||
-                railArrivalSign ||
                 arrivalPlatform ||
                 doorSide ||
                 (toEntranceLabel && !combinedToEntranceHint),
@@ -1647,12 +1649,7 @@ const TransitLegCard = memo(function TransitLegCard({
                         <Text style={s.platformBadgeText}>{bikeDropoffBadge}</Text>
                       </View>
                     ) : null}
-                    {railArrivalSign ? (
-                      <RailPlatformSign
-                        platform={railArrivalSign.platform}
-                        track={railArrivalSign.track}
-                      />
-                    ) : arrivalPlatform ? (
+                    {arrivalPlatform ? (
                       <View style={s.platformBadge}>
                         <Text style={s.platformBadgeText}>{arrivalPlatform}</Text>
                       </View>

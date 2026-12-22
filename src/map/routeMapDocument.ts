@@ -52,6 +52,8 @@ export interface RouteMapDocumentOptions {
   maxZoom?: number;
   /** Czy automatycznie dopasowywać widok po dociągnięciu geometrii każdego odcinka trasy. */
   fitOnGeometry?: boolean;
+  /** Przygotuj kafle i kadr, a linię odsłoń dopiero po komunikacie route. */
+  preloadTilesOnly?: boolean;
   /** Wstępnie zbudowany nagłówek HTML z silnikiem MapLibre i workerem. */
   mapLibreHead?: string;
 }
@@ -153,6 +155,7 @@ const runtime = [
   'var loadFailures = 0;',
   'var tilesDown = false;',
   'var styleReady = false;',
+  'var routeVisible = !P.preloadTilesOnly;',
   'var currentPad = (P.padding && P.padding.length === 4) ? P.padding.slice() : [42, 42, 190, 42];',
   'var initialFitted = false;',
   'var autoFit = true;',
@@ -589,6 +592,7 @@ const runtime = [
   '}',
   '',
   'function drawRoute() {',
+  '  if (!routeVisible) return;',
   '  var src = map.getSource(P.routeSourceId);',
   '  if (src) src.setData(featureCollection());',
   '  clearMarkers();',
@@ -790,6 +794,7 @@ const runtime = [
   '  if (!msg || !msg.t) return;',
   '  if (msg.t === "route") {',
   '    if (!msg.route) return;',
+  '    routeVisible = true;',
   '    if (msg.pad && msg.pad.length === 4) currentPad = msg.pad;',
   '    var shouldFit = msg.fit === true || !initialFitted;',
   '    applyRoute(msg.route);',
@@ -1081,6 +1086,7 @@ function bootstrapPayload(opts: RouteMapDocumentOptions): string {
     padding: opts.padding ?? [42, 42, 190, 42],
     maxZoom: typeof opts.maxZoom === 'number' ? opts.maxZoom : 16,
     fitOnGeometry: opts.fitOnGeometry === true,
+    preloadTilesOnly: opts.preloadTilesOnly === true,
     route: opts.route,
     vehicle: opts.vehicle ?? null,
     selectedLegId: opts.selectedLegId ?? null,

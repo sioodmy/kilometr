@@ -1,4 +1,4 @@
-import type { ComponentRef, ReactNode, Ref } from 'react';
+import type { ComponentProps, ComponentRef, ReactNode, Ref } from 'react';
 import { ActionControl } from 'app-systempreferences';
 import {
   ScrollView,
@@ -16,7 +16,22 @@ import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { Icon, type IconName } from './icons';
+import { useStrings } from './locale';
 import type { HapticStyle } from './Motion';
+
+export function RequestStopBadge() {
+  const s = useStrings();
+  return (
+    <View layout={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 4,
+      paddingHorizontal: 6, paddingVertical: 2 }}
+      style={{ background: scheme.tertiaryContainer, cornerRadius: 7 }}>
+      <Icon name="front-hand" size={13} color={scheme.onTertiaryContainer} />
+      <Text fontSize={11.5} lineHeight={15} fontWeight="semibold" color={scheme.onTertiaryContainer}>
+        {s.suggestion.requestStop}
+      </Text>
+    </View>
+  );
+}
 
 export function SheetHandle() {
   return (
@@ -26,7 +41,7 @@ export function SheetHandle() {
   );
 }
 
-export function Page({ children, standalone = false, horizontal = 16, gap = 14, top = 10, bottom, onScroll, scrollRef,
+export function Page({ children, standalone = false, horizontal = 16, gap = 14, top = 10, bottom, onScroll, scrollRef, contentRef,
   showsVerticalScrollIndicator }: {
   children: ReactNode;
   standalone?: boolean;
@@ -36,6 +51,7 @@ export function Page({ children, standalone = false, horizontal = 16, gap = 14, 
   bottom?: number;
   onScroll?: (event: ScrollEvent) => void;
   scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
+  contentRef?: ComponentProps<typeof ScrollViewContent>['ref'];
   showsVerticalScrollIndicator?: boolean;
 }) {
   useThemeSetting();
@@ -45,7 +61,7 @@ export function Page({ children, standalone = false, horizontal = 16, gap = 14, 
     <ScrollView ref={scrollRef} onScroll={onScroll} layout={{ flex: 1 }} style={{ background: scheme.surface }}
       showsVerticalScrollIndicator={showsVerticalScrollIndicator}
       contentInsetAdjustmentBehavior="never">
-      <ScrollViewContent
+      <ScrollViewContent ref={contentRef}
         layout={{
           paddingTop: (standalone ? insets.top : 0) + top,
           paddingBottom: bottom !== undefined ? Math.max(bottom, keyboard + 24) : Math.max(insets.bottom, keyboard) + 32,

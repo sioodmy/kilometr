@@ -507,11 +507,17 @@ export function App() {
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [route.params.fullscreen ? 1 : 0.77],
           sheetGrabberVisible: false, sheetCornerRadius: route.params.fullscreen ? 0 : 28,
         })} />
-        <Stack.Screen name="News" component={News} options={{ headerShown: false }} />
+        <Stack.Screen name="News" component={News} options={({ route }) => ({
+          headerShown: false, sharedElementId: route.params?.sharedId,
+        })} />
         <Stack.Screen name="Article" component={Article} options={{ headerShown: false }} />
-        <Stack.Screen name="TripMap" component={TripMap} options={{ headerShown: false }} />
+        <Stack.Screen name="TripMap" component={TripMap} options={({ route }) => ({
+          headerShown: false, sharedElementId: route.params.sharedId,
+        })} />
         <Stack.Screen name="Guide" component={Guide} options={{ headerShown: false }} />
-        <Stack.Screen name="LiveMap" component={LiveMap} options={{ headerShown: false }} />
+        <Stack.Screen name="LiveMap" component={LiveMap} options={({ route }) => ({
+          headerShown: false, sharedElementId: route.params?.sharedId,
+        })} />
         <Stack.Screen name="Shared" component={SharedJourney} options={{ headerShown: false }} />
         <Stack.Screen name="NativeRoute" component={NativeRoute} options={{ title: s.routes.title }} />
         <Stack.Screen name="Settings" component={Settings} options={{ headerShown: false }} />

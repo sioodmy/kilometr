@@ -17,6 +17,7 @@ export interface Suggestion extends LatLon {
   title: string;
   address: string;
   kind: SuggestionKind;
+  requestStop?: boolean;
   category?: string;
   /** dodatkowe warianty nazwy do rankingu (np. kod bez myślnika: "D21") */
   aliases?: string[];
@@ -126,6 +127,7 @@ export type LegMode = 'tram' | 'bus' | 'train' | 'cable' | 'trolleybus' | 'subwa
 export interface LegStop {
   stopId: string;
   name: string;
+  requestStop?: boolean;
   lat?: number;
   lon?: number;
   /** kolejność w kursie (stop_sequence) */

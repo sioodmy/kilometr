@@ -1,13 +1,7 @@
 import { Text, View } from 'nitro-ui-renderer';
 import { parseRailPlatformTrack } from '../../src/services/platformLabel';
+import { railSign, shape } from '../../src/theme/material';
 import { useStrings } from './locale';
-
-// Granat kolejowy inspirowany tablicami PKP PLK (RAL 5003), lekko rozjaśniony dla czytelności na ciemnym tle.
-const PKP_SIGN_BG = 'rgb(22, 70, 122)';
-const PKP_SIGN_BORDER = 'rgba(186, 217, 255, 0.30)';
-const PKP_SIGN_INK = 'rgb(255, 255, 255)';
-const PKP_SIGN_LABEL = 'rgba(255, 255, 255, 0.94)';
-const PKP_SIGN_DIVIDER = 'rgba(255, 255, 255, 0.90)';
 
 export function RailPlatformSign({
   platform,
@@ -23,9 +17,9 @@ export function RailPlatformSign({
   if (!parsed) return null;
 
   const compact = size === 'compact';
-  const numFontSize = compact ? 13.5 : 16.5;
+  const numFontSize = compact ? 15 : 20;
   const labelFontSize = compact ? 11 : 13;
-  const rowLineHeight = compact ? 16 : 20;
+  const rowLineHeight = compact ? 18 : 23;
   const rowGap = compact ? 1 : 2;
 
   return (
@@ -35,20 +29,20 @@ export function RailPlatformSign({
         alignItems: 'stretch',
         alignSelf: 'flex-start',
         borderWidth: 1,
-        paddingVertical: compact ? 4 : 5,
-        paddingLeft: compact ? 8 : 10,
-        paddingRight: compact ? 10 : 12,
+        paddingVertical: compact ? 4 : 6,
+        paddingLeft: compact ? 8 : 11,
+        paddingRight: compact ? 10 : 13,
       }}
       style={{
-        background: PKP_SIGN_BG,
-        borderColor: PKP_SIGN_BORDER,
-        cornerRadius: compact ? 5 : 6,
+        background: railSign.background,
+        borderColor: railSign.border,
+        cornerRadius: compact ? shape.small : shape.medium,
         cornerCurve: 'continuous',
       }}
     >
       <View
         layout={{
-          minWidth: compact ? 18 : 22,
+          minWidth: compact ? 19 : 25,
           alignItems: 'center',
           justifyContent: 'center',
           gap: rowGap,
@@ -61,7 +55,7 @@ export function RailPlatformSign({
             fontWeight="bold"
             textAlign="center"
             numberOfLines={1}
-            color={PKP_SIGN_INK}
+            color={railSign.text}
           >
             {parsed.platform}
           </Text>
@@ -73,7 +67,7 @@ export function RailPlatformSign({
             fontWeight="bold"
             textAlign="center"
             numberOfLines={1}
-            color={PKP_SIGN_INK}
+            color={railSign.text}
           >
             {parsed.track}
           </Text>
@@ -82,12 +76,12 @@ export function RailPlatformSign({
 
       <View
         layout={{
-          width: compact ? 1.25 : 1.5,
+          width: 1,
           marginHorizontal: compact ? 6 : 8,
           marginVertical: 1,
         }}
         style={{
-          background: PKP_SIGN_DIVIDER,
+          background: railSign.separator,
           cornerRadius: 1,
         }}
       />
@@ -105,7 +99,7 @@ export function RailPlatformSign({
             lineHeight={rowLineHeight}
             fontWeight="semibold"
             numberOfLines={1}
-            color={PKP_SIGN_LABEL}
+            color={railSign.text}
           >
             {s.leg.railPlatformWord}
           </Text>
@@ -116,7 +110,7 @@ export function RailPlatformSign({
             lineHeight={rowLineHeight}
             fontWeight="semibold"
             numberOfLines={1}
-            color={PKP_SIGN_LABEL}
+            color={railSign.text}
           >
             {s.leg.railTrackWord}
           </Text>

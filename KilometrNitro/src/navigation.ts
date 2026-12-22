@@ -26,11 +26,11 @@ export type Routes = {
     line: string; mode: LegMode; pattern: LinePattern; index: number; date: string;
     boarding?: number; alighting?: number; planned?: string; fullscreen?: boolean;
   };
-  News: undefined;
+  News: { sharedId?: string } | undefined;
   Article: { item: MpkNewsItem; fromMap?: boolean };
-  TripMap: { connection: Connection; stageId?: string };
+  TripMap: { connection: Connection; stageId?: string; sharedId?: string };
   Guide: { connection: Connection };
-  LiveMap: { returnTo?: 'routes'; notice?: LiveMapDisruptionMarker } | undefined;
+  LiveMap: { returnTo?: 'routes'; notice?: LiveMapDisruptionMarker; sharedId?: string } | undefined;
   Shared: { token: string };
   NativeRoute: { url: string };
   Settings: undefined;
