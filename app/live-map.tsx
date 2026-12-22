@@ -9,6 +9,7 @@ import {
   Keyboard,
   Linking,
   type LayoutChangeEvent,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -108,6 +109,9 @@ import {
 } from '../src/services/kilometrApi';
 import { liveTracker, type TrackedVehicle } from '../src/services/liveTracker';
 import { acquireMapServer } from '../src/services/mapServerLease';
+import { getCachedOfflineMapReady } from '../src/services/offlineMap';
+import { loadBundledMapLibreHead } from '../src/map/bundledMapLibre';
+import { prefetchOnlineVectorSource } from '../src/map/mapTileSource';
 import {
   fetchCityNews,
   formatNewsDate,
@@ -137,7 +141,7 @@ import {
   type RichPoiRow,
 } from '../src/services/poiDatabase';
 import { subscribePoiDbChanged } from '../src/services/poiSync';
-import { defaultLocationForCity } from '../src/config';
+import { defaultLocationForCity, MAP_SOURCE_URL } from '../src/config';
 import { formatWalkDistance } from '../src/services/settings';
 import { useScreenTransitionSettled } from '../src/hooks/useScreenTransitionSettled';
 import { motion } from '../src/theme/motion';
@@ -147,6 +151,9 @@ import type { LegMode } from '../src/types/models';
 type ModeFilter = 'all' | 'tram' | 'bus' | 'train';
 
 const OFFLINE_PILL_MS = 2500;
+// Warstwy przystanków w MapLibre mają minzoom 15, więc dociągamy je dopiero blisko progu.
+const STOPS_VISIBLE_ZOOM = 14.4;
+const MAX_VISIBLE_MAP_STOPS = 450;
 
 const SHEET_ENTERING = FadeInDown.duration(motion.enter.duration)
   .easing(motion.enter.easing)
@@ -158,7 +165,7 @@ const BADGE_ENTERING = FadeIn.duration(motion.state.duration)
   .easing(motion.state.easing)
   .reduceMotion(motion.state.reduceMotion);
 const BADGE_EXITING = FadeOut.duration(140).reduceMotion(motion.state.reduceMotion);
-const MAP_LOADER_EXITING = FadeOut.duration(220).reduceMotion(motion.state.reduceMotion);
+const MAP_LOADER_EXITING = FadeOut.duration(120).reduceMotion(motion.state.reduceMotion);
 const SMOOTH_LAYOUT = LinearTransition.duration(motion.state.duration)
   .easing(motion.state.easing)
   .reduceMotion(motion.state.reduceMotion);
@@ -213,6 +220,7 @@ export default function LiveVehiclesMapScreen() {
   const { height: windowHeight } = useWindowDimensions();
   const { cityId, city } = useActiveCity();
   const transitionSettled = useScreenTransitionSettled();
+  const canMountMap = Platform.OS === 'web' || transitionSettled;
   const [screenFocused, setScreenFocused] = useState(false);
   const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
   const returnTarget: 'home' | 'routes' = returnTo === 'routes' ? 'routes' : 'home';
@@ -251,11 +259,15 @@ export default function LiveVehiclesMapScreen() {
   const [roadGeomVersion, setRoadGeomVersion] = useState(0);
   const viewportRef = useRef<ViewportBbox | null>(null);
   const viewportZoomRef = useRef(13.4);
+  const [stopsViewport, setStopsViewport] = useState<ViewportBbox | null>(null);
   const poiQuerySeqRef = useRef(0);
   const poiDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const poiDetailSeqRef = useRef(0);
   const [newsItems, setNewsItems] = useState<MpkNewsItem[]>(() => getCachedNews() ?? []);
-  const [offlineBase, setOfflineBase] = useState<string | null | undefined>(undefined);
+  const [offlineBase, setOfflineBase] = useState<string | null | undefined>(() => {
+    if (Platform.OS === 'web') return null;
+    return getCachedOfflineMapReady(cityId) === false ? null : undefined;
+  });
   const [gtfsLoaded, setGtfsLoaded] = useState(() => gtfsStore.isLoaded);
   const [scheduleCtx, setScheduleCtx] = useState<LiveMapScheduleContext | null>(null);
   const [nowSec, setNowSec] = useState(() => warsawNow().sec);
@@ -297,11 +309,14 @@ export default function LiveVehiclesMapScreen() {
     }, []),
   );
 
+  // Krytyczna ścieżka startowa: od razu po otwarciu ekranu (bez czekania na animację
+  // przejścia) uruchamiamy silnik MapLibre, TileJSON, dane live i lokalny rozkład.
   useEffect(() => {
-    if (!transitionSettled || !screenFocused) return;
+    if (!screenFocused) return;
+    void loadBundledMapLibreHead().catch(() => {});
+    void prefetchOnlineVectorSource(MAP_SOURCE_URL).catch(() => {});
     liveTracker.acquire(true);
     let cancelled = false;
-    const newsController = new AbortController();
     setLiveWaitExpired(false);
     const liveWaitTimer = setTimeout(() => setLiveWaitExpired(true), 12000);
 
@@ -323,25 +338,18 @@ export default function LiveVehiclesMapScreen() {
     });
 
     if (city.features.news) {
-      void (async () => {
-        const cached = getCachedNews();
-        if (cached && cached.length > 0) {
-          if (!cancelled) setNewsItems(cached);
-        } else {
-          const stored = await loadNewsCache(cityId);
-          if (!cancelled && stored && stored.length > 0) {
-            setNewsItems(stored);
-          }
-        }
-        try {
-          const fresh = await fetchCityNews(newsController.signal);
-          if (!cancelled && !newsController.signal.aborted) {
-            setNewsItems(fresh);
-          }
-        } catch {
-          // Ciche zachowanie istniejącego cache komunikatów przy braku sieci.
-        }
-      })();
+      const cached = getCachedNews();
+      if (cached && cached.length > 0) {
+        setNewsItems(cached);
+      } else {
+        void loadNewsCache(cityId)
+          .then((stored) => {
+            if (!cancelled && stored && stored.length > 0) {
+              setNewsItems(stored);
+            }
+          })
+          .catch(() => {});
+      }
     } else {
       setNewsItems([]);
     }
@@ -355,6 +363,36 @@ export default function LiveVehiclesMapScreen() {
     const clock = setInterval(() => {
       setNowSec(warsawNow().sec);
     }, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(clock);
+      clearTimeout(liveWaitTimer);
+      unsubNews();
+      unsub();
+      liveTracker.setMapViewport(null);
+      liveTracker.release(true);
+    };
+  }, [city.features.news, cityId, screenFocused]);
+
+  // Sieciowe odświeżanie komunikatów i hubów opóźnień startuje dopiero po pierwszym
+  // wyrenderowaniu mapy, żeby nie konkurować o pasmo z pierwszymi kaflami i pojazdami.
+  useEffect(() => {
+    if (!screenFocused || !mapRendered) return;
+    let cancelled = false;
+    const newsController = new AbortController();
+
+    if (city.features.news) {
+      void fetchCityNews(newsController.signal)
+        .then((fresh) => {
+          if (!cancelled && !newsController.signal.aborted) {
+            setNewsItems(fresh);
+          }
+        })
+        .catch(() => {
+          // Ciche zachowanie istniejącego cache komunikatów przy braku sieci.
+        });
+    }
+
     const refreshDelayHubs = () => {
       if (cancelled) return;
       void fetchBackendDelayHubs(cityId, viewportRef.current)
@@ -370,18 +408,20 @@ export default function LiveVehiclesMapScreen() {
     return () => {
       cancelled = true;
       newsController.abort();
-      clearInterval(clock);
       clearInterval(delayHubsTimer);
-      clearTimeout(liveWaitTimer);
-      unsubNews();
-      unsub();
-      liveTracker.setMapViewport(null);
-      liveTracker.release(true);
     };
-  }, [city.features.news, cityId, screenFocused, transitionSettled]);
+  }, [city.features.news, cityId, mapRendered, screenFocused]);
 
   useEffect(() => {
-    if (!transitionSettled) return;
+    if (Platform.OS === 'web') {
+      setOfflineBase(null);
+      return;
+    }
+    const cachedReady = getCachedOfflineMapReady(cityId);
+    if (cachedReady === false) {
+      setOfflineBase(null);
+      return;
+    }
     let cancelled = false;
     let release: (() => void) | null = null;
     (async () => {
@@ -397,7 +437,7 @@ export default function LiveVehiclesMapScreen() {
       cancelled = true;
       release?.();
     };
-  }, [cityId, transitionSettled]);
+  }, [cityId]);
 
   const clearOfflineTimer = useCallback(() => {
     if (offlinePillTimer.current) {
@@ -425,7 +465,7 @@ export default function LiveVehiclesMapScreen() {
   useEffect(() => () => clearOfflineTimer(), [clearOfflineTimer]);
 
   useEffect(() => {
-    if (!transitionSettled) return;
+    if (!mapRendered) return;
     const railCandidates: Array<{
       vehicleId: string;
       line: string;
@@ -457,11 +497,11 @@ export default function LiveVehiclesMapScreen() {
       }
     });
     return () => ctrl.abort();
-  }, [cityId, transitionSettled, vehicles]);
+  }, [cityId, mapRendered, vehicles]);
 
   // Pełna lista pojazdów przed filtrami (do liczników i wyszukiwarki linii).
   const allVehicleItems = useMemo<LiveMapVehicleItem[]>(() => {
-    if (!transitionSettled) return [];
+    if (!canMountMap) return [];
     void railShapeVersion;
     const out: LiveMapVehicleItem[] = [];
     const seen = new Set<string>();
@@ -495,34 +535,6 @@ export default function LiveVehiclesMapScreen() {
       const resolvedMode: Exclude<LegMode, 'walk'> =
         identity.resolvedMode === 'walk' ? 'bus' : identity.resolvedMode;
 
-      const canReuseRouteBearing =
-        Boolean(prevMotion) &&
-        !movedFar &&
-        prevMotion?.tripId === v.matchedTripId &&
-        Boolean(prevMotion?.checkedGtfs) === gtfsLoaded;
-
-      const routeBearing = canReuseRouteBearing
-        ? prevMotion?.routeBearing
-        : gtfsLoaded
-          ? resolveVehicleBearing(v, gtfsStore)
-          : undefined;
-
-      if (
-        !prevMotion ||
-        movedFar ||
-        prevMotion.tripId !== v.matchedTripId ||
-        prevMotion.checkedGtfs !== gtfsLoaded
-      ) {
-        motionRef.current.set(v.vehicleId, {
-          lat: movedFar ? v.lat : prevMotion?.lat ?? v.lat,
-          lon: movedFar ? v.lon : prevMotion?.lon ?? v.lon,
-          bearing: observedBearing,
-          tripId: v.matchedTripId,
-          routeBearing,
-          checkedGtfs: gtfsLoaded,
-        });
-      }
-
       const rawFeedB =
         typeof v.bearing === 'number' && Number.isFinite(v.bearing)
           ? ((v.bearing % 360) + 360) % 360
@@ -532,6 +544,39 @@ export default function LiveVehiclesMapScreen() {
           ? undefined
           : rawFeedB;
       const liveHeading = feedBearing ?? observedBearing;
+
+      // Przed pierwszym malowaniem mapy nie przeliczamy projekcji polilinii GTFS dla setek
+      // pojazdów, które już mają kierunek z feedu; pełna weryfikacja wchodzi po mapRendered.
+      const shouldResolveGtfsBearing =
+        gtfsLoaded && (mapRendered || (liveHeading === undefined && Boolean(v.matchedTripId)));
+
+      const canReuseRouteBearing =
+        Boolean(prevMotion) &&
+        !movedFar &&
+        prevMotion?.tripId === v.matchedTripId &&
+        Boolean(prevMotion?.checkedGtfs) === shouldResolveGtfsBearing;
+
+      const routeBearing = canReuseRouteBearing
+        ? prevMotion?.routeBearing
+        : shouldResolveGtfsBearing
+          ? resolveVehicleBearing(v, gtfsStore)
+          : undefined;
+
+      if (
+        !prevMotion ||
+        movedFar ||
+        prevMotion.tripId !== v.matchedTripId ||
+        prevMotion.checkedGtfs !== shouldResolveGtfsBearing
+      ) {
+        motionRef.current.set(v.vehicleId, {
+          lat: movedFar ? v.lat : prevMotion?.lat ?? v.lat,
+          lon: movedFar ? v.lon : prevMotion?.lon ?? v.lon,
+          bearing: observedBearing,
+          tripId: v.matchedTripId,
+          routeBearing,
+          checkedGtfs: shouldResolveGtfsBearing,
+        });
+      }
 
       let selectedRouteBearing: number | undefined;
       if (v.vehicleId === selectedId && asyncRouteData?.key.startsWith(`${v.vehicleId}|`)) {
@@ -600,7 +645,7 @@ export default function LiveVehiclesMapScreen() {
       if (!seen.has(key)) motionRef.current.delete(key);
     }
     return out;
-  }, [asyncRouteData, cityId, gtfsLoaded, railShapeVersion, selectedId, transitionSettled, vehicles]);
+  }, [asyncRouteData, canMountMap, cityId, gtfsLoaded, mapRendered, railShapeVersion, selectedId, vehicles]);
 
   const modeCounts = useMemo(() => {
     let tram = 0;
@@ -625,10 +670,53 @@ export default function LiveVehiclesMapScreen() {
     });
   }, [allVehicleItems, filter, lineFilter]);
 
+  const needFullStops = searchOpen || selectedStopId !== null || (showStops && stopsViewport !== null);
   const mapStops = useMemo<LiveMapStopItem[]>(() => {
-    if (!gtfsLoaded) return [];
+    if (!gtfsLoaded || !needFullStops) return [];
     return buildLiveMapStops(gtfsStore, scheduleCtx?.dayIndex ?? null, cityId);
-  }, [cityId, gtfsLoaded, scheduleCtx?.dayIndex]);
+  }, [cityId, gtfsLoaded, needFullStops, scheduleCtx?.dayIndex]);
+
+  // Do WebView/iframe wysyłamy wyłącznie przystanki widoczne w powiększonym kadrze,
+  // zamiast serializować 3-7 tys. punktów z całego miasta na starcie mapy.
+  const visibleMapStops = useMemo<LiveMapStopItem[]>(() => {
+    if (mapStops.length === 0) return [];
+    if (!showStops || !stopsViewport) {
+      if (!selectedStopId) return [];
+      const found = mapStops.find((st) => st.id === selectedStopId);
+      return found ? [found] : [];
+    }
+    const [minLon, minLat, maxLon, maxLat] = stopsViewport;
+    const padLon = Math.max(0.004, (maxLon - minLon) * 0.35);
+    const padLat = Math.max(0.003, (maxLat - minLat) * 0.35);
+    const loLon = minLon - padLon;
+    const hiLon = maxLon + padLon;
+    const loLat = minLat - padLat;
+    const hiLat = maxLat + padLat;
+    const filtered: LiveMapStopItem[] = [];
+    let hasSelected = false;
+    for (let i = 0; i < mapStops.length; i++) {
+      const st = mapStops[i];
+      if (st.id === selectedStopId) {
+        filtered.push(st);
+        hasSelected = true;
+        continue;
+      }
+      if (
+        st.lon >= loLon &&
+        st.lon <= hiLon &&
+        st.lat >= loLat &&
+        st.lat <= hiLat &&
+        filtered.length < MAX_VISIBLE_MAP_STOPS
+      ) {
+        filtered.push(st);
+      }
+    }
+    if (selectedStopId && !hasSelected) {
+      const found = mapStops.find((st) => st.id === selectedStopId);
+      if (found) filtered.push(found);
+    }
+    return filtered;
+  }, [mapStops, selectedStopId, showStops, stopsViewport]);
 
   // Indeks wyszukiwarki: aktywne linie live + przystanki GTFS.
   const searchResults = useMemo(() => {
@@ -979,8 +1067,9 @@ export default function LiveVehiclesMapScreen() {
   );
 
   // Korytarze opóźnień wyznaczone z aktywnych pojazdów i lokalnego GTFS, wzbogacone o normy z backendu.
+  // Liczymy po pierwszym wyrenderowaniu mapy, żeby nie blokować startu ekranu ani sieci kafli.
   const delayCorridors = useMemo<LiveMapDelayCorridor[]>(() => {
-    if (!gtfsLoaded) return [];
+    if (!gtfsLoaded || !mapRendered || !showDelays) return [];
     const hubs =
       backendDelayHubs &&
       backendDelayHubs.city === cityId &&
@@ -994,10 +1083,11 @@ export default function LiveVehiclesMapScreen() {
       cityId,
       hubs,
     );
-  }, [backendDelayHubs, cityId, gtfsLoaded, scheduleCtx?.dayIndex, vehicles]);
+  }, [backendDelayHubs, cityId, gtfsLoaded, mapRendered, scheduleCtx?.dayIndex, showDelays, vehicles]);
 
   // Lista zadań geometrii drogowej/torowej dla opóźnień oraz korytarzy utrudnień.
   const corridorRoutingTasks = useMemo(() => {
+    if (!mapRendered) return [];
     const map = new Map<string, { waypoints: [number, number][]; mode: LiveMapDelayCorridor['mode'] }>();
     if (showDelays) {
       for (const c of delayCorridors) {
@@ -1015,7 +1105,7 @@ export default function LiveVehiclesMapScreen() {
       }
     }
     return Array.from(map.entries());
-  }, [delayCorridors, disruptionMarkers, showDelays, showDisruptions]);
+  }, [delayCorridors, disruptionMarkers, mapRendered, showDelays, showDisruptions]);
 
   const corridorRoutingKey = useMemo(
     () => corridorRoutingTasks.map(([k]) => k).join('|'),
@@ -1314,6 +1404,11 @@ export default function LiveVehiclesMapScreen() {
     (bbox: ViewportBbox, zoom: number) => {
       viewportRef.current = bbox;
       viewportZoomRef.current = zoom;
+      if (zoom >= STOPS_VISIBLE_ZOOM) {
+        setStopsViewport(bbox);
+      } else {
+        setStopsViewport((prev) => (prev === null ? prev : null));
+      }
       liveTracker.setMapViewport(bbox);
       refreshViewportPois(bbox, zoom);
     },
@@ -1486,6 +1581,7 @@ export default function LiveVehiclesMapScreen() {
 
   useEffect(() => {
     setMapRendered(false);
+    setStopsViewport(null);
   }, [cityId]);
 
   const handleMapReady = useCallback(() => {
@@ -1638,11 +1734,11 @@ export default function LiveVehiclesMapScreen() {
 
   return (
     <View style={styles.root}>
-      {transitionSettled && offlineBase !== undefined && (
+      {canMountMap && offlineBase !== undefined && (
         <LiveVehiclesMap
           ref={mapRef}
           vehicles={mapItems}
-          stops={mapStops}
+          stops={visibleMapStops}
           disruptions={mapDisruptionItems}
           delaySegments={mapDelaySegments}
           selectedId={selectedId}
@@ -1683,6 +1779,7 @@ export default function LiveVehiclesMapScreen() {
         <Animated.View
           exiting={MAP_LOADER_EXITING}
           style={styles.mapLoaderOverlay}
+          pointerEvents="none"
           accessibilityLiveRegion="polite"
         >
           <MorphingLoader variant="contained" size={44} startIndex={3} />
@@ -1759,7 +1856,7 @@ export default function LiveVehiclesMapScreen() {
               </View>
             </SpringPressable>
           )}
-          {!searchOpen && (mapStops.length > 0 || poiDbAvailable || mapDelaySegments.length > 0 || disruptionMarkers.length > 0) && (
+          {!searchOpen && ((gtfsLoaded && gtfsStore.stops.size > 0) || poiDbAvailable || mapDelaySegments.length > 0 || disruptionMarkers.length > 0) && (
             <SpringPressable
               onPress={() => setLayersOpen((value) => !value)}
               accessibilityRole="button"
@@ -1897,7 +1994,7 @@ export default function LiveVehiclesMapScreen() {
             </View>
             {layersOpen && (
               <View style={styles.layerPanel}>
-                {gtfsLoaded && mapStops.length > 0 && (
+                {gtfsLoaded && gtfsStore.stops.size > 0 && (
                   <SpringPressable
                     onPress={handleToggleStops}
                     accessibilityRole="button"

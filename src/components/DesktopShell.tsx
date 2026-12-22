@@ -265,7 +265,21 @@ function DesktopShellActive({ layout, children }: { layout: WebLayoutInfo; child
                   onPress={() =>
                     handleNavPress({ key, label, a11yLabel, active, Icon, badge, path })
                   }
-                  onHoverIn={() => setHoveredKey(key)}
+                  onPressIn={() => {
+                    if (key === 'live-map') {
+                      void import('../services/liveMapWarmup')
+                        .then((m) => m.warmupLiveMapIntent())
+                        .catch(() => {});
+                    }
+                  }}
+                  onHoverIn={() => {
+                    setHoveredKey(key);
+                    if (key === 'live-map') {
+                      void import('../services/liveMapWarmup')
+                        .then((m) => m.warmupLiveMapIntent())
+                        .catch(() => {});
+                    }
+                  }}
                   onHoverOut={() => setHoveredKey((cur) => (cur === key ? null : cur))}
                   accessibilityRole="button"
                   accessibilityLabel={a11yLabel}
@@ -301,7 +315,21 @@ function DesktopShellActive({ layout, children }: { layout: WebLayoutInfo; child
                 onPress={() =>
                   handleNavPress({ key, label, a11yLabel, active, Icon, badge, path })
                 }
-                onHoverIn={() => setHoveredKey(key)}
+                onPressIn={() => {
+                  if (key === 'live-map') {
+                    void import('../services/liveMapWarmup')
+                      .then((m) => m.warmupLiveMapIntent())
+                      .catch(() => {});
+                  }
+                }}
+                onHoverIn={() => {
+                  setHoveredKey(key);
+                  if (key === 'live-map') {
+                    void import('../services/liveMapWarmup')
+                      .then((m) => m.warmupLiveMapIntent())
+                      .catch(() => {});
+                  }
+                }}
                 onHoverOut={() => setHoveredKey((cur) => (cur === key ? null : cur))}
                 accessibilityRole="button"
                 accessibilityLabel={a11yLabel}

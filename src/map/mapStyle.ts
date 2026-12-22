@@ -10,6 +10,7 @@
 
 import { colors, scheme } from '../theme/scheme';
 import { MAP_GLYPHS_URL, MAP_SOURCE_URL } from '../config';
+import { getCachedOnlineVectorSource } from './mapTileSource';
 
 export const MAP_COLORS = {
   // Płaszczyzny
@@ -783,25 +784,30 @@ function buildRouteLayers() {
 const EMPTY = { type: 'FeatureCollection' as const, features: [] };
 
 /**
- * Pełny styl mapy: podkład OSM + opcjonalne POI + warstwy trasy.
+ * Pełny styl mapy: podkład OSM + opcjonalne POI + opcjonalne warstwy trasy.
  * `opts.poi` dołącza warstwy POI (przełączane dynamicznie bez przeładowania WebView).
+ * `opts.routes` można wyłączyć na mapie live, żeby nie kompilować nieużywanych warstw trasy.
  */
-export function buildMapStyle(base?: string | null, opts: { poi?: boolean; poiVisible?: boolean } = {}) {
+export function buildMapStyle(
+  base?: string | null,
+  opts: { poi?: boolean; poiVisible?: boolean; routes?: boolean } = {},
+) {
   const tiles = base
     ? { type: 'vector' as const, tiles: [`${base}/tiles/{z}/{x}/{y}.pbf`], minzoom: 0, maxzoom: 14 }
-    : { type: 'vector' as const, url: MAP_SOURCE_URL };
+    : getCachedOnlineVectorSource(MAP_SOURCE_URL);
+  const includeRoutes = opts.routes !== false;
   return {
     version: 8,
     name: 'kilometr-ciemna',
     sources: {
       openmaptiles: { ...tiles, attribution: '' },
-      [ROUTE_SOURCE_ID]: { type: 'geojson', data: EMPTY },
+      ...(includeRoutes ? { [ROUTE_SOURCE_ID]: { type: 'geojson' as const, data: EMPTY } } : {}),
     },
     glyphs: base ? `${base}/assets/fonts/{fontstack}/{range}.pbf` : MAP_GLYPHS_URL,
     layers: [
       ...baseLayers(),
       ...(opts.poi ? buildPoiLayers(opts.poiVisible ?? true) : []),
-      ...buildRouteLayers(),
+      ...(includeRoutes ? buildRouteLayers() : []),
     ],
   };
 }
