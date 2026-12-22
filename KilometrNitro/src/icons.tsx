@@ -45,6 +45,7 @@ export const modeIcons: Record<LegMode, IconName> = {
   train: 'train',
   subway: 'subway',
   cable: 'tram',
+  bike: 'directions-bike',
   walk: 'directions-walk',
 };
 

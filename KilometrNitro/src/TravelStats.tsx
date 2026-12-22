@@ -19,7 +19,7 @@ import { useKilometrNavigation } from './navigation';
 
 const MODE_COLORS: Record<LegMode, string> = {
   tram: '#71D8C2', bus: '#96CCFF', train: '#FFB957', subway: '#CBBEFF',
-  trolleybus: '#97D77D', cable: '#FFB1C5', walk: '#BFC9C5',
+  trolleybus: '#97D77D', cable: '#FFB1C5', bike: '#22A86B', walk: '#BFC9C5',
 };
 
 export function TravelStats() {

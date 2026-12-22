@@ -460,8 +460,8 @@ function isModeAllowed(
   allowedModes?: AllowedTransferModes,
   cableEnabled = true,
 ): boolean {
-  // Pociągów nigdy nie dopuszczamy jako zamiennika miejskiego.
-  if (mode === 'train' || mode === 'walk') return false;
+  // Pociągów, spacerów ani rowerów miejskich nie dopuszczamy jako zamiennika miejskiego kursu.
+  if (mode === 'train' || mode === 'walk' || mode === 'bike') return false;
   if (mode === originalMode) return true;
   if (mode === 'cable' && !cableEnabled) return false;
   if (!allowedModes) return true;

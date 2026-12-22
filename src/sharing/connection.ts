@@ -17,6 +17,7 @@ const modes: readonly LegMode[] = [
   'cable',
   'trolleybus',
   'subway',
+  'bike',
 ];
 const shareCities: readonly CityId[] = CITIES.map((city) => city.id);
 const shareLocales = ['pl', 'en', 'de', 'uk'] as const;

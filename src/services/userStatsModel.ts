@@ -156,6 +156,7 @@ const SPEED_MPS_BY_MODE: Record<LegMode, number> = {
   bus: 5.6,
   trolleybus: 5.2,
   cable: 3.8,
+  bike: 3.7,
   walk: 1.25,
 };
 

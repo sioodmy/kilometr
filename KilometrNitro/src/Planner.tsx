@@ -23,7 +23,7 @@ import { getTrackedTripSync, stopTracking, updateTrackedConnection } from '../..
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
 import { isTrainLeg } from '../../src/services/railIdentity';
 import { getSmartDestinationsForLocation, loadCachedSmartDestinations, recordTripSearch, saveCachedSmartDestinations } from '../../src/services/smartRanker';
-import { mergeConnections, normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
+import { deduplicateConnections, mergeConnections, normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { groupConnections, type ConnectionGroup } from '../../src/services/routing/connectionGroups';
 import { loadEarlierConnections } from '../../src/services/routing/earlierConnections';
 import { isSwappableUrbanLeg } from '../../src/services/routing/legAlternatives';
@@ -834,6 +834,10 @@ export function Connections() {
   const editTargetReady = useSearchCityReady(editing ? editQuery : '', city);
   const [editRecent, setEditRecent] = useState<Suggestion[]>([]);
   const [liveOnly, setLiveOnly] = useState(false);
+  const [bikeMode, setBikeMode] = useState(false);
+  const [bikeConnections, setBikeConnections] = useState<Connection[]>([]);
+  const [bikeLoading, setBikeLoading] = useState(false);
+  const [bikeNotice, setBikeNotice] = useState<'none' | 'offline' | null>(null);
   const revision = useRef(0);
   const recorded = useRef(false);
 
@@ -1031,10 +1035,56 @@ export function Connections() {
     refresh();
     return () => { gpsTicket.current++; setFocused(false); unsubscribe(); liveTracker.release(); };
   }, [s]));
-  const liveConnections = useRailLiveConnections(result.connections, delays, focused);
+  const query = route.current;
+  const bikeEligible = !isIntercityRouteQuery(query) && !query.boardedTrip;
+  const bikeBaselineKey = result.connections.length > 0 ? `${result.connections.length}:${result.connections[0].id}` : '0';
+  const transitConnectionsRef = useRef(result.connections);
+  transitConnectionsRef.current = result.connections;
+
+  useEffect(() => {
+    if (!bikeMode || !bikeEligible) {
+      setBikeConnections([]);
+      setBikeLoading(false);
+      setBikeNotice(null);
+      return;
+    }
+    const controller = new AbortController();
+    let active = true;
+    setBikeLoading(true);
+    setBikeNotice(null);
+    void RoutingService.getBikeConnections(
+      { ...route.current, bikeMode: true },
+      transitConnectionsRef.current,
+      controller.signal,
+    ).then((res) => {
+      if (!active || controller.signal.aborted) return;
+      setBikeConnections(res.connections);
+      setBikeLoading(false);
+      if (res.status === 'offline') setBikeNotice('offline');
+      else if (res.status === 'none' || res.connections.length === 0) setBikeNotice('none');
+      else setBikeNotice(null);
+    }).catch(() => {
+      if (!active || controller.signal.aborted) return;
+      setBikeConnections([]);
+      setBikeLoading(false);
+      setBikeNotice('offline');
+    });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [bikeMode, bikeEligible, retry, bikeBaselineKey]);
+
+  const combinedConnections = useMemo(
+    () => (bikeMode && bikeEligible && bikeConnections.length
+      ? deduplicateConnections([...bikeConnections, ...result.connections])
+      : result.connections),
+    [bikeConnections, bikeEligible, bikeMode, result.connections],
+  );
+  const liveConnections = useRailLiveConnections(combinedConnections, delays, focused);
   const walkMps = useWalkSpeedMps();
   const thresholds = useTransferThresholds();
-  const modes = useMemo(() => availableTransitModes(result.connections), [result.connections]);
+  const modes = useMemo(() => availableTransitModes(combinedConnections), [combinedConnections]);
   useEffect(() => {
     if (modeFilter !== 'all' && modes.length && !modes.includes(modeFilter)) setModeFilter('all');
   }, [modes, modeFilter]);
@@ -1062,7 +1112,6 @@ export function Connections() {
     navigation.push('Connection', { connection, options: group.options, sharedId: `conn:${group.key}` });
   }
 
-  const query = route.current;
   const railReady = useCallback(() => setRetry((value) => value + 1), []);
   const filterCount = Number(modeFilter !== 'all') + Number(transferFilter !== 'all') + Number(liveOnly);
 
@@ -1086,6 +1135,9 @@ export function Connections() {
           loading={result.loading}
           directOnly={transferFilter === 'direct'}
           onToggleDirect={() => setTransferFilter((prev) => prev === 'direct' ? 'all' : 'direct')}
+          bikeMode={bikeMode}
+          bikeLoading={bikeLoading}
+          onToggleBike={bikeEligible ? () => setBikeMode((prev) => !prev) : undefined}
           onEdit={(field) => {
             setChoosingTime(false);
             setFilters(false);
@@ -1131,10 +1183,13 @@ export function Connections() {
             detail={s.routes.noTimetable}
             onPress={() => navigation.push('Timetable')} />
         )}
-        {!result.loading && !result.issue && !result.connections.length && (isIntercityRouteQuery(query)
+        {bikeMode && bikeEligible && !bikeLoading && bikeNotice && (
+          <Caption text={bikeNotice === 'offline' ? s.bike.noticeOffline : s.bike.noticeUnavailable} />
+        )}
+        {!result.loading && !result.issue && !combinedConnections.length && (isIntercityRouteQuery(query)
           ? <Action icon="train" title={s.intercity.noTrainsTitle} detail={s.intercity.noTrainsHint} onPress={() => setChoosingTime(true)} />
           : <Caption text={s.routes.emptyNone} />)}
-        {filterCount > 0 && result.connections.length > 0 && !groups.length && <Caption text={s.routes.emptyFiltered} />}
+        {filterCount > 0 && combinedConnections.length > 0 && !groups.length && <Caption text={s.routes.emptyFiltered} />}
         {groups.map((group, index) => {
           const isTracked = Boolean(trip && normalizeConnectionId(trip.id) === normalizeConnectionId(group.primary.id));
           return (
@@ -1245,7 +1300,7 @@ function RouteFiltersPanel({ mode, modes, transfer, liveOnly, resultCount, onMod
   const s = useStrings();
   const labels = { all: s.routesFilters.allVehicles, tram: s.settings.modeTram, bus: s.settings.modeBus,
     train: s.settings.modeTrain, cable: s.settings.modeCable, trolleybus: s.settings.modeTrolleybus,
-    subway: s.settings.modeSubway, walk: s.connection.walkLeg };
+    subway: s.settings.modeSubway, bike: s.bike.modeLabel, walk: s.connection.walkLeg };
   const activeCount = Number(mode !== 'all') + Number(transfer !== 'all') + Number(liveOnly);
   const done = `${s.routesFilters.done} · ${s.connection.connections(resultCount)}`;
   return (
@@ -1546,7 +1601,7 @@ export function ConnectionDetails() {
           <Reveal index={revealSlot++} y={12} delay={sectionDelay}>
             {connection.legs.map((leg, index) => (
               <LegCard key={leg.id + (leg.tripId ?? '')} leg={leg} legs={connection.legs} index={index}
-                onHeaderPress={leg.line && leg.routeId
+                onHeaderPress={leg.mode !== 'bike' && leg.line && leg.routeId
                   ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}>
                 <LegAlternatives slot={isSwappableUrbanLeg(connection, index) ? swapStates.get(leg.id) : undefined}
                   onSwap={(direction) => swapLeg(leg.id, direction)}

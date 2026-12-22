@@ -20,6 +20,7 @@ export const de: ShareStrings = {
     cable: 'Seilbahn',
     trolleybus: 'Oberleitungsbus',
     subway: 'U-Bahn',
+    bike: 'Stadtrad',
   },
   direction: (name) => `Richtung: ${name}`,
   cardLabel: (from, to, at) => `Verbindung von ${from} nach ${to}, Ankunft um ${at}`,

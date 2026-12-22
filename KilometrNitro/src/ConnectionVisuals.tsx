@@ -83,7 +83,7 @@ export function ScreenHeader({ title, subtitle, back, children, plain = false, l
   );
 }
 
-export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, onFilters, onBack, loading = false, directOnly = false, onToggleDirect, sharedHeaderId }: {
+export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, onFilters, onBack, loading = false, directOnly = false, onToggleDirect, bikeMode = false, bikeLoading = false, onToggleBike, sharedHeaderId }: {
   query: RouteQuery;
   filterCount: number;
   onEdit: (field: 'from' | 'to') => void;
@@ -94,6 +94,9 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
   loading?: boolean;
   directOnly?: boolean;
   onToggleDirect?: () => void;
+  bikeMode?: boolean;
+  bikeLoading?: boolean;
+  onToggleBike?: () => void;
   sharedHeaderId?: string;
 }) {
   const s = useStrings();
@@ -192,12 +195,16 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
         )}
         <RouteChip icon="tune" title={s.routesFilters.filterButton} label={s.routesFilters.filterA11y}
           onPress={onFilters} active={filterCount > 0} count={filterCount} />
+        {onToggleBike && (
+          <RouteChip icon="directions-bike" title={s.routesBar.bikePill}
+            label={s.routesBar.bikeA11y} onPress={onToggleBike} active={bikeMode} tone="tertiary" loading={bikeLoading} />
+        )}
       </View>
     </View>
   );
 }
 
-function RouteChip({ icon, title, label, onPress, active, count, trailing }: {
+function RouteChip({ icon, title, label, onPress, active, count, trailing, tone = 'primary', loading = false }: {
   icon: IconName;
   title: string;
   label: string;
@@ -205,13 +212,19 @@ function RouteChip({ icon, title, label, onPress, active, count, trailing }: {
   active: boolean;
   count?: number;
   trailing?: IconName;
+  tone?: 'primary' | 'tertiary';
+  loading?: boolean;
 }) {
-  const background = active ? scheme.primaryContainer : scheme.surfaceContainer;
-  const foreground = active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+  const background = active
+    ? tone === 'tertiary' ? scheme.tertiaryContainer : scheme.primaryContainer
+    : scheme.surfaceContainer;
+  const foreground = active
+    ? tone === 'tertiary' ? scheme.onTertiaryContainer : scheme.onPrimaryContainer
+    : scheme.onSurfaceVariant;
   return (
     <Pressable label={label} onPress={onPress} selected={active} haptic="selection"
-      layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingHorizontal: 13, gap: 6 }}
-      style={{ background, cornerRadius: shape.full }}>
+      layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingHorizontal: 11, gap: 5 }}
+      style={{ background, cornerRadius: shape.full, opacity: loading ? 0.72 : 1 }}>
       <Icon name={icon} size={16} color={foreground} />
       <Text fontSize={type.labelMedium.fontSize} fontWeight={active ? 'bold' : 'semibold'}
         numberOfLines={1} color={foreground}>{title}</Text>
@@ -259,11 +272,12 @@ export function ConnectionSkeletonList({ count = 3 }: { count?: number }) {
 export function RouteLineBadge({ leg, compact = false, cityId, large = false }: {
   large?: boolean;
   cityId?: string;
-  leg: Pick<Leg, 'mode' | 'line' | 'routeId' | 'railAgency' | 'railLine' | 'trainNumber' | 'railColor'>;
+  leg: Pick<Leg, 'mode' | 'line' | 'routeId' | 'railAgency' | 'railLine' | 'trainNumber' | 'railColor' | 'bikeSystemColor'>;
   compact?: boolean;
 }) {
   const { bg, fg, normalizedLine, resolvedMode, railAgency } = resolveLineBadgeIdentity({
     mode: leg.mode, line: railBadgeLine(leg), compact, cityId, railColorOverride: leg.railColor,
+    bikeColorOverride: leg.bikeSystemColor,
     railAgencyOverride: inferRailAgency(leg, cityId),
   });
   const railLogoSize = large ? 22 : compact ? 15 : 19;
@@ -300,7 +314,9 @@ function JourneyStrip({ insights, connection }: { insights: ConnectionInsights; 
   const s = useStrings();
   const cityId = useActiveCityId();
   const { steps, segments, pinFinalWalk } = journeyStripModel(insights, false, (leg) => resolveLineBadgeIdentity({
-    mode: leg.mode, line: railBadgeLine(leg), railColorOverride: leg.railColor, railAgencyOverride: inferRailAgency(leg, cityId), compact: true, cityId,
+    mode: leg.mode, line: railBadgeLine(leg), railColorOverride: leg.railColor,
+    bikeColorOverride: leg.bikeSystemColor,
+    railAgencyOverride: inferRailAgency(leg, cityId), compact: true, cityId,
   }).bg);
   if (!steps.length) {
     const meters = connection.legs[0]?.walkM;
@@ -642,13 +658,20 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
   const s = useStrings();
   const city = useActiveCityId();
   const walking = leg.mode === 'walk';
+  const bike = leg.mode === 'bike';
   const hasPrevious = index > 0;
   const hasNext = index + 1 < legs.length;
   const connector = scheme.outline;
   const speed = useWalkSpeedMps();
   const agency = inferRailAgency(leg, city);
   const line = walking ? scheme.outline : resolveRailStrokeColor(
-    resolveLineBadgeIdentity({ mode: leg.mode, line: railBadgeLine(leg), railColorOverride: leg.railColor, railAgencyOverride: agency }).bg,
+    resolveLineBadgeIdentity({
+      mode: leg.mode,
+      line: railBadgeLine(leg),
+      railColorOverride: leg.railColor,
+      bikeColorOverride: leg.bikeSystemColor,
+      railAgencyOverride: agency,
+    }).bg,
     scheme.surfaceContainer,
   );
   const delayMin = leg.live || leg.delayConfidence === 'estimated' ? Math.round((leg.delaySec ?? 0) / 60) : 0;
@@ -683,9 +706,9 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
     }, () => setFailed(true)).finally(() => setLoading(false));
   }
   const [liveDetail, setLiveDetail] = useState<{ text: string; color: string }>();
-  const stopHint = useStopHint(walking ? '' : leg.cityId ?? city, leg.platformCode, leg.fromStopId, leg.fromStop, leg.mode);
+  const stopHint = useStopHint(walking || bike ? '' : leg.cityId ?? city, leg.platformCode, leg.fromStopId, leg.fromStop, leg.mode);
   useEffect(() => {
-    if (walking) return;
+    if (walking || bike) return;
     const refresh = () => {
       const vehicle = leg.tripId ? liveTracker.findVehicleByTripId(leg.tripId, leg.line, 120_000) : undefined;
       setLiveModel(vehicle?.model);
@@ -705,7 +728,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
     };
     refresh();
     return liveTracker.subscribe(refresh);
-  }, [expanded, leg, s, walking]);
+  }, [bike, expanded, leg, s, walking]);
   if (walking) {
     const sameStop = leg.fromStop.trim().toLowerCase() === leg.toStop.trim().toLowerCase();
     const headline = leg.walkM && leg.walkM > 0 ? `${s.leg.walkStep} · ${Math.round(leg.walkM)} m` : s.leg.walkStep;
@@ -738,16 +761,27 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
       </View>
     );
   }
-  const platform = formatPlatformLabel(s, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode) ?? undefined;
-  const specs = classifyVehicleModel(liveModel ?? leg.vehicleModel, leg.mode);
+  const platform = bike
+    ? (leg.bikeAvailable != null ? s.bike.bikesAvailable(leg.bikeAvailable) : undefined)
+    : (formatPlatformLabel(s, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode) ?? undefined);
+  const specs = bike ? null : classifyVehicleModel(liveModel ?? leg.vehicleModel, leg.mode);
   const specParts = [
     specs?.model,
     specs?.floor === 'low' ? s.vehicleInfo.lowFloor : specs?.floor === 'partial' ? s.vehicleInfo.partialLowFloor
       : specs?.floor === 'high' ? s.vehicleInfo.highFloor : undefined,
     specs?.ac === 'yes' ? s.vehicleInfo.ac : specs?.ac === 'no' ? s.vehicleInfo.noAc : undefined,
   ].filter(Boolean).join(' · ');
-  const displayDirection = formatStopTitle(train ? railDirectionLabel(leg) || leg.toStop : leg.direction || leg.toStop);
-  const carrier = train ? railAgencyFullName(agency) : undefined;
+  const displayDirection = bike
+    ? (leg.bikeSystemName || leg.line || s.bike.modeLabel)
+    : formatStopTitle(train ? railDirectionLabel(leg) || leg.toStop : leg.direction || leg.toStop);
+  const carrier = bike
+    ? (leg.walkM && leg.walkM > 0 ? formatDistance(leg.walkM) : undefined)
+    : (train ? railAgencyFullName(agency) : undefined);
+  const bikeDropoffBadge = bike
+    ? (leg.bikeFreeRacks != null && leg.bikeFreeRacks > 0
+      ? s.bike.freeRacks(leg.bikeFreeRacks)
+      : s.bike.returnZone)
+    : undefined;
   const lineHeader = (
     <>
       <RouteLineBadge leg={leg} compact />
@@ -842,7 +876,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
               <Text fontSize={13} fontWeight="semibold" color={scheme.onSurfaceVariant}>{label}</Text>
               <DisclosureIcon expanded={expanded} size={18} color={scheme.onSurfaceVariant} />
             </Pressable>
-          ) : (
+          ) : bike ? null : (
             <Text fontSize={12.5} layout={{ paddingVertical: 4 }} color={scheme.onSurfaceVariant}>
               {count ? label : train ? s.leg.noIntermediateStations : s.leg.noIntermediateStops}
             </Text>
@@ -866,9 +900,21 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
             style={{ background: line, cornerRadius: shape.full }} />
         </View>
         <View layout={{ flex: 1, gap: 6, paddingBottom: 12 }}>
-          <Text fontSize={16.5} lineHeight={21} fontWeight="bold" color={scheme.onSurface}>{formatStopTitle(leg.toStop)}</Text>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+            <Text fontSize={16.5} lineHeight={21} fontWeight="bold" color={scheme.onSurface} layout={{ flexShrink: 1 }}>
+              {formatStopTitle(leg.toStop)}
+            </Text>
+            {bikeDropoffBadge && (
+              <View layout={{ paddingHorizontal: 7, paddingVertical: 2 }}
+                style={{ background: scheme.secondaryContainer, cornerRadius: 8 }}>
+                <Text fontSize={11.5} lineHeight={15} fontWeight="bold" color={scheme.onSecondaryContainer}>
+                  {bikeDropoffBadge}
+                </Text>
+              </View>
+            )}
+          </View>
           {train && <TrainArrival leg={leg} stops={stops} />}
-          {shouldShowStationAmenities(legs, index, speed) && <StationAmenities leg={leg} />}
+          {!bike && shouldShowStationAmenities(legs, index, speed) && <StationAmenities leg={leg} />}
         </View>
       </View>
     </View>

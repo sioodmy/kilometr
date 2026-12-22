@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  DirectionsBike,
   Footprints,
   MapPin,
   ShieldAlert,
@@ -96,6 +97,7 @@ function genericModeNom(t: Strings, mode: Leg['mode']): string {
   if (mode === 'subway') return t.leg.modeSubway;
   if (mode === 'trolleybus') return t.leg.modeTrolley;
   if (mode === 'cable') return t.leg.modeCable;
+  if (mode === 'bike') return t.bike.modeLabel;
   if (mode === 'bus') return t.leg.modeBus;
   return t.leg.modeVehicle;
 }
@@ -106,6 +108,7 @@ function genericModeGen(t: Strings, mode: Leg['mode']): string {
   if (mode === 'subway') return t.routes.vehicleSubwayGen;
   if (mode === 'trolleybus') return t.routes.vehicleTrolleyGen;
   if (mode === 'cable') return t.routes.vehicleCableGen;
+  if (mode === 'bike') return t.bike.modeGen;
   return t.routes.vehicleBusGen;
 }
 
@@ -126,7 +129,13 @@ function cacheStops(key: string, stops: LegStop[]) {
 
 function VehicleGlyph({ mode, color }: { mode: Leg['mode']; color: string }) {
   const Icon =
-    mode === 'tram' ? TramFront : mode === 'train' || mode === 'subway' ? TrainFront : BusFront;
+    mode === 'bike'
+      ? DirectionsBike
+      : mode === 'tram'
+        ? TramFront
+        : mode === 'train' || mode === 'subway'
+          ? TrainFront
+          : BusFront;
   return <Icon size={14} color={color} />;
 }
 
@@ -795,37 +804,44 @@ const TransitLegCard = memo(function TransitLegCard({
   const notice = reliabilityNotice([leg], t);
 
   const isTrain = isTrainLeg(leg);
+  const isBike = leg.mode === 'bike';
   const legCityId = useMemo(() => {
-    if (isTrain) return null;
+    if (isTrain || isBike) return null;
     if (leg.fromLat != null && leg.fromLon != null) {
       const detected = suggestCityForCoords(leg.fromLat, leg.fromLon);
       if (detected) return detected.id;
     }
     return getActiveCityIdSync();
-  }, [isTrain, leg.fromLat, leg.fromLon]);
+  }, [isTrain, isBike, leg.fromLat, leg.fromLon]);
 
   const inferredAgency = useMemo(
     () => (isTrain ? inferRailAgency(leg, legCityId ?? undefined) : undefined),
     [isTrain, leg, legCityId],
   );
+  const bikeDistanceLabel = useMemo(() => {
+    if (!isBike || leg.walkM == null || leg.walkM <= 0) return undefined;
+    return leg.walkM >= 1000
+      ? `${(leg.walkM / 1000).toFixed(1).replace('.', ',')} km`
+      : `${Math.round(leg.walkM)} m`;
+  }, [isBike, leg.walkM]);
   const agencySubtitle = useMemo(
-    () => (isTrain ? railAgencyFullName(inferredAgency) : undefined),
-    [isTrain, inferredAgency],
+    () => (isBike ? bikeDistanceLabel : isTrain ? railAgencyFullName(inferredAgency) : undefined),
+    [isBike, bikeDistanceLabel, isTrain, inferredAgency],
   );
 
   const isBoardedLeg = Boolean(boardedDepartAt);
   const resolvedHint = useStopHint(
-    isTrain ? '' : (legCityId ?? ''),
+    isTrain || isBike ? '' : (legCityId ?? ''),
     leg.platformCode,
     leg.fromStopId,
     leg.fromStop,
     leg.mode,
     deferSecondaryWork,
   );
-  const stopHint = isTrain || isBoardedLeg ? null : (leg.stopHint?.trim() || resolvedHint);
+  const stopHint = isTrain || isBike || isBoardedLeg ? null : (leg.stopHint?.trim() || resolvedHint);
   const departurePlatform = useMemo(
-    () => formatPlatformLabel(t, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode),
-    [t, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode],
+    () => (isBike ? null : formatPlatformLabel(t, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode)),
+    [isBike, t, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode],
   );
   const railDepartureSign = useMemo(
     () => (isTrain ? parseRailPlatformTrack(leg.platformCode, leg.trackCode) : null),
@@ -1153,13 +1169,16 @@ const TransitLegCard = memo(function TransitLegCard({
       (railAmenities && railAmenities.keys.length > 0) ||
       (isTrain && railAmenitiesLoading),
   );
-  const directionLabel =
-    leg.mode === 'train' ? railDirectionLabel(leg) || leg.direction : leg.direction;
+  const directionLabel = isBike
+    ? leg.bikeSystemName || leg.line || t.bike.modeLabel
+    : leg.mode === 'train'
+      ? railDirectionLabel(leg) || leg.direction
+      : leg.direction;
   const isNationalRail =
     Boolean(leg.tripId?.startsWith('pl:')) ||
     Boolean(leg.routeId?.startsWith('pl:')) ||
     Boolean(leg.fromStopId?.startsWith('pl:') || leg.fromStopId?.startsWith('stop-pl:'));
-  const canOpenLine = Boolean(leg.routeId || leg.line || leg.tripId);
+  const canOpenLine = !isBike && Boolean(leg.routeId || leg.line || leg.tripId);
   const lineCardBaseA11y = directionLabel
     ? `${t.lineTimetable.open(leg.line ?? '')}, ${t.lineTimetable.direction}: ${directionLabel}`
     : t.lineTimetable.open(leg.line ?? '');
@@ -1312,10 +1331,15 @@ const TransitLegCard = memo(function TransitLegCard({
               !isBoardedLeg && showFromEntrance && leg.fromEntrance?.hint
                 ? leg.fromEntrance.hint
                 : null;
+            const bikePickupBadge =
+              isBike && leg.bikeAvailable != null
+                ? t.bike.bikesAvailable(leg.bikeAvailable)
+                : null;
             const showDepartureMetaRow =
               !isBoardedLeg &&
               Boolean(
-                railDepartureSign ||
+                bikePickupBadge ||
+                  railDepartureSign ||
                   (departurePlatform && !combinedDeparturePlatformLabel) ||
                   (fromEntranceLabel && !combinedFromEntranceHint),
               );
@@ -1324,6 +1348,11 @@ const TransitLegCard = memo(function TransitLegCard({
               <>
                 {showDepartureMetaRow ? (
                   <View style={s.departureMetaRow}>
+                    {bikePickupBadge ? (
+                      <View style={s.platformBadge}>
+                        <Text style={s.platformBadgeText}>{bikePickupBadge}</Text>
+                      </View>
+                    ) : null}
                     {railDepartureSign ? (
                       <RailPlatformSign
                         platform={railDepartureSign.platform}
@@ -1530,7 +1559,7 @@ const TransitLegCard = memo(function TransitLegCard({
                 <ChevronDown size={18} color={scheme.onSurfaceVariant} />
               )}
             </Pressable>
-          ) : (
+          ) : isBike ? null : (
             <View style={s.directRideRow}>
               <Text style={s.directRideText}>
                 {isTrain ? t.leg.noIntermediateStations : t.leg.noIntermediateStops}
@@ -1596,8 +1625,14 @@ const TransitLegCard = memo(function TransitLegCard({
                 : null;
             const combinedToEntranceHint =
               showToEntrance && leg.toEntrance?.hint ? leg.toEntrance.hint : null;
+            const bikeDropoffBadge = isBike
+              ? leg.bikeFreeRacks != null && leg.bikeFreeRacks > 0
+                ? t.bike.freeRacks(leg.bikeFreeRacks)
+                : t.bike.returnZone
+              : null;
             const showArrivalMetaRow = Boolean(
-              railArrivalSign ||
+              bikeDropoffBadge ||
+                railArrivalSign ||
                 arrivalPlatform ||
                 doorSide ||
                 (toEntranceLabel && !combinedToEntranceHint),
@@ -1607,6 +1642,11 @@ const TransitLegCard = memo(function TransitLegCard({
               <>
                 {showArrivalMetaRow ? (
                   <View style={s.arrivalMetaRow}>
+                    {bikeDropoffBadge ? (
+                      <View style={s.platformBadge}>
+                        <Text style={s.platformBadgeText}>{bikeDropoffBadge}</Text>
+                      </View>
+                    ) : null}
                     {railArrivalSign ? (
                       <RailPlatformSign
                         platform={railArrivalSign.platform}
@@ -2013,7 +2053,8 @@ export const LegTimeline = memo(function LegTimeline({
             ? formatPlatformLabel(t, nextLeg.platformCode, nextLeg.mode, nextLeg.fromStop, nextLeg.trackCode)
             : null;
 
-        const swapSlot = isRailOrNationalLeg(leg) ? undefined : legSwapStates?.get(leg.id);
+        const swapSlot =
+          isRailOrNationalLeg(leg) || leg.mode === 'bike' ? undefined : legSwapStates?.get(leg.id);
 
         return (
           <View key={leg.id} style={s.cardContainer}>

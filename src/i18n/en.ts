@@ -1958,8 +1958,19 @@ export const en: Strings = {
     modeBus: 'Bus',
     reverse: 'Reverse',
     direct: 'Direct',
+    bikePill: 'Bike',
+    bikeA11y: 'City bike mode',
     timeA11y: (label: string) => `Departure time: ${label}. Tap to change.`,
     arrivalShort: (time: string) => `by ${time}`,
+  },
+  bike: {
+    modeLabel: 'City bike',
+    modeGen: 'city bike',
+    bikesAvailable: (n: number) => (n === 1 ? '1 bike available' : `${n} bikes available`),
+    freeRacks: (n: number) => (n === 1 ? '1 free rack' : `${n} free racks`),
+    returnZone: 'Return zone',
+    noticeUnavailable: 'No active city bike stations near this route.',
+    noticeOffline: 'Could not load bike stations. Check your internet connection.',
   },
   routesFilters: {
     title: 'Filters',
@@ -2674,6 +2685,7 @@ export const en: Strings = {
       subway: 'Metro',
       trolleybus: 'Trolleybus',
       cable: 'Cable car',
+      bike: 'City bike',
       walk: 'Walk',
     },
     archetypes: {

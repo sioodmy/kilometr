@@ -2436,8 +2436,21 @@ export const pl = {
     modeBus: 'Bus',
     reverse: 'Odwróć',
     direct: 'Bezpośr.',
+    bikePill: 'Rower',
+    bikeA11y: 'Tryb roweru miejskiego',
     timeA11y: (label: string) => `Czas odjazdu: ${label}. Dotknij, aby zmienić.`,
     arrivalShort: (time: string) => `do ${time}`,
+  },
+  bike: {
+    modeLabel: 'Rower miejski',
+    modeGen: 'roweru miejskiego',
+    bikesAvailable: (n: number) =>
+      n === 1 ? '1 wolny rower' : isFew(n) ? `${n} wolne rowery` : `${n} wolnych rowerów`,
+    freeRacks: (n: number) =>
+      n === 1 ? '1 wolny stojak' : isFew(n) ? `${n} wolne stojaki` : `${n} wolnych stojaków`,
+    returnZone: 'Strefa zwrotu',
+    noticeUnavailable: 'Brak aktywnych stacji rowerów miejskich w pobliżu tej trasy.',
+    noticeOffline: 'Nie udało się pobrać stacji rowerowych. Sprawdź połączenie z internetem.',
   },
   routesFilters: {
     title: 'Filtry',
@@ -3192,6 +3205,7 @@ export const pl = {
       subway: 'Metro',
       trolleybus: 'Trolejbus',
       cable: 'Kolej linowa',
+      bike: 'Rower miejski',
       walk: 'Pieszo',
     },
     archetypes: {

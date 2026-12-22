@@ -90,6 +90,7 @@ export function formatVehicleSpecsA11y(
 function ModeGlyph({ mode, color }: { mode: LegMode; color: string }) {
   if (mode === 'tram') return <TramFront size={13} color={color} />;
   if (mode === 'train' || mode === 'subway') return <TrainFront size={13} color={color} />;
+  if (mode === 'bike') return <DirectionsBike size={13} color={color} />;
   return <BusFront size={13} color={color} />;
 }
 

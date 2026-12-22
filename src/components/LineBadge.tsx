@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { BusFront, CableCar, TrainFront, TramFront } from './icons';
+import { BusFront, CableCar, DirectionsBike, TrainFront, TramFront } from './icons';
 import { DirectionsWalk } from './DirectionsWalk';
 import { scheme, shape, type } from '../theme/tokens';
 import type { Leg, LegMode } from '../types/models';
@@ -35,6 +35,7 @@ export function resolveLegBadgeColors({
     cityId,
     railAgencyOverride: leg ? inferRailAgency(leg, cityId) : undefined,
     railColorOverride: leg?.railColor,
+    bikeColorOverride: leg?.bikeSystemColor,
   });
   return { bg, fg };
 }
@@ -73,6 +74,7 @@ export const LineBadge = memo(function LineBadge({
     cityId,
     railAgencyOverride: leg ? inferRailAgency(leg, cityId) : undefined,
     railColorOverride: leg?.railColor,
+    bikeColorOverride: leg?.bikeSystemColor,
   });
   if (resolved === 'walk') {
     return (
@@ -98,13 +100,15 @@ export const LineBadge = memo(function LineBadge({
   // jedzie ikoną autobusu na własnym zielonym tle, a metro ikoną pociągu
   // na barwie linii ze schematu (M1/M2): kolor niesie tożsamość.
   const Icon =
-    resolved === 'cable'
-      ? CableCar
-      : resolved === 'train' || resolved === 'subway'
-        ? TrainFront
-        : resolved === 'tram'
-          ? TramFront
-          : BusFront;
+    resolved === 'bike'
+      ? DirectionsBike
+      : resolved === 'cable'
+        ? CableCar
+        : resolved === 'train' || resolved === 'subway'
+          ? TrainFront
+          : resolved === 'tram'
+            ? TramFront
+            : BusFront;
 
   const charCount = (normalizedLine || '').length;
   const small = size === 'small';

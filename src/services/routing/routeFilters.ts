@@ -13,7 +13,7 @@ export function availableTransitModes(items: Connection[]) {
       }
     }
   }
-  const ORDER: LegMode[] = ['tram', 'bus', 'train', 'cable', 'trolleybus', 'subway'];
+  const ORDER: LegMode[] = ['tram', 'bus', 'train', 'bike', 'cable', 'trolleybus', 'subway'];
   return ORDER.filter((m) => set.has(m));
 }
 

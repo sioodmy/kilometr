@@ -414,7 +414,7 @@ export interface PlanOptions {
 }
 
 
-interface MapCtx {
+export interface MapCtx {
   currentSec: number;
   dayOffsetSec: number;
   tripDelays: Map<string, number>;
@@ -535,7 +535,7 @@ export function snapMetroEntranceLegs(
   }
 }
 
-function resolveNearbyAccessStops(
+export function resolveNearbyAccessStops(
   lat: number,
   lon: number,
   maxWalkM: number,
@@ -603,7 +603,7 @@ export function mergeConsecutiveWalkLegs(legs: Leg[]): Leg[] {
   return out;
 }
 
-function mapJourneysToConnections(
+export function mapJourneysToConnections(
   journeys: RawJourney[],
   options: PlanOptions,
   ctx: MapCtx,

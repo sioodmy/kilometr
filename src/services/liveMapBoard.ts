@@ -69,6 +69,7 @@ const MODE_PRIORITY: Record<Exclude<LegMode, 'walk'>, number> = {
   tram: 2,
   trolleybus: 1,
   bus: 1,
+  bike: 0,
 };
 
 /**

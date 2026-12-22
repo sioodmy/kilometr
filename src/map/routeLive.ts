@@ -51,7 +51,7 @@ export function approachingVehicle(
   path: Coord[],
 ): MapVehicle | null {
   const pos = projectOnPath(path, [v.lat, v.lon]);
-  if (!pos || pos.offsetM > 180 || pos.progress >= 1 || leg.mode === 'walk') return null;
+  if (!pos || pos.offsetM > 180 || pos.progress >= 1 || leg.mode === 'walk' || leg.mode === 'bike') return null;
   const tail = slicePathFromProjection(path, pos);
   return {
     vehicleId: v.vehicleId,
