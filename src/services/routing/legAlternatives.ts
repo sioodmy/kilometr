@@ -140,7 +140,7 @@ export interface LegAlternativesResult {
 }
 
 /** Sprawdza, czy noga jest pociągiem (regionalnym lub ogólnopolskim). */
-function isRailOrNationalLeg(leg: Leg): boolean {
+export function isRailOrNationalLeg(leg: Leg): boolean {
   if (isTrainLeg(leg)) return true;
   if (leg.routeId?.startsWith('pl:')) return true;
   if (leg.toStopId?.startsWith('pl:') || leg.toStopId?.startsWith('stop-pl:')) return true;

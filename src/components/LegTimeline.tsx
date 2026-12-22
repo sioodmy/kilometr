@@ -30,6 +30,7 @@ import { SpringPressable } from './SpringPressable';
 import { resolveRailStrokeColor } from '../theme/colorContrast';
 import { SwipeableLegCard } from './SwipeableLegCard';
 import type { LegSwapSlotState, SwapDirection } from '../hooks/useLegAlternatives';
+import { isRailOrNationalLeg } from '../services/routing/legAlternatives';
 import type { TransferProtectionState } from '../services/notifications/transferTypes';
 import { formatSlackLabel, transferTone } from './TransferProtectionCard';
 import { useRailAmenities } from './RailAmenities';
@@ -1943,7 +1944,7 @@ export const LegTimeline = memo(function LegTimeline({
             ? formatPlatformLabel(t, nextLeg.platformCode, nextLeg.mode, nextLeg.fromStop, nextLeg.trackCode)
             : null;
 
-        const swapSlot = legSwapStates?.get(leg.id);
+        const swapSlot = isRailOrNationalLeg(leg) ? undefined : legSwapStates?.get(leg.id);
 
         return (
           <View key={leg.id} style={s.cardContainer}>
