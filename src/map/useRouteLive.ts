@@ -85,7 +85,7 @@ export function useRouteLive(
       const onboard = tracked ? getOnboardEstimate() : null;
       if (onboard && Date.now() - onboard.fix.timestamp <= 60_000) {
         const leg = legs.find((item) => item.id === onboard.legId);
-        if (leg && leg.mode !== 'walk') {
+        if (leg && leg.mode !== 'walk' && leg.mode !== 'bike') {
           setVehicle({
             vehicleId: 'onboard',
             legId: leg.id,
@@ -106,7 +106,7 @@ export function useRouteLive(
         return;
       }
       for (const leg of legs) {
-        if (leg.mode === 'walk' || !leg.line) continue;
+        if (leg.mode === 'walk' || leg.mode === 'bike' || !leg.line) continue;
         const exact = leg.tripId && vehicles.find((v) => v.matchedTripId === leg.tripId);
         if (!preview && exact) {
           const source = connection.legs.find((l) => l.id === leg.id);

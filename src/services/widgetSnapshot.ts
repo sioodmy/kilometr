@@ -11,7 +11,7 @@ import type { Connection, Leg } from '../types/models';
 const WIDGET_SNAPSHOT_FILE = 'kilometr-widget.json';
 
 export interface WidgetLineBadge {
-  mode: 'tram' | 'bus' | 'train' | 'cable' | 'trolleybus' | 'subway' | 'walk';
+  mode: Leg['mode'];
   line?: string;
   bg?: string;
   fg?: string;

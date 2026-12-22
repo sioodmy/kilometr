@@ -130,7 +130,7 @@ export default function SharedJourneyScreen() {
   }, [base, sameCity]);
 
   const vehicle: MapVehicle | null =
-    match && match.leg.mode !== 'walk'
+    match && match.leg.mode !== 'walk' && match.leg.mode !== 'bike'
       ? {
           ...match.vehicle,
           legId: match.leg.id,

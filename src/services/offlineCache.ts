@@ -130,6 +130,7 @@ export function connectionCacheKey(q: RouteQuery): string {
     q.trainMinTransferSec ?? '',
     q.anchorStopLat ?? '',
     q.anchorStopLon ?? '',
+    q.bikeMode ? 'bike' : '',
     ...(['walk', 'tram', 'bus', 'train', 'cable', 'trolleybus', 'subway'] as const).map(
       (mode) => q.allowedTransferModes?.[mode] ?? '',
     ),

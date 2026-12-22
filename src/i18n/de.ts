@@ -1973,8 +1973,19 @@ export const de: Strings = {
     modeBus: 'Bus',
     reverse: 'Umkehr',
     direct: 'Direkt',
+    bikePill: 'Rad',
+    bikeA11y: 'Stadtrad-Modus',
     timeA11y: (label: string) => `Abfahrtszeit: ${label}. Tippen zum Ändern.`,
     arrivalShort: (time: string) => `bis ${time}`,
+  },
+  bike: {
+    modeLabel: 'Stadtrad',
+    modeGen: 'Stadtrad',
+    bikesAvailable: (n: number) => (n === 1 ? '1 freies Rad' : `${n} freie Räder`),
+    freeRacks: (n: number) => (n === 1 ? '1 freier Bügel' : `${n} freie Bügel`),
+    returnZone: 'Rückgabezone',
+    noticeUnavailable: 'Keine aktiven Stadtrad-Stationen in der Nähe dieser Route.',
+    noticeOffline: 'Fahrradstationen konnten nicht geladen werden. Internetverbindung prüfen.',
   },
   routesFilters: {
     title: 'Filter',
@@ -2703,6 +2714,7 @@ export const de: Strings = {
       subway: 'Metro',
       trolleybus: 'O-Bus',
       cable: 'Seilbahn',
+      bike: 'Stadtrad',
       walk: 'Zu Fuß',
     },
     archetypes: {

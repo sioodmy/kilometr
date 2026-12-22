@@ -516,6 +516,10 @@ export function getLineColors(
       isCable: false,
     };
   }
+  if (resolved === 'bike') {
+    const bg = '#22A86B';
+    return { bg, fg: getContrastForeground(bg), isTram: false, isTrain: false, isCable: false };
+  }
   const isTram = resolved === 'tram';
   const clean = (line || '').trim().toUpperCase();
 
@@ -547,6 +551,7 @@ export function resolveLineBadgeIdentity({
   cityId,
   railAgencyOverride,
   railColorOverride,
+  bikeColorOverride,
 }: {
   mode?: LegMode;
   line?: string;
@@ -554,6 +559,7 @@ export function resolveLineBadgeIdentity({
   cityId?: string;
   railAgencyOverride?: string;
   railColorOverride?: string;
+  bikeColorOverride?: string;
 }): {
   bg: string;
   fg: string;
@@ -561,7 +567,7 @@ export function resolveLineBadgeIdentity({
   normalizedLine: string;
   railAgency?: string;
 } {
-  const normalizedLine = normalizeLineName(line, mode, compact);
+  const normalizedLine = mode === 'bike' ? (line || '').trim() : normalizeLineName(line, mode, compact);
   const resolvedMode = inferTransitMode(mode, normalizedLine || line, cityId);
   const railAgency =
     resolvedMode === 'train'
@@ -570,12 +576,15 @@ export function resolveLineBadgeIdentity({
         inferRailAgencyFromLine(normalizedLine || line, cityId)
       : undefined;
   const agencyBg = railAgency ? getRailAgencyColor(railAgency) : undefined;
+  const bikeHex = resolvedMode === 'bike' ? (bikeColorOverride?.replace('#', '') ?? '') : '';
   const railHex = railColorOverride?.replace('#', '') ?? '';
   const colors = agencyBg
     ? { bg: agencyBg, fg: getContrastForeground(agencyBg) }
-    : /^[0-9a-f]{6}$/i.test(railHex)
-      ? { bg: `#${railHex}`, fg: getContrastForeground(`#${railHex}`) }
-      : getLineColors(normalizedLine || line, resolvedMode === 'train' ? 'train' : mode, cityId);
+    : /^[0-9a-f]{6}$/i.test(bikeHex)
+      ? { bg: `#${bikeHex}`, fg: getContrastForeground(`#${bikeHex}`) }
+      : /^[0-9a-f]{6}$/i.test(railHex)
+        ? { bg: `#${railHex}`, fg: getContrastForeground(`#${railHex}`) }
+        : getLineColors(normalizedLine || line, resolvedMode === 'train' ? 'train' : mode, cityId);
 
   return {
     bg: colors.bg,

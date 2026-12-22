@@ -16,6 +16,7 @@ import {
   CableCar,
   ChevronRight,
   Clock3,
+  DirectionsBike,
   Eco,
   Footprints,
   ImageUp,
@@ -37,6 +38,7 @@ const MODE_COLORS: Record<LegMode, string> = {
   subway: '#CBBEFF',
   trolleybus: '#97D77D',
   cable: '#FFB1C5',
+  bike: '#22A86B',
   walk: '#BFC9C5',
 };
 
@@ -44,6 +46,7 @@ function ModeGlyph({ mode, color, size = 18 }: { mode: LegMode; color: string; s
   if (mode === 'tram') return <TramFront size={size} color={color} />;
   if (mode === 'train' || mode === 'subway') return <TrainFront size={size} color={color} />;
   if (mode === 'cable') return <CableCar size={size} color={color} />;
+  if (mode === 'bike') return <DirectionsBike size={size} color={color} />;
   if (mode === 'walk') return <Footprints size={size} color={color} />;
   return <BusFront size={size} color={color} />;
 }

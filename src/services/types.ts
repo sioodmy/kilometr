@@ -25,8 +25,19 @@ export interface ISearchService {
   recordRecent(item: Suggestion): Promise<void>;
 }
 
+interface BikeConnectionsResult {
+  connections: Connection[];
+  status: 'ok' | 'none' | 'offline';
+  brandName?: string;
+}
+
 export interface IRoutingService {
   getConnections(query: RouteQuery, onProgress?: (partial: Connection[]) => void): Promise<Connection[]>;
+  getBikeConnections(
+    query: RouteQuery,
+    transitBaseline: Connection[],
+    signal?: AbortSignal,
+  ): Promise<BikeConnectionsResult>;
   /**
    * Pojedyncze połączenie wraz z informacją, SKĄD je wzięliśmy.
    * `source: 'cache'` oznacza, że nie ma go w pamięci procesu i pochodzi

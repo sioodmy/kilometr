@@ -25,6 +25,7 @@ export const pl = {
     cable: 'Kolej linowa',
     trolleybus: 'Trolejbus',
     subway: 'Metro',
+    bike: 'Rower miejski',
   },
   direction: (name: string) => `Kierunek: ${name}`,
   cardLabel: (from: string, to: string, at: string) =>

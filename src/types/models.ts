@@ -121,7 +121,7 @@ export interface SmartDestination extends LatLon {
 }
 
 /** 'cable' = kolej linowa / powietrzna (Polinka przy Politechnice Wrocławskiej). */
-export type LegMode = 'tram' | 'bus' | 'train' | 'cable' | 'trolleybus' | 'subway' | 'walk';
+export type LegMode = 'tram' | 'bus' | 'train' | 'cable' | 'trolleybus' | 'subway' | 'bike' | 'walk';
 
 export interface LegStop {
   stopId: string;
@@ -232,6 +232,12 @@ export interface Leg {
   amenities?: RailAmenity[];
   /** Liczniki przy udogodnieniach (np. miejsca na rowery). */
   amenityCounts?: Partial<Record<RailAmenity, number>>;
+  /** Dane systemu roweru miejskiego dla odcinka `mode: 'bike'`. */
+  bikeSystemName?: string;
+  bikeSystemColor?: string;
+  bikeAvailable?: number;
+  bikeFreeRacks?: number;
+  bikeRackLocks?: boolean;
 }
 
 /**
@@ -352,4 +358,6 @@ export interface RouteQuery {
    * Krótszy horyzont daje mniejszy wycinek i szybszy pierwszy wynik.
    */
   searchAheadSec?: number;
+  /** Uwzględnij rowery miejskie (przejazd bezpośredni i dojazd/przesiadka na komunikację). */
+  bikeMode?: boolean;
 }
