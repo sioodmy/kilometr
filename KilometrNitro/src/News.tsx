@@ -16,7 +16,7 @@ import { shape, type } from '../../src/theme/material';
 import { Button, Divider } from './Controls';
 import { Icon, type IconName } from './icons';
 import { IconButton, Page, Pressable } from './layout';
-import { ScreenHeader } from './ConnectionVisuals';
+import { RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
 import { useStrings } from './locale';
 import { AnimatedSegment, DisclosureIcon, SkeletonPulse } from './Motion';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
@@ -50,13 +50,12 @@ function noticeDate({ item, section }: Notice) {
 }
 
 function NoticeLines({ lines, limit = lines.length }: { lines: string[]; limit?: number }) {
+  const city = useActiveCityId();
   if (!lines.length) return null;
   return (
     <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
       {lines.slice(0, limit).map((line) => (
-        <Text key={line} fontSize={12} fontWeight="bold" color={scheme.onSurface}
-          layout={{ minWidth: 29, paddingHorizontal: 7, paddingVertical: 3 }}
-          textAlign="center" style={{ background: scheme.surfaceContainerHigh, cornerRadius: 7 }}>{line}</Text>
+        <RouteLineBadge key={line} leg={{ mode: 'bus', line }} cityId={city} compact />
       ))}
       {lines.length > limit && (
         <Text fontSize={12} color={scheme.onSurfaceVariant}>{`+${lines.length - limit}`}</Text>

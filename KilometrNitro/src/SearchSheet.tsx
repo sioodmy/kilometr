@@ -427,7 +427,8 @@ export function SearchSheet({
   const header = (
     <View gestureRecognizers={[pan]} layout={{ ...plannerCardLayout, paddingHorizontal: 4, borderWidth: 1,
       paddingVertical: PLANNER_CARD_PADDING - 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}
-      style={{ ...plannerCardShape, background: scheme.surfaceContainerHigh, borderColor: scheme.primary }}>
+      style={{ ...plannerCardShape, maskedCorners: TOP_CORNERS, background: scheme.surfaceContainerHigh,
+        borderColor: scheme.primary }}>
       <Pressable label={s.search.closeA11y} onPress={() => requestClose()}
         layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
         style={{ cornerRadius: shape.full }}>
@@ -458,7 +459,8 @@ export function SearchSheet({
         marginLeft: insets.left + PLANNER_GUTTER, marginRight: insets.right + PLANNER_GUTTER }}>
         <View ref={mask} layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
           <View ref={panel} layout={{ flex: 1, minHeight: 0, overflow: 'hidden', paddingTop: 6 }}
-            style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge, maskedCorners: BOTTOM_CORNERS }}>
+            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.extraLarge,
+              cornerCurve: 'continuous', maskedCorners: BOTTOM_CORNERS }}>
             {!trimmed && savedQuick.length > 0 && (
               <ScrollView layout={{ height: 48, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
                 <ScrollViewContent layout={{ flexDirection: 'row', gap: 8, paddingHorizontal: 8, paddingBottom: 4 }}>

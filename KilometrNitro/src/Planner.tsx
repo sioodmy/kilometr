@@ -1201,7 +1201,6 @@ export function Connections() {
           return (
             <Reveal key={group.key} index={index} y={14}>
               <ConnectionCard connection={group.primary} sharedId={`conn:${group.key}`} tracked={isTracked}
-                railPreview={focused && !result.loading && index < 3}
                 onPress={() => openConnection(group, group.primary)}
                 onPreview={(phase) => {
                   if (phase === 'show' || phase === 'arm') setPreview({ connection: group.primary, armed: phase === 'arm' });
