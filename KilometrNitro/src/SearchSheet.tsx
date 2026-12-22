@@ -1,5 +1,6 @@
 import { CityTimetableDownload, searchCityScope } from './CityTimetableDownload';
 import { SystemPreferences } from 'app-systempreferences';
+import { SharedElement } from 'nitro-ui-navigation';
 import { suggestionCategory } from '../../src/theme/suggestionCategories';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
@@ -120,6 +121,7 @@ export function SearchSheet({
   originTitle,
   onChangeOrigin,
   onOpenLiveMap,
+  sharedHeaderId,
 }: {
   query: string;
   loading: boolean;
@@ -135,6 +137,7 @@ export function SearchSheet({
   originTitle?: string;
   onChangeOrigin?: () => void;
   onOpenLiveMap?: () => void;
+  sharedHeaderId?: string;
 }) {
   const s = useStrings();
   const cityId = useActiveCityId();
@@ -377,6 +380,56 @@ export function SearchSheet({
     return out;
   }, [trimmed, recent, ranked, s, lines, onOpenLiveMap]);
 
+  const header = (
+    <View layout={{ paddingHorizontal: 4, borderWidth: 1,
+      flexDirection: 'row', alignItems: 'center', gap: 6, overflow: 'hidden' }}
+      style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.primary,
+        cornerRadius: 24, cornerCurve: 'continuous' }}>
+      <Pressable label={s.search.closeA11y} onPress={() => requestClose()}
+        layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+        style={{ cornerRadius: shape.full }}>
+        <Icon name="arrow-back" size={20} color={scheme.onSurface} />
+      </Pressable>
+      <View layout={{ flex: 1, minWidth: 0 }}>
+        {formattedOrigin && onChangeOrigin ? (
+          <>
+            <Pressable label={s.search.originA11y(formattedOrigin)} onPress={onChangeOrigin}
+              layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingLeft: 4, paddingRight: 12 }}>
+              <View layout={{ width: 14, alignItems: 'center', justifyContent: 'center' }}>
+                <View layout={{ width: 8, height: 8, borderWidth: 2 }}
+                  style={{ borderColor: scheme.primary, background: scheme.surfaceContainerHigh, cornerRadius: 4 }} />
+              </View>
+              <Text fontSize={13.5} fontWeight="medium" numberOfLines={1} layout={{ flex: 1 }}
+                color={scheme.onSurfaceVariant}>{formattedOrigin}</Text>
+              <Text fontSize={type.labelSmall.fontSize} fontWeight="semibold" color={scheme.primary}>
+                {s.search.change}
+              </Text>
+            </Pressable>
+            <View layout={{ height: 0.5, marginLeft: 28, marginRight: 12 }}
+              style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
+          </>
+        ) : null}
+        <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 50, paddingLeft: 4, paddingRight: 6, gap: 10 }}>
+          <View layout={{ width: 14, alignItems: 'center', justifyContent: 'center' }}>
+            <View layout={{ width: 8, height: 8 }}
+              style={{ background: scheme.primary, cornerRadius: 4 }} />
+          </View>
+          <TextInput ref={input} defaultValue={query} placeholder={placeholder}
+            onTextChanged={({ text }) => emitQuery(text)} layout={{ minHeight: 46, flex: 1 }} />
+          {hasText ? (
+            <Pressable label={s.search.clearA11y}
+              onPress={() => { input.current?.setText(''); emitQuery(''); input.current?.focus(); }}
+              layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+              style={{ cornerRadius: shape.full }}>
+              <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
+            </Pressable>
+          ) : null}
+        </View>
+        <KineticRail active={loading && Boolean(trimmed)} height={2.5} />
+      </View>
+    </View>
+  );
+
   return (
     <View layout={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, paddingTop: insets.top + 10,
       paddingBottom: keyboard }}>
@@ -391,52 +444,8 @@ export function SearchSheet({
           <View gestureRecognizers={[pan]} layout={{ alignItems: 'center', paddingTop: 10, paddingBottom: 8 }}>
             <View layout={{ width: 36, height: 4 }} style={{ background: scheme.outlineVariant, cornerRadius: 2 }} />
           </View>
-          <View layout={{ marginHorizontal: 16, marginBottom: 10, paddingHorizontal: 4, borderWidth: 1,
-            flexDirection: 'row', alignItems: 'center', gap: 6, overflow: 'hidden' }}
-            style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.primary,
-              cornerRadius: 24, cornerCurve: 'continuous' }}>
-            <Pressable label={s.search.closeA11y} onPress={() => requestClose()}
-              layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-              style={{ cornerRadius: shape.full }}>
-              <Icon name="arrow-back" size={20} color={scheme.onSurface} />
-            </Pressable>
-            <View layout={{ flex: 1, minWidth: 0 }}>
-              {formattedOrigin && onChangeOrigin ? (
-                <>
-                  <Pressable label={s.search.originA11y(formattedOrigin)} onPress={onChangeOrigin}
-                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingLeft: 4, paddingRight: 12 }}>
-                    <View layout={{ width: 14, alignItems: 'center', justifyContent: 'center' }}>
-                      <View layout={{ width: 8, height: 8, borderWidth: 2 }}
-                        style={{ borderColor: scheme.primary, background: scheme.surfaceContainerHigh, cornerRadius: 4 }} />
-                    </View>
-                    <Text fontSize={13.5} fontWeight="medium" numberOfLines={1} layout={{ flex: 1 }}
-                      color={scheme.onSurfaceVariant}>{formattedOrigin}</Text>
-                    <Text fontSize={type.labelSmall.fontSize} fontWeight="semibold" color={scheme.primary}>
-                      {s.search.change}
-                    </Text>
-                  </Pressable>
-                  <View layout={{ height: 0.5, marginLeft: 28, marginRight: 12 }}
-                    style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
-                </>
-              ) : null}
-              <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 50, paddingLeft: 4, paddingRight: 6, gap: 10 }}>
-                <View layout={{ width: 14, alignItems: 'center', justifyContent: 'center' }}>
-                  <View layout={{ width: 8, height: 8 }}
-                    style={{ background: scheme.primary, cornerRadius: 4 }} />
-                </View>
-                <TextInput ref={input} defaultValue={query} placeholder={placeholder}
-                  onTextChanged={({ text }) => emitQuery(text)} layout={{ minHeight: 46, flex: 1 }} />
-                {hasText ? (
-                  <Pressable label={s.search.clearA11y}
-                    onPress={() => { input.current?.setText(''); emitQuery(''); input.current?.focus(); }}
-                    layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-                    style={{ cornerRadius: shape.full }}>
-                    <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
-                  </Pressable>
-                ) : null}
-              </View>
-              <KineticRail active={loading && Boolean(trimmed)} height={2.5} />
-            </View>
+          <View layout={{ marginHorizontal: 16, marginBottom: 10 }}>
+            {sharedHeaderId ? <SharedElement id={sharedHeaderId}>{header}</SharedElement> : header}
           </View>
           {!trimmed && savedQuick.length > 0 && (
             <ScrollView layout={{ height: 48, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>

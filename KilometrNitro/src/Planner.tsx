@@ -1,6 +1,6 @@
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
 import { SystemPreferences } from 'app-systempreferences';
-import { ScrollView, ScrollViewContent, Text, TextInput, View, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
+import { Keyboard, ScrollView, ScrollViewContent, Text, TextInput, View, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
 import { type CityId } from '../../src/cities';
 import { defaultLocationForCity } from '../../src/config';
 import { secondsToTimeString } from '../../src/gtfs/geo';
@@ -222,11 +222,22 @@ export function Planner() {
   const data = useSyncExternalStore(subscribeDataStatus, getDataStatus);
   const consumed = useRef<typeof params>(undefined);
   const consumedOpenSearch = useRef<number>(undefined);
+  const searchHandoff = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const sharedHeaderId = 'planner-search-header';
+
+  const closeSearch = useCallback(() => {
+    clearTimeout(searchHandoff.current);
+    searchHandoff.current = undefined;
+    setSheet(null);
+    setQuery('');
+  }, []);
 
   useFocusEffect(useCallback(() => {
+    if (searchHandoff.current !== undefined) closeSearch();
     setDepartureClockActive(true);
     return () => setDepartureClockActive(false);
-  }, []));
+  }, [closeSearch]));
+  useEffect(() => () => clearTimeout(searchHandoff.current), []);
 
   useEffect(() => {
     let active = true;
@@ -254,7 +265,7 @@ export function Planner() {
 
   const isCustomOrigin = from?.source === 'manual';
   const { location: motionLocation } = useCurrentLocation(
-    departureClockActive && !boarded && !isCustomOrigin && gps !== 'failed',
+    departureClockActive && !boarded && from?.source === 'gps',
     false,
   );
   const shouldWatchLive =
@@ -398,10 +409,8 @@ export function Planner() {
   }, [sheet, query, from, city, targetReady]);
 
   useEffect(() => {
-    navigation.setOptions({
-      onAndroidBackPress: sheet ? () => { setSheet(null); setQuery(''); } : undefined,
-    });
-  }, [navigation, sheet]);
+    navigation.setOptions({ onAndroidBackPress: sheet ? closeSearch : undefined });
+  }, [closeSearch, navigation, sheet]);
 
   useEffect(() => {
     if (from?.source === 'manual' || boarded) return;
@@ -460,20 +469,28 @@ export function Planner() {
     return anchor ? { ...query, anchorStopId: anchor.stopId, anchorStopLat: anchor.lat, anchorStopLon: anchor.lon } : query;
   }, [places, settings.anchorRadiusM]);
 
-  function openRoutes(origin: Suggestion, destination: Suggestion, gpsOrigin = false) {
+  function openRoutes(origin: Suggestion, destination: Suggestion, gpsOrigin = false, fromSearch = false) {
+    if (searchHandoff.current !== undefined) return;
     const query = planFrom(origin, destination, gpsOrigin);
+    if (fromSearch) {
+      // Nagłówek pozostaje dostępny do końca natywnego przejścia między ekranami.
+      searchHandoff.current = setTimeout(closeSearch, 420);
+      void Keyboard.dismiss().catch(() => undefined);
+    }
     navigation.push('Connections', {
       ...query,
+      sharedHeaderId: fromSearch ? sharedHeaderId : undefined,
       boardedTrip: origin.id === boarded?.tripId ? boarded : undefined,
     });
   }
 
   function selectDestination(destination: Suggestion) {
     setTo(from ? undefined : destination);
-    setSheet(null);
-    setQuery('');
-    if (from) openRoutes(from, destination, from.source === 'gps');
-    else setSheet('from');
+    if (from) openRoutes(from, destination, from.source === 'gps', sheet !== null);
+    else {
+      setQuery('');
+      setSheet('from');
+    }
   }
 
   function openSheet(field: 'from' | 'to', returnToSearch = false) {
@@ -628,6 +645,7 @@ export function Planner() {
         onReset={() => { void setStartFromGps(); }} />
       {sheet && (
         <SearchSheet key={sheet}
+          sharedHeaderId={sharedHeaderId}
           query={query}
           loading={searching}
           error={searchError}
@@ -642,7 +660,7 @@ export function Planner() {
           onOpenLiveMap={sheet === 'from' ? () => { setSheet(null); navigation.push('LiveMap'); } : undefined}
           onSelectLine={(line) => { setSheet(null); navigation.push('Line', { routeId: line.routeId, line: line.shortName }); }}
           onQuery={setQuery}
-          onClose={() => { setSheet(null); setQuery(''); }}
+          onClose={closeSearch}
           onSelect={(place) => {
             if (place.id === '__gps') {
               setSheet(returnToDestination.current ? 'to' : null);
@@ -655,12 +673,13 @@ export function Planner() {
               setBoarded(undefined);
               setFrom({ ...place, source: 'manual' });
               setGps('idle');
-              setQuery('');
               if (to) {
-                setSheet(null);
-                openRoutes(place, to);
+                openRoutes(place, to, false, true);
                 setTo(undefined);
-              } else setSheet(returnToDestination.current ? 'to' : null);
+              } else {
+                setQuery('');
+                setSheet(returnToDestination.current ? 'to' : null);
+              }
               return;
             }
             selectDestination(place);
@@ -864,7 +883,9 @@ export function Connections() {
     setMore('idle');
     setOlder('idle');
     const query = route.current;
-    const update = (value: ResultState) => { if (active) setResult(value); };
+    const update = (value: ResultState) => {
+      if (active) startTransition(() => setResult(value));
+    };
     function finish(connections: Connection[]) {
       if (!active) return;
       update({ connections, loading: false });
@@ -876,7 +897,7 @@ export function Connections() {
         }, connections[0].durationMin);
       }
     }
-    update({ connections: [], loading: true });
+    setResult({ connections: [], loading: true });
     void (async () => {
       const scoped = scopedRouteCities(query);
       if (scoped) {
@@ -1061,6 +1082,7 @@ export function Connections() {
       <View layout={{ paddingTop: insets.top + 8, paddingBottom: 8,
         paddingLeft: insets.left + 14, paddingRight: insets.right + 14 }}>
         <RouteControls query={query} filterCount={filterCount} onReverse={reverse}
+          sharedHeaderId={params.sharedHeaderId}
           onBack={navigation.goBack}
           loading={result.loading}
           directOnly={transferFilter === 'direct'}
@@ -1083,7 +1105,7 @@ export function Connections() {
             setFilters(!filters);
           }} />
       </View>
-      <Page horizontal={14} gap={10} top={2}>
+      <Page horizontal={14} gap={10} top={2} showsVerticalScrollIndicator={false}>
         {gpsIssue && <Action icon="location-off" onPress={() => setEditing('from')}
           title={gpsIssue === 'outside' ? s.home.gpsBlockedTitle : s.routes.gpsFailTitle}
           detail={gpsIssue === 'outside' ? s.home.gpsBlockedBodyUnknown(s.city.gen(city)) : s.routes.gpsFailBody} />}
@@ -1496,7 +1518,7 @@ export function ConnectionDetails() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <Page onScroll={focused ? onDetailsScroll : undefined}
+      <Page onScroll={focused ? onDetailsScroll : undefined} showsVerticalScrollIndicator={false}
         horizontal={0} gap={0} top={0} bottom={88 + insets.bottom}>
         {connection.legs.length > 0 ? (
           <RouteMapHero connection={connection} onBack={nav.goBack} onOpenMap={openMap}

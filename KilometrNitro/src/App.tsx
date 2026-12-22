@@ -479,7 +479,9 @@ export function App() {
         <Stack.Screen name="OnboardingPermissions" component={OnboardingPermissions} options={{ headerShown: false }} />
         <Stack.Screen name="Planner" component={Planner} options={{ headerShown: false }} />
         <Stack.Screen name="PlannerSearch" component={PlannerSearch} options={{ headerShown: false, presentation: 'modal' }} />
-        <Stack.Screen name="Connections" component={Connections} options={{ headerShown: false }} />
+        <Stack.Screen name="Connections" component={Connections} options={({ route }) => ({
+          headerShown: false, sharedElementId: route.params.sharedHeaderId,
+        })} />
         <Stack.Screen name="Connection" component={ConnectionDetails} options={({ route }) => ({
           headerShown: false, sharedElementId: route.params.sharedId,
         })} />
