@@ -16,7 +16,7 @@ import { routeFootLocal } from '../../src/services/footRouter';
 import { fetchBackendDelayHubs } from '../../src/services/kilometrApi';
 import { getLineColors } from '../../src/services/lineIdentity';
 import { buildLiveMapStops, buildSelectedVehicleRoute, getStopDepartureBoard, getVehicleUpcomingBoard, loadLiveMapSchedule, resolveNationalTrainVehicleRoute } from '../../src/services/liveMapBoard';
-import { buildLiveMapDisruptions } from '../../src/services/liveMapDisruptions';
+import { buildLiveMapDisruptions, isDisruptionActiveForMap } from '../../src/services/liveMapDisruptions';
 import { buildLiveMapDelayCorridors, polylineMidpointLonLat, resolveRoadCorridorGeometry } from '../../src/services/liveMapDelays';
 import { liveTracker, type TrackedVehicle } from '../../src/services/liveTracker';
 import { acquireMapServerForRoute, type MapServerLease } from '../../src/services/mapServerLease';
@@ -522,7 +522,8 @@ export function LiveMap() {
   const s = useStrings();
   useThemeSetting();
   const city = useActiveCityId();
-  const center = getCity(city).center;
+  const notice = params?.notice;
+  const center = notice ?? getCity(city).center;
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
   const [map] = useState(() => new TransitMap());
@@ -533,7 +534,7 @@ export function LiveMap() {
   const [failure, setFailure] = useState(false);
   const [vehicleId, setVehicleId] = useState<string | null>(null);
   const [stopId, setStopId] = useState<string | null>(null);
-  const [disruptionId, setDisruptionId] = useState<string | null>(null);
+  const [disruptionId, setDisruptionId] = useState<string | null>(notice?.id ?? null);
   const [poiId, setPoiId] = useState<number | null>(null);
   const [showStops, setShowStops] = useState(true);
   const [showPois, setShowPois] = useState(true);
@@ -640,8 +641,13 @@ export function LiveMap() {
     return () => { controller.abort(); clearInterval(timer); };
   }, [city, showDelays]));
 
-  const disruptions = useMemo(() => buildLiveMapDisruptions(news, schedule ? gtfsStore : null, schedule?.dayIndex),
-    [news, schedule]);
+  const disruptions = useMemo(() => {
+    const markers = buildLiveMapDisruptions(news, schedule ? gtfsStore : null, schedule?.dayIndex);
+    if (!notice || markers.some((marker) => marker.id === notice.id)) return markers;
+    const updated = news.find((item) => item.id === notice.itemId || item.disruption?.id === notice.id);
+    if (!isDisruptionActiveForMap((updated ?? notice.newsItem).disruption)) return markers;
+    return [notice, ...markers];
+  }, [news, notice, schedule]);
   const disruption = showDisruptions ? disruptions.find((item) => item.id === disruptionId) : undefined;
   const poi = showPois ? pois.find((item) => item.id === poiId) : undefined;
   const corridors = useMemo(() => showDelays && schedule && vehicles.length
@@ -678,6 +684,10 @@ export function LiveMap() {
       })),
     });
   }, [disruptionId, disruptions, map, ready, showDisruptions]);
+
+  useEffect(() => {
+    if (ready && notice) mailMap(map, { t: 'center', lat: notice.lat, lon: notice.lon, zoom: 14.5 });
+  }, [map, notice, ready]);
 
   useEffect(() => {
     if (ready) mailMap(map, { t: 'pois', pois, selectedPoiId: poiId, visible: showPois });
@@ -767,7 +777,7 @@ export function LiveMap() {
     setNationalRoute(undefined);
   }, []);
 
-  const hasSelection = !!(vehicleId || stopId || disruptionId || poiId !== null || delayId);
+  const hasSelection = !!(vehicleId || stopId || (disruption && disruption.id !== notice?.id) || poiId !== null || delayId);
   useEffect(() => {
     nav.setOptions({ onAndroidBackPress: hasSelection ? clearSelection : undefined });
     return () => nav.setOptions({ onAndroidBackPress: undefined });
@@ -888,14 +898,17 @@ export function LiveMap() {
       </View>
       <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
         {disruption && (
-          <View style={{
+          <View layout={{ flexDirection: 'row', alignItems: 'center', paddingRight: 8 }} style={{
             background: scheme.surfaceContainerLow,
             cornerRadius: 24,
             cornerCurve: 'continuous',
             boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 22, color: '#00000066' }],
           }}>
-            <Pressable label={disruption.headline} onPress={() => nav.push('Article', { item: disruption.newsItem })}
-              layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
+            <Pressable label={disruption.headline} onPress={() => {
+              if (disruption.id === notice?.id) nav.goBack();
+              else nav.push('Article', { item: disruption.newsItem, fromMap: true });
+            }}
+              layout={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
               <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
                 style={{ background: scheme.warningContainer, cornerRadius: 13 }}>
                 <Icon name="warning" size={19} color={scheme.onWarningContainer} />
@@ -904,8 +917,8 @@ export function LiveMap() {
                 <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>{disruption.headline}</Text>
                 <Text fontSize={type.bodySmall.fontSize} color={scheme.warning}>{s.liveMap.disruptionOpenArticleCta}</Text>
               </View>
-              <IconButton grouped icon="close" label={s.liveMap.closeSheetA11y} onPress={() => setDisruptionId(null)} />
             </Pressable>
+            <IconButton grouped icon="close" label={s.liveMap.closeSheetA11y} onPress={() => setDisruptionId(null)} />
           </View>
         )}
         {delay && (

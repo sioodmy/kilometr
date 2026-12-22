@@ -2,6 +2,7 @@ import type { LinePattern } from '../../src/services/lineTimetable';
 import { useNavigation, useRoute, type StackNavigationProp } from 'nitro-ui-navigation';
 import type { Connection, Leg, LegMode, RouteQuery, SavedPlaceIcon, Suggestion } from '../../src/types/models';
 import type { MpkNewsItem } from '../../src/services/mpkNews';
+import type { LiveMapDisruptionMarker } from '../../src/services/liveMapDisruptions';
 import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
 
 export type Routes = {
@@ -26,10 +27,10 @@ export type Routes = {
     boarding?: number; alighting?: number; planned?: string; fullscreen?: boolean;
   };
   News: undefined;
-  Article: { item: MpkNewsItem };
+  Article: { item: MpkNewsItem; fromMap?: boolean };
   TripMap: { connection: Connection; stageId?: string };
   Guide: { connection: Connection };
-  LiveMap: { returnTo: 'routes' } | undefined;
+  LiveMap: { returnTo?: 'routes'; notice?: LiveMapDisruptionMarker } | undefined;
   Shared: { token: string };
   NativeRoute: { url: string };
   Settings: undefined;

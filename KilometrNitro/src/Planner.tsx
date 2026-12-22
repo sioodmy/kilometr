@@ -7,6 +7,7 @@ import { secondsToTimeString } from '../../src/gtfs/geo';
 import { useLegAlternatives, type LegSwapSlotState, type SwapDirection } from '../../src/hooks/useLegAlternatives';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { useCurrentLocation } from '../../src/services/currentLocation';
+import { isDisruptionActiveForMap } from '../../src/services/liveMapDisruptions';
 import { findAnchorForLocation } from '../../src/services/anchorService';
 import { checkTimetableForUpdates, ensureActiveCityTimetable, getDataStatus, importGtfsFromNetwork, subscribeDataStatus } from '../../src/services/dataManager';
 import { consumePendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
@@ -243,7 +244,8 @@ export function Planner() {
     let active = true;
     const apply = (items: ReturnType<typeof getCachedNews>) => {
       if (!active) return;
-      setHasUrgentNews(Boolean(items?.some((item) => item.urgent && !item.disruption?.is_resolved)));
+      setHasUrgentNews(Boolean(items?.some((item) =>
+        item.urgent && (!item.disruption || isDisruptionActiveForMap(item.disruption)))));
     };
     apply(getCachedNews());
     void loadNewsCache(city).then((items) => { if (items) apply(items); }).catch(() => undefined);
