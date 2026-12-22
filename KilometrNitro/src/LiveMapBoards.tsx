@@ -108,13 +108,14 @@ function Board({ title, badge, subtitle, color, distance, rows, empty, onClose, 
   );
 }
 
-export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehicle, onClose, size, cityId }: {
+export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehicle, onClose, onPlan, size, cityId }: {
   stop: LiveMapStopItem;
   departures: StopDepartureItem[];
   scheduleAvailable: boolean;
   now: number;
   onVehicle: (id: string) => void;
   onClose: () => void;
+  onPlan: () => void;
   size: BoardSize;
   cityId: string;
 }) {
@@ -151,7 +152,8 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
       <Icon name={modeIcons[stop.mode]} color={stop.fg} />
     </View>}
     subtitle={stop.code ? `${s.stopBoardTitle} · ${s.stopCodeLabel(stop.code)}` : s.stopBoardTitle}
-    rows={rows} empty={scheduleAvailable ? s.stopNoDepartures : s.stopBoardUnavailable} onClose={onClose} size={size} />;
+    rows={rows} empty={scheduleAvailable ? s.stopNoDepartures : s.stopBoardUnavailable} onClose={onClose} size={size}
+    actions={<Button icon="route" title={s.poiRouteCta} onPress={onPlan} />} />;
 }
 
 export function LiveVehicleBoard({ vehicle, direction, nextStops, now, onStop, onClose, onBoard, onTimetable, size, distance, cityId }: {

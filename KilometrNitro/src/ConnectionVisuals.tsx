@@ -352,26 +352,27 @@ function JourneyStrip({ insights, connection }: { insights: ConnectionInsights; 
 const subscribeWhenHidden = () => () => undefined;
 
 export function useNextDeparture(previews: readonly DeparturePreview[] | undefined, active: boolean) {
+  const s = useStrings();
   const now = useSyncExternalStore(active ? subscribeDepartureClock : subscribeWhenHidden, departureClock);
-  return previews?.find(({ boardingAt, leaveBy }) => boardingAt + 30_000 >= now &&
+  const departure = previews?.find(({ boardingAt, leaveBy }) => boardingAt + 30_000 >= now &&
     leaveBy + 30_000 >= now && boardingAt - now <= 3 * 3600_000);
+  if (!departure) return undefined;
+  const minutes = Math.max(0, Math.ceil((departure.boardingAt - now) / 60_000));
+  const label = minutes === 0 ? s.common.departNow
+    : minutes > 59 ? secondsToTimeString(departure.departureSec) : s.common.departIn(minutes);
+  return { departure, label, minutes };
 }
 
 export function DeparturePill({ previews, active, fallback = null, compact = false }: {
   previews: readonly DeparturePreview[]; active: boolean; fallback?: ReactNode; compact?: boolean;
 }) {
-  const s = useStrings();
-  const now = useSyncExternalStore(active ? subscribeDepartureClock : subscribeWhenHidden, departureClock);
   const next = useNextDeparture(previews, active);
   if (!next) return fallback;
-  const minutes = Math.max(0, Math.ceil((next.boardingAt - now) / 60_000));
-  const label = minutes === 0 ? s.common.departNow
-    : minutes > 59 ? secondsToTimeString(next.departureSec) : s.common.departIn(minutes);
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 5, maxWidth: '100%' }}>
-      <RouteLineBadge leg={next.leg} compact />
+      <RouteLineBadge leg={next.departure.leg} compact />
       <Text fontSize={compact ? 12 : type.labelSmall.fontSize} fontWeight="bold" numberOfLines={1} layout={{ flexShrink: 1 }}
-        color={minutes <= 5 ? scheme.primary : scheme.onSurfaceVariant}>{label}</Text>
+        color={next.minutes <= 5 ? scheme.primary : scheme.onSurfaceVariant}>{next.label}</Text>
     </View>
   );
 }

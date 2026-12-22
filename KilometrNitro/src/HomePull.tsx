@@ -141,7 +141,7 @@ export function HomePull({ children, enabled, extraBottom = 0 }: { children: Rea
         <Direction trip={trip} reverse={reverse} activate={() => open(false)} />
       </View>}
       <View ref={page} layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-        <Page standalone gap={12} top={6} bottom={148 + extraBottom} onScroll={scroll}>{children}</Page>
+        <Page standalone gap={11} top={6} bottom={Math.max(insets.bottom, 14) + 18 + extraBottom} onScroll={scroll}>{children}</Page>
       </View>
     </View>
   );

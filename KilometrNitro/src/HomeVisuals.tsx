@@ -1,16 +1,15 @@
-import type { ReactNode } from 'react';
-import { ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
+import { Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getCity, type CityId } from '../../src/cities';
 import type { TrackedTrip, TripProgress } from '../../src/services/notifications/types';
 import { placeIconTone } from '../../src/services/placeIcons';
 import { scheme } from '../../src/theme/scheme';
-import { shape, type } from '../../src/theme/material';
+import { shape } from '../../src/theme/material';
 import type { SavedPlace, SmartDestination } from '../../src/types/models';
 import { Icon, placeIcon, type IconName } from './icons';
 import { Pressable } from './layout';
 import { useStrings } from './locale';
-import { AnimatedSegment, KineticRail, Reveal } from './Motion';
-import { DeparturePill, RouteLineBadge, useNextDeparture } from './ConnectionVisuals';
+import { KineticRail, Reveal } from './Motion';
+import { RouteLineBadge, useNextDeparture } from './ConnectionVisuals';
 import type { DeparturePreview } from './departurePreview';
 import { formatStopTitle } from './textFormat';
 
@@ -19,55 +18,54 @@ type PlaceDepartureProps = {
   previews: (item: Pick<SmartDestination, 'id' | 'title' | 'lat' | 'lon'>) => DeparturePreview[] | undefined;
 };
 
-export function HomeTopBar({ city, onCity, onNews, onMap, onSettings, hasUrgentNews = false }: {
-  city: CityId;
-  onCity: () => void;
-  onNews: () => void;
-  onMap: () => void;
-  onSettings: () => void;
-  hasUrgentNews?: boolean;
+export function HomeTopBar({ city, onCity, onSettings }: {
+  city: CityId; onCity: () => void; onSettings: () => void;
 }) {
   const s = useStrings();
-  const hasNews = getCity(city).features.news;
   return (
-    <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10,
-      minHeight: 52, marginBottom: 4 }}>
+    <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
       <Pressable label={`${s.city.name(city)}, ${s.city.changeAction}`} onPress={onCity}
-        layout={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: 12,
-          minHeight: 44, gap: 7, flexShrink: 1 }}
-        style={{ background: scheme.surfaceContainer, cornerRadius: shape.full, cornerCurve: 'continuous' }}>
-        <View layout={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}
-          style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-          <Icon name="location-on" size={16} color={scheme.onPrimaryContainer} />
-        </View>
-        <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" numberOfLines={1}
-          layout={{ flexShrink: 1 }} color={scheme.onSurface}>{s.city.name(city)}</Text>
+        layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 10, minHeight: 44, gap: 7, flexShrink: 1 }}>
+        <Icon name="location-on" size={18} color={scheme.primary} />
+        <Text fontSize={15} fontWeight="bold" numberOfLines={1} layout={{ flexShrink: 1 }}
+          color={scheme.onSurface}>{s.city.name(city)}</Text>
         <Icon name="expand-more" size={16} color={scheme.onSurfaceVariant} />
       </Pressable>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2 }}
-        style={{ background: scheme.surfaceContainer, cornerRadius: shape.full, cornerCurve: 'continuous' }}>
-        {hasNews && (
-          <Pressable label={hasUrgentNews ? s.home.newsAlertA11y : s.home.newsA11y} onPress={onNews}
-            layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-            style={{ cornerRadius: shape.full }}>
-            <Icon name="notifications" size={20} color={hasUrgentNews ? scheme.warning : scheme.onSurfaceVariant} />
-            {hasUrgentNews && (
-              <View layout={{ position: 'absolute', top: 10, right: 10, width: 7, height: 7 }}
-                style={{ background: scheme.error, cornerRadius: 3.5 }} />
-            )}
+      <Pressable label={s.settings.title} onPress={onSettings}
+        layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+        style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
+        <Icon name="tune" size={20} color={scheme.onSurfaceVariant} />
+      </Pressable>
+    </View>
+  );
+}
+
+export function HomeShortcuts({ city, onMap, onNews, hasUrgentNews }: {
+  city: CityId; onMap: () => void; onNews: () => void; hasUrgentNews: boolean;
+}) {
+  const s = useStrings();
+  const items = [
+    { icon: 'map' as const, title: s.liveMap.title, label: s.home.liveMapA11y, onPress: onMap, urgent: false },
+    ...(getCity(city).features.news ? [{
+      icon: 'notifications' as const, title: s.news.title,
+      label: hasUrgentNews ? s.home.newsAlertA11y : s.home.newsA11y, onPress: onNews, urgent: hasUrgentNews,
+    }] : []),
+  ];
+  return (
+    <View layout={{ flexDirection: 'row', gap: 6 }}>
+      {items.map(({ icon, title, label, onPress, urgent }) => {
+        const color = urgent ? scheme.onWarningContainer : scheme.onSurface;
+        return (
+          <Pressable key={icon} label={label} onPress={onPress}
+            layout={{ flex: 1, minWidth: 0, minHeight: 48, flexDirection: 'row', alignItems: 'center',
+              paddingHorizontal: 10, paddingVertical: 6, gap: 7 }}
+            style={{ background: urgent ? scheme.warningContainer : scheme.surfaceContainer, cornerRadius: shape.large }}>
+            <Icon name={urgent ? 'warning' : icon} size={19} color={urgent ? color : scheme.primary} />
+            <Text fontSize={13.5} fontWeight="semibold" layout={{ flex: 1, minWidth: 0 }} color={color}>{title}</Text>
+            <Icon name="chevron-right" size={16} color={urgent ? color : scheme.onSurfaceVariant} />
           </Pressable>
-        )}
-        <Pressable label={s.home.liveMapA11y} onPress={onMap}
-          layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-          style={{ cornerRadius: shape.full }}>
-          <Icon name="map" size={20} color={scheme.onSurfaceVariant} />
-        </Pressable>
-        <Pressable label={s.settings.title} onPress={onSettings}
-          layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-          style={{ cornerRadius: shape.full }}>
-          <Icon name="tune" size={20} color={scheme.onSurfaceVariant} />
-        </Pressable>
-      </View>
+        );
+      })}
     </View>
   );
 }
@@ -79,6 +77,7 @@ export function HomeTrackedTrip({ trip, progress, onOpen, onProtection }: {
   onProtection?: () => void;
 }) {
   const s = useStrings();
+  const insets = useSafeAreaInsets();
   const title = formatStopTitle(trip.toTitle);
   const next = progress?.phase === 'riding' && progress.nextStop
     ? s.liveMap.nextStop(formatStopTitle(progress.nextStop))
@@ -89,111 +88,94 @@ export function HomeTrackedTrip({ trip, progress, onOpen, onProtection }: {
     : progress?.line && progress.lineMode !== 'walk' ? { mode: progress.lineMode, line: progress.line } : undefined;
   const fraction = progress ? Math.max(0, Math.min(1, progress.progress)) : 0;
   return (
-    <View layout={{ overflow: 'hidden' }} style={{ background: scheme.surfaceContainer, cornerRadius: 20 }}>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', paddingRight: 6 }}>
-        <Pressable label={`${s.widgets.trackingTitle}, ${title}, ${details}`} onPress={onOpen}
-          layout={{ flex: 1, minWidth: 0, minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 }}>
-          {leg ? <RouteLineBadge leg={leg} compact /> : <Icon name="near-me" size={20} color={scheme.primary} />}
-          <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text fontSize={15} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{title}</Text>
-            <Text fontSize={12} numberOfLines={1} color={scheme.onSurfaceVariant}>{details}</Text>
-          </View>
-          <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
-        </Pressable>
-        {onProtection && (
-          <Pressable label={s.transferGuard.title} onPress={onProtection}
-            layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-            style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
-            <Icon name="shield" size={19} color={scheme.onSecondaryContainer} />
+    <View layout={{ position: 'absolute', bottom: 0, left: 0, right: 0, paddingTop: 6,
+      paddingLeft: insets.left + 16, paddingRight: insets.right + 16, paddingBottom: Math.max(insets.bottom, 12) }}
+      style={{ background: scheme.surface }}>
+      <View layout={{ overflow: 'hidden' }} style={{ background: scheme.surfaceContainer, cornerRadius: 20 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', paddingRight: 6 }}>
+          <Pressable label={`${s.widgets.trackingTitle}, ${title}, ${details}`} onPress={onOpen}
+            layout={{ flex: 1, minWidth: 0, minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 }}>
+            {leg ? <RouteLineBadge leg={leg} compact /> : <Icon name="near-me" size={20} color={scheme.primary} />}
+            <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text fontSize={15} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{title}</Text>
+              <Text fontSize={12} numberOfLines={1} color={scheme.onSurfaceVariant}>{details}</Text>
+            </View>
+            <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
           </Pressable>
+          {onProtection && (
+            <Pressable label={s.transferGuard.title} onPress={onProtection}
+              layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+              style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
+              <Icon name="shield" size={19} color={scheme.onSecondaryContainer} />
+            </Pressable>
+          )}
+        </View>
+        {progress && (
+          <View layout={{ marginHorizontal: 12, marginBottom: 6, height: 2.5 }}
+            style={{ background: scheme.outlineVariant, cornerRadius: shape.full }}>
+            <View layout={{ width: `${fraction * 100}%`, height: '100%' }}
+              style={{ background: scheme.primary, cornerRadius: shape.full }} />
+          </View>
         )}
       </View>
-      {progress && (
-        <View layout={{ marginHorizontal: 12, marginBottom: 6, height: 2.5 }}
-          style={{ background: scheme.outlineVariant, cornerRadius: shape.full }}>
-          <View layout={{ width: `${fraction * 100}%`, height: '100%' }}
-            style={{ background: scheme.primary, cornerRadius: shape.full }} />
+    </View>
+  );
+}
+
+export function HomePlanner({ origin, customOrigin, needsOrigin, updating, onSearch, onOrigin, onReset }: {
+  origin: string; customOrigin: boolean; needsOrigin: boolean; updating?: string;
+  onSearch: () => void; onOrigin: () => void; onReset: () => void;
+}) {
+  const s = useStrings();
+  const title = formatStopTitle(origin);
+  const originLabel = needsOrigin ? s.home.pickStart : s.home.startFrom(title);
+  return (
+    <View layout={{ overflow: 'hidden', borderWidth: 1 }}
+      style={{ background: scheme.surfaceContainer, borderColor: scheme.outline,
+        cornerRadius: shape.extraLarge, cornerCurve: 'continuous' }}>
+      <View layout={{ paddingHorizontal: 6, paddingTop: 4 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
+          <Pressable label={needsOrigin ? s.home.pickStart : customOrigin
+            ? s.home.startCustomA11y(title) : s.home.startGpsA11y(title)} onPress={onOrigin}
+            layout={{ flex: 1, minWidth: 0, minHeight: 46, flexDirection: 'row', alignItems: 'center',
+              gap: 10, paddingHorizontal: 11, paddingVertical: 6 }}>
+            <View layout={{ width: 26, alignItems: 'center' }}>
+              <Icon name={customOrigin ? 'location-on' : 'my-location'} size={17} color={scheme.primary} />
+            </View>
+            <Text fontSize={13.5} numberOfLines={1} layout={{ flex: 1 }} color={scheme.onSurfaceVariant}>
+              {originLabel}
+            </Text>
+            <Icon name="chevron-right" size={17} color={scheme.onSurfaceVariant} />
+          </Pressable>
+          {customOrigin && <Pressable label={s.home.resetStartA11y} onPress={onReset}
+            layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="my-location" size={17} color={scheme.primary} />
+          </Pressable>}
         </View>
+        <Pressable label={s.home.searchA11y} onPress={onSearch}
+          layout={{ minHeight: 61, flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6,
+            paddingHorizontal: 11, paddingVertical: 8 }}
+          style={{ background: scheme.primaryContainer, cornerRadius: 22 }}>
+          <View layout={{ width: 26, alignItems: 'center' }}>
+            <Icon name="search" size={22} color={scheme.onPrimaryContainer} />
+          </View>
+          <Text fontSize={20} fontWeight="bold" layout={{ flex: 1, minWidth: 0 }}
+            color={scheme.onPrimaryContainer}>{s.home.searchLabel}</Text>
+          <Icon name="arrow-forward" size={20} color={scheme.onPrimaryContainer} />
+        </Pressable>
+      </View>
+      {updating && (
+        <>
+          <Text fontSize={12} numberOfLines={2} layout={{ paddingHorizontal: 13, paddingBottom: 8 }}
+            color={scheme.onSurfaceVariant}>{updating}</Text>
+          <KineticRail active height={2.5} />
+        </>
       )}
     </View>
   );
 }
 
-export function HomeDock({ origin, customOrigin, needsOrigin, updating, onSearch, onOrigin, onReset, trackedTrip }: {
-  origin: string;
-  customOrigin: boolean;
-  needsOrigin: boolean;
-  updating?: string;
-  onSearch: () => void;
-  onOrigin: () => void;
-  onReset: () => void;
-  trackedTrip?: ReactNode;
-}) {
-  const s = useStrings();
-  const insets = useSafeAreaInsets();
-  const originLabel = formatStopTitle(origin);
-  return (
-    <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0,
-      paddingTop: 22, paddingBottom: Math.max(insets.bottom, 12),
-      paddingLeft: insets.left + 16, paddingRight: insets.right + 16, gap: 6 }}
-      style={{
-        background: {
-          type: 'linear-gradient',
-          colors: ['#00000000', scheme.surface],
-          locations: [0, 0.55],
-          start: { x: 0.5, y: 0 },
-          end: { x: 0.5, y: 1 },
-        },
-      }}>
-      {trackedTrip}
-      <View layout={{ overflow: 'hidden', borderWidth: 1 }}
-        style={{
-          background: scheme.surfaceContainerHigh,
-          borderColor: scheme.outline,
-          cornerRadius: 28,
-          cornerCurve: 'continuous',
-          boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 24, color: '#00000066' }],
-        }}>
-        <Pressable label={updating || s.home.searchA11y} disabled={Boolean(updating)} onPress={onSearch}
-          layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56,
-            paddingLeft: 10, paddingRight: 16, paddingVertical: 8 }}>
-          <View layout={{ width: 38, height: 38, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}
-            style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-            <Icon name={updating ? 'download' : 'search'} size={21} color={scheme.onPrimaryContainer} />
-          </View>
-          <Text fontSize={16.5} fontWeight="bold" numberOfLines={1}
-            layout={{ flex: 1, minWidth: 0 }} color={scheme.onSurface}>{updating || s.home.searchLabel}</Text>
-        </Pressable>
-        <View layout={{ height: 0.5, marginHorizontal: 14 }}
-          style={{ background: scheme.outlineVariant, opacity: 0.38 }} />
-        <View layout={{ flexDirection: 'row', alignItems: 'center', paddingRight: customOrigin ? 4 : 12 }}>
-          <Pressable label={customOrigin ? s.home.startCustomA11y(originLabel) : s.home.startGpsA11y(originLabel)}
-            onPress={onOrigin}
-            layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 44,
-              paddingLeft: 16, paddingRight: 8, paddingVertical: 6 }}>
-            <Icon name={customOrigin ? 'location-on' : needsOrigin ? 'location-off' : 'my-location'}
-              size={16} color={needsOrigin ? scheme.warning : scheme.primary} />
-            <Text fontSize={13} fontWeight="medium" numberOfLines={1}
-              layout={{ flex: 1 }} color={needsOrigin ? scheme.warning : scheme.onSurfaceVariant}>
-              {needsOrigin ? s.home.pickStart : s.home.startFrom(originLabel)}
-            </Text>
-            {!customOrigin && (
-              <Icon name="chevron-right" size={16} color={needsOrigin ? scheme.warning : scheme.onSurfaceVariant} />
-            )}
-          </Pressable>
-          {customOrigin && (
-            <Pressable label={s.home.resetStartA11y} onPress={onReset}
-              layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-              style={{ cornerRadius: shape.full }}>
-              <Icon name="close" size={16} color={scheme.onSurfaceVariant} />
-            </Pressable>
-          )}
-        </View>
-        {Boolean(updating) && <KineticRail active height={2.5} />}
-      </View>
-    </View>
-  );
-}
+export const HOME_SAVED_PLACE_LIMIT = 3;
 
 export function SavedPlacesStrip({ places, onOpen, onAdd, onManage, departures }: {
   places: SavedPlace[];
@@ -203,148 +185,106 @@ export function SavedPlacesStrip({ places, onOpen, onAdd, onManage, departures }
   departures: PlaceDepartureProps;
 }) {
   const s = useStrings();
-  const tiles = places.map((place) => (
-    <PlaceTile key={place.id} place={place} onPress={() => onOpen(place)} fixed={places.length > 2}
-      active={departures.active} previews={departures.previews({ ...place, title: place.name })} />
-  ));
   return (
-    <View layout={{ gap: 8, marginTop: 10, marginBottom: 8 }}>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 40 }}>
-        <Text fontSize={16} fontWeight="bold" color={scheme.onSurface}>{s.home.savedTitle}</Text>
-        <Pressable label={places.length > 0 ? s.home.editSavedA11y : s.places.addNew}
-          onPress={places.length > 0 ? onManage : onAdd}
-          layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 10 }}>
-          <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.primary}>
-            {places.length > 0 ? s.home.editCard : s.places.addShort}
-          </Text>
-        </Pressable>
+    <View layout={{ gap: 3, marginTop: 3 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 44 }}>
+        <Text fontSize={17} fontWeight="bold" layout={{ flex: 1 }} color={scheme.onSurface}>{s.home.savedTitle}</Text>
+        {places.length > 0 && (
+          <>
+            <Pressable label={s.home.editSavedA11y} onPress={onManage}
+              layout={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 9 }}>
+              <Text fontSize={13} fontWeight="semibold" color={scheme.primary}>{s.home.editCard}</Text>
+            </Pressable>
+            <Pressable label={s.places.addNew} onPress={onAdd}
+              layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+              <Icon name="add" size={22} color={scheme.primary} />
+            </Pressable>
+          </>
+        )}
       </View>
-      {places.length === 0 ? (
-        <Pressable label={s.places.addNew} onPress={onAdd}
-          layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}
-          style={{ background: scheme.surfaceContainer, cornerRadius: 24, cornerCurve: 'continuous' }}>
-          <PlaceTileIcon icon="add" background={scheme.primaryContainer} color={scheme.onPrimaryContainer} />
-          <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>{s.places.addNew}</Text>
-            <Text fontSize={type.bodySmall.fontSize} lineHeight={17} color={scheme.onSurfaceVariant}>{s.places.emptyBody}</Text>
-          </View>
-          <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
-        </Pressable>
-      ) : places.length <= 2 ? (
-        <View layout={{ flexDirection: 'row', gap: 10 }}>
-          {tiles}
-          {places.length === 1 && <PlaceTile onPress={onAdd} />}
-        </View>
-      ) : (
-        <ScrollView layout={{ height: 102, flex: 0 }} showsHorizontalScrollIndicator={false}>
-          <ScrollViewContent layout={{ flexDirection: 'row', gap: 10, width: (places.length + 1) * 172 - 10 }}>
-            {tiles}
-            <PlaceTile onPress={onAdd} fixed />
-          </ScrollViewContent>
-        </ScrollView>
-      )}
+      <View layout={{ gap: 1, overflow: 'hidden' }}
+        style={{ background: scheme.surface, cornerRadius: shape.large }}>
+        {places.length === 0 ? (
+          <DestinationRow icon="add" title={s.places.addNew} onPress={onAdd} />
+        ) : places.slice(0, HOME_SAVED_PLACE_LIMIT).map((place) => {
+          const tone = placeIconTone(place.icon);
+          return <DestinationRow key={place.id} icon={placeIcon(place.icon)} title={place.name}
+            tone={{ background: scheme[tone.bg], foreground: scheme[tone.fg] }}
+            subtitle={formatStopTitle(place.address)} onPress={() => onOpen(place)}
+            active={departures.active} previews={departures.previews({ ...place, title: place.name })} />;
+        })}
+      </View>
     </View>
   );
 }
 
-function PlaceTileIcon({ icon, background, color }: { icon: IconName; background: string; color: string }) {
-  return (
-    <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-      style={{ background, cornerRadius: 13, cornerCurve: 'continuous' }}>
-      <Icon name={icon} size={20} color={color} />
-    </View>
-  );
-}
-
-function PlaceTile({ place, fixed, onPress, previews, active = false }: {
-  place?: SavedPlace; fixed?: boolean; onPress: () => void; previews?: DeparturePreview[]; active?: boolean;
+function DestinationRow({ icon, tone, title, subtitle, previews, active = false, onPress }: {
+  icon: IconName; title: string; subtitle?: string; previews?: DeparturePreview[];
+  tone?: { background: string; foreground: string }; active?: boolean; onPress: () => void;
 }) {
   const s = useStrings();
-  const title = place?.name ?? s.places.addNew;
-  const tone = place ? placeIconTone(place.icon) : { bg: 'secondaryContainer', fg: 'onSecondaryContainer' } as const;
-  const subtitle = place ? formatStopTitle(place.address) : '';
   const next = useNextDeparture(previews, active && Boolean(previews));
+  const duration = next ? s.common.durMin(next.departure.durationMin) : undefined;
   return (
-    <Pressable label={title} onPress={onPress}
-      layout={{ ...(fixed ? { width: 162 } : { flex: 1, minWidth: 0 }), minHeight: 98, justifyContent: 'space-between',
-        padding: 13, gap: 10 }}
-      style={{ background: place ? scheme.surfaceContainer : scheme.surfaceContainerLow,
-        cornerRadius: 24, cornerCurve: 'continuous' }}>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
-        <PlaceTileIcon icon={place ? placeIcon(place.icon) : 'add'} background={scheme[tone.bg]} color={scheme[tone.fg]} />
-        {next && <Text fontSize={14} fontWeight="bold" color={scheme.onSurface}>{s.common.durMin(next.durationMin)}</Text>}
+    <Pressable label={[title, next?.departure.leg.line, next?.label, duration].filter(Boolean).join(', ')} onPress={onPress}
+      layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 58, paddingHorizontal: 11, paddingVertical: 7, gap: 9 }}
+      style={{ background: scheme.surfaceContainerLow }}>
+      <View layout={{ width: 36, height: 36, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}
+        style={{ background: tone?.background ?? scheme.secondaryContainer, cornerRadius: shape.medium }}>
+        <Icon name={icon} size={18} color={tone?.foreground ?? scheme.onSecondaryContainer} />
       </View>
-      <View layout={{ gap: 2 }}>
-        <Text fontSize={15.5} fontWeight="bold" numberOfLines={1}
-          color={place ? scheme.onSurface : scheme.onSurfaceVariant}>{title}</Text>
-        {place && (previews ? <DeparturePill previews={previews} active={active} compact fallback={
-          <Text fontSize={12.5} numberOfLines={1} color={scheme.onSurfaceVariant}>{subtitle}</Text>
-        } /> : <Text fontSize={12.5} numberOfLines={1} color={scheme.onSurfaceVariant}>{subtitle}</Text>)}
+      <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text fontSize={15} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{title}</Text>
+        {next ? (
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <RouteLineBadge compact leg={next.departure.leg} />
+            <Text fontSize={12} fontWeight="semibold" numberOfLines={1} layout={{ flexShrink: 1 }}
+              color={next.minutes <= 5 ? scheme.primary : scheme.onSurfaceVariant}>{next.label}</Text>
+          </View>
+        ) : subtitle && <Text fontSize={12} numberOfLines={1} color={scheme.onSurfaceVariant}>{subtitle}</Text>}
       </View>
+      {duration && <Text fontSize={13} fontWeight="bold" color={scheme.onSurface}>{duration}</Text>}
+      <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
     </Pressable>
   );
 }
 
 export function HomeTabs({ saved, count, onChange }: { saved: boolean; count: number; onChange: (saved: boolean) => void }) {
   const s = useStrings();
+  const tabs = [{ saved: false, title: s.home.tabRecent }, { saved: true, title: s.home.tabSaved }];
   return (
-    <AnimatedSegment<'recent' | 'saved'>
-      value={saved ? 'saved' : 'recent'}
-      onChange={(next) => onChange(next === 'saved')}
-      compact
-      options={[
-        { value: 'recent', label: s.home.tabRecent, icon: 'history' },
-        { value: 'saved', label: s.home.tabSaved, icon: 'map', badge: count },
-      ]}
-    />
+    <View layout={{ flexDirection: 'row', gap: 8, paddingTop: 5 }}>
+      {tabs.map((tab) => {
+        const selected = tab.saved === saved;
+        const title = tab.saved && count ? `${tab.title} (${count})` : tab.title;
+        return (
+          <Pressable key={tab.title} label={title} selected={selected} haptic="selection" onPress={() => onChange(tab.saved)}
+            layout={{ flex: 1, minHeight: 44, paddingHorizontal: 6, paddingBottom: 3, alignItems: 'center', justifyContent: 'center' }}>
+            <Text fontSize={13.5} textAlign="center" fontWeight={selected ? 'bold' : 'medium'}
+              color={selected ? scheme.primary : scheme.onSurfaceVariant}>{title}</Text>
+            <View layout={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 2 }}
+              style={{ background: selected ? scheme.primary : scheme.outlineVariant, cornerRadius: 1 }} />
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
-export function RecentPlacesList({ items, places, onSelect, departures }: {
+export function RecentPlacesList({ items, onSelect, departures }: {
   items: SmartDestination[];
-  places: SavedPlace[];
   onSelect: (item: SmartDestination) => void;
   departures: PlaceDepartureProps;
 }) {
   return (
-    <View layout={{ gap: 2 }}>
-      {items.map((item, index) => {
-        const saved = places.find((place) => place.placeId === item.id);
-        const first = index === 0;
-        const last = index === items.length - 1;
-        const icon = saved ? placeIcon(saved.icon) : 'history';
-        const tone = saved ? placeIconTone(saved.icon) : { bg: 'surfaceContainerHigh', fg: 'onSurfaceVariant' } as const;
-        const previews = departures.previews(item);
-        const title = formatStopTitle(item.title);
-        const address = formatStopTitle(item.address);
-        return (
-          <Reveal key={item.id} index={index} y={10}>
-            <Pressable label={title} onPress={() => onSelect(item)}
-              layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 62, paddingHorizontal: 14, paddingVertical: 11 }}
-              style={{
-                background: scheme.surfaceContainerLow,
-                cornerRadius: first || last ? 24 : 6,
-                cornerCurve: 'continuous',
-                maskedCorners: first && last ? undefined
-                  : first ? ['topLeft', 'topRight']
-                    : last ? ['bottomLeft', 'bottomRight']
-                      : ['topLeft', 'topRight', 'bottomLeft', 'bottomRight'],
-              }}>
-              <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-                style={{ background: scheme[tone.bg], cornerRadius: 13, cornerCurve: 'continuous' }}>
-                <Icon name={icon} size={18} color={scheme[tone.fg]} />
-              </View>
-              <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
-                <Text fontSize={15} fontWeight="semibold" numberOfLines={1} color={scheme.onSurface}>{title}</Text>
-                {address ? <Text fontSize={12.5} numberOfLines={1} color={scheme.onSurfaceVariant}>{address}</Text> : null}
-              </View>
-              {previews ? <DeparturePill previews={previews} active={departures.active} compact /> : (
-                <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
-              )}
-            </Pressable>
-          </Reveal>
-        );
-      })}
-    </View>
+    <Reveal y={7}>
+      <View layout={{ gap: 1, overflow: 'hidden' }} style={{ background: scheme.surface, cornerRadius: shape.large }}>
+        {items.map((item) => (
+          <DestinationRow key={item.id} icon="history" title={formatStopTitle(item.title)}
+            subtitle={formatStopTitle(item.address)} active={departures.active} previews={departures.previews(item)}
+            onPress={() => onSelect(item)} />
+        ))}
+      </View>
+    </Reveal>
   );
 }

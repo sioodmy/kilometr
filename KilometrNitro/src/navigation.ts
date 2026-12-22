@@ -8,7 +8,7 @@ export type Routes = {
   Welcome: undefined;
   City: { onboarding: boolean };
   OnboardingPermissions: undefined;
-  Planner: { destination?: Suggestion; selection?: PlannerSelection; openSearch?: number } | undefined;
+  Planner: { selection?: PlannerSelection; openSearch?: number } | undefined;
   PlannerSearch: { field: 'from' | 'to' };
   Connections: RouteQuery & { sharedHeaderId?: string };
   Connection: { connection: Connection; options?: ConnectionGroupOption[]; sharedId?: string };

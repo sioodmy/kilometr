@@ -60,7 +60,7 @@ import { hasPreloadedRoutePreview, preloadRoutePreview, RouteMapHero } from './M
 import { ConnectionPeek } from './ConnectionPeek';
 import { HomePull } from './HomePull';
 import { AnimatedSegment, haptic, Reveal } from './Motion';
-import { HomeDock, HomeTabs, HomeTopBar, HomeTrackedTrip, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
+import { HOME_SAVED_PLACE_LIMIT, HomePlanner, HomeShortcuts, HomeTabs, HomeTopBar, HomeTrackedTrip, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
 import { SearchSheet } from './SearchSheet';
 import { CityTimetableDownload, searchCityScope, useSearchCityReady } from './CityTimetableDownload';
 import { scopedRouteCities } from '../../src/services/routing/query';
@@ -199,7 +199,7 @@ export function Planner() {
   const city = useActiveCityId();
   const [from, setFrom] = useState<Suggestion & { source: 'manual' | 'gps' }>();
   const [boarded, setBoarded] = useState<BoardedTripOrigin>();
-  const [to, setTo] = useState<Suggestion | undefined>(params?.destination);
+  const [to, setTo] = useState<Suggestion>();
   const [places, setPlaces] = useState<SavedPlace[]>([]);
   const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
   const [savedTab, setSavedTab] = useState(false);
@@ -250,10 +250,6 @@ export function Planner() {
     const unsubscribe = subscribeNewsCache(() => apply(getCachedNews()));
     return () => { active = false; unsubscribe(); };
   }, [city]);
-
-  useEffect(() => {
-    if (params?.destination) setTo(params.destination);
-  }, [params?.destination]);
 
   useEffect(() => {
     if (!params?.openSearch || consumedOpenSearch.current === params.openSearch) return;
@@ -488,6 +484,7 @@ export function Planner() {
     setTo(from ? undefined : destination);
     if (from) openRoutes(from, destination, from.source === 'gps', sheet !== null);
     else {
+      returnToDestination.current = false;
       setQuery('');
       setSheet('from');
     }
@@ -522,7 +519,7 @@ export function Planner() {
   const [, updatePreviews] = useState(0);
   useEffect(() => {
     if (!departureClockActive || sheet || boarded || !from || data.state !== 'ready') return;
-    const destinations = [...places.slice(0, 2).map((place) => ({ ...place, title: place.name })),
+    const destinations = [...places.slice(0, HOME_SAVED_PLACE_LIMIT).map((place) => ({ ...place, title: place.name })),
       ...(savedTab ? [] : recent.slice(0, 2))];
     if (!destinations.length) return;
     let active = true;
@@ -559,9 +556,13 @@ export function Planner() {
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <HomePull enabled={!sheet} extraBottom={trip ? 72 : 0}>
         <HomeTopBar city={city} onCity={() => navigation.push('City', { onboarding: false })}
-          onMap={() => navigation.push('LiveMap')} onNews={() => navigation.push('News')}
-          onSettings={() => navigation.push('Settings')} hasUrgentNews={hasUrgentNews} />
-        <Text fontSize={36} lineHeight={42} fontWeight="bold" color={scheme.onSurface}>{s.home.title}</Text>
+          onSettings={() => navigation.push('Settings')} />
+        <HomePlanner origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
+          customOrigin={from?.source === 'manual'} needsOrigin={!from && gps !== 'locating'} updating={updating}
+          onSearch={() => openSheet('to')} onOrigin={() => openSheet('from')}
+          onReset={() => { void setStartFromGps(); }} />
+        <HomeShortcuts city={city} onMap={() => navigation.push('LiveMap')}
+          onNews={() => navigation.push('News')} hasUrgentNews={hasUrgentNews} />
         {data.state !== 'ready' && !updating && <TimetableStatus />}
         {onboardCandidates.length > 0 && !boarded && (
           <View layout={{ padding: 14, gap: 10, borderWidth: 0.5 }}
@@ -613,8 +614,6 @@ export function Planner() {
             </ScrollView>
           </View>
         )}
-        {gps === 'failed' && <Action icon="my-location" title={s.routes.gpsFailTitle} detail={s.routes.gpsFailBody}
-          onPress={() => openSheet('from')} />}
         <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')} departures={placeDepartures}
           onAdd={() => navigation.push('Place', {})} onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })} />
         <HomeTabs saved={savedTab} count={savedRoutes.length} onChange={setSavedTab} />
@@ -627,22 +626,18 @@ export function Planner() {
             <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
           </Reveal>
         ) : (
-          recent.length ? <RecentPlacesList items={recent} places={places} departures={placeDepartures}
+          recent.length ? <RecentPlacesList items={recent} departures={placeDepartures}
             onSelect={(item) => selectDestination({ ...item, kind: 'place' })} />
             : <Reveal key="recent-empty" y={10}>
               <HomeEmpty icon="history" title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
             </Reveal>
         )}
       </HomePull>
-      <HomeDock trackedTrip={trip ? (
+      {trip && (
         <HomeTrackedTrip trip={trip} progress={progress}
           onOpen={() => navigation.push('Connection', { connection: trip.connection })}
           onProtection={trip.protectionEnabled ? () => navigation.push('TransferProtection') : undefined} />
-      ) : undefined} origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
-        customOrigin={from?.source === 'manual'} needsOrigin={gps === 'failed'} updating={updating}
-        onSearch={() => openSheet('to')}
-        onOrigin={() => openSheet('from')}
-        onReset={() => { void setStartFromGps(); }} />
+      )}
       {sheet && (
         <SearchSheet key={sheet}
           sharedHeaderId={sharedHeaderId}
