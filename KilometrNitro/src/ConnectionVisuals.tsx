@@ -10,7 +10,7 @@ import { Image, Text, View, useSafeAreaInsets, type ViewRef } from 'nitro-ui-ren
 import { secondsToTimeString } from '../../src/gtfs/geo';
 import { analyzeConnection, type ConnectionInsights } from '../../src/components/connectionInsights';
 import { interchangeStops, journeyStripModel } from '../../src/components/journeyStripModel';
-import { formatDistance, formatWalkTime, useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
+import { formatDistance, useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
 import { RoutingService } from '../../src/services/api';
 import { waitForUiScrollIdle } from '../../src/services/routing/yieldFrame';
 import { useActiveCityId } from '../../src/services/cityStore';
@@ -376,11 +376,54 @@ export function DeparturePill({ previews, active, fallback = null, compact = fal
   );
 }
 
-export function ConnectionCard({ connection, onPress, alternatives, onSelect, onPreview, departurePill, sharedId, tracked = false }: {
+function JourneyTimes({ departure, arrival, duration, departureDelay, arrivalDelay, departureLabel, large }: {
+  departure: string; arrival: string; duration: number;
+  departureDelay?: number; arrivalDelay?: number; departureLabel?: string; large?: boolean;
+}) {
+  const s = useStrings();
+  const size = large ? 30 : 27;
+  const time = (value: string, label: string, delay?: number) => (
+    <View layout={{ gap: 1 }}>
+      <Text fontSize={size} lineHeight={size + 5} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{value}</Text>
+      <Text fontSize={11.5} lineHeight={15} numberOfLines={1} fontWeight={delay === undefined ? 'medium' : 'semibold'}
+        color={delay === undefined ? scheme.onSurfaceVariant : delay > 0 ? scheme.error : delay < 0 ? scheme.warning : scheme.success}>
+        {delay === undefined ? label : delay === 0 ? s.connection.onTimeBadge
+          : delay > 0 ? s.widgets.late(String(delay)) : s.widgets.early(String(-delay))}
+      </Text>
+    </View>
+  );
+  return (
+    <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 9 }}>
+        {time(departure, departureLabel ?? s.routeDetails.vehicleDeparture, departureDelay)}
+        <Image image={routeArrow} layout={{ width: 20, height: 15, marginTop: 9 }} style={{ tintColor: scheme.primary }} />
+        {time(arrival, s.routeDetails.arrival, arrivalDelay)}
+      </View>
+      <View layout={{ paddingHorizontal: 10, paddingVertical: 6, marginTop: 2 }}
+        style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+        <Text fontSize={13.5} fontWeight="bold" color={scheme.onSurface}>{s.common.durMin(duration)}</Text>
+      </View>
+    </View>
+  );
+}
+
+function liveDelay(leg: Leg | undefined, arrival = false) {
+  const value = arrival ? leg?.arrivalDelaySec : leg?.delaySec;
+  return leg?.live && value != null && Number.isFinite(value) ? Math.round(value / 60) : undefined;
+}
+
+function delayDescription(s: ReturnType<typeof useStrings>, minutes?: number) {
+  if (minutes === undefined) return undefined;
+  if (minutes === 0) return s.connection.onTimeBadge;
+  return minutes > 0 ? s.routeDetails.late(minutes) : s.routeDetails.early(-minutes);
+}
+
+export function ConnectionCard({ connection, onPress, alternatives, onSelect, onPreview, departurePill, sharedId, tracked = false, railPreview = false }: {
   onPreview?: (phase: string) => void;
   departurePill?: { previews: readonly DeparturePreview[]; active: boolean };
   sharedId?: string;
   tracked?: boolean;
+  railPreview?: boolean;
   connection: Connection; onPress: () => void; alternatives?: ConnectionGroupOption[]; onSelect?: (value: Connection) => void;
 }) {
   const insights = useInsights(connection);
@@ -393,16 +436,19 @@ export function ConnectionCard({ connection, onPress, alternatives, onSelect, on
   const transit = connection.legs.filter((leg) => leg.mode !== 'walk');
   const notice = reliabilityNotice(transit, s);
   const first = transit[0];
-  const scheduled = first?.live && !connection.boarded && Math.round((first.delaySec ?? 0) / 60) === connection.delayMin
-    ? scheduledLegTimes(first, boardingDepartureSec(connection)).departure : undefined;
-  const minutes = connection.departureSec > 0
+  const last = transit.at(-1);
+  const minutes = connection.departureSec >= 0
     ? Math.ceil((boardingDepartureMs(connection) - Date.now()) / 60_000) : connection.departInMin;
-  const departureLabel = connection.boarded ? s.connection.inVehicleNow : minutes < -1 ? s.common.departAgo(-minutes)
-    : minutes === -1 ? s.common.departJustAgo : walkOnly ? formatWalkTime(connection.durationMin)
-      : minutes <= 0 ? s.common.departNow : minutes > 59 ? departure : s.common.departIn(minutes);
-  const showLive = connection.live && !connection.boarded && !walkOnly && minutes >= 0;
-  const liveOnTime = showLive && connection.delayMin === 0;
-  const delay = !notice && showLive && connection.delayMin !== 0 ? connection.delayMin : undefined;
+  const countdown = connection.boarded || walkOnly ? undefined
+    : minutes < -1 ? s.common.departAgo(-minutes) : minutes === -1 ? s.common.departJustAgo
+      : minutes <= 0 ? s.common.departNow : minutes <= 59 ? s.common.departIn(minutes) : undefined;
+  const departureDelay = !connection.boarded && minutes >= 0 ? liveDelay(first) : undefined;
+  const delayAtArrival = liveDelay(last, true);
+  const arrivalDelay = delayAtArrival === departureDelay ? undefined : delayAtArrival;
+  const planned = first && departureDelay ? scheduledLegTimes(first, boardingDepartureSec(connection)).departure : undefined;
+  const train = railPreview ? transit.find(isTrainLeg) : undefined;
+  const floor = first && !isTrainLeg(first) ? classifyVehicleModel(first.vehicleModel, first.mode)?.floor : undefined;
+  const boardingAccess = floor === 'low' ? s.vehicleInfo.lowFloor : floor === 'partial' ? s.vehicleInfo.partialLowFloor : undefined;
   const firstStop = transit[0]?.fromStop ? formatStopTitle(transit[0].fromStop) : undefined;
   const lastStop = transit.at(-1)?.toStop ? formatStopTitle(transit.at(-1)!.toStop) : undefined;
   const transferSummary = walkOnly ? s.connection.walkLeg : s.connection.transfers(connection.transfers);
@@ -419,55 +465,32 @@ export function ConnectionCard({ connection, onPress, alternatives, onSelect, on
         cornerCurve: 'continuous',
       }}>
       <Pressable label={[departure, connection.arriveAt, s.common.durMin(connection.durationMin), contextRight,
+        countdown, boardingAccess, delayDescription(s, departureDelay), delayDescription(s, arrivalDelay),
+        planned != null && s.connection.plannedShort(secondsToTimeString(planned)),
         risk && s.connection.riskyTransferA11y(risk.stopName, risk.slackMin),
         longWalk && s.connection.longWalkA11y(insights.destinationWalkMin)].filter(Boolean).join(', ')}
-        haptic="light" onPress={onPress} onPreview={onPreview} layout={{ padding: 16, gap: 8 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <View layout={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: 8, flexShrink: 1 }}>
+        haptic="light" onPress={onPress} onPreview={onPreview} layout={{ padding: 14, gap: 8 }}>
+        <JourneyTimes departure={departure} arrival={connection.arriveAt} duration={connection.durationMin}
+          departureDelay={departureDelay} arrivalDelay={arrivalDelay}
+          departureLabel={connection.boarded ? s.connection.boardedBadge : walkOnly ? s.leg.walkStep : undefined} />
+        {!walkOnly && (
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
             {departurePill ? <DeparturePill {...departurePill} fallback={
-              <Text fontSize={22} lineHeight={26} fontWeight="bold" color={scheme.onSurface}>{departureLabel}</Text>
-            } /> : (
-              <Text fontSize={22} lineHeight={26} fontWeight="bold" color={connection.boarded ? scheme.primary : scheme.onSurface}>
-                {departureLabel}
-              </Text>
-            )}
-            {liveOnTime && (
-              <Text fontSize={13} fontWeight="semibold" color={scheme.success}>
-                {s.connection.onTimeBadge}
-              </Text>
-            )}
-            {delay !== undefined && (
-              <Text fontSize={13.5} fontWeight="bold" color={delay > 0 ? scheme.error : scheme.primary}>
-                {delay > 0 ? `+${delay} min` : `${delay} min`}
-              </Text>
-            )}
-          </View>
-          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            {risk && (
-              <Icon name="warning" size={16} color={risk.level === 'critical' ? scheme.error : scheme.warning} />
-            )}
-            <View layout={{ paddingHorizontal: 10, paddingVertical: 4 }}
-              style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-              <Text fontSize={13.5} fontWeight="bold" color={scheme.onSurface}>
-                {s.common.durMin(connection.durationMin)}
-              </Text>
-            </View>
-          </View>
-        </View>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
-          <Text fontSize={14.5} fontWeight="bold" color={scheme.onSurface}>{departure}</Text>
-          <Image image={routeArrow} layout={{ width: 16, height: 12 }} style={{ tintColor: scheme.primary }} />
-          <Text fontSize={14.5} fontWeight="semibold" color={scheme.onSurface}>{connection.arriveAt}</Text>
-          {scheduled != null && connection.delayMin !== 0 && (
-            <Text fontSize={12.5} color={scheme.onSurfaceVariant}>
-              {s.connection.plannedShort(secondsToTimeString(scheduled))}
+              countdown ? <Text fontSize={13} fontWeight="bold" color={scheme.primary}>{countdown}</Text> : null
+            } /> : countdown && <Text fontSize={13} fontWeight="bold" color={scheme.primary}>{countdown}</Text>}
+            <Text fontSize={12.5} numberOfLines={2} layout={{ flex: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
+              {contextRight}
             </Text>
-          )}
-          <Text fontSize={12.5} numberOfLines={1} layout={{ flex: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
-            {`· ${contextRight}`}
-          </Text>
-        </View>
+          </View>
+        )}
         <JourneyStrip connection={connection} insights={insights} />
+        {train && <TrainAmenities key={train.tripId ?? train.id} leg={train} agency={inferRailAgency(train)} compact />}
+        {boardingAccess && first && (
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+            <Icon name={modeIcons[first.mode]} size={15} color={scheme.primary} />
+            <Text fontSize={12} color={scheme.onSurfaceVariant}>{boardingAccess}</Text>
+          </View>
+        )}
         {notice && <Text fontSize={12} fontWeight="semibold" color={scheme.error}>{notice}</Text>}
       </Pressable>
       {alternatives && alternatives.length > 0 && onSelect && (
@@ -548,10 +571,9 @@ export function ConnectionSummary({ connection, compact = false, sharedId }: {
       ? minutesUntil <= 0 ? s.common.departNow : s.common.departIn(minutesUntil)
       : undefined;
   const transfers = vehicles.length ? s.connection.transfers(connection.transfers) : s.connection.walkAll;
-  const earlyOrLate = (minutes: number) => minutes > 0 ? s.routeDetails.late(minutes) : s.routeDetails.early(-minutes);
-  const departureDelay = !connection.boarded && first?.live ? Math.round((first.delaySec ?? 0) / 60) : 0;
-  const arrivalDelay = last?.live ? Math.round((last.arrivalDelaySec ?? last.delaySec ?? 0) / 60) : 0;
-  const liveOnTime = Boolean(connection.live && !connection.boarded && departureDelay === 0);
+  const departureDelay = connection.boarded ? undefined : liveDelay(first);
+  const delayAtArrival = liveDelay(last, true);
+  const arrivalDelay = delayAtArrival === departureDelay ? undefined : delayAtArrival;
   const fromLabel = formatStopTitle(connection.boarded ? connection.fromTitle : first?.fromStop ?? connection.fromTitle);
   const toLabel = formatStopTitle(connection.toTitle);
   const bodyPop = useValuePop(`${connection.id}:${departure}:${connection.arriveAt}`, 'y', 1);
@@ -559,49 +581,13 @@ export function ConnectionSummary({ connection, compact = false, sharedId }: {
     <View layout={{ padding: 16, gap: 10 }}
       style={{ background: scheme.surfaceContainer, cornerRadius: 24, cornerCurve: 'continuous' }}>
       <View ref={bodyPop} layout={{ gap: 8 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 }}>
-            <Text fontSize={30} lineHeight={34} fontWeight="bold" color={scheme.onSurface}>{departure}</Text>
-            <Image image={routeArrow} layout={{ width: 22, height: 16 }} style={{ tintColor: scheme.primary }} />
-            <Text fontSize={30} lineHeight={34} fontWeight="bold" color={scheme.onSurface}>{connection.arriveAt}</Text>
-          </View>
-          <View layout={{ paddingHorizontal: 11, paddingVertical: 5 }}
-            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-            <Text fontSize={13.5} fontWeight="bold" color={scheme.onSurface}>
-              {s.common.durMin(connection.durationMin)}
-            </Text>
-          </View>
+        <JourneyTimes large departure={departure} arrival={connection.arriveAt} duration={connection.durationMin}
+          departureDelay={departureDelay} arrivalDelay={arrivalDelay}
+          departureLabel={connection.boarded ? s.connection.boardedBadge : undefined} />
+        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+          {countdown && !connection.boarded && <Text fontSize={13.5} fontWeight="bold" color={scheme.primary}>{countdown}</Text>}
+          <Text fontSize={13} color={scheme.onSurfaceVariant}>{transfers}</Text>
         </View>
-        {(() => {
-          const hasDepartureStatus = departureDelay !== 0 || liveOnTime;
-          const hasEarlierMeta = Boolean(countdown) || hasDepartureStatus;
-          const showArrivalDelay = arrivalDelay !== 0 && arrivalDelay !== departureDelay;
-          const hasMetaBeforeTransfers = hasEarlierMeta || showArrivalDelay;
-          return (
-            <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-              {countdown && (
-                <Text fontSize={13.5} fontWeight="bold" color={scheme.primary}>{countdown}</Text>
-              )}
-              {departureDelay !== 0 ? (
-                <Text fontSize={13} fontWeight="semibold" color={departureDelay > 0 ? scheme.error : scheme.warning}>
-                  {`${countdown ? '· ' : ''}${earlyOrLate(departureDelay)}`}
-                </Text>
-              ) : liveOnTime ? (
-                <Text fontSize={13} fontWeight="semibold" color={scheme.success}>
-                  {`${countdown ? '· ' : ''}${s.routeDetails.onTime}`}
-                </Text>
-              ) : null}
-              {showArrivalDelay && (
-                <Text fontSize={13} fontWeight="semibold" color={arrivalDelay > 0 ? scheme.error : scheme.warning}>
-                  {`${hasEarlierMeta ? '· ' : ''}${s.routeDetails.arrival}: ${earlyOrLate(arrivalDelay)}`}
-                </Text>
-              )}
-              <Text fontSize={13} color={scheme.onSurfaceVariant}>
-                {`${hasMetaBeforeTransfers ? '· ' : ''}${transfers}`}
-              </Text>
-            </View>
-          );
-        })()}
         <Text fontSize={13} numberOfLines={1} color={scheme.onSurfaceVariant}>
           {`${fromLabel} → ${toLabel}`}
         </Text>
@@ -645,6 +631,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, swapPulseKe
     };
   }, [stops, leg]);
   const train = isTrainLeg(leg);
+  const firstTrain = train && !legs.slice(0, index).some(isTrainLeg);
   const label = train ? s.leg.intermediateStationsCount(count) : s.leg.intermediateStopsCount(count);
   const expandable = hasIntermediate || (count > 0 && Boolean(leg.tripId));
   function fetchStops() {
@@ -759,6 +746,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, swapPulseKe
                 <Text fontSize={12.5} lineHeight={17} layout={{ flex: 1 }} color={scheme.onSurfaceVariant}>{stopHint}</Text>
               </View>
             )}
+            {firstTrain && <StationAmenities leg={leg} boarding />}
           </View>
         </View>
         <View layout={{ flexDirection: 'row', gap: 10 }}>
