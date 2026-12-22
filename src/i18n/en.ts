@@ -2071,6 +2071,8 @@ export const en: Strings = {
     platformPeron: (code: string) => `Platform ${code}`,
     platformPeronTrack: (code: string, track: string) => `Platform ${code}, track ${track}`,
     platformTrack: (track: string) => `Track ${track}`,
+    railPlatformWord: 'platform',
+    railTrackWord: 'track',
     platformPole: (code: string) => `Pole ${code}`,
     platformBay: (code: string) => `Bay ${code}`,
     platformPst: (code: string) => `PST pole ${code}`,

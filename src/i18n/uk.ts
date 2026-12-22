@@ -2568,6 +2568,8 @@ export const uk: Strings = {
     platformPeron: (code: string) => `Платформа ${code}`,
     platformPeronTrack: (code: string, track: string) => `Платформа ${code}, колія ${track}`,
     platformTrack: (track: string) => `Колія ${track}`,
+    railPlatformWord: 'платформа',
+    railTrackWord: 'колія',
     platformPole: (code: string) => `Стовп ${code}`,
     platformBay: (code: string) => `Місце ${code}`,
     platformPst: (code: string) => `PST-стовп ${code}`,

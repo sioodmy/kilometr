@@ -2559,6 +2559,8 @@ export const pl = {
     platformPeron: (code: string) => `Peron ${code}`,
     platformPeronTrack: (code: string, track: string) => `Peron ${code}, Tor ${track}`,
     platformTrack: (track: string) => `Tor ${track}`,
+    railPlatformWord: 'peron',
+    railTrackWord: 'tor',
     platformPole: (code: string) => `Słupek ${code}`,
     platformBay: (code: string) => `Stanowisko ${code}`,
     platformPst: (code: string) => `PST Słupek ${code}`,
