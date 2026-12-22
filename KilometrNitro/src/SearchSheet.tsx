@@ -1,7 +1,7 @@
 import { CityTimetableDownload, searchCityScope } from './CityTimetableDownload';
 import { SystemPreferences } from 'app-systempreferences';
 import { suggestionCategory } from '../../src/theme/suggestionCategories';
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   AnimationCurve,
   GestureRecognizerState,
@@ -192,27 +192,37 @@ export function SearchSheet({
       return;
     }
     fade?.animate(0.14, AnimationCurve.EaseIn, () => { fade.opacity = 0; }).startAnimation();
-    view.animate(0.15, AnimationCurve.EaseIn, () => { view.setTranslation(0, sheetHeight(), 0); }).startAnimation();
+    view.animate(0.15, AnimationCurve.EaseIn, () => {
+      view.setTranslation(0, 44, 0);
+      view.opacity = 0;
+    }).startAnimation();
     timer.current = setTimeout(finishClose, 160);
   }, [finishClose]);
 
-  useEffect(() => {
+  // Ustaw pozycję przed pierwszą klatką. Zmiana insetu klawiatury skraca tylko listę.
+  useLayoutEffect(() => {
     const view = sheet.current;
     const fade = backdrop.current;
+    let slide: ReturnType<ViewRef['animate']> | undefined;
+    let dim: ReturnType<ViewRef['animate']> | undefined;
     if (view && fade && SystemPreferences.motionEnabled()) {
-      view.setTranslation(0, Math.min(96, sheetHeight()), 0);
-      view.setScale(0.99, 0.99, 1);
-      view.animateSpring(0.26, 0.86, () => {
-        view.setTranslation(0, 0, 0);
-        view.setScale(1, 1, 1);
-      }).startAnimation();
+      view.setTranslation(0, 44, 0);
+      view.opacity = 0;
       fade.opacity = 0;
-      fade.animate(0.17, AnimationCurve.EaseOut, () => { fade.opacity = 0.58; }).startAnimation();
+      slide = view.animate(0.22, AnimationCurve.EaseOut, () => {
+        view.setTranslation(0, 0, 0);
+        view.opacity = 1;
+      });
+      dim = fade.animate(0.2, AnimationCurve.EaseOut, () => { fade.opacity = 0.58; });
+      slide.startAnimation();
+      dim.startAnimation();
     }
-    const handle = requestAnimationFrame(() => { input.current?.focus(); });
+    const handle = requestAnimationFrame(() => { if (!closing.current) input.current?.focus(); });
     return () => {
       cancelAnimationFrame(handle);
       clearTimeout(timer.current);
+      slide?.stopAnimation(true);
+      dim?.stopAnimation(true);
     };
   }, []);
 
@@ -368,13 +378,12 @@ export function SearchSheet({
   }, [trimmed, recent, ranked, s, lines, onOpenLiveMap]);
 
   return (
-    <View layout={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, paddingTop: insets.top,
-      paddingBottom: keyboard > 0 ? keyboard + insets.bottom : 0 }}>
+    <View layout={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, paddingTop: insets.top + 10,
+      paddingBottom: keyboard }}>
       <Pressable label={s.search.closeA11y} haptic="none" onPress={() => requestClose()}
         layout={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}>
         <View ref={backdrop} layout={{ flex: 1 }} style={{ background: '#000000', opacity: 0.58 }} />
       </Pressable>
-      {!focused && <View layout={{ height: '7%' }} />}
       <View layout={{ flex: 1 }}>
         <View ref={sheet} layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}
           style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge,
