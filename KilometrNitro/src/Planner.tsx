@@ -303,6 +303,7 @@ export function Planner() {
     const refresh = () => {
       void FavoritesService.list().then(setPlaces).catch(() => undefined);
       void RoutingService.getSavedRoutes().then(setSavedRoutes).catch(() => undefined);
+      void SearchService.recent().then(setHistory).catch(() => undefined);
       const pending = consumePendingBoardedOrigin('home');
       const origin = pending?.origin;
       if (origin && origin.currentLat != null && origin.currentLon != null) {
@@ -523,7 +524,7 @@ export function Planner() {
   useEffect(() => {
     if (!departureClockActive || sheet || boarded || !from || data.state !== 'ready') return;
     const destinations = [...places.slice(0, HOME_SAVED_PLACE_LIMIT).map((place) => ({ ...place, title: place.name })),
-      ...(savedTab ? [] : recent.slice(0, 2))];
+      ...(savedTab ? [] : recent.slice(0, 3))];
     if (!destinations.length) return;
     let active = true;
     let running = false;
@@ -629,7 +630,7 @@ export function Planner() {
             <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
           </Reveal>
         ) : (
-          recent.length ? <RecentPlacesList items={recent} departures={placeDepartures}
+          recent.length ? <RecentPlacesList items={recent} history={history} departures={placeDepartures}
             onSelect={(item) => selectDestination({ ...item, kind: 'place' })} />
             : <Reveal key="recent-empty" y={10}>
               <HomeEmpty icon="history" title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />

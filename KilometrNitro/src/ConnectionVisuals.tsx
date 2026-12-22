@@ -240,9 +240,9 @@ export function ConnectionSkeletonList({ count = 3 }: { count?: number }) {
           <View layout={{ width: 196, height: 16 }} style={{ background: scheme.surfaceContainerHigh, cornerRadius: 7 }} />
           <View layout={{ gap: 8, paddingTop: 2 }}>
             <View layout={{ flexDirection: 'row', gap: 6 }}>
-              <View layout={{ width: 52, height: 26 }} style={{ background: scheme.surfaceContainerHighest, cornerRadius: 8 }} />
+              <View layout={{ width: 54, height: 26 }} style={{ background: scheme.surfaceContainerHighest, cornerRadius: shape.full }} />
               <View layout={{ width: 34, height: 26 }} style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }} />
-              <View layout={{ width: 46, height: 26 }} style={{ background: scheme.surfaceContainerHighest, cornerRadius: 8 }} />
+              <View layout={{ width: 48, height: 26 }} style={{ background: scheme.surfaceContainerHighest, cornerRadius: shape.full }} />
             </View>
             <View layout={{ flexDirection: 'row', gap: 4, height: 5 }}>
               <View layout={{ flex: 3 }} style={{ background: scheme.surfaceContainerHighest, cornerRadius: shape.full }} />
@@ -266,16 +266,21 @@ export function RouteLineBadge({ leg, compact = false, cityId, large = false }: 
     mode: leg.mode, line: railBadgeLine(leg), compact, cityId, railColorOverride: leg.railColor,
     railAgencyOverride: inferRailAgency(leg, cityId),
   });
-  const iconSize = large ? 23 : compact ? 16 : 20;
+  const railLogoSize = large ? 22 : compact ? 15 : 19;
+  const iconSize = large ? 20 : compact ? 14 : 17;
+  const paddingHorizontal = normalizedLine ? (large ? 16 : compact ? 10 : 12) : (large ? 11 : compact ? 7 : 9);
+  const paddingVertical = large ? 8 : compact ? 4 : 6;
+  const minHeight = large ? 42 : compact ? 26 : 34;
+  const minWidth = normalizedLine ? (large ? 72 : compact ? 48 : 58) : minHeight;
   return (
-    <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: large ? 13 : compact ? 7 : 9,
-      minHeight: large ? 40 : compact ? 26 : 34, gap: 5, flexShrink: 0 }}
-      style={{ background: bg, cornerRadius: compact ? 8 : 10 }}>
+    <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
+      paddingHorizontal, paddingVertical, minHeight, minWidth, gap: large ? 7 : compact ? 5 : 6, flexShrink: 0 }}
+      style={{ background: bg, cornerRadius: shape.full, cornerCurve: 'continuous' }}>
       {railAgency && isRailAgency(railAgency)
-        ? <Image image={railLogos[railAgency]} layout={{ width: iconSize, height: iconSize }} style={{ tintColor: fg }} />
-        : <Icon name={modeIcons[resolvedMode]} size={large ? 21 : compact ? 14 : 18} color={fg} />}
-      {normalizedLine && <Text fontSize={large ? 20 : compact ? 12 : 14} fontWeight="bold" numberOfLines={1}
-        color={fg}>{normalizedLine}</Text>}
+        ? <Image image={railLogos[railAgency]} layout={{ width: railLogoSize, height: railLogoSize }} style={{ tintColor: fg }} />
+        : <Icon name={modeIcons[resolvedMode]} size={iconSize} color={fg} />}
+      {normalizedLine && <Text fontSize={large ? 19 : compact ? 12.5 : 14} lineHeight={large ? 23 : compact ? 16 : 18}
+        fontWeight="bold" numberOfLines={1} color={fg}>{normalizedLine}</Text>}
     </View>
   );
 }
@@ -363,17 +368,40 @@ export function useNextDeparture(previews: readonly DeparturePreview[] | undefin
   return { departure, label, minutes };
 }
 
+export function DepartureCountdownPill({ leg, label, urgent, compact = false }: {
+  leg: DeparturePreview['leg'];
+  label: string;
+  urgent: boolean;
+  compact?: boolean;
+}) {
+  return (
+    <View layout={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start',
+      paddingLeft: 3, paddingRight: compact ? 11 : 12, paddingVertical: 3, gap: 7, maxWidth: '100%' }}
+      style={{
+        background: urgent ? scheme.primaryContainer : scheme.surfaceContainerHigh,
+        cornerRadius: shape.full,
+        cornerCurve: 'continuous',
+      }}>
+      <RouteLineBadge leg={leg} compact />
+      <Text fontSize={compact ? 12.5 : type.labelSmall.fontSize} lineHeight={16} fontWeight="bold"
+        numberOfLines={1} layout={{ flexShrink: 1 }}
+        color={urgent ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{label}</Text>
+    </View>
+  );
+}
+
 export function DeparturePill({ previews, active, fallback = null, compact = false }: {
   previews: readonly DeparturePreview[]; active: boolean; fallback?: ReactNode; compact?: boolean;
 }) {
   const next = useNextDeparture(previews, active);
   if (!next) return fallback;
   return (
-    <View layout={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 5, maxWidth: '100%' }}>
-      <RouteLineBadge leg={next.departure.leg} compact />
-      <Text fontSize={compact ? 12 : type.labelSmall.fontSize} fontWeight="bold" numberOfLines={1} layout={{ flexShrink: 1 }}
-        color={next.minutes <= 5 ? scheme.primary : scheme.onSurfaceVariant}>{next.label}</Text>
-    </View>
+    <DepartureCountdownPill
+      leg={next.departure.leg}
+      label={next.label}
+      urgent={next.minutes <= 5}
+      compact={compact}
+    />
   );
 }
 
