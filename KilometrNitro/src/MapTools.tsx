@@ -1,5 +1,5 @@
-import { useCallback, useRef, useState, type ReactNode } from 'react';
-import { ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
+import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { ScrollView, ScrollViewContent, Text, View, useRootContext, useSafeAreaInsets } from 'nitro-ui-renderer';
 import type { MapInMessage } from '../../src/map/types';
 import type { MapStage } from '../../src/map/stages';
 import { formatWalkDistance } from '../../src/services/settings';
@@ -8,6 +8,7 @@ import { shape } from '../../src/theme/material';
 import { RouteLineBadge } from './ConnectionVisuals';
 import { Icon } from './icons';
 import { IconButton, Pressable } from './layout';
+import { DisclosureIcon } from './Motion';
 import { useStrings } from './locale';
 import { useFocusEffect } from './platform/focus';
 import { getCurrentPositionAsync, requestForegroundPermissionsAsync } from './platform/location';
@@ -87,85 +88,80 @@ export function MapButtons({ bottom, children, send, onPan }: {
   );
 }
 
-export function StageDeck({ stages, selected, onSelect, collapsed, onToggle, headerContext }: {
-  stages: MapStage[];
+function StageMode({ stage }: { stage: MapStage | null }) {
+  if (stage && stage.leg.mode !== 'walk') return <RouteLineBadge compact leg={stage.leg} />;
+  return (
+    <View layout={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}
+      style={{ background: scheme.secondaryContainer, cornerRadius: shape.medium }}>
+      <Icon name={stage ? 'directions-walk' : 'route'} size={18} color={scheme.onSecondaryContainer} />
+    </View>
+  );
+}
+
+export function RouteStagePicker({ stages, selected, onSelect, action }: {
+  stages: readonly MapStage[];
   selected: MapStage | null;
   onSelect: (id: string | null) => void;
-  collapsed: boolean;
-  onToggle: () => void;
-  headerContext?: ReactNode;
+  action?: ReactNode;
 }) {
   const s = useStrings();
-  const insets = useSafeAreaInsets();
-  function step(delta: number) {
-    const index = selected ? selected.stageNumber - 1 + delta : delta > 0 ? 0 : stages.length - 1;
-    onSelect(stages[index]?.id ?? null);
+  const [expanded, setExpanded] = useState(false);
+  const root = useRootContext();
+  const subscribe = useCallback((update: () => void) => root.addOnSizeChangedListener(update).remove, [root]);
+  const height = useSyncExternalStore(subscribe, () => root.view.getFrame().height);
+  const currentTitle = selected ? formatStopTitle(selected.toStop) : s.map.showWholeRoute;
+  const listHeight = Math.min(244, Math.max(70, Math.floor(height * 0.3)), 46 + stages.length * 56);
+  const options = [null, ...stages];
+
+  function select(stage: MapStage | null) {
+    onSelect(stage?.id ?? null);
+    setExpanded(false);
   }
+
   return (
-    <View layout={{ position: 'absolute', bottom: 0, left: 0, right: 0, paddingTop: 8, paddingHorizontal: 14,
-      gap: 8, paddingBottom: Math.max(insets.bottom, 10) }}
-      style={{
-        background: scheme.surfaceContainerLow,
-        cornerRadius: 28,
-        cornerCurve: 'continuous',
-        maskedCorners: ['topLeft', 'topRight'],
-        boxShadow: [{ offsetX: 0, offsetY: -6, blurRadius: 22, color: '#00000055' }],
-      }}>
-      <Pressable label={collapsed ? s.map.expandDeckA11y : s.map.collapseDeckA11y} haptic="selection"
-        onPress={onToggle} layout={{ alignItems: 'center', justifyContent: 'center', height: 22 }}>
-        <View layout={{ width: 36, height: 4 }} style={{ background: scheme.outlineVariant, cornerRadius: 2 }} />
-      </Pressable>
-      {headerContext}
-      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-        <Text layout={{ flex: 1 }} fontSize={14.5} color={scheme.onSurface} fontWeight="bold">
-          {selected ? s.map.stageCounter(selected.stageNumber, stages.length) : s.map.stagesTitle}
-        </Text>
-        {selected && (
-          <Text fontSize={12} fontWeight="medium" color={scheme.onSurfaceVariant}>
-            {selected.departAt} → {selected.arriveAt}
-          </Text>
-        )}
-        {stages.length > 1 && (
-          <>
-            <IconButton grouped icon="chevron-left" haptic="selection" label={s.map.backA11y} onPress={() => step(-1)} />
-            <IconButton grouped icon="chevron-right" haptic="selection" label={s.map.stagesTitle} onPress={() => step(1)} />
-          </>
-        )}
-        <IconButton grouped icon={collapsed ? 'expand-less' : 'expand-more'} haptic="selection"
-          label={collapsed ? s.map.expandDeckA11y : s.map.collapseDeckA11y} onPress={onToggle} />
+    <View layout={{ gap: 6 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Pressable label={`${s.map.stagesTitle}. ${currentTitle}`} selected={expanded}
+          disabled={!stages.length} haptic="selection" onPress={() => setExpanded(!expanded)}
+          layout={{ flex: 1, minWidth: 0, minHeight: 55, flexDirection: 'row', alignItems: 'center',
+            gap: 9, paddingHorizontal: 10, paddingVertical: 6 }}
+          style={{ background: expanded ? scheme.secondaryContainer : scheme.surfaceContainerHigh, cornerRadius: shape.large }}>
+          <StageMode stage={selected} />
+          <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text fontSize={14} numberOfLines={1} fontWeight="bold"
+              color={expanded ? scheme.onSecondaryContainer : scheme.onSurface}>{currentTitle}</Text>
+            <Text fontSize={11.5} numberOfLines={1}
+              color={expanded ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>
+              {selected ? `${s.map.stageCounter(selected.stageNumber, stages.length)} · ${selected.departAt} → ${selected.arriveAt}` : s.map.stagesTitle}
+            </Text>
+          </View>
+          {stages.length > 0 && <DisclosureIcon expanded={expanded} size={19} />}
+        </Pressable>
+        {action}
       </View>
-      {!collapsed && (
-        <ScrollView layout={{ height: 62, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
-          <ScrollViewContent layout={{ flexDirection: 'row', gap: 7 }}>
-            {stages.map((stage) => {
-              const walk = stage.leg.mode === 'walk';
-              const active = selected?.id === stage.id;
-              const rawLabel = walk ? formatWalkDistance(stage.walkM ?? 0) : stage.toStop;
-              const label = walk ? rawLabel : formatStopTitle(rawLabel);
+      {expanded && stages.length > 0 && (
+        <ScrollView layout={{ height: listHeight, flex: 0 }}
+          isNestedScrollingEnabled contentInsetAdjustmentBehavior="never">
+          <ScrollViewContent layout={{ gap: 2 }}>
+            {options.map((stage) => {
+              const active = selected === stage;
+              const title = stage ? formatStopTitle(stage.toStop) : s.map.showWholeRoute;
+              const detail = stage?.leg.mode === 'walk' && stage.walkM != null
+                ? formatWalkDistance(stage.walkM)
+                : stage && `${stage.departAt} → ${stage.arriveAt}`;
+              const ink = active ? scheme.onPrimaryContainer : scheme.onSurface;
               return (
-                <Pressable key={stage.id}
-                  label={walk ? s.map.walkStageA11y(label) : s.map.lineStageA11y(stage.leg.line ?? '', label)}
-                  selected={active} haptic="selection" onPress={() => onSelect(active ? null : stage.id)}
-                  layout={{ height: 58, minWidth: walk ? 86 : 122, maxWidth: 168, gap: 4,
-                    justifyContent: 'center', alignItems: 'center', paddingHorizontal: 11 }}
-                  style={{
-                    background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh,
-                    cornerRadius: shape.large,
-                    cornerCurve: 'continuous',
-                  }}>
-                  <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    {walk ? <Icon name="directions-walk" size={16}
-                      color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />
-                      : <RouteLineBadge compact leg={stage.leg} />}
-                    <Text fontSize={12} fontWeight="semibold"
-                      color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
-                      {stage.departAt}
-                    </Text>
+                <Pressable key={stage?.id ?? 'whole'} label={[title, detail].filter(Boolean).join(', ')}
+                  selected={active} haptic="selection" onPress={() => select(stage)}
+                  layout={{ flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 10,
+                    minHeight: stage ? 54 : 44 }}
+                  style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: shape.medium }}>
+                  <StageMode stage={stage} />
+                  <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text fontSize={13.5} fontWeight="semibold" numberOfLines={1} color={ink}>{title}</Text>
+                    {detail && <Text fontSize={11.5} color={active ? ink : scheme.onSurfaceVariant}>{detail}</Text>}
                   </View>
-                  <Text fontSize={11.5} fontWeight="bold" numberOfLines={1}
-                    color={active ? scheme.onPrimaryContainer : scheme.onSurface}>
-                    {label}
-                  </Text>
+                  {active && <Icon name="check" size={17} color={ink} />}
                 </Pressable>
               );
             })}

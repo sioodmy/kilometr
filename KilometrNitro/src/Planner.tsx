@@ -1338,16 +1338,11 @@ export function ConnectionDetails() {
   const showTicket = connection.legs.some(isTrainLeg);
   const showProtection = hasTransfer(connection) && !(trip?.sharedJourney && (isTracked || trip.id === connection.id));
   const railTicket = useRailTicket(ticketConnection ?? (showTicket ? connection : undefined));
-  const [lastSwap, setLastSwap] = useState<{ legId: string; direction: -1 | 1; seq: number }>();
-  const pendingSwap = useRef<{ legId: string; direction: -1 | 1 } | null>(null);
   const { swapStates, swapLeg, retryLeg } = useLegAlternatives({
     connection, routeKey: selected.id, tripDelays: delays, ready: focused && settled,
     onApplySwap: (next) => {
       rememberPlannedConnection(next);
       setSwapped(next);
-      const pending = pendingSwap.current;
-      pendingSwap.current = null;
-      if (pending) setLastSwap((prev) => ({ legId: pending.legId, direction: pending.direction, seq: (prev?.seq ?? 0) + 1 }));
       haptic('confirm');
       if (isTracked) void updateTrackedConnection(next, { reason: 'legSwap' }).catch(() => undefined);
     },
@@ -1549,22 +1544,17 @@ export function ConnectionDetails() {
                 }} />
             </Reveal>
           )}
-          {connection.legs.map((leg, index) => (
-            <Reveal key={leg.id + (leg.tripId ?? '')} index={revealSlot++} y={12} delay={sectionDelay}>
-              <LegCard leg={leg} legs={connection.legs} index={index}
-                swapPulseKey={lastSwap?.legId === leg.id ? String(lastSwap.seq) : undefined}
-                swapDirection={lastSwap?.legId === leg.id ? lastSwap.direction : 1}
+          <Reveal index={revealSlot++} y={12} delay={sectionDelay}>
+            {connection.legs.map((leg, index) => (
+              <LegCard key={leg.id + (leg.tripId ?? '')} leg={leg} legs={connection.legs} index={index}
                 onHeaderPress={leg.line && leg.routeId
                   ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}>
                 <LegAlternatives slot={swapStates.get(leg.id)}
-                  onSwap={(direction) => {
-                    pendingSwap.current = { legId: leg.id, direction: direction === 'earlier' ? -1 : 1 };
-                    swapLeg(leg.id, direction);
-                  }}
+                  onSwap={(direction) => swapLeg(leg.id, direction)}
                   retry={() => retryLeg(leg.id)} />
               </LegCard>
-            </Reveal>
-          ))}
+            ))}
+          </Reveal>
           {(showTicket || showProtection) && (
             <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
               <View layout={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
