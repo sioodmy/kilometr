@@ -600,10 +600,13 @@ export function ConnectionSummary({ connection, compact = false, sharedId }: {
 }
 
 const LEG_TIME_WIDTH = 50;
-const LEG_AXIS_WIDTH = 20;
+const LEG_AXIS_WIDTH = 26;
 const LEG_COLUMN_GAP = 10;
 const LEG_INSET = 12;
-const LEG_STEM_WIDTH = 3;
+// Parzysta szerokość osi i linii daje całkowity offset X bez przesunięcia o 1 px w Yoga.
+const LEG_STEM_WIDTH = 4;
+const LEG_STEM_LEFT = (LEG_AXIS_WIDTH - LEG_STEM_WIDTH) / 2;
+const LEG_STEM_OVERLAP = 1;
 
 export function LegCard({ leg, legs, index, children, onHeaderPress }: {
   leg: Leg; legs: Leg[]; index: number; children?: ReactNode; onHeaderPress?: () => void;
@@ -680,21 +683,29 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
     const headline = leg.walkM && leg.walkM > 0 ? `${s.leg.walkStep} · ${Math.round(leg.walkM)} m` : s.leg.walkStep;
     const targetStop = formatStopTitle(sameStop ? leg.fromStop : leg.toStop);
     return (
-      <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP, paddingHorizontal: LEG_INSET, minHeight: 56 }}>
-        <View layout={{ width: LEG_TIME_WIDTH, justifyContent: 'center', alignItems: 'flex-end' }}>
-          <Text fontSize={12} fontWeight="semibold" numberOfLines={1} color={scheme.onSurfaceVariant}>{s.common.durMin(legDurationMin(leg))}</Text>
-        </View>
-        <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center' }}>
-          <View layout={{ flex: 1, width: LEG_STEM_WIDTH }} style={{ background: hasPrevious ? connector : 'transparent' }} />
-          <View layout={{ width: 26, height: 26, alignItems: 'center', justifyContent: 'center' }}
-            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-            <Icon name="directions-walk" size={14} color={scheme.onSurfaceVariant} />
+      <View layout={{ paddingHorizontal: LEG_INSET }}>
+        <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP, minHeight: 56 }}>
+          <View layout={{ width: LEG_TIME_WIDTH, justifyContent: 'center', alignItems: 'flex-end' }}>
+            <Text fontSize={12} fontWeight="semibold" numberOfLines={1} color={scheme.onSurfaceVariant}>{s.common.durMin(legDurationMin(leg))}</Text>
           </View>
-          <View layout={{ flex: 1, width: LEG_STEM_WIDTH }} style={{ background: hasNext ? connector : 'transparent' }} />
-        </View>
-        <View layout={{ flex: 1, minWidth: 0, justifyContent: 'center', paddingVertical: 8, gap: 1 }}>
-          <Text fontSize={13} fontWeight="semibold" color={scheme.onSurface}>{headline}</Text>
-          <Text fontSize={12} numberOfLines={1} color={scheme.onSurfaceVariant}>{targetStop}</Text>
+          <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center', justifyContent: 'center' }}>
+            {hasPrevious && (
+              <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: '50%', width: LEG_STEM_WIDTH }}
+                style={{ background: connector }} />
+            )}
+            {hasNext && (
+              <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: '50%', bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+                style={{ background: connector }} />
+            )}
+            <View layout={{ width: 26, height: 26, alignItems: 'center', justifyContent: 'center' }}
+              style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+              <Icon name="directions-walk" size={14} color={scheme.onSurfaceVariant} />
+            </View>
+          </View>
+          <View layout={{ flex: 1, minWidth: 0, justifyContent: 'center', paddingVertical: 8, gap: 1 }}>
+            <Text fontSize={13} fontWeight="semibold" color={scheme.onSurface}>{headline}</Text>
+            <Text fontSize={12} numberOfLines={1} color={scheme.onSurfaceVariant}>{targetStop}</Text>
+          </View>
         </View>
       </View>
     );
@@ -730,11 +741,14 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
           )}
         </View>
         <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center' }}>
-          <View layout={{ width: LEG_STEM_WIDTH, height: 18 }}
-            style={{ background: hasPrevious ? connector : 'transparent' }} />
-          <View layout={{ width: 12, height: 12, borderWidth: 2.5 }}
+          {hasPrevious && (
+            <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, height: 24 + LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+              style={{ background: connector }} />
+          )}
+          <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: 24, bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+            style={{ background: line }} />
+          <View layout={{ width: 12, height: 12, borderWidth: 2.5, marginTop: 18, marginBottom: 16 }}
             style={{ borderColor: line, cornerRadius: shape.full, background: scheme.surface }} />
-          <View layout={{ flex: 1, width: LEG_STEM_WIDTH, minHeight: 16 }} style={{ background: line }} />
         </View>
         <View layout={{ flex: 1, minWidth: 0, gap: 6, paddingTop: 14, paddingBottom: 12 }}>
           <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
@@ -762,8 +776,9 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
         <View layout={{ width: LEG_TIME_WIDTH, alignItems: 'flex-end', paddingTop: 6 }}>
           <Text fontSize={11.5} fontWeight="semibold" color={scheme.onSurfaceVariant}>{s.common.durMin(legDurationMin(leg))}</Text>
         </View>
-        <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center' }}>
-          <View layout={{ flex: 1, width: LEG_STEM_WIDTH }} style={{ background: line }} />
+        <View layout={{ width: LEG_AXIS_WIDTH }}>
+          <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+            style={{ background: line }} />
         </View>
         <View layout={{ flex: 1, minWidth: 0, gap: 6, paddingBottom: 10 }}>
           {onHeaderPress ? (
@@ -813,9 +828,14 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
           <Text fontSize={15.5} lineHeight={20} fontWeight="bold" color={scheme.onSurface}>{leg.arriveAt}</Text>
         </View>
         <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center' }}>
-          <View layout={{ width: LEG_STEM_WIDTH, height: 4 }} style={{ background: line }} />
-          <View layout={{ width: 12, height: 12 }} style={{ background: line, cornerRadius: shape.full }} />
-          {hasNext && <View layout={{ flex: 1, minHeight: 12, width: LEG_STEM_WIDTH }} style={{ background: connector }} />}
+          <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, height: 10 + LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+            style={{ background: line }} />
+          {hasNext && (
+            <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: 10, bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+              style={{ background: connector }} />
+          )}
+          <View layout={{ width: 12, height: 12, marginTop: 4, marginBottom: hasNext ? 12 : 0 }}
+            style={{ background: line, cornerRadius: shape.full }} />
         </View>
         <View layout={{ flex: 1, gap: 6, paddingBottom: 12 }}>
           <Text fontSize={16.5} lineHeight={21} fontWeight="bold" color={scheme.onSurface}>{formatStopTitle(leg.toStop)}</Text>
@@ -918,8 +938,9 @@ function StopTray({ leg, line, stops, start, end, vehicle, failed, loading, retr
       {(loading || failed) && (
         <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP }}>
           <View layout={{ width: LEG_TIME_WIDTH }} />
-          <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center' }}>
-            <View layout={{ flex: 1, width: LEG_STEM_WIDTH }} style={{ background: line }} />
+          <View layout={{ width: LEG_AXIS_WIDTH }}>
+            <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+              style={{ background: line }} />
           </View>
           {loading && <Text layout={{ flex: 1, paddingVertical: 10 }} color={scheme.onSurfaceVariant}>{s.share.loading}</Text>}
           {failed && <Pressable label={s.common.retry} onPress={retry} layout={{ flex: 1, minHeight: 44, justifyContent: 'center' }}>
@@ -946,13 +967,34 @@ function StopTray({ leg, line, stops, start, end, vehicle, failed, loading, retr
               {!boundary && dual && <Text fontSize={10.5} color={scheme.onSurfaceVariant}>{arrival}</Text>}
               {!boundary && <Text fontSize={12} fontWeight="semibold" color={passed ? scheme.outline : scheme.onSurface}>{departure}</Text>}
             </View>
-            <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center' }}>
-              <View layout={{ flex: 1, width: LEG_STEM_WIDTH }} style={{ background: color }} />
-              {approaching && <Icon name={modeIcons[leg.mode]} size={14} color={line} />}
-              {here ? <Icon name={modeIcons[leg.mode]} size={16} color={line} /> : !boundary &&
+            <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center', justifyContent: 'center' }}>
+              {/* Zakładka 1 dp domyka szczeliny subpikselowe między wierszami przystanków. */}
+              {boundary ? (
+                <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+                  style={{ background: color }} />
+              ) : (
+                <>
+                  <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: '50%', width: LEG_STEM_WIDTH }}
+                    style={{ background: color }} />
+                  <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: '50%', bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+                    style={{ background: here ? line : color }} />
+                </>
+              )}
+              {approaching && (
+                <View layout={{ width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}
+                  style={{ background: scheme.surface, cornerRadius: shape.full }}>
+                  <Icon name={modeIcons[leg.mode]} size={14} color={line} />
+                </View>
+              )}
+              {here ? (
+                <View layout={{ width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}
+                  style={{ background: scheme.surface, cornerRadius: shape.full }}>
+                  <Icon name={modeIcons[leg.mode]} size={16} color={line} />
+                </View>
+              ) : !boundary && (
                 <View layout={{ width: 8, height: 8, borderWidth: 2 }}
-                  style={{ borderColor: color, background: scheme.surfaceContainerLow, cornerRadius: 4 }} />}
-              <View layout={{ flex: 1, width: LEG_STEM_WIDTH }} style={{ background: here ? line : color }} />
+                  style={{ borderColor: color, background: scheme.surfaceContainerLow, cornerRadius: 4 }} />
+              )}
             </View>
             <View layout={{ flex: 1, justifyContent: 'center', gap: 1, paddingVertical: 5 }}>
               <Text fontSize={13.5} lineHeight={18} fontWeight="medium" color={passed ? scheme.onSurfaceVariant : scheme.onSurface}>
