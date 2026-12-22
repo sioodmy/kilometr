@@ -35,7 +35,12 @@ import { loadActiveCity } from '../src/services/cityStore';
 import { loadSettings } from '../src/services/settings';
 import { hasSeenOnboarding } from '../src/services/onboarding';
 import { migrateFromSqliteKv } from '../src/services/kvMigration';
-import { kvPreload } from '../src/services/storage';
+import { kvGetCachedSync, kvPreload } from '../src/services/storage';
+import { MAP_SOURCE_URL } from '../src/config';
+import {
+  hydrateOnlineVectorSource,
+  MAP_TILE_SOURCE_STORAGE_KEY,
+} from '../src/map/mapTileSource';
 import type { TripResponse } from '../src/services/notifications/response';
 
 const STARTUP_KV_KEYS = [
@@ -50,6 +55,7 @@ const STARTUP_KV_KEYS = [
   'kilometr.places.migrated.v1',
   'kilometr.cache.last_location.v1',
   'kilometr.rail_tickets.v1',
+  MAP_TILE_SOURCE_STORAGE_KEY,
 ] as const;
 
 let BootSplash: { hide: (options?: { fade?: boolean }) => Promise<boolean> } = {
@@ -250,6 +256,7 @@ export default function RootLayout() {
 
     const initApp = async () => {
       await kvPreload(STARTUP_KV_KEYS);
+      hydrateOnlineVectorSource(kvGetCachedSync(MAP_TILE_SOURCE_STORAGE_KEY), MAP_SOURCE_URL);
       await migrateFromSqliteKv();
       const [, seen] = await Promise.all([
         initLocale(),
@@ -325,6 +332,11 @@ export default function RootLayout() {
         .then((m) => m.cleanupExpiredTickets())
         .catch(() => {});
     }, 0);
+    const mapWarmupTimer = setTimeout(() => {
+      void import('../src/services/liveMapWarmup')
+        .then((m) => m.warmupMapEngine())
+        .catch(() => {});
+    }, 900);
     const nationalTimer = setTimeout(() => {
       void import('../src/services/nationalTimetable')
         .then((national) => {
@@ -339,6 +351,7 @@ export default function RootLayout() {
     }, 3500);
     return () => {
       clearTimeout(timer);
+      clearTimeout(mapWarmupTimer);
       clearTimeout(nationalTimer);
       clearTimeout(poiTimer);
     };

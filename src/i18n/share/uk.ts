@@ -29,6 +29,7 @@ export const uk: ShareStrings = {
     cable: 'Канатна дорога',
     trolleybus: 'Тролейбус',
     subway: 'Метро',
+    bike: 'Міський велосипед',
   },
   direction: (name) => `Напрямок: ${name}`,
   cardLabel: (from, to, at) => `Поїздка з ${from} до ${to}, прибуття о ${at}`,

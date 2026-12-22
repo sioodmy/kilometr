@@ -157,9 +157,7 @@ export default function LineDeparturesScreen() {
                   {stop.name}
                 </Text>
                 {!!stop.code && (
-                  <View style={styles.codePill}>
-                    <Text style={styles.codePillText}>{t.stopCode(stop.code)}</Text>
-                  </View>
+                  <Text style={styles.codeText}>{t.stopCode(stop.code)}</Text>
                 )}
               </View>
             </View>
@@ -336,17 +334,10 @@ const styles = StyleSheet.create({
     letterSpacing: -0.4,
     color: scheme.onSurface,
   },
-  codePill: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: shape.small,
-    backgroundColor: scheme.secondaryContainer,
-  },
-  codePillText: {
+  codeText: {
     ...type.labelSmall,
-    fontWeight: '700',
-    color: scheme.onSecondaryContainer,
+    fontWeight: '500',
+    color: scheme.onSurfaceVariant,
   },
   directionBar: {
     flexDirection: 'row',

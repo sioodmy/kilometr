@@ -47,7 +47,14 @@ private class RouteLogoView(context: Context) : NitroViewGroup(context) {
 
   private fun progress(start: Int, duration: Int): Float {
     val t = ((time - start) / duration).coerceIn(0f, 1f)
-    return t * t * (3f - 2f * t)
+    val inv = 1f - t
+    return 1f - inv * inv * inv
+  }
+
+  private fun pop(start: Int, duration: Int): Float {
+    val t = ((time - start) / duration).coerceIn(0f, 1f) - 1f
+    val s = 1.9f
+    return (1f + (s + 1f) * t * t * t + s * t * t).coerceAtLeast(0f)
   }
 
   private fun drawTrack(canvas: Canvas, path: PathMeasure, fraction: Float) {
@@ -65,22 +72,25 @@ private class RouteLogoView(context: Context) : NitroViewGroup(context) {
     paint.color = foreground
     paint.style = Paint.Style.STROKE
     paint.strokeWidth = 80f
-    drawTrack(canvas, track, progress(100, 380))
-    drawTrack(canvas, up, progress(240, 340))
-    drawTrack(canvas, down, progress(360, 340))
+    drawTrack(canvas, track, progress(0, 320))
+    drawTrack(canvas, up, progress(140, 300))
+    drawTrack(canvas, down, progress(240, 300))
+    val arrowPop = pop(360, 240)
     canvas.save()
     canvas.translate(605f, 215f)
     canvas.rotate(-35f)
+    canvas.scale(arrowPop, arrowPop)
     paint.style = Paint.Style.FILL_AND_STROKE
     paint.strokeWidth = 40f
-    paint.alpha = (255 * progress(480, 220)).toInt()
+    paint.alpha = (255 * progress(360, 170)).toInt()
     canvas.drawPath(arrow, paint)
     canvas.restore()
+    paint.alpha = 255
     paint.style = Paint.Style.FILL
     paint.color = foreground
-    val node = progress(220, 200)
+    val node = pop(130, 250)
     canvas.drawCircle(352f, 512f, 102f * node, paint)
-    canvas.drawCircle(672f, 754f, 32f * progress(580, 200), paint)
+    canvas.drawCircle(672f, 754f, 32f * pop(440, 230), paint)
     paint.color = fill
     canvas.drawCircle(352f, 512f, 50f * node, paint)
     canvas.restore()

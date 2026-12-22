@@ -115,13 +115,19 @@ function evaluateOption(
 export function boardingTripKey(connection: Connection): string | null {
   const firstLeg = connection.legs.find((leg) => leg.mode !== 'walk');
   if (!firstLeg) return null;
+  if (firstLeg.mode === 'bike') {
+    // Sam przejazd rowerowy i warianty z rowerem na starcie zostają jako osobne karty.
+    return null;
+  }
   const schedDep =
     firstLeg.scheduledDepartureSec ??
     connection.departureSec - (connection.delayMin ? connection.delayMin * 60 : 0);
   const day = connection.serviceDate ?? String(Math.floor(schedDep / 86400));
   const stopKey = firstLeg.fromStopId || firstLeg.fromStop;
   if (firstLeg.tripId) {
-    return `trip|${day}|${firstLeg.tripId}|${stopKey}`;
+    // Jeśli na końcu trasy jest przesiadka na rower miejski, nie łącz jej w jedną grupę z czystą komunikacją.
+    const hasBikeTail = connection.legs.some((leg) => leg.mode === 'bike');
+    return hasBikeTail ? null : `trip|${day}|${firstLeg.tripId}|${stopKey}`;
   }
   const lineKey = firstLeg.line ?? firstLeg.routeId ?? '';
   return `line|${day}|${firstLeg.mode}|${lineKey}|${stopKey}|${scheduledLegDepart(firstLeg)}`;

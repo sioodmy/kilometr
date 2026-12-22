@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Text, View } from 'nitro-ui-renderer';
 import { useRailAmenities } from '../../src/components/RailAmenities';
 import { RoutingService } from '../../src/services/api';
-import { formatPlatformLabel } from '../../src/services/platformLabel';
 import {
   downloadNationalTimetable, getNationalTimetableState, nationalTimetableReady, nationalTimetableSizeMb,
   subscribeNationalTimetable,
@@ -13,6 +12,7 @@ import { ensureTrainTrack } from '../../src/services/trainTrack';
 import { selectRailAmenitiesForStrip, type VehicleSpecs } from '../../src/services/vehicleInfo';
 import { findUserSegment, normalizeName } from '../../src/services/vehiclePosition';
 import { scheme } from '../../src/theme/scheme';
+import { shape } from '../../src/theme/material';
 import type { Leg, LegStop, RailAmenity, StationAmenity } from '../../src/types/models';
 import { Button, Card, IconWell } from './Controls';
 import { Icon, type IconName } from './icons';
@@ -32,29 +32,29 @@ const stationIcons: Record<StationAmenity, IconName> = {
   bakery: 'bakery-dining', pharmacy: 'local-pharmacy', atm: 'local-atm', luggage: 'luggage',
 };
 
-function Amenities({ title, label, items }: {
-  title: string; label: string; items: { icon: IconName; text: string }[];
+function Amenities({ title, label, items, more }: {
+  title: string; label: string; items: { icon: IconName; text: string }[]; more: (count: number) => string;
 }) {
   const [expanded, setExpanded] = useState(false);
   if (!items.length) return null;
   return (
     <Pressable label={label} selected={expanded} onPress={() => setExpanded(!expanded)}
-      layout={{ minHeight: 44, gap: 7, justifyContent: 'center', paddingHorizontal: 10, paddingVertical: 8 }}
-      style={{ background: scheme.surfaceContainerLow, cornerRadius: 14 }}>
+      layout={{ minHeight: 44, gap: 8, justifyContent: 'center', paddingHorizontal: 10, paddingVertical: 9 }}
+      style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.medium }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-        <Text layout={{ flex: 1 }} fontSize={12} fontWeight="bold" color={scheme.onSurfaceVariant}>{title}</Text>
+        <Text layout={{ flex: 1 }} fontSize={13} fontWeight="bold" color={scheme.onSurface}>{title}</Text>
         <DisclosureIcon expanded={expanded} size={16} />
       </View>
-      <View layout={{ flexDirection: expanded ? 'column' : 'row', flexWrap: 'wrap', gap: 6 }}>
-        {items.map(({ text, icon }) => (
-          <View key={icon} layout={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-            <View layout={{ width: 26, height: 26, justifyContent: 'center', alignItems: 'center' }}
-              style={{ background: scheme.secondaryContainer, cornerRadius: 9 }}>
-              <Icon name={icon} size={16} color={scheme.onSecondaryContainer} />
-            </View>
-            {expanded && <Text layout={{ flexShrink: 1 }} fontSize={13} color={scheme.onSurface}>{text}</Text>}
+      <View layout={{ flexDirection: expanded ? 'column' : 'row', flexWrap: 'wrap', alignItems: 'flex-start', gap: 6 }}>
+        {(expanded ? items : items.slice(0, 2)).map(({ text, icon }) => (
+          <View key={icon} layout={{ flexDirection: 'row', gap: 6, minHeight: 24, alignItems: 'center', maxWidth: '100%' }}>
+            <Icon name={icon} size={16} color={scheme.primary} />
+            <Text layout={{ flexShrink: 1 }} fontSize={12} color={scheme.onSurfaceVariant}>{text}</Text>
           </View>
         ))}
+        {!expanded && items.length > 2 && (
+          <Text fontSize={12} lineHeight={24} fontWeight="bold" color={scheme.primary}>{more(items.length - 2)}</Text>
+        )}
       </View>
     </Pressable>
   );
@@ -65,25 +65,45 @@ function railTimetableVersion() {
   return status.phase === 'ready' ? status.version ?? '' : undefined;
 }
 
-export function TrainAmenities({ leg, agency, specs }: {
-  leg: Leg; agency?: string; specs: VehicleSpecs | null | undefined;
+export function TrainAmenities({ leg, agency, specs, compact = false }: {
+  leg: Leg; agency?: string; specs?: VehicleSpecs | null; compact?: boolean;
 }) {
   const s = useStrings().railAmenities;
+  const [deferLoad, setDeferLoad] = useState(compact);
+  useEffect(() => {
+    if (!compact) return;
+    const timer = setTimeout(() => setDeferLoad(false), 420);
+    return () => clearTimeout(timer);
+  }, [compact]);
   const timetableVersion = useSyncExternalStore(subscribeNationalTimetable, railTimetableVersion);
   const { amenities } = useRailAmenities({
     tripId: leg.tripId, agency, trainNumber: leg.trainNumber, line: leg.line, trainName: leg.trainName,
-    timetableVersion,
+    timetableVersion, deferLoad,
   });
   const keys = selectRailAmenitiesForStrip(amenities?.keys ?? leg.amenities ?? [], specs);
   const counts = amenities?.counts ?? leg.amenityCounts;
   const items = keys.map(key => ({ icon: railIcons[key], text: s[key](counts?.[key]) }));
-  return <Amenities title={s.title} label={s.a11y(items.map(item => item.text).join(', '))} items={items} />;
+  if (!items.length) return null;
+  if (compact) {
+    return (
+      <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingTop: 1 }}>
+        {leg.line && <Text fontSize={11.5} fontWeight="bold" color={scheme.onSurfaceVariant}>{leg.line}</Text>}
+        {items.slice(0, 2).map(({ icon, text }) => (
+          <View key={icon} layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <Icon name={icon} size={15} color={scheme.primary} />
+            <Text fontSize={11.5} color={scheme.onSurfaceVariant}>{text}</Text>
+          </View>
+        ))}
+        {items.length > 2 && <Text fontSize={11.5} color={scheme.onSurfaceVariant}>{s.more(items.length - 2)}</Text>}
+      </View>
+    );
+  }
+  return <Amenities title={s.title} label={s.a11y(items.map(item => item.text).join(', '))} items={items} more={s.more} />;
 }
 
 export function TrainArrival({ leg, stops }: { leg: Leg; stops: LegStop[] }) {
   const s = useStrings();
   const timetableVersion = useSyncExternalStore(subscribeNationalTimetable, railTimetableVersion);
-  const [arrival, setArrival] = useState<LegStop>();
   const [side, setSide] = useState<DoorSide | null>(null);
   const legRef = useRef(leg);
   legRef.current = leg;
@@ -91,7 +111,6 @@ export function TrainArrival({ leg, stops }: { leg: Leg; stops: LegStop[] }) {
 
   useEffect(() => {
     let active = true;
-    setArrival(undefined);
     setSide(null);
     void (async () => {
       const currentLeg = legRef.current;
@@ -111,7 +130,6 @@ export function TrainArrival({ leg, stops }: { leg: Leg; stops: LegStop[] }) {
       }
       if (!active || !last || segment.start >= segment.end ||
         (last.stopId !== toStopId && normalizeName(last.name) !== normalizeName(toStop))) return;
-      setArrival(last);
       const track = await ensureTrainTrack(currentLeg, currentStops, segment);
       if (!active) return;
       const result = await loadTrainDoorSide({
@@ -123,26 +141,16 @@ export function TrainArrival({ leg, stops }: { leg: Leg; stops: LegStop[] }) {
     return () => { active = false; };
   }, [stops, tripId, mode, line, fromStop, toStop, fromStopId, toStopId, toLat, toLon, timetableVersion]);
 
-  const platform = arrival?.platform || arrival?.track
-    ? formatPlatformLabel(s, arrival.platform, mode, toStop, arrival.track)
-    : null;
-  if (!platform && !side) return null;
-  return (
-    <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 }}>
-      {platform && (
-        <View layout={{ paddingHorizontal: 8, paddingVertical: 3 }}
-          style={{ background: scheme.secondaryContainer, cornerRadius: 8 }}>
-          <Text fontSize={11.5} fontWeight="bold" color={scheme.onSecondaryContainer}>{platform}</Text>
-        </View>
-      )}
-      {side && <Text fontSize={12} color={scheme.onSurfaceVariant}>{side === 'left' ? s.doorSide.left : s.doorSide.right}</Text>}
-    </View>
-  );
+  return side ? <Text fontSize={12} color={scheme.onSurfaceVariant}>
+    {side === 'left' ? s.doorSide.left : s.doorSide.right}
+  </Text> : null;
 }
 
-export function StationAmenities({ leg }: { leg: Leg }) {
+export function StationAmenities({ leg, boarding = false }: { leg: Leg; boarding?: boolean }) {
   const s = useStrings().stationAmenities;
-  const { toStopId: id, toLat: lat, toLon: lon } = leg;
+  const id = boarding ? leg.fromStopId : leg.toStopId;
+  const lat = boarding ? leg.fromLat : leg.toLat;
+  const lon = boarding ? leg.fromLon : leg.toLon;
   const [keys, setKeys] = useState(() => getCachedStationAmenities(id, lat, lon));
   useEffect(() => {
     let active = true;
@@ -155,7 +163,8 @@ export function StationAmenities({ leg }: { leg: Leg }) {
   }, [id, lat, lon]);
   if (!keys?.length) return null;
   const items = keys.map(key => ({ icon: stationIcons[key], text: s[key] }));
-  return <Amenities title={s.summary(keys.length)} label={s.a11y(items.map(item => item.text).join(', '))} items={items} />;
+  return <Amenities title={s.summary(keys.length)} label={s.a11y(items.map(item => item.text).join(', '))}
+    items={items} more={s.more} />;
 }
 
 export function RailDownload({ onReady }: { onReady?: () => void }) {

@@ -66,12 +66,10 @@ export async function acquireMapServer(): Promise<MapServerLease> {
 }
 
 /**
- * Czy trasa mieści się w pakiecie kafli miasta. Pakiet obejmuje tylko
- * obwiednię miasta: trasa międzyregionalna (np. Wrocław -> Warszawa)
- * wychodzi poza kafle, a serwer offline nie ma fallbacku na CDN - mapa
- * byłaby ciemna pustynią z kreską. Takie trasy idą na kafelki online.
+ * Nitro porównuje dostępność kafli offline przed ponownym użyciem podglądu.
+ * @public
  */
-function routeFitsOfflinePack(route: MapRoute | null, cityId?: CityId): boolean {
+export function routeFitsOfflinePack(route: MapRoute | null, cityId?: CityId): boolean {
   if (!route) return true;
   try {
     const bbox = getCity(cityId ?? getActiveCityIdSync()).tileBbox;

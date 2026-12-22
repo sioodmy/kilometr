@@ -153,7 +153,7 @@ export function sharedVehicle(
     cursor = departure;
     const arrival = minute(leg.arriveAt);
     cursor = arrival;
-    if (leg.mode === 'walk' || !leg.tripId || elapsed < departure - 300 || elapsed > arrival + 600)
+    if (leg.mode === 'walk' || leg.mode === 'bike' || !leg.tripId || elapsed < departure - 300 || elapsed > arrival + 600)
       continue;
     const vehicle = vehicles.find(
       (v) =>

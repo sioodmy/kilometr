@@ -165,7 +165,7 @@ function readPlace(v: unknown): SavedPlace | null {
 // Pełna lista trybów z LegMode. Brak wpisu po cichu gubił nogę przy
 // przywracaniu zapisanej trasy: 'train' i 'cable' wpadły przy pociągach
 // i Polince, 'trolleybus' i 'subway' przy GZM (Tychy) i metrze Warszawy.
-const LEG_MODES: readonly string[] = ['tram', 'bus', 'train', 'cable', 'trolleybus', 'subway', 'walk'];
+const LEG_MODES: readonly string[] = ['tram', 'bus', 'train', 'cable', 'trolleybus', 'subway', 'bike', 'walk'];
 
 function readLeg(v: unknown): Leg | null {
   if (!isRecord(v)) return null;

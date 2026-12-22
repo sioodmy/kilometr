@@ -9,12 +9,12 @@ import {
   type AndroidBackTransition,
 } from 'nitro-ui-navigation';
 import { Text, View } from 'nitro-ui-renderer';
-import { LANGUAGE_OPTIONS } from '../../src/i18n/locale';
 import { PRIVACY_CONTACT_URL, PRIVACY_SECTIONS } from '../../src/privacy';
 import { loadActiveCity, useActiveCityId } from '../../src/services/cityStore';
 import { getDataStatus, subscribeDataStatus } from '../../src/services/dataManager';
 import { hasSeenOnboarding } from '../../src/services/onboarding';
-import { ensureNationalTimetable } from '../../src/services/nationalTimetable';
+import { ensureNationalTimetable, getNationalTimetableState, subscribeNationalTimetable, type NationalTimetableState } from '../../src/services/nationalTimetable';
+import { getOfflineMapState, type OfflineMapState } from '../../src/services/offlineMap';
 import { AppState } from './platform/runtime';
 import { loadSettings, useRoutingSettings } from '../../src/services/settings';
 import { loadNotificationPreferences, useNotificationPreferences } from '../../src/services/notifications/preferences';
@@ -34,7 +34,7 @@ import {
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
 import { setupNotifications } from '../../src/services/notifications/setup';
 import { restoreTrackedTrip, startTrackedTripListener, stopTracking } from '../../src/services/notifications/tripMonitor';
-import { getThemePresets, getWallpaperScheme, hasWallpaperColors, initTheme, setThemeSetting, THEME_SEEDS, useThemeSetting } from '../../src/theme/personalization';
+import { initTheme, useThemeSetting } from '../../src/theme/personalization';
 import { sharedTripPath } from '../../src/sharing/links';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
@@ -42,7 +42,7 @@ import { DataSources } from './DataSources';
 import { Card, CardTitle, Divider, IconWell, ToggleRow } from './Controls';
 import { Icon } from './icons';
 import { Action, Page, Pressable } from './layout';
-import { initializeLocale, selectLocale, useSelectedLocale, useStrings } from './locale';
+import { initializeLocale, useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute, type Routes } from './navigation';
 import { CityPicker, OnboardingPermissions, Welcome } from './Onboarding';
 import { ConnectionDetails, Connections, Planner, PlannerSearch, SavedTrips } from './Planner';
@@ -60,7 +60,8 @@ import { NativeRoute } from './NativeRoute';
 import { Backup } from './Backup';
 import { RailTicket } from './RailTicket';
 import { TravelStats } from './TravelStats';
-import { SettingsGroup, SupportCard } from './SettingsVisuals';
+import { LanguagePillStrip, SettingsGroup, SupportCard, ThemeSwatchStrip } from './SettingsVisuals';
+import { AnimatedSegment } from './Motion';
 import { ScreenHeader } from './ConnectionVisuals';
 
 type LinkError = Routes['LinkError'];
@@ -70,7 +71,6 @@ const slideBackTransition: AndroidBackTransition = ({ progress, completion, swip
   const direction = swipeEdge === AndroidBackSwipeEdge.Left ? 1 : -1;
   const eased = 1 - (1 - progress) ** 3;
   const maxY = height * 0.055 * eased;
-  const reveal = Math.min(1, eased * 0.45 + completion * 0.55);
   return {
     outgoing: {
       scale: 1 - 0.1 * eased - 0.04 * completion,
@@ -79,11 +79,7 @@ const slideBackTransition: AndroidBackTransition = ({ progress, completion, swip
       cornerRadius: 28 * Math.min(1, eased * 1.4),
       opacity: 1 - completion * 0.95,
     },
-    incoming: {
-      scale: 0.97 + 0.03 * reveal,
-      translateX: -direction * width * 0.04 * (1 - reveal),
-      opacity: 0.78 + 0.22 * reveal,
-    },
+    incoming: { scale: 1, translateX: 0, opacity: 1 },
   };
 };
 
@@ -98,58 +94,124 @@ function Settings() {
   const s = useStrings();
   const navigation = useKilometrNavigation();
   const city = useActiveCityId();
-  const setting = useSelectedLocale();
-  const theme = useThemeSetting();
-  const { settings } = useRoutingSettings();
-  const language = LANGUAGE_OPTIONS.find((option) => option.value === setting)?.label ?? 'langSystem';
-  const pace = { slow: s.settings.paceSlow, normal: s.settings.paceNormal, fast: s.settings.paceFast };
+  useThemeSetting();
+  const { settings, update } = useRoutingSettings();
   const open = useOpenLink();
   const dataStatus = useSyncExternalStore(subscribeDataStatus, getDataStatus);
+  const [railState, setRailState] = useState<NationalTimetableState>(getNationalTimetableState());
+  const [mapState, setMapState] = useState<OfflineMapState | null>(null);
+  const [themeError, setThemeError] = useState(false);
+
+  useEffect(() => subscribeNationalTimetable(setRailState), []);
+  useEffect(() => {
+    let active = true;
+    void getOfflineMapState(city).then((next) => { if (active) setMapState(next); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [city]);
+
   const offlineDetail = dataStatus.state === 'ready' ? s.settings.dataReady(dataStatus.stops, dataStatus.trips)
     : dataStatus.state === 'error' ? s.settings.dataError(dataStatus.message)
       : dataStatus.state === 'downloading' ? s.settings.dataDownloading(Math.round(dataStatus.progress * 100))
         : dataStatus.state === 'importing' ? s.settings.dataStep(dataStatus.step, Math.round(dataStatus.progress * 100))
           : s.settings.dataEmpty;
 
+  const readiness = [
+    { label: s.settings.offlineTimetableShort, ready: dataStatus.state === 'ready' },
+    { label: s.settings.offlineMapShort, ready: mapState === 'ready' },
+    { label: s.settings.offlineRailShort, ready: railState.phase === 'ready' },
+  ];
+
   return (
-    <View layout={{ flex: 1 }}>
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <ScreenHeader plain title={s.settings.title} back={navigation.goBack} />
-      <Page>
-        <Pressable label={`${s.city.name(city)}, ${s.city.changeAction}`}
-          onPress={() => navigation.push('City', { onboarding: false })}
-          layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 24, minHeight: 64 }}
-          style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge }}>
-          <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-            style={{ background: scheme.primaryContainer, cornerRadius: shape.medium }}>
-            <Icon name="place" size={22} color={scheme.primary} />
+      <Page horizontal={14} gap={12}>
+        <View style={{ background: scheme.surfaceContainerLow, cornerRadius: 24, cornerCurve: 'continuous' }}>
+          <Pressable label={`${s.city.name(city)}, ${s.city.changeAction}`}
+            onPress={() => navigation.push('City', { onboarding: false })}
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 14, minHeight: 68 }}>
+            <View layout={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+              style={{ background: scheme.primaryContainer, cornerRadius: 14, cornerCurve: 'continuous' }}>
+              <Icon name="location-on" size={21} color={scheme.onPrimaryContainer} />
+            </View>
+            <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
+              <Text fontSize={20} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>{s.city.name(city)}</Text>
+              <Text fontSize={12.5} color={scheme.onSurfaceVariant} numberOfLines={1}>{s.city.operatorShort(city)}</Text>
+            </View>
+            <View layout={{ paddingHorizontal: 12, paddingVertical: 7 }}
+              style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
+              <Text fontSize={type.labelMedium.fontSize} fontWeight="bold" color={scheme.onSecondaryContainer}>
+                {s.city.changeAction}
+              </Text>
+            </View>
+          </Pressable>
+          <View layout={{ height: 0.5, marginHorizontal: 16 }}
+            style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
+          <Pressable label={s.settings.offlineTitle} onPress={() => navigation.push('Timetable')}
+            layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10, minHeight: 48, gap: 8 }}>
+            {readiness.map((item) => (
+              <View key={item.label} layout={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+                <Icon name={item.ready ? 'check-circle' : 'download'} size={15}
+                  color={item.ready ? scheme.success : scheme.onSurfaceVariant} />
+                <Text fontSize={12} fontWeight="semibold" numberOfLines={1}
+                  color={item.ready ? scheme.onSurface : scheme.onSurfaceVariant}>
+                  {item.label}
+                </Text>
+              </View>
+            ))}
+          </Pressable>
+        </View>
+
+        <View layout={{ padding: 16, gap: 12 }}
+          style={{ background: scheme.surfaceContainerLow, cornerRadius: 24, cornerCurve: 'continuous' }}>
+          <View layout={{ gap: 6 }}>
+            <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>
+              {s.personalization.colors}
+            </Text>
+            <ThemeSwatchStrip onError={setThemeError} />
+            {themeError && <Text fontSize={type.bodySmall.fontSize} color={scheme.error}>{s.personalization.saveError}</Text>}
           </View>
-          <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text fontSize={type.bodySmall.fontSize} color={scheme.primary}>{s.city.section}</Text>
-            <Text fontSize={type.headlineSmall.fontSize} fontWeight="medium" color={scheme.onSurface}>{s.city.name(city)}</Text>
-            <Text fontSize={type.bodySmall.fontSize} lineHeight={16} color={scheme.onSurfaceVariant}>{s.city.feeds(city)}</Text>
+          <Divider />
+          <View layout={{ gap: 8 }}>
+            <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>
+              {s.settings.speedTitle}
+            </Text>
+            <AnimatedSegment<'slow' | 'normal' | 'fast'>
+              value={settings.walkPace}
+              compact
+              onChange={(walkPace) => { void update({ walkPace }); }}
+              options={[
+                { value: 'slow', label: s.settings.paceSlow },
+                { value: 'normal', label: s.settings.paceNormal },
+                { value: 'fast', label: s.settings.paceFast },
+              ]}
+            />
           </View>
-          <Icon name="chevron-right" size={22} color={scheme.primary} />
-        </Pressable>
-        {Platform.OS !== 'ios' && (
-          <SupportCard title={s.settings.supportTitle} detail={s.settings.supportHint}
-            onPress={() => open('https://buycoffee.to/sioodmy', { title: s.settings.supportTitle, message: s.dataSources.openErrorBody })} />
-        )}
+          <Divider />
+          <View layout={{ gap: 8 }}>
+            <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>
+              {s.settings.languageShort}
+            </Text>
+            <LanguagePillStrip />
+          </View>
+        </View>
+
         <SettingsGroup rows={[
-          { icon: 'navigation', title: s.settings.planningTitle, detail: s.settings.planningSummary(pace[settings.walkPace]),
-            onPress: () => navigation.push('RoutingSettings') },
+          { icon: 'navigation', title: s.settings.planningTitle, onPress: () => navigation.push('RoutingSettings') },
+          { icon: 'download', title: s.settings.offlineTitle, detail: offlineDetail, onPress: () => navigation.push('Timetable') },
           { icon: 'notifications-active', title: s.notificationPrefs.title, detail: s.settings.notificationsSummary,
             onPress: () => navigation.push('Notifications') },
-          { icon: 'tune', title: s.settings.sectionApp, detail: s.settings.appSummary(s.settings[language], s.personalization[theme]),
-            onPress: () => navigation.push('AppSettings') },
         ]} />
         <SettingsGroup rows={[
-          { icon: 'download', title: s.settings.offlineTitle, detail: offlineDetail, onPress: () => navigation.push('Timetable') },
           { icon: 'backup', title: s.settings.backupTitle, detail: s.settings.backupSummary, onPress: () => navigation.push('TravelStats') },
-          { icon: 'account-balance', title: s.dataSources.title, detail: `${s.dataSources.menuDetail} · ${s.city.portal(city)}`,
+          { icon: 'account-balance', title: s.dataSources.title, detail: s.city.portal(city),
             onPress: () => navigation.push('DataSources') },
           { icon: 'verified-user', title: s.landing.privacy.linkLabel, detail: s.landing.privacy.locationTitle,
             onPress: () => navigation.push('Privacy') },
         ]} />
+        {Platform.OS !== 'ios' && (
+          <SupportCard title={s.settings.supportTitle} detail={s.settings.supportHint}
+            onPress={() => open('https://buycoffee.to/sioodmy', { title: s.settings.supportTitle, message: s.dataSources.openErrorBody })} />
+        )}
       </Page>
     </View>
   );
@@ -207,14 +269,14 @@ function Notifications() {
           onChange={(next) => { void toggle((value) => ({ trackingEnabled: value }), next).catch(console.error); }} />
         {nativeTracking ? (
           <View layout={{ padding: 10 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.medium }}>
-            <ToggleRow icon="sensors" title={liveTitle} hint={liveHint}
+            <ToggleRow icon="navigation" title={liveTitle} hint={liveHint}
               value={preferences.liveProgressEnabled}
               disabled={!supported || !preferences.trackingEnabled}
               onChange={(next) => { void toggle((value) => ({ liveProgressEnabled: value }), next).catch(console.error); }} />
           </View>
         ) : (
           <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10 }}>
-            <IconWell icon="sensors" background={scheme.surfaceContainerHigh} color={scheme.onSurfaceVariant} />
+            <IconWell icon="navigation" background={scheme.surfaceContainerHigh} color={scheme.onSurfaceVariant} />
             <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
               <Text fontSize={type.bodyLarge.fontSize} fontWeight="medium" color={scheme.onSurface}>{liveTitle}</Text>
               <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{s.liveHintBasic}</Text>
@@ -250,86 +312,25 @@ function TripLocation() {
 
 function AppSettings() {
   const s = useStrings();
-  const setting = useSelectedLocale();
-  const theme = useThemeSetting();
-  const presets = getThemePresets();
-  const wallpaper = getWallpaperScheme();
+  useThemeSetting();
   const [error, setError] = useState(false);
   const nav = useKilometrNavigation();
-  async function choose(next: Parameters<typeof setThemeSetting>[0]) {
-    if (next === theme) return;
-    setError(false);
-    try {
-      await setThemeSetting(next);
-    } catch {
-      setError(true);
-    }
-  }
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <ScreenHeader plain title={s.settings.sectionApp} back={nav.goBack} />
-    <Page horizontal={16} gap={14}>
-      <Card gap={16}>
-        <Text fontSize={type.titleMedium.fontSize} fontWeight="semibold" color={scheme.onSurface}>{s.personalization.colors}</Text>
-        {Platform.OS !== 'ios' && (
-          <Pressable label={s.personalization.system} selected={theme === 'system'} haptic="selection"
-            onPress={() => { void choose('system'); }}
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, minHeight: 64, borderWidth: 2 }}
-            style={{ background: theme === 'system' ? scheme.primaryContainer : scheme.surfaceContainer,
-              borderColor: theme === 'system' ? scheme.primary : 'transparent', cornerRadius: shape.medium }}>
-            <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}
-              style={{ background: wallpaper.primaryContainer, cornerRadius: 18 }}>
-              <Icon name="wallpaper" size={22} color={wallpaper.onPrimaryContainer} />
-            </View>
-            <View layout={{ flex: 1, minWidth: 0, gap: 4 }}>
-              <Text fontSize={type.bodyLarge.fontSize} color={theme === 'system' ? scheme.onPrimaryContainer : scheme.onSurface}>
-                {s.personalization.system}
-              </Text>
-              <Text fontSize={type.bodySmall.fontSize} lineHeight={18}
-                color={theme === 'system' ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
-                {hasWallpaperColors() ? s.personalization.systemDescription : s.personalization.wallpaperUnavailable}
-              </Text>
-            </View>
-            {theme === 'system' && <Icon name="check" size={20} color={scheme.primary} />}
-          </Pressable>
-        )}
-        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-          {(Object.keys(presets) as (keyof typeof THEME_SEEDS)[]).map((preset) => {
-            const active = theme === preset;
-            return (
-              <Pressable key={preset} label={s.personalization[preset]} selected={active} haptic="selection"
-                onPress={() => { void choose(preset); }}
-                layout={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderWidth: 2 }}
-                style={{ borderColor: active ? scheme.primary : 'transparent', cornerRadius: 23 }}>
-                <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center' }}
-                  style={{ background: presets[preset].primary, cornerRadius: 18 }}>
-                  {active && <Icon name="check" size={20} color={presets[preset].onPrimary} />}
-                </View>
-              </Pressable>
-            );
-          })}
-        </View>
-        {error && <Text fontSize={type.bodyMedium.fontSize} color={scheme.error}>{s.personalization.saveError}</Text>}
-      </Card>
-      <Card gap={12}>
-        <CardTitle>{s.settings.langTitle}</CardTitle>
-        <View layout={{ gap: 8 }}>
-          {LANGUAGE_OPTIONS.map((option) => {
-            const active = option.value === setting;
-            return (
-              <Pressable key={option.value} label={s.settings[option.label]} selected={active} haptic="selection"
-                onPress={() => { if (!active) void selectLocale(option.value); }}
-                layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingHorizontal: 16, paddingVertical: 14 }}
-                style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: shape.medium }}>
-                <Text fontSize={type.bodyLarge.fontSize} fontWeight={active ? 'bold' : 'regular'} layout={{ flex: 1 }}
-                  color={active ? scheme.onPrimaryContainer : scheme.onSurface}>{s.settings[option.label]}</Text>
-                {active && <Icon name="check" size={20} color={scheme.onPrimaryContainer} />}
-              </Pressable>
-            );
-          })}
-        </View>
-      </Card>
-    </Page>
+      <Page horizontal={16} gap={14}>
+        <Card gap={14}>
+          <Text fontSize={type.titleMedium.fontSize} fontWeight="semibold" color={scheme.onSurface}>
+            {s.personalization.colors}
+          </Text>
+          <ThemeSwatchStrip onError={setError} />
+          {error && <Text fontSize={type.bodyMedium.fontSize} color={scheme.error}>{s.personalization.saveError}</Text>}
+        </Card>
+        <Card gap={12}>
+          <CardTitle>{s.settings.langTitle}</CardTitle>
+          <LanguagePillStrip />
+        </Card>
+      </Page>
     </View>
   );
 }
@@ -478,7 +479,9 @@ export function App() {
         <Stack.Screen name="OnboardingPermissions" component={OnboardingPermissions} options={{ headerShown: false }} />
         <Stack.Screen name="Planner" component={Planner} options={{ headerShown: false }} />
         <Stack.Screen name="PlannerSearch" component={PlannerSearch} options={{ headerShown: false, presentation: 'modal' }} />
-        <Stack.Screen name="Connections" component={Connections} options={{ headerShown: false }} />
+        <Stack.Screen name="Connections" component={Connections} options={({ route }) => ({
+          headerShown: false, sharedElementId: route.params.sharedHeaderId,
+        })} />
         <Stack.Screen name="Connection" component={ConnectionDetails} options={({ route }) => ({
           headerShown: false, sharedElementId: route.params.sharedId,
         })} />
@@ -504,11 +507,17 @@ export function App() {
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [route.params.fullscreen ? 1 : 0.77],
           sheetGrabberVisible: false, sheetCornerRadius: route.params.fullscreen ? 0 : 28,
         })} />
-        <Stack.Screen name="News" component={News} options={{ headerShown: false }} />
+        <Stack.Screen name="News" component={News} options={({ route }) => ({
+          headerShown: false, sharedElementId: route.params?.sharedId,
+        })} />
         <Stack.Screen name="Article" component={Article} options={{ headerShown: false }} />
-        <Stack.Screen name="TripMap" component={TripMap} options={{ headerShown: false }} />
+        <Stack.Screen name="TripMap" component={TripMap} options={({ route }) => ({
+          headerShown: false, sharedElementId: route.params.sharedId,
+        })} />
         <Stack.Screen name="Guide" component={Guide} options={{ headerShown: false }} />
-        <Stack.Screen name="LiveMap" component={LiveMap} options={{ headerShown: false }} />
+        <Stack.Screen name="LiveMap" component={LiveMap} options={({ route }) => ({
+          headerShown: false, sharedElementId: route.params?.sharedId,
+        })} />
         <Stack.Screen name="Shared" component={SharedJourney} options={{ headerShown: false }} />
         <Stack.Screen name="NativeRoute" component={NativeRoute} options={{ title: s.routes.title }} />
         <Stack.Screen name="Settings" component={Settings} options={{ headerShown: false }} />

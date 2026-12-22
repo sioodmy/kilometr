@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { ShareSheet } from './ShareSheet';
-import { Text, View } from 'nitro-ui-renderer';
+import { Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getLocaleSync } from '../../src/i18n/locale';
 import { setActiveCityId } from '../../src/services/cityStore';
 import { ensureActiveCityTimetable } from '../../src/services/dataManager';
@@ -9,38 +9,64 @@ import { useSharedJourney } from '../../src/sharing/useSharedJourney';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
-import { Action, IconButton, Page } from './layout';
+import { Action, IconButton, Page, Pressable } from './layout';
+import { Button, Card } from './Controls';
 import { useStrings } from './locale';
-import { ConnectionSummary, LegCard, ScreenHeader } from './ConnectionVisuals';
-import { RouteMapSurface } from './Maps';
+import { JourneyStripPreview, LegCard, ScreenHeader } from './ConnectionVisuals';
+import { RouteMapHero } from './Maps';
 import { TripTracking } from './TripTracking';
 import { Icon } from './icons';
+import { KineticRail } from './Motion';
+import { formatStopTitle } from './textFormat';
 
 export function SharedJourney() {
   const { params } = useKilometrRoute<'Shared'>();
   const nav = useKilometrNavigation();
   const s = useStrings();
-  const { base, journey, connection, sameCity, now, loading, failed, retry } = useSharedJourney(params.token);
+  const insets = useSafeAreaInsets();
+  const { base, journey, connection, match, sameCity, now, loading, failed, retry } = useSharedJourney(params.token);
   const [sharing, setSharing] = useState(false);
   const [switching, setSwitching] = useState(false);
+  const openMap = useCallback((stageId?: string) => {
+    if (connection) nav.push('TripMap', { connection, stageId });
+  }, [connection, nav]);
+
   if (!journey || !connection) {
     return (
       <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-        <ScreenHeader title={s.share.pageTitle} back={nav.goBack} />
-        <Page>
-          <View layout={{ padding: 18, gap: 12 }}
-            style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
-            <Icon name="link-off" size={26} color={scheme.primary} />
-            <Text fontSize={type.titleLarge.fontSize} fontWeight="bold" color={scheme.onSurface}>{s.share.invalidTitle}</Text>
-            <Text color={scheme.onSurfaceVariant}>{s.share.invalidBody}</Text>
-            <Action icon="arrow-back" title={s.map.backA11y} onPress={nav.goBack} />
-          </View>
+        <ScreenHeader plain title={s.share.pageTitle} back={nav.goBack} />
+        <Page horizontal={16} gap={14}>
+          <Card gap={14} padding={22} elevated>
+            <View layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
+              style={{ background: scheme.primaryContainer, cornerRadius: 16, cornerCurve: 'continuous' }}>
+              <Icon name="link-off" size={24} color={scheme.onPrimaryContainer} />
+            </View>
+            <View layout={{ gap: 4 }}>
+              <Text fontSize={type.titleLarge.fontSize} fontWeight="bold" color={scheme.onSurface}>
+                {s.share.invalidTitle}
+              </Text>
+              <Text fontSize={14} lineHeight={20} color={scheme.onSurfaceVariant}>{s.share.invalidBody}</Text>
+            </View>
+            <Button variant="filled" icon="arrow-back" title={s.map.backA11y} onPress={nav.goBack} />
+          </Card>
         </Page>
       </View>
     );
   }
 
-  const ended = sharedJourneySeconds(journey.date, now) >= (connection.arrivalSec ?? journey.arrival * 60);
+  const nowSec = sharedJourneySeconds(journey.date, now);
+  const startSec = connection.departureSec || journey.departure * 60;
+  const endSec = connection.arrivalSec ?? journey.arrival * 60;
+  const totalSec = Math.max(60, endSec - startSec);
+  const ended = nowSec >= endSec;
+  const inProgress = nowSec >= startSec && !ended;
+  const progress = ended ? 1 : inProgress ? Math.max(0.04, Math.min(1, (nowSec - startSec) / totalSec)) : 0;
+  const statusLabel = ended ? s.share.finished : inProgress ? s.share.inProgress : s.share.upcoming;
+  const statusColor = ended ? scheme.onSurfaceVariant : inProgress ? scheme.primary : scheme.onSurfaceVariant;
+  const etaMin = Math.max(0, Math.ceil((endSec - nowSec) / 60));
+  const depMin = Math.max(0, Math.ceil((startSec - nowSec) / 60));
+  const timingNote = ended ? '' : inProgress ? s.share.etaInMin(etaMin) : s.share.departsInMin(depMin);
+
   let formattedDate = '';
   try {
     formattedDate = new Intl.DateTimeFormat(getLocaleSync(), {
@@ -49,35 +75,125 @@ export function SharedJourney() {
   } catch {
     formattedDate = journey.date;
   }
+
+  const contextChip = `${s.city.name(journey.city)} · ${formattedDate}`;
+  const shareAction = (
+    <IconButton grouped icon="share" label={s.share.share} onPress={() => setSharing(true)} />
+  );
+
+  const progressCard = (
+    <View layout={{ padding: 16, gap: 11 }}
+      style={{ background: scheme.surfaceContainer, cornerRadius: 24, cornerCurve: 'continuous' }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <Text fontSize={13} fontWeight="bold" color={statusColor}>{statusLabel}</Text>
+        {timingNote ? (
+          <Text fontSize={13} fontWeight="semibold" color={inProgress ? scheme.primary : scheme.onSurfaceVariant}>
+            {timingNote}
+          </Text>
+        ) : null}
+      </View>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <Text fontSize={28} lineHeight={32} fontWeight="bold" color={scheme.onSurface}>
+          {`${connection.departAt} → ${connection.arriveAt}`}
+        </Text>
+        <View layout={{ paddingHorizontal: 10, paddingVertical: 4 }}
+          style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+          <Text fontSize={13} fontWeight="bold" color={scheme.onSurface}>
+            {s.common.durMin(connection.durationMin)}
+          </Text>
+        </View>
+      </View>
+      <Text fontSize={13} numberOfLines={1} color={scheme.onSurfaceVariant}>
+        {`${formatStopTitle(connection.fromTitle)} → ${formatStopTitle(connection.toTitle)}`}
+      </Text>
+      <View layout={{ height: 6, overflow: 'hidden' }}
+        style={{ background: scheme.surfaceContainerHighest, cornerRadius: 3 }}>
+        <View layout={{ height: 6, width: `${Math.round(progress * 100)}%` }}
+          style={{ background: ended ? scheme.outline : scheme.primary, cornerRadius: 3 }} />
+      </View>
+      <JourneyStripPreview connection={connection} />
+      <Text fontSize={12} color={match ? scheme.success : scheme.onSurfaceVariant}>
+        {match ? s.share.vehicleLive : s.share.noVehicle}
+      </Text>
+    </View>
+  );
+
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader title={s.share.pageTitle} subtitle={`${s.city.name(journey.city)} · ${formattedDate}`} back={nav.goBack}>
-        <IconButton icon="share" label={s.share.share} onPress={() => setSharing(true)} />
-      </ScreenHeader>
-      <Page horizontal={14}>
-        <ConnectionSummary connection={connection} />
-        {!sameCity ? (
-          <Action icon="explore" title={s.share.switchCity(s.city.name(journey.city))}
-            detail={s.share.switchCityHint} selected disabled={switching} onPress={() => {
-              setSwitching(true);
-              void setActiveCityId(journey.city).then(() => ensureActiveCityTimetable({ checkUpdates: false }))
-                .catch(() => undefined).finally(() => setSwitching(false));
-            }} />
-        ) : (
-          <>
-            {ended ? <Text color={scheme.onSurfaceVariant}>{s.share.finished}</Text> : <TripTracking connection={connection} shared />}
-            <View layout={{ overflow: 'hidden', gap: 5 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge }}>
-              <RouteMapSurface connection={base ?? connection} preview />
-              <Action icon="open-in-full" title={s.share.fullscreenMap} onPress={() => nav.push('TripMap', { connection })} />
+      {sameCity ? (
+        <Page horizontal={0} gap={0} top={0} bottom={88 + insets.bottom}>
+          <RouteMapHero connection={base ?? connection} onBack={nav.goBack} onOpenMap={openMap}
+            actions={shareAction} centerChip={contextChip} />
+          <View layout={{ paddingHorizontal: 14, paddingTop: 12, gap: 12 }}>
+            {progressCard}
+            {loading && <KineticRail active height={2.5} />}
+            {failed && (
+              <Action icon="refresh" title={s.share.retry} detail={s.share.stopsUnavailable} onPress={retry} />
+            )}
+            <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}
+              layout={{ paddingHorizontal: 4 }}>{s.share.itinerary}</Text>
+            <View>
+              {connection.legs.map((leg, index) => (
+                <LegCard key={leg.id} leg={leg} legs={connection.legs} index={index} />
+              ))}
             </View>
-            <Text fontSize={type.titleLarge.fontSize} fontWeight="bold" color={scheme.onSurface}>{s.share.itinerary}</Text>
-            {loading && <Text color={scheme.onSurfaceVariant}>{s.share.loading}</Text>}
-            {failed && <Action icon="refresh" title={s.share.retry} detail={s.share.stopsUnavailable} onPress={retry} />}
-          </>
-        )}
-        {connection.legs.map((leg, index) => <LegCard key={leg.id} leg={leg} legs={connection.legs} index={index} />)}
-        <Action icon="alt-route" title={s.routeDetails.title} onPress={() => nav.push('Connection', { connection })} />
-      </Page>
+          </View>
+        </Page>
+      ) : (
+        <>
+          <ScreenHeader plain title={s.share.pageTitle} subtitle={contextChip} back={nav.goBack}>
+            {shareAction}
+          </ScreenHeader>
+          <Page horizontal={14} gap={12} bottom={28 + insets.bottom}>
+            <Card gap={10} padding={16} elevated>
+              <Text fontSize={15} fontWeight="bold" color={scheme.onSurface}>
+                {s.share.switchCity(s.city.name(journey.city))}
+              </Text>
+              <Text fontSize={13} lineHeight={18} color={scheme.onSurfaceVariant}>{s.share.switchCityHint}</Text>
+              <Button variant="filled" icon="explore" disabled={switching}
+                title={s.share.switchCity(s.city.name(journey.city))}
+                onPress={() => {
+                  setSwitching(true);
+                  void setActiveCityId(journey.city).then(() => ensureActiveCityTimetable({ checkUpdates: false }))
+                    .catch(() => undefined).finally(() => setSwitching(false));
+                }} />
+            </Card>
+            {progressCard}
+            <View>
+              {connection.legs.map((leg, index) => (
+                <LegCard key={leg.id} leg={leg} legs={connection.legs} index={index} />
+              ))}
+            </View>
+          </Page>
+        </>
+      )}
+
+      {sameCity && (() => {
+        const detailsButton = (
+          <Pressable label={s.routeDetails.title} onPress={() => nav.push('Connection', { connection })}
+            layout={{ minHeight: 52, paddingHorizontal: 18,
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }}
+            style={{
+              background: ended ? scheme.primary : scheme.surfaceContainerHigh,
+              cornerRadius: shape.full,
+            }}>
+            <Icon name="alt-route" size={19} color={ended ? scheme.onPrimary : scheme.onSurface} />
+            <Text fontSize={14.5} fontWeight="bold" color={ended ? scheme.onPrimary : scheme.onSurface}>
+              {s.routeDetails.title}
+            </Text>
+          </Pressable>
+        );
+        return (
+          <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0,
+            paddingTop: 10, paddingBottom: Math.max(insets.bottom, 12),
+            paddingLeft: insets.left + 16, paddingRight: insets.right + 16 }}
+            style={{ background: scheme.surface }}>
+            <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 0.5 }}
+              style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
+            {!ended ? <TripTracking connection={connection} shared bar trailing={detailsButton} /> : detailsButton}
+          </View>
+        );
+      })()}
       {sharing && <ShareSheet journey={journey} onClose={() => setSharing(false)} />}
     </View>
   );

@@ -1,23 +1,24 @@
 import type { LinePattern } from '../../src/services/lineTimetable';
 import { useNavigation, useRoute, type StackNavigationProp } from 'nitro-ui-navigation';
-import type { Connection, Leg, LegMode, RouteQuery, Suggestion } from '../../src/types/models';
+import type { Connection, Leg, LegMode, RouteQuery, SavedPlaceIcon, Suggestion } from '../../src/types/models';
 import type { MpkNewsItem } from '../../src/services/mpkNews';
+import type { LiveMapDisruptionMarker } from '../../src/services/liveMapDisruptions';
 import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
 
 export type Routes = {
   Welcome: undefined;
   City: { onboarding: boolean };
   OnboardingPermissions: undefined;
-  Planner: { destination?: Suggestion; selection?: PlannerSelection; openSearch?: number } | undefined;
+  Planner: { selection?: PlannerSelection; openSearch?: number } | undefined;
   PlannerSearch: { field: 'from' | 'to' };
-  Connections: RouteQuery;
+  Connections: RouteQuery & { sharedHeaderId?: string };
   Connection: { connection: Connection; options?: ConnectionGroupOption[]; sharedId?: string };
   DepartureAlarm: { connection: Connection };
   RailTicket: { connection: Connection };
   Timetable: undefined;
   SavedTrips: undefined;
   Places: undefined;
-  Place: { id?: string };
+  Place: { id?: string; preset?: { name: string; icon: SavedPlaceIcon } };
   Lines: undefined;
   Line: { routeId: string; line: string; leg?: Leg; vehicle?: Pick<Leg, 'mode' | 'tripId' | 'direction'> };
   TransferProtection: undefined;
@@ -25,11 +26,11 @@ export type Routes = {
     line: string; mode: LegMode; pattern: LinePattern; index: number; date: string;
     boarding?: number; alighting?: number; planned?: string; fullscreen?: boolean;
   };
-  News: undefined;
-  Article: { item: MpkNewsItem };
-  TripMap: { connection: Connection; stageId?: string };
+  News: { sharedId?: string } | undefined;
+  Article: { item: MpkNewsItem; fromMap?: boolean };
+  TripMap: { connection: Connection; stageId?: string; sharedId?: string };
   Guide: { connection: Connection };
-  LiveMap: { returnTo: 'routes' } | undefined;
+  LiveMap: { returnTo?: 'routes'; notice?: LiveMapDisruptionMarker; sharedId?: string } | undefined;
   Shared: { token: string };
   NativeRoute: { url: string };
   Settings: undefined;

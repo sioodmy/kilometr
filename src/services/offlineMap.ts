@@ -117,9 +117,25 @@ async function isTilePackValid(uri: string): Promise<boolean> {
   return (await inspectTilePack(uri)).state === 'ready';
 }
 
+const offlineStateCache = new Map<string, OfflineMapState>();
+
+/** Synchroniczny odczyt z pamięci, czy miasto ma gotową mapę offline (`null` = jeszcze niesprawdzone). */
+export function getCachedOfflineMapReady(cityId?: string): boolean | null {
+  if (Platform.OS === 'web') return false;
+  const id = getCity(cityId ?? getActiveCityIdSync()).id;
+  const cached = offlineStateCache.get(id);
+  return cached === undefined ? null : cached === 'ready';
+}
+
 /** Stan pakietu miasta: brak pliku, gotowy do mapy albo uszkodzony. */
 export async function getOfflineMapState(cityId?: string): Promise<OfflineMapState> {
-  return (await inspectTilePack(`${mapsUri()}${tilePackName(cityId)}`)).state;
+  if (Platform.OS === 'web') return 'missing';
+  const id = getCity(cityId ?? getActiveCityIdSync()).id;
+  const cached = offlineStateCache.get(id);
+  if (cached !== undefined) return cached;
+  const state = (await inspectTilePack(`${mapsUri()}${tilePackName(id)}`)).state;
+  offlineStateCache.set(id, state);
+  return state;
 }
 
 /** Czy zestaw mapy offline miasta jest już na telefonie i nadaje się do użycia. */
@@ -131,7 +147,10 @@ export async function hasOfflineMap(cityId?: string): Promise<boolean> {
 export async function getOfflineMapInfo(
   cityId?: string,
 ): Promise<{ state: OfflineMapState; bytes: number }> {
-  const { state, size } = await inspectTilePack(`${mapsUri()}${tilePackName(cityId)}`);
+  if (Platform.OS === 'web') return { state: 'missing', bytes: 0 };
+  const id = getCity(cityId ?? getActiveCityIdSync()).id;
+  const { state, size } = await inspectTilePack(`${mapsUri()}${tilePackName(id)}`);
+  offlineStateCache.set(id, state);
   return { state, bytes: state === 'missing' ? 0 : size };
 }
 
@@ -253,8 +272,12 @@ export async function downloadOfflineMap(
     `${root}${city.tilePack}`,
     isTilePackValid,
   );
-  if (outcome === 'invalid') return { ok: false, reason: 'invalid' };
+  if (outcome === 'invalid') {
+    offlineStateCache.set(city.id, 'invalid');
+    return { ok: false, reason: 'invalid' };
+  }
   if (outcome !== 'ok') return { ok: false, reason: 'fail' };
+  offlineStateCache.set(city.id, 'ready');
   await markMapDownloaded(city.id);
   report(1, s.settings.offlineMapStepDone);
   return { ok: true };
@@ -274,5 +297,6 @@ export async function deleteOfflineMap(cityId?: string): Promise<void> {
   } catch {
     // best-effort
   }
+  offlineStateCache.set(city.id, 'missing');
   if (state === 'invalid') await clearMapDownloadLimit(city.id);
 }

@@ -1408,8 +1408,8 @@ export const uk: Strings = {
     searchToA11y: (title: string) => `Знайти сполучення до: ${title}`,
     editPlaceHint: 'Натисни й утримуй, щоб редагувати місце.',
     title: 'Куди їдемо?',
-    newsA11y: 'Новини',
-    newsAlertA11y: 'Новини: нові ускладнення',
+    newsA11y: 'Оголошення про рух',
+    newsAlertA11y: 'Оголошення про рух, активні зміни',
     searchLabel: 'Куди їдеш?',
     searchA11y: 'Шукай адресу, зупинку або місце',
     startCustomA11y: (t: string) => `Початок маршруту: ${t}. Натисни, щоб змінити.`,
@@ -1551,6 +1551,13 @@ export const uk: Strings = {
     openErrorBody: 'Перевірте з’єднання і спробуйте ще раз.',
   },
   settings: {
+    offlineTimetableShort: 'Розклад',
+    offlineMapShort: 'Мапа',
+    offlineRailShort: 'Залізниця',
+    offlineReadyShort: 'Готово',
+    offlineMissingShort: 'Завантажити',
+    storageSummaryTitle: 'Локальне сховище',
+    languageShort: 'Мова',
     planningTitle: 'Планування подорожі',
     offlineTitle: 'Розклад і карти',
     notificationsSummary: 'Відстеження подорожі та сповіщення',
@@ -1799,6 +1806,8 @@ export const uk: Strings = {
       'У завантаженому розкладі немає потягів. Перевір оновлення вище, щоб увімкнути пересадки на потяги.',
     walkTitle: 'Макс. пішки',
     walkHintShort: 'Підхід на старт і від кінця до цілі.',
+    maxBikeTitle: 'Макс. велосипедом',
+    maxBikeHintShort: 'Ліміт для одного відрізка міським велосипедом.',
     speedTitle: 'Темп ходьби',
     paceSlow: 'Повільно',
     paceNormal: 'Звичайно',
@@ -1817,6 +1826,10 @@ export const uk: Strings = {
     langSystem: 'Системна',
   },
   onboarding: {
+    welcomeQuestion: 'Куди сьогодні\nїдемо?',
+    welcomeBody: 'Плануй поїздки міським транспортом і залізницею. Завантаж розклад, щоб планувати й офлайн.',
+    travelAssist: 'Допомога в дорозі',
+    optionalPermissions: 'Обидва дозволи необов’язкові. Їх можна надати пізніше.',
     stepCount: (n: number, total: number) => `${n} / ${total}`,
     intro: 'Розклади 132 міст. Працює й офлайн.',
     openSettings: 'Відкрити налаштування',
@@ -1920,9 +1933,25 @@ export const uk: Strings = {
     skipTimetable: 'Пропустити, розклад завантажу пізніше',
   },
   news: {
+    forLine: (line: string) => `Маршрут ${line}`,
+    sectionUrgent: 'Термінові зміни руху',
+    sectionPlanned: 'Заплановані зміни',
+    sectionEnded: 'Завершені',
+    noticeTitle: 'Оголошення',
+    cachedNotices: 'Не вдалося оновити. Показано збережені оголошення.',
+    unavailableTitle: 'Оголошення недоступні',
+    emptyCity: (city: string) => `Наразі немає оголошень для міста ${city}.`,
+    searchConnection: 'Знайти сполучення',
+    showAllNotices: 'Показати всі оголошення',
+    showOnLiveMap: 'Показати зміну руху на мапі',
+    allLinesChip: 'Усі лінії',
+    activeSummary: (n: number) =>
+      isOne(n) ? '1 активне ускладнення' : isFew(n) ? `${n} активні ускладнення` : `${n} активних ускладнень`,
+    detourCorridorTitle: 'Схема об’їзду',
+    skippedStopsShort: 'Пропущені',
     chip: 'Ускладнення',
-    fetchFail: 'Не вдалося завантажити новини. Перевір інтернет і спробуй знову.',
-    title: 'Новини',
+    fetchFail: 'Не вдалося завантажити оголошення. Перевір інтернет і спробуй знову.',
+    title: 'Оголошення про рух',
     sourceLoading: (feeds: string) => feeds,
     sourceEmpty: (combined: string) => combined,
     count: (n: number, urgent: number) => {
@@ -2078,6 +2107,8 @@ export const uk: Strings = {
     untitled: '(без назви)',
   },
   map: {
+    expandHeroA11y: 'Розгорнути або згорнути мапу',
+    focusApproachA11y: 'Показати під’їзд транспорту',
     title: 'Мапа маршруту',
     stagesTitle: 'Етапи подорожі',
     showWholeRoute: 'Увесь маршрут',
@@ -2102,6 +2133,8 @@ export const uk: Strings = {
     fitRouteA11y: 'Вмістити весь маршрут',
     myLocationA11y: 'Центрувати на моїй позиції',
     followVehicleA11y: 'Стежити за транспортом на карті',
+    layers: 'Шари карти',
+    approaching: 'Під’їзд до зупинки',
     togglePoiA11y: 'Показати або сховати POI',
     collapseDeckA11y: 'Згорнути панель етапів',
     expandDeckA11y: 'Розгорнути панель етапів',
@@ -2169,6 +2202,7 @@ export const uk: Strings = {
     downloadingPlain: 'Завантаження…',
     downloadAction: 'Завантажити розклад',
     earlierAction: 'Раніші сполучення',
+    pullRelease: 'Відпусти, щоб завантажити',
     earlierPullHint: 'Потягни для раніших',
     earlierReleaseHint: 'Відпусти для раніших',
     earlierLoading: 'Завантажую раніші сполучення…',
@@ -2272,6 +2306,10 @@ export const uk: Strings = {
       `Завантаж розклад для ${city}, щоб шукати зупинки й адреси.`,
   },
   places: {
+    previewCaption: 'Попередній перегляд на головному екрані',
+    presetsTitle: 'Швидкі шаблони',
+    useCurrentLocation: 'Використати поточне місце',
+    useCurrentLocationSub: 'Зберегти місце, де ви зараз',
     editAction: 'Редагувати',
     editA11y: (name: string) => `Редагувати місце: ${name}`,
     removeA11y: (name: string) => `Видалити місце: ${name}`,
@@ -2408,8 +2446,30 @@ export const uk: Strings = {
     modeBus: 'Автобус',
     reverse: 'Обернути',
     direct: 'Прямі',
+    bikePill: 'Вело',
+    bikeA11y: 'Режим міського велосипеда',
     timeA11y: (label: string) => `Час відправлення: ${label}. Натисни, щоб змінити.`,
     arrivalShort: (time: string) => `до ${time}`,
+  },
+  bike: {
+    modeLabel: 'Міський велосипед',
+    modeGen: 'міського велосипеда',
+    bikesAvailable: (n: number) =>
+      n % 10 === 1 && n % 100 !== 11
+        ? `${n} вільний велосипед`
+        : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)
+          ? `${n} вільні велосипеди`
+          : `${n} вільних велосипедів`,
+    freeRacks: (n: number) =>
+      n % 10 === 1 && n % 100 !== 11
+        ? `${n} вільне місце`
+        : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14)
+          ? `${n} вільні місця`
+          : `${n} вільних місць`,
+    returnZone: 'Зона повернення',
+    noticeUnavailable: 'Поблизу цього маршруту немає активних велостанцій.',
+    noticeOffline: 'Не вдалося завантажити велостанції. Перевір підключення до інтернету.',
+    noticeLimit: (km: number) => `Немає веломаршруту в межах ліміту ${km} км. Збільш ліміт у налаштуваннях планування.`,
   },
   routesFilters: {
     title: 'Фільтри',
@@ -2465,13 +2525,13 @@ export const uk: Strings = {
     fromStopLabel: (stop: string) => `від: ${stop}`,
     exitStopLabel: (stop: string) => `вихід: ${stop}`,
     finalWalkPill: (min: number) => `${min}' до мети`,
-    variantAlternativeHeading: 'Альтернативно',
+    variantAlternativeHeading: 'Інші варіанти',
     variantFasterBy: (min: number) => `Швидше на ${min} хв`,
     variantDirect: 'Прямо',
     variantSlackShort: (min: number) => (min <= 0 ? 'впритул' : `${min} хв запасу`),
     variantCardA11y: (label: string, arrAt: string) =>
       `Альтернативний варіант ${label}, прибуття ${arrAt}`,
-    variantSwitcherA11y: 'Варіанти пересадок цього рейсу',
+    variantSwitcherA11y: 'Варіанти поїздки',
     variantOptionSelectedA11y: (label: string, arrAt: string, duration: string) =>
       `${label}, прибуття ${arrAt}, ${duration}`,
   },
@@ -2529,6 +2589,8 @@ export const uk: Strings = {
     platformPeron: (code: string) => `Платформа ${code}`,
     platformPeronTrack: (code: string, track: string) => `Платформа ${code}, колія ${track}`,
     platformTrack: (track: string) => `Колія ${track}`,
+    railPlatformWord: 'платформа',
+    railTrackWord: 'колія',
     platformPole: (code: string) => `Стовп ${code}`,
     platformBay: (code: string) => `Місце ${code}`,
     platformPst: (code: string) => `PST-стовп ${code}`,
@@ -2618,6 +2680,7 @@ export const uk: Strings = {
   },
   suggestion: {
     stopFallback: 'Зупинка',
+    requestStop: 'На вимогу',
   },
   intercity: {
     stationAddress: 'Залізнична станція',
@@ -3019,6 +3082,7 @@ export const uk: Strings = {
     toggleSheetA11y: 'Розгорнути або згорнути деталі',
     filterDelays: 'Затримки',
     delayZoneSheetTitle: 'Ділянка із затримками',
+    delayBadge: (min: number) => `+${min} хв`,
     delayAvgNow: (min: number) => `Середньо +${min} хв`,
     delayP90: (min: number) => `Пік (p90): +${min} хв`,
     delayVsTypicalHigher: (min: number) => `+${min} хв вище норми`,
@@ -3157,6 +3221,7 @@ export const uk: Strings = {
       subway: 'Метро',
       trolleybus: 'Тролейбус',
       cable: 'Канатна дорога',
+      bike: 'Міський велосипед',
       walk: 'Пішки',
     },
     archetypes: {

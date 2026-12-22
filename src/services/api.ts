@@ -447,6 +447,38 @@ export const RoutingService: IRoutingService = {
     }
   },
 
+  async getBikeConnections(
+    query: RouteQuery,
+    transitBaseline: Connection[],
+    signal?: AbortSignal,
+  ) {
+    if (needsIntercity(query) || query.boardedTrip) {
+      return { connections: [], status: 'none' as const };
+    }
+    const { planBikeConnections } = await import('./routing/bikeRouting');
+    const scope = scopedRouteCities(query);
+    const options = toPlanOptions(query);
+    let result;
+    if (scope?.from) {
+      const { hasCityDb } = await import('./gtfsDatabase');
+      if (await hasCityDb(scope.from)) {
+        const { getCityRoutingStore } = await import('./routing/store');
+        result = await planBikeConnections(
+          options,
+          transitBaseline,
+          await getCityRoutingStore(scope.from),
+          signal,
+        );
+      } else {
+        result = await planBikeConnections(options, transitBaseline, undefined, signal);
+      }
+    } else {
+      result = await planBikeConnections(options, transitBaseline, undefined, signal);
+    }
+    for (const c of result.connections) rememberRecent(c);
+    return result;
+  },
+
   async getConnectionById(id: string): Promise<{ connection: Connection; source: 'live' | 'cache' } | undefined> {
     id = normalizeConnectionId(id);
     const found = getPlannedConnection(id);

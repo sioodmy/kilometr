@@ -24,6 +24,7 @@ import {
   BusFront,
   CableCar,
   Check,
+  DirectionsBike,
   Layers,
   SlidersHorizontal,
   TrainFront,
@@ -163,6 +164,8 @@ export function RouteFilterSheet({
         return s.settings.modeTrolleybus;
       case 'subway':
         return s.settings.modeSubway;
+      case 'bike':
+        return s.bike.modeLabel;
       default:
         return mode;
     }
@@ -180,6 +183,8 @@ export function RouteFilterSheet({
         return <TrainFront size={17} color={color} />;
       case 'cable':
         return <CableCar size={17} color={color} />;
+      case 'bike':
+        return <DirectionsBike size={17} color={color} />;
       default:
         return <Layers size={17} color={color} />;
     }
