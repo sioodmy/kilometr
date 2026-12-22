@@ -789,6 +789,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
     : railDepartureSign
       ? undefined
       : (formatPlatformLabel(s, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode) ?? undefined);
+  const combinePlatformAndHint = !bike && !railDepartureSign && Boolean(platform && stopHint);
   const specs = bike ? null : classifyVehicleModel(liveModel ?? leg.vehicleModel, leg.mode);
   const specParts = [
     specs?.model,
@@ -842,7 +843,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
             <Text fontSize={16.5} lineHeight={21} fontWeight="bold" color={scheme.onSurface} layout={{ flexShrink: 1 }}>
               {formatStopTitle(leg.fromStop)}
             </Text>
-            {platform && (
+            {platform && !combinePlatformAndHint && (
               <View layout={{ paddingHorizontal: 7, paddingVertical: 2 }}
                 style={{ background: scheme.secondaryContainer, cornerRadius: 8 }}>
                 <Text fontSize={11.5} lineHeight={15} fontWeight="bold" color={scheme.onSecondaryContainer}>{platform}</Text>
@@ -856,10 +857,21 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
             />
           )}
           {stopHint && (
-            <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6, paddingHorizontal: 10, paddingVertical: 7 }}
-              style={{ background: scheme.surfaceContainer, cornerRadius: 12 }}>
-              <Icon name="location-on" size={14} color={scheme.primary} />
-              <Text fontSize={12.5} lineHeight={17} layout={{ flex: 1 }} color={scheme.onSurfaceVariant}>{stopHint}</Text>
+            <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 12, paddingVertical: 9 }}
+              style={{ background: scheme.surfaceContainer, cornerRadius: 14, cornerCurve: 'continuous' }}>
+              <View layout={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name="location-on" size={14} color={scheme.primary} />
+              </View>
+              <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+                {combinePlatformAndHint && platform && (
+                  <Text fontSize={12.5} lineHeight={17} fontWeight="bold" color={scheme.onSurface}>
+                    {platform}
+                  </Text>
+                )}
+                <Text fontSize={12.5} lineHeight={17} color={scheme.onSurfaceVariant}>
+                  {stopHint}
+                </Text>
+              </View>
             </View>
           )}
           {firstTrain && <StationAmenities leg={leg} boarding />}
