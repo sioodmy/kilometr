@@ -391,18 +391,20 @@ export function SearchSheet({
           <View gestureRecognizers={[pan]} layout={{ alignItems: 'center', paddingTop: 10, paddingBottom: 8 }}>
             <View layout={{ width: 36, height: 4 }} style={{ background: scheme.outlineVariant, cornerRadius: 2 }} />
           </View>
-          <View layout={{ paddingHorizontal: 16, paddingBottom: 10, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <View layout={{ marginHorizontal: 16, marginBottom: 10, paddingHorizontal: 4, borderWidth: 1,
+            flexDirection: 'row', alignItems: 'center', gap: 6, overflow: 'hidden' }}
+            style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.primary,
+              cornerRadius: 24, cornerCurve: 'continuous' }}>
             <Pressable label={s.search.closeA11y} onPress={() => requestClose()}
               layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-              style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
+              style={{ cornerRadius: shape.full }}>
               <Icon name="arrow-back" size={20} color={scheme.onSurface} />
             </Pressable>
-            <View layout={{ flex: 1, overflow: 'hidden' }}
-              style={{ background: scheme.surfaceContainerHigh, cornerRadius: 24, cornerCurve: 'continuous' }}>
+            <View layout={{ flex: 1, minWidth: 0 }}>
               {formattedOrigin && onChangeOrigin ? (
                 <>
                   <Pressable label={s.search.originA11y(formattedOrigin)} onPress={onChangeOrigin}
-                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingLeft: 14, paddingRight: 12 }}>
+                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingLeft: 4, paddingRight: 12 }}>
                     <View layout={{ width: 14, alignItems: 'center', justifyContent: 'center' }}>
                       <View layout={{ width: 8, height: 8, borderWidth: 2 }}
                         style={{ borderColor: scheme.primary, background: scheme.surfaceContainerHigh, cornerRadius: 4 }} />
@@ -413,11 +415,11 @@ export function SearchSheet({
                       {s.search.change}
                     </Text>
                   </Pressable>
-                  <View layout={{ height: 0.5, marginLeft: 38, marginRight: 12 }}
+                  <View layout={{ height: 0.5, marginLeft: 28, marginRight: 12 }}
                     style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
                 </>
               ) : null}
-              <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 50, paddingLeft: 14, paddingRight: 6, gap: 10 }}>
+              <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 50, paddingLeft: 4, paddingRight: 6, gap: 10 }}>
                 <View layout={{ width: 14, alignItems: 'center', justifyContent: 'center' }}>
                   <View layout={{ width: 8, height: 8 }}
                     style={{ background: scheme.primary, cornerRadius: 4 }} />

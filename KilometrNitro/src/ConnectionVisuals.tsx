@@ -131,8 +131,8 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
 
   return (
     <View layout={{ gap: 8 }}>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4, overflow: 'hidden' }}
-        style={{ background: scheme.surfaceContainerHigh, cornerRadius: 24, cornerCurve: 'continuous' }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4, overflow: 'hidden', borderWidth: 1 }}
+        style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.outline, cornerRadius: 24, cornerCurve: 'continuous' }}>
         {onBack && (
           <Pressable label={s.map.backA11y} onPress={onBack}
             layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
