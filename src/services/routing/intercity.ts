@@ -306,9 +306,13 @@ async function finalizeIntercityConnections(raw: Connection[]): Promise<Connecti
   await enrichRailLegsBatch(allLegs);
   const out = new Array<Connection>(raw.length);
   for (let i = 0; i < raw.length; i++) {
-    const conn = raw[i];
+    const conn = cleanIntercityConnection(raw[i]);
+    // Nogi miejskie i kolejowe pochodzą z osobnych wywołań engine.ts i współdzielą ID (np. c1l1).
+    conn.legs.forEach((leg, index) => {
+      leg.id = `intercity-${index + 1}`;
+    });
     conn.id = stableConnectionId(conn);
-    out[i] = cleanIntercityConnection(conn);
+    out[i] = conn;
   }
   return out;
 }
@@ -748,7 +752,6 @@ async function planBetweenCities(
     const firstAndTrain = combineForward(scopeCityLegs(first, fromCity), train, options, origin);
     const combined = combineReverse(firstAndTrain, scopeCityLegs(last, toCity), options);
     combined.serviceDate = now.isoDate;
-    combined.legs.forEach((leg, index) => { leg.id = `intercity-${index + 1}`; });
     return combined;
   }
 

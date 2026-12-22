@@ -26,6 +26,7 @@ import { getSmartDestinationsForLocation, loadCachedSmartDestinations, recordTri
 import { mergeConnections, normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { groupConnections, type ConnectionGroup } from '../../src/services/routing/connectionGroups';
 import { loadEarlierConnections } from '../../src/services/routing/earlierConnections';
+import { isSwappableUrbanLeg } from '../../src/services/routing/legAlternatives';
 import { gtfsStore } from '../../src/services/routing/store';
 import { beginUiScroll, endUiScroll } from '../../src/services/routing/yieldFrame';
 import { isOutsideServiceArea } from '../../src/services/serviceArea';
@@ -1546,7 +1547,7 @@ export function ConnectionDetails() {
               <LegCard key={leg.id + (leg.tripId ?? '')} leg={leg} legs={connection.legs} index={index}
                 onHeaderPress={leg.line && leg.routeId
                   ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}>
-                <LegAlternatives slot={swapStates.get(leg.id)}
+                <LegAlternatives slot={isSwappableUrbanLeg(connection, index) ? swapStates.get(leg.id) : undefined}
                   onSwap={(direction) => swapLeg(leg.id, direction)}
                   retry={() => retryLeg(leg.id)} />
               </LegCard>

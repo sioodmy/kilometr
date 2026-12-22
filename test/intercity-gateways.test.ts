@@ -16,7 +16,7 @@ function connection(mode: Leg['mode'], from: string, to: string, dep: number, ar
     arriveAt: secondsToTimeString(arr), departInMin: 0, durationMin: (arr - dep) / 60,
     transfers: 0, delayMin: 0, live: false,
     legs: [{
-      id: `${from}-${to}`, mode, fromStop: from, toStop: to, fromStopId: from, toStopId: to,
+      id: 'c1l1', mode, fromStop: from, toStop: to, fromStopId: from, toStopId: to,
       departAt: secondsToTimeString(dep), arriveAt: secondsToTimeString(arr),
       scheduledDepartureSec: dep, scheduledArrivalSec: arr, stopsCount: 2, live: false,
     }],
@@ -90,6 +90,7 @@ for (const [arrivalMode, reverse] of [[false, false], [true, false], [false, tru
       const train = result.connections[0].legs.find((leg) => leg.mode === 'train');
       assert.equal(reverse ? train?.toStopId : train?.fromStopId, local.stop_id);
       assert.equal(result.connections[0].departureSec, 18 * 3600 + (reverse ? 0 : 25 * 60));
+      assert.equal(new Set(result.connections[0].legs.map((leg) => leg.id)).size, result.connections[0].legs.length);
       assert.ok(result.connections.every((c) => c.arrivalSec! <= 19 * 3600 + 5 * 60));
     } finally {
       loader._load = previousLoad;
