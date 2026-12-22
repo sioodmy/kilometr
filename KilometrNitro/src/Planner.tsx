@@ -980,28 +980,16 @@ export function Connections() {
   const [focused, setFocused] = useState(false);
   const [delays, setDelays] = useState(() => liveTracker.getTripDelays());
   const [showSkeleton, setShowSkeleton] = useState(false);
-  const [searchPhase, setSearchPhase] = useState<0 | 1 | 2>(0);
   const { trip } = useTrackedTrip();
   const insets = useSafeAreaInsets();
   useEffect(() => {
-    if (!result.loading) {
-      setShowSkeleton(false);
-      setSearchPhase(0);
-      return;
-    }
-    if (result.connections.length > 0) {
+    if (!result.loading || result.connections.length > 0) {
       setShowSkeleton(false);
       return;
     }
     // Opóźnienie 150 ms eliminuje migotanie skeletona przy szybkich wynikach z cache/lokalnego SQLite.
     const tSkeleton = setTimeout(() => setShowSkeleton(true), 150);
-    const tPhase1 = setTimeout(() => setSearchPhase(1), 900);
-    const tPhase2 = setTimeout(() => setSearchPhase(2), 1800);
-    return () => {
-      clearTimeout(tSkeleton);
-      clearTimeout(tPhase1);
-      clearTimeout(tPhase2);
-    };
+    return () => clearTimeout(tSkeleton);
   }, [result.loading, result.connections.length]);
   useFocusEffect(useCallback(() => {
     setFocused(true);
@@ -1070,9 +1058,7 @@ export function Connections() {
 
   const searchingStatusText = result.connections.length > 0
     ? s.routes.updatingResults
-    : searchPhase === 0 ? s.routes.searching
-      : searchPhase === 1 ? s.routes.searchingTransfers
-        : isIntercityRouteQuery(query) ? s.routes.searchingIntercity : s.routes.searchingLong;
+    : s.routes.loadingConnections;
 
   return (
     <View ref={resultsView} layout={{ flex: 1 }} style={{ background: scheme.surface }}>
