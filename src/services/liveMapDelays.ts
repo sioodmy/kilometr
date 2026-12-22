@@ -123,7 +123,7 @@ function severityRank(sev: DelaySeverity): number {
   return 1;
 }
 
-function toRouterMode(mode: string): TransitLocalMode {
+export function toRouterMode(mode: string): TransitLocalMode {
   if (mode === 'tram') return 'tram';
   if (mode === 'subway') return 'subway';
   if (mode === 'train' || mode === 'rail') return 'rail';

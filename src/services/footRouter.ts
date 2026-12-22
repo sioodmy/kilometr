@@ -5,6 +5,10 @@ import {
   routeFootWaypointsAsync,
   type LocalRouteMode,
 } from '../../modules/kilometr-raptor';
+import {
+  getCachedOnlineTileTemplate,
+  prefetchOnlineVectorSource,
+} from '../map/mapTileSource';
 
 export type FootCoord = [number, number];
 export type TransitLocalMode = Exclude<LocalRouteMode, 'foot'>;
@@ -19,8 +23,6 @@ const TILE_FETCH_TIMEOUT_MS = 8000;
 const MAX_TRANSIT_CHUNK_TILES = 64;
 const TILE_LOAD_CONCURRENCY = 6;
 
-let resolvedTileTemplate: string | null = null;
-let templatePromise: Promise<string> | null = null;
 const inflightTiles = new Map<string, Promise<boolean>>();
 
 function lonToTileX(lon: number, z = TILE_ZOOM): number {
@@ -105,38 +107,11 @@ function addCorridorTilesForHop(
 }
 
 async function resolveTileUrlTemplate(signal?: AbortSignal): Promise<string> {
-  if (resolvedTileTemplate) return resolvedTileTemplate;
-  if (MAP_SOURCE_URL.includes('{z}') && MAP_SOURCE_URL.includes('{x}')) {
-    resolvedTileTemplate = MAP_SOURCE_URL;
-    return MAP_SOURCE_URL;
-  }
-  if (!templatePromise) {
-    templatePromise = (async () => {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 4000);
-      try {
-        const res = await fetch(MAP_SOURCE_URL, { signal: ctrl.signal });
-        if (res.ok) {
-          const body = (await res.json()) as { tiles?: string[] };
-          const first = body?.tiles?.[0];
-          if (typeof first === 'string' && first.includes('{x}') && first.includes('{y}')) {
-            resolvedTileTemplate = first;
-            return first;
-          }
-        }
-      } catch {
-        // Fallback to pinned planet tile template.
-      } finally {
-        clearTimeout(timer);
-      }
-      resolvedTileTemplate = DEFAULT_TILE_TEMPLATE;
-      return DEFAULT_TILE_TEMPLATE;
-    })().finally(() => {
-      templatePromise = null;
-    });
-  }
+  const cached = getCachedOnlineTileTemplate(MAP_SOURCE_URL);
+  if (cached) return cached;
   if (signal?.aborted) return DEFAULT_TILE_TEMPLATE;
-  return templatePromise;
+  const resolved = await prefetchOnlineVectorSource(MAP_SOURCE_URL);
+  return resolved?.tiles[0] ?? DEFAULT_TILE_TEMPLATE;
 }
 
 async function fetchTileBytes(

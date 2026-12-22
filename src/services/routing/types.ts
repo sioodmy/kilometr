@@ -1,8 +1,8 @@
 /** 'cable' = kolej linowa / powietrzna (Polinka przy Politechnice Wrocławskiej). */
-export type LegMode = 'tram' | 'bus' | 'train' | 'cable' | 'trolleybus' | 'subway' | 'walk';
+export type LegMode = 'tram' | 'bus' | 'train' | 'cable' | 'trolleybus' | 'subway' | 'bike' | 'walk';
 
-/** Pojazd, na który da się przesiąść. Wszystko poza spacerem. */
-export type TransitVehicleMode = Exclude<LegMode, 'walk'>;
+/** Pojazd komunikacji zbiorowej, na który da się przesiąść. */
+export type TransitVehicleMode = Exclude<LegMode, 'walk' | 'bike'>;
 
 /** Które pojazdy biorą udział w wynikach. Wszystko true = brak ograniczeń. */
 export type AllowedTransferModes = Record<TransitVehicleMode, boolean>;
@@ -15,6 +15,7 @@ export type JourneyTimeMode = 'departure' | 'arrival';
 export interface LegStop {
   stopId: string;
   name: string;
+  requestStop?: boolean;
   lat?: number;
   lon?: number;
   seq: number;
@@ -58,6 +59,11 @@ export interface Leg {
   tripId?: string;
   routeId?: string;
   intermediateStops?: LegStop[];
+  bikeSystemName?: string;
+  bikeSystemColor?: string;
+  bikeAvailable?: number;
+  bikeFreeRacks?: number;
+  bikeRackLocks?: boolean;
 }
 
 export interface Connection {

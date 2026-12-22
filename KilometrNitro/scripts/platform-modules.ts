@@ -8,7 +8,7 @@ const modules: Record<string, string> = {
   'expo-file-system': 'fileHandle',
   'expo-sqlite': 'sqlite',
   'expo-localization': 'systemLocales',
-  'expo-location': 'location',
+  'expo-location': 'passiveLocation',
   'expo-router': 'focus',
   'expo-constants': 'constants',
   'expo-document-picker': 'documents',

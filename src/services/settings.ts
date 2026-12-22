@@ -28,6 +28,8 @@ export interface RoutingSettings {
   minTransferSec: number;
   /** metry, default 800 */
   maxWalkM: number;
+  /** metry (dystans po drodze), default 5000. Górny limit odcinka rowerem miejskim. */
+  maxBikeM: number;
   /** Profil tempa chodzenia. Planer i czasy dojścia liczy `profileWalkSpeedMps`. */
   walkPace: WalkPaceProfile;
   /** metry, default 300. Promień kotwiczenia lokalizacji/przystanku. */
@@ -68,6 +70,7 @@ const DEFAULT_SETTINGS: RoutingSettings = {
   maxTransfers: 2,
   minTransferSec: 120,
   maxWalkM: 800,
+  maxBikeM: 5000,
   walkPace: 'normal',
   anchorRadiusM: 300,
   trainsEnabled: true,
@@ -80,6 +83,7 @@ export const SETTINGS_LIMITS = {
   maxTransfers: { min: 0, max: 3, step: 1 },
   minTransferSec: { min: 60, max: 600, step: 30 },
   maxWalkM: { min: 200, max: 1500, step: 100 },
+  maxBikeM: { min: 1000, max: 12000, step: 1000 },
   anchorRadiusM: { min: 100, max: 800, step: 50 },
   trainMinTransferSec: { min: 120, max: 1200, step: 60 },
 } as const;
@@ -146,6 +150,7 @@ function clampSettings(s: StoredSettings): RoutingSettings {
     maxTransfers: clampInt(s.maxTransfers, DEFAULT_SETTINGS.maxTransfers, SETTINGS_LIMITS.maxTransfers.min, SETTINGS_LIMITS.maxTransfers.max),
     minTransferSec: clampInt(s.minTransferSec, DEFAULT_SETTINGS.minTransferSec, SETTINGS_LIMITS.minTransferSec.min, SETTINGS_LIMITS.minTransferSec.max),
     maxWalkM: clampInt(s.maxWalkM, DEFAULT_SETTINGS.maxWalkM, SETTINGS_LIMITS.maxWalkM.min, SETTINGS_LIMITS.maxWalkM.max),
+    maxBikeM: clampInt(s.maxBikeM, DEFAULT_SETTINGS.maxBikeM, SETTINGS_LIMITS.maxBikeM.min, SETTINGS_LIMITS.maxBikeM.max),
     walkPace,
     anchorRadiusM: clampInt(s.anchorRadiusM, DEFAULT_SETTINGS.anchorRadiusM, SETTINGS_LIMITS.anchorRadiusM.min, SETTINGS_LIMITS.anchorRadiusM.max),
     trainsEnabled: allowedModes.train,
@@ -300,6 +305,14 @@ export function formatWalkTime(min: number): string {
 export function formatWalkDistance(m: number, speedMps = WALK_PACE_DEFAULTS_MPS.normal): string {
   const dist = m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${m} m`;
   return `${dist} (~${walkMinutesFor(m, speedMps)} min)`;
+}
+
+/** Formatuje limit dystansu rowerowego z szacowanym czasem jazdy (~13,3 km/h). */
+export function formatBikeDistance(m: number): string {
+  const km = m / 1000;
+  const dist = Number.isInteger(km) ? `${km} km` : `${km.toFixed(1)} km`;
+  const min = Math.max(1, Math.round(m / (3.7 * 60)));
+  return `${dist} (~${min} min)`;
 }
 
 /**

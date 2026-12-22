@@ -25,6 +25,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowUp, Check, Footprints, X } from './icons';
+import { RailPlatformSign } from './RailPlatformSign';
 import { useStrings } from '../i18n';
 import { hapticGestureArm, hapticGestureDisarm, hapticLongPress } from '../services/haptics';
 import { formatWalkTime, useWalkSpeedMps, walkMinutesFor } from '../services/settings';
@@ -271,15 +272,19 @@ export function ConnectionPeek({
                     <Text style={[styles.stopName, styles.secondary]}>{leg.toStop}</Text>
                   </View>
                   {(leg.platformCode || leg.trackCode) && leg.mode !== 'walk' && !boardedFirstLeg && (
-                    <Text style={styles.platform}>
-                      {leg.mode === 'train'
-                        ? leg.platformCode && leg.trackCode
-                          ? s.notification.platformPeronTrack(leg.platformCode, leg.trackCode)
-                          : leg.platformCode
-                            ? s.notification.platformPeron(leg.platformCode)
-                            : s.notification.platformTrack(leg.trackCode!)
-                        : s.notification.platform(leg.platformCode ?? '')}
-                    </Text>
+                    leg.mode === 'train' ? (
+                      <View style={styles.railPlatformWrap}>
+                        <RailPlatformSign
+                          platform={leg.platformCode}
+                          track={leg.trackCode}
+                          size="compact"
+                        />
+                      </View>
+                    ) : (
+                      <Text style={styles.platform}>
+                        {s.notification.platform(leg.platformCode ?? '')}
+                      </Text>
+                    )
                   )}
                 </View>
               );
@@ -410,6 +415,7 @@ const styles = StyleSheet.create({
   stopName: { ...type.bodyMedium, color: scheme.onSurface, flex: 1, minWidth: 0 },
   secondary: { color: scheme.onSurfaceVariant, fontWeight: '400' },
   platform: { ...type.bodySmall, color: scheme.onSurfaceVariant },
+  railPlatformWrap: { marginTop: 4 },
   gestureHint: {
     flexDirection: 'row',
     alignItems: 'center',

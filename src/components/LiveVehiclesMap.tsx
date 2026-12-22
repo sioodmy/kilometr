@@ -31,6 +31,11 @@ import {
   loadBundledMapLibreHead,
   mapDocumentSource,
 } from '../map/bundledMapLibre';
+import {
+  invalidateOnlineVectorSource,
+  prefetchOnlineVectorSource,
+} from '../map/mapTileSource';
+import { MAP_SOURCE_URL } from '../config';
 import { getActiveCitySync, useActiveCity } from '../services/cityStore';
 import { scheme } from '../theme/tokens';
 
@@ -125,6 +130,7 @@ export const LiveVehiclesMap = memo(
     const webFrameRef = useRef<WebMapFrameHandle>(null);
     const firstLoad = useRef(true);
     const readyRef = useRef(false);
+    const retriedTileCacheRef = useRef(false);
     const { cityId } = useActiveCity();
     const [attempt, setAttempt] = useState(0);
     const [mapLibreHead, setMapLibreHead] = useState<string | null>(() =>
@@ -266,7 +272,7 @@ export const LiveVehiclesMap = memo(
 
     const send = useCallback((msg: LiveMapInMessage) => {
       if (Platform.OS === 'web') {
-        webFrameRef.current?.postMessage(JSON.stringify(msg));
+        webFrameRef.current?.postMessage(msg);
         return;
       }
       webRef.current?.injectJavaScript(
@@ -451,6 +457,15 @@ export const LiveVehiclesMap = memo(
           onRendered?.();
           return;
         }
+        if (msg.t === 'tileCacheExpired') {
+          if (!retriedTileCacheRef.current) {
+            retriedTileCacheRef.current = true;
+            invalidateOnlineVectorSource();
+            void prefetchOnlineVectorSource(MAP_SOURCE_URL, true);
+            restart();
+          }
+          return;
+        }
         if (msg.t === 'select') {
           onSelectVehicle?.(msg.vehicleId);
           return;
@@ -513,6 +528,7 @@ export const LiveVehiclesMap = memo(
         onUserDrag,
         onViewportChange,
         onZoomModeChange,
+        restart,
         send,
       ],
     );

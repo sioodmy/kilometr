@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef } from 'react';
 import { SystemPreferences } from 'app-systempreferences';
 import { AnimationCurve, Text, View, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
-import { formatPlatformLabel } from '../../src/services/platformLabel';
+import { formatPlatformLabel, parseRailPlatformTrack } from '../../src/services/platformLabel';
+import { isTrainLeg } from '../../src/services/railIdentity';
+import { RailPlatformSign } from './RailPlatformSign';
 import { legDurationMin } from '../../src/services/routing/connectionTimes';
 import { formatWalkTime } from '../../src/services/settings';
 import { scheme } from '../../src/theme/scheme';
@@ -69,7 +71,9 @@ export function ConnectionPeek({ connection, armed }: { connection: Connection; 
           <View layout={{ gap: 12, flexShrink: 1, overflow: 'hidden', paddingHorizontal: 6 }}>
             {connection.legs.map((leg, index) => {
               const boarded = index === 0 && connection.boarded && leg.mode !== 'walk';
-              const platform = !boarded && leg.mode !== 'walk'
+              const railSign = !boarded && isTrainLeg(leg)
+                ? parseRailPlatformTrack(leg.platformCode, leg.trackCode) : null;
+              const platform = !boarded && leg.mode !== 'walk' && !railSign
                 ? formatPlatformLabel(s, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode) : undefined;
               return (
                 <View key={leg.id} layout={{ gap: 4 }}>
@@ -88,7 +92,17 @@ export function ConnectionPeek({ connection, armed }: { connection: Connection; 
                     <Text fontSize={14} layout={{ width: 46 }} color={scheme.onSurfaceVariant}>{leg.arriveAt}</Text>
                     <Text fontSize={14} layout={{ flex: 1 }} numberOfLines={1} color={scheme.onSurfaceVariant}>{leg.toStop}</Text>
                   </View>
-                  {platform && <Text fontSize={12} color={scheme.primary} layout={{ paddingLeft: 54 }}>{platform}</Text>}
+                  {railSign ? (
+                    <View layout={{ paddingLeft: 54, paddingTop: 2 }}>
+                      <RailPlatformSign
+                        platform={railSign.platform}
+                        track={railSign.track}
+                        size="compact"
+                      />
+                    </View>
+                  ) : platform ? (
+                    <Text fontSize={12} color={scheme.primary} layout={{ paddingLeft: 54 }}>{platform}</Text>
+                  ) : null}
                 </View>
               );
             })}

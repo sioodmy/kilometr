@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { LocationAccess } from 'app-locationaccess';
 import { defaultLocationForCity } from '../../src/config';
 import { getActiveCityIdSync } from '../../src/services/cityStore';
@@ -14,7 +14,10 @@ import { formatSlackLabel, sanitizeFreshness, transferTitle, transferTone } from
 import { hasTransfer } from '../../src/services/notifications/transferTypes';
 import type { Connection } from '../../src/types/models';
 import { scheme } from '../../src/theme/scheme';
-import { Action } from './layout';
+import { shape } from '../../src/theme/material';
+import { Text, View } from 'nitro-ui-renderer';
+import { Icon } from './icons';
+import { Action, Pressable } from './layout';
 import { JourneyActionTile } from './Controls';
 import { useStrings } from './locale';
 import { haptic } from './Motion';
@@ -43,11 +46,13 @@ export function startConnectionTracking(connection: Connection, protectionEnable
   });
 }
 
-export function TripTracking({ connection, trackedId = connection.id, shared = false, guard = false }: {
+export function TripTracking({ connection, trackedId = connection.id, shared = false, guard = false, bar = false, trailing }: {
   connection: Connection;
   trackedId?: string;
   shared?: boolean;
   guard?: boolean;
+  bar?: boolean;
+  trailing?: ReactNode;
 }) {
   const s = useStrings();
   const { trip, progress } = useTrackedTrip();
@@ -103,26 +108,8 @@ export function TripTracking({ connection, trackedId = connection.id, shared = f
   const title = protectedTrip ? transferTitle(state, s) : s.travelDeck.protection;
   const hint = state?.alternatives?.length ? s.transferGuard.alternativesCount(state.alternatives.length)
     : formatSlackLabel(state, s) ?? s.travelDeck.protectionWatching;
-  return (
+  const extras = (
     <>
-      {guard && <JourneyActionTile label={protectedTrip ? s.transferGuard.active : s.transferGuard.start}
-        title={title} detail={protectedTrip ? hint : s.travelDeck.protectionEnable}
-        icon="shield" selected={protectedTrip}
-        iconBackground={tone === 'danger' ? scheme.errorContainer : tone === 'warning' ? scheme.warningContainer
-          : protectedTrip ? scheme.primaryContainer : scheme.surfaceContainerHigh}
-        iconColor={tone === 'danger' ? scheme.onErrorContainer : tone === 'warning' ? scheme.onWarningContainer
-          : protectedTrip ? scheme.primary : scheme.onSurfaceVariant}
-        disabled={busy} onPress={() => {
-          if (protectedTrip) nav.push('TransferProtection');
-          else void changeTracking(true);
-        }} />}
-      {!guard && <Action icon={active ? 'notifications-off' : 'notifications-active'}
-        title={active ? s.share.followActiveTitle : s.share.follow}
-        detail={active && progress ? progress.nextStop ?? progress.stopName : shared ? s.share.followHint : undefined}
-        selected={active} disabled={busy} onPress={() => {
-          if (shared && trip && !active) setConfirmShared(true);
-          else void changeTracking(false);
-        }} />}
       {!guard && confirmShared && shared && trip && !active && (
         <>
           <Action icon="notifications-active" title={s.share.replaceTitle} detail={s.share.replaceBody}
@@ -146,6 +133,60 @@ export function TripTracking({ connection, trackedId = connection.id, shared = f
         <Action title={s.routes.trackFailTitle} detail={s.routes.trackFailBody}
           onPress={() => { void changeTracking(guard); }} />
       )}
+    </>
+  );
+
+  if (!guard && bar) {
+    return (
+      <View layout={{ gap: 8 }}>
+        {extras}
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <Pressable label={active ? s.share.following : s.share.follow}
+            disabled={busy} selected={active}
+            onPress={() => {
+              if (shared && trip && !active) setConfirmShared(true);
+              else void changeTracking(false);
+            }}
+            layout={{ flex: 1, minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 14 }}
+            style={{
+              background: active ? scheme.secondaryContainer : scheme.primary,
+              cornerRadius: shape.full,
+              opacity: busy ? 0.65 : 1,
+            }}>
+            <Icon name={active ? 'notifications-off' : 'notifications-active'} size={20}
+              color={active ? scheme.onSecondaryContainer : scheme.onPrimary} />
+            <Text fontSize={14.5} fontWeight="bold" numberOfLines={1}
+              color={active ? scheme.onSecondaryContainer : scheme.onPrimary}>
+              {active ? s.share.stopFollowShort : s.share.followShort}
+            </Text>
+          </Pressable>
+          {trailing}
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <>
+      {guard && <JourneyActionTile label={protectedTrip ? s.transferGuard.active : s.transferGuard.start}
+        title={title} detail={protectedTrip ? hint : s.travelDeck.protectionEnable}
+        icon="shield" selected={protectedTrip}
+        iconBackground={tone === 'danger' ? scheme.errorContainer : tone === 'warning' ? scheme.warningContainer
+          : protectedTrip ? scheme.primaryContainer : scheme.surfaceContainerHigh}
+        iconColor={tone === 'danger' ? scheme.onErrorContainer : tone === 'warning' ? scheme.onWarningContainer
+          : protectedTrip ? scheme.primary : scheme.onSurfaceVariant}
+        disabled={busy} onPress={() => {
+          if (protectedTrip) nav.push('TransferProtection');
+          else void changeTracking(true);
+        }} />}
+      {!guard && <Action icon={active ? 'notifications-off' : 'notifications-active'}
+        title={active ? s.share.followActiveTitle : s.share.follow}
+        detail={active && progress ? progress.nextStop ?? progress.stopName : shared ? s.share.followHint : undefined}
+        selected={active} disabled={busy} onPress={() => {
+          if (shared && trip && !active) setConfirmShared(true);
+          else void changeTracking(false);
+        }} />}
+      {extras}
     </>
   );
 }

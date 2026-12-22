@@ -1065,6 +1065,7 @@ export interface StopSearchHit {
   lat: number;
   lon: number;
   score: number;
+  requestStop?: boolean;
   /** liczba obsłużonych odjazdów - przystanki z większą wagą wyżej */
   weight: number;
 }
@@ -1094,8 +1095,9 @@ export async function searchStops(query: string, limit = 8, cityId?: string): Pr
   }
 
   const db = await (cityId ? openGtfsDbHandle(cityId) : liveHandle());
-  const rows = await db.getAllAsync<{ stop_id: string; code: string; name: string; lat: number; lon: number; weight: number }>(
-    `SELECT stop_id, code, name, lat, lon, weight FROM stops WHERE ${clauses.join(' AND ')} LIMIT 120`,
+  const rows = await db.getAllAsync<{ stop_id: string; code: string; name: string; lat: number; lon: number;
+    weight: number; request_boarding?: number }>(
+    `SELECT * FROM stops WHERE ${clauses.join(' AND ')} LIMIT 120`,
     ...params,
   );
   const seen = new Set<string>();
@@ -1124,6 +1126,7 @@ export async function searchStops(query: string, limit = 8, cityId?: string): Pr
       lon: r.lon,
       score: m.score,
       weight,
+      requestStop: r.request_boarding === 1,
     };
     const base = platformBases.get(r.name);
     if (!base) {
@@ -1297,6 +1300,8 @@ interface TripStopTimeRow {
   arr_sec: number;
   dep_sec: number;
   seq: number;
+  pickup_type?: number;
+  drop_off_type?: number;
   /** Nazwa stacji ze słownika; null, gdy stop_id nie ma wpisu w stops. */
   name: string | null;
   lat: number | null;
@@ -1332,7 +1337,7 @@ export async function getTripStopTimes(
     }
   }
   return db.getAllAsync<TripStopTimeRow>(
-    `SELECT st.stop_id, st.arr_sec, st.dep_sec, st.seq, s.name, s.lat, s.lon
+    `SELECT st.*, s.name, s.lat, s.lon
        FROM stop_times st
        LEFT JOIN stops s ON s.stop_id = st.stop_id
       WHERE st.trip_id = ?

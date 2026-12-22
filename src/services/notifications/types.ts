@@ -61,7 +61,7 @@ export interface TripProgress {
 
   /** Linia pojazdu, którym wsiadasz / jedziesz. */
   line: string;
-  lineMode: 'tram' | 'bus' | 'train' | 'cable' | 'trolleybus' | 'subway' | 'walk';
+  lineMode: Leg['mode'];
   /** Kolor linii - akcent powiadomienia i segmentu na pasku postępu. */
   lineColor: string;
   /** Kierunek kursu (np. 'BISKUPIN'). */

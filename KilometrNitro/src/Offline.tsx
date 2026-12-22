@@ -17,7 +17,7 @@ import {
   deleteCityPoiDb, downloadCityPoiDb, ensureCityPoiDb, getPoiDbState, subscribePoiDbState, type PoiDbState,
 } from '../../src/services/poiSync';
 import { scheme } from '../../src/theme/scheme';
-import { type } from '../../src/theme/material';
+import { shape, type } from '../../src/theme/material';
 import { Button, Card, CardTitle, IconWell, ProgressBar, SectionLabel } from './Controls';
 import { Icon, type IconName } from './icons';
 import { Page, Pressable } from './layout';
@@ -75,11 +75,22 @@ function CityTimetableCard() {
   }
 
   return (
-    <Card gap={16}>
-      <CardTitle>{s.dataTitle(operator)}</CardTitle>
-      <Text fontSize={type.bodyMedium.fontSize} lineHeight={21} color={scheme.onSurfaceVariant}>{s.dataHint(feeds)}</Text>
-      <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurface}>{dataStatusLabel(status, s)}</Text>
+    <Card gap={12} padding={16}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <IconWell icon="directions-bus" size={38} iconSize={19} radius={13}
+          background={hasTimetable ? scheme.primaryContainer : scheme.surfaceContainerHigh}
+          color={hasTimetable ? scheme.onPrimaryContainer : scheme.primary} />
+        <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <CardTitle>{s.dataTitle(operator)}</CardTitle>
+          <Text fontSize={type.bodySmall.fontSize} lineHeight={17}
+            color={status.state === 'error' ? scheme.error : hasTimetable ? scheme.success : scheme.onSurfaceVariant}>
+            {dataStatusLabel(status, s)}
+          </Text>
+        </View>
+      </View>
+      <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{s.dataHint(feeds)}</Text>
       {status.state === 'downloading' && <ProgressBar progress={status.progress} />}
+      {status.state === 'importing' && <ProgressBar progress={status.progress} indeterminate />}
       <Button variant={hasTimetable ? 'ghost' : 'tonal'} icon="download" disabled={downloading}
         title={downloading ? dataStatusLabel(status, s) : hasTimetable ? s.downloadReady : s.downloadEmpty}
         onPress={() => { void download(); }} />
@@ -108,11 +119,22 @@ function NationalRailCard() {
         : state.phase === 'error' ? s.downloadFailTitle : s.railEmpty;
 
   return (
-    <Card gap={16}>
-      <CardTitle>{s.railTitle}</CardTitle>
-      <Text fontSize={type.bodyMedium.fontSize} lineHeight={21} color={scheme.onSurfaceVariant}>{s.railHint}</Text>
-      <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurface}>{status}</Text>
+    <Card gap={12} padding={16}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <IconWell icon="train" size={38} iconSize={19} radius={13}
+          background={ready ? scheme.primaryContainer : scheme.surfaceContainerHigh}
+          color={ready ? scheme.onPrimaryContainer : scheme.primary} />
+        <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <CardTitle>{s.railTitle}</CardTitle>
+          <Text fontSize={type.bodySmall.fontSize} lineHeight={17}
+            color={state.phase === 'error' ? scheme.error : ready ? scheme.success : scheme.onSurfaceVariant}>
+            {status}
+          </Text>
+        </View>
+      </View>
+      <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{s.railHint}</Text>
       {downloading && <ProgressBar progress={state.progress} />}
+      {checking && <ProgressBar progress={0} indeterminate />}
       <Button variant={ready ? 'ghost' : 'tonal'} icon="download" disabled={busy}
         title={busy ? status : ready ? s.railCheck : s.railDownload}
         onPress={() => { void downloadNationalTimetable().catch(() => undefined); }} />
@@ -378,6 +400,73 @@ function DiagnosticsCard() {
   );
 }
 
+function StorageOverviewCard() {
+  const strings = useStrings();
+  const s = strings.settings;
+  const cityId = useActiveCityId();
+  const [mapsMb, setMapsMb] = useState(0);
+  const [poiMb, setPoiMb] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    void listDownloadedMaps().then((all) => {
+      if (!active) return;
+      setMapsMb(all.reduce((sum, entry) => sum + (entry.sizeMB || 0), 0));
+    }).catch(() => undefined);
+    const poiState = getPoiDbState(cityId);
+    setPoiMb(poiState.phase === 'ready' && poiState.sizeBytes ? Math.max(1, Math.round(poiState.sizeBytes / 1048576)) : 0);
+    const unsub = subscribePoiDbState((updatedCity, nextState) => {
+      if (updatedCity === cityId) {
+        setPoiMb(nextState.phase === 'ready' && nextState.sizeBytes ? Math.max(1, Math.round(nextState.sizeBytes / 1048576)) : 0);
+      }
+    });
+    return () => { active = false; unsub(); };
+  }, [cityId]);
+
+  const totalMb = mapsMb + poiMb;
+  if (totalMb <= 0) return null;
+
+  return (
+    <Card gap={12} padding={16}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>
+          {s.storageSummaryTitle}
+        </Text>
+        <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.primary}>
+          {s.offlineMapSize(totalMb)}
+        </Text>
+      </View>
+      <View layout={{ flexDirection: 'row', height: 8, gap: 3, overflow: 'hidden' }}
+        style={{ background: scheme.surfaceContainerHighest, cornerRadius: shape.full }}>
+        {mapsMb > 0 && (
+          <View layout={{ flex: mapsMb }} style={{ background: scheme.primary, cornerRadius: shape.full }} />
+        )}
+        {poiMb > 0 && (
+          <View layout={{ flex: poiMb }} style={{ background: scheme.tertiary, cornerRadius: shape.full }} />
+        )}
+      </View>
+      <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14 }}>
+        {mapsMb > 0 && (
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View layout={{ width: 8, height: 8 }} style={{ background: scheme.primary, cornerRadius: 4 }} />
+            <Text fontSize={12} color={scheme.onSurfaceVariant}>
+              {`${s.offlineMapShort} · ${s.offlineMapSize(mapsMb)}`}
+            </Text>
+          </View>
+        )}
+        {poiMb > 0 && (
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View layout={{ width: 8, height: 8 }} style={{ background: scheme.tertiary, cornerRadius: 4 }} />
+            <Text fontSize={12} color={scheme.onSurfaceVariant}>
+              {`${strings.liveMap.filterPois} · ${s.offlineMapSize(poiMb)}`}
+            </Text>
+          </View>
+        )}
+      </View>
+    </Card>
+  );
+}
+
 export function Timetable() {
   const strings = useStrings();
   const s = strings.settings;
@@ -385,7 +474,8 @@ export function Timetable() {
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <ScreenHeader plain title={s.offlineTitle} back={nav.goBack} />
-      <Page horizontal={16} gap={14}>
+      <Page horizontal={14} gap={12}>
+        <StorageOverviewCard />
         <SectionLabel>{s.sectionOffline}</SectionLabel>
         <CityTimetableCard />
         <NationalRailCard />

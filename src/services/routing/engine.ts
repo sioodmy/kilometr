@@ -58,12 +58,14 @@ function mergedOvernight(today: DayIndex, other: DayIndex, prefix = 'y_', offset
 export async function buildTripStops(tripId: string, store: LocalGtfsStore = tripId.startsWith('pl:') ? polskaStore : gtfsStore): Promise<LegStop[]> {
   const isNational = store === polskaStore || tripId.startsWith('pl:');
   const mem = store.stopTimes.get(tripId);
-  const toLegStops = (times: { stop_id: string; arrival_sec: number; departure_sec: number; stop_sequence: number }[]) =>
+  const toLegStops = (times: { stop_id: string; arrival_sec: number; departure_sec: number;
+    stop_sequence: number; requestStop?: boolean }[]) =>
     times.map((t) => {
       const s = store.stops.get(t.stop_id);
       return {
         stopId: t.stop_id,
         name: s?.stop_name || t.stop_id,
+        requestStop: t.requestStop,
         lat: s?.stop_lat,
         lon: s?.stop_lon,
         seq: t.stop_sequence,
@@ -81,6 +83,7 @@ export async function buildTripStops(tripId: string, store: LocalGtfsStore = tri
       return rows.map((r) => ({
         stopId: r.stop_id,
         name: r.name || r.stop_id,
+        requestStop: r.pickup_type === 3 || r.drop_off_type === 3,
         lat: r.lat ?? undefined,
         lon: r.lon ?? undefined,
         seq: r.seq,
@@ -337,6 +340,7 @@ export function buildLegStops(
     out[i - startIdx] = {
       stopId: t.stop_id,
       name: s?.stop_name || t.stop_id,
+      requestStop: t.requestStop,
       lat: s?.stop_lat,
       lon: s?.stop_lon,
       seq: t.stop_sequence,
@@ -378,6 +382,8 @@ export interface PlanOptions {
   minTransferSec?: number;
   /** metry, default 800. Jak daleko wolno iść na przystanek / z przystanku. */
   maxWalkM?: number;
+  /** metry po drodze, default 5000. Maksymalny dystans odcinka rowerem miejskim. */
+  maxBikeM?: number;
   /** m/s, default 1.34. Tempo chodzenia użytkownika (dojścia i przesiadki). */
   walkSpeedMps?: number;
   /**
@@ -414,7 +420,7 @@ export interface PlanOptions {
 }
 
 
-interface MapCtx {
+export interface MapCtx {
   currentSec: number;
   dayOffsetSec: number;
   tripDelays: Map<string, number>;
@@ -535,7 +541,7 @@ export function snapMetroEntranceLegs(
   }
 }
 
-function resolveNearbyAccessStops(
+export function resolveNearbyAccessStops(
   lat: number,
   lon: number,
   maxWalkM: number,
@@ -603,7 +609,7 @@ export function mergeConsecutiveWalkLegs(legs: Leg[]): Leg[] {
   return out;
 }
 
-function mapJourneysToConnections(
+export function mapJourneysToConnections(
   journeys: RawJourney[],
   options: PlanOptions,
   ctx: MapCtx,

@@ -250,6 +250,16 @@ const LineStopRow = memo(function LineStopRow({
             </Text>
             {(!!item.code || isBoarding || isAlighting || isTerminal) && (
               <View style={styles.stopBadgesRow}>
+                {!!item.code && (
+                  <Text
+                    style={[
+                      styles.stopCodeText,
+                      desktopSelected && styles.stopCodeTextSelectedDesktop,
+                    ]}
+                  >
+                    {t.stopCode(item.code)}
+                  </Text>
+                )}
                 {isBoarding && (
                   <View style={styles.tripStopBadge}>
                     <Text style={styles.tripStopBadgeText}>{t.boardingStop}</Text>
@@ -258,13 +268,6 @@ const LineStopRow = memo(function LineStopRow({
                 {isAlighting && (
                   <View style={styles.tripStopBadge}>
                     <Text style={styles.tripStopBadgeText}>{t.alightingStop}</Text>
-                  </View>
-                )}
-                {!!item.code && (
-                  <View style={styles.platformBadge}>
-                    <Text style={styles.platformBadgeText}>
-                      {t.stopCode(item.code)}
-                    </Text>
                   </View>
                 )}
                 {isTerminal && (
@@ -1061,11 +1064,9 @@ export default function LineScreen() {
                     </Text>
                     <View style={styles.desktopDetailMetaRow}>
                       {!!desktopSelectedStop.code && (
-                        <View style={styles.platformBadge}>
-                          <Text style={styles.platformBadgeText}>
-                            {t.stopCode(desktopSelectedStop.code)}
-                          </Text>
-                        </View>
+                        <Text style={styles.stopCodeText}>
+                          {t.stopCode(desktopSelectedStop.code)}
+                        </Text>
                       )}
                       {desktopStopIndex === boardingIndex && (
                         <View style={styles.tripStopBadge}>
@@ -1280,7 +1281,9 @@ const styles = StyleSheet.create({
   desktopDetailMetaRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 6,
+    alignItems: 'center',
+    columnGap: 8,
+    rowGap: 4,
   },
   desktopFullBtn: {
     width: 44,
@@ -1824,7 +1827,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 6,
+    columnGap: 8,
+    rowGap: 4,
   },
   tripStopBadge: {
     paddingHorizontal: 8,
@@ -1838,17 +1842,15 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: scheme.onPrimaryContainer,
   },
-  platformBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-    borderRadius: shape.small,
-    backgroundColor: scheme.secondaryContainer,
+  stopCodeText: {
+    ...type.labelSmall,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+    color: scheme.onSurfaceVariant,
   },
-  platformBadgeText: {
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: '700',
-    color: scheme.onSecondaryContainer,
+  stopCodeTextSelectedDesktop: {
+    color: scheme.onPrimaryContainer,
   },
   terminalCaption: {
     ...type.labelSmall,
