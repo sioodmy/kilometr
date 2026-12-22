@@ -131,6 +131,7 @@ export function SearchSheet({
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardInset();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const typedQuery = useRef(query.trim());
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mask = useRef<ViewRef>(null);
@@ -140,7 +141,7 @@ export function SearchSheet({
   const closing = useRef(false);
   const focused = keyboard > 0;
   const [hasText, setHasText] = useState(() => Boolean(query));
-  const [lines, setLines] = useState<TransitLine[]>([]);
+  const [lineMatches, setLineMatches] = useState<{ query: string; cityId: typeof cityId; items: TransitLine[] }>();
   const trimmed = query.trim();
   const targetCity = useMemo(() => searchCityScope(trimmed, cityId), [trimmed, cityId]);
   const formattedOther = otherTitle ? formatStopTitle(otherTitle) : undefined;
@@ -158,12 +159,13 @@ export function SearchSheet({
   // Klawiatura aktualizuje natywny EditText natychmiast; rodzica powiadamiamy po krótkim debounce,
   // żeby szybkie pisanie nie przerenderowywało całego ekranu pod arkuszem przy każdym znaku.
   const emitQuery = useCallback((text: string) => {
+    typedQuery.current = text.trim();
     setHasText((prev) => {
       const next = text.length > 0;
       return prev === next ? prev : next;
     });
     clearTimeout(debounceTimer.current);
-    if (!text.trim()) {
+    if (!typedQuery.current) {
       onQuery('');
       return;
     }
@@ -259,17 +261,18 @@ export function SearchSheet({
   }, [requestClose, setReveal]);
 
   const showLines = Boolean(onSelectLine) && !targetCity && isPlausibleLineQuery(trimmed);
+  const linesForQuery = showLines && lineMatches?.query === trimmed && lineMatches.cityId === cityId
+    ? lineMatches.items : undefined;
+  const searching = loading || (showLines && !linesForQuery);
   useEffect(() => {
-    if (!showLines || !trimmed) {
-      setLines((prev) => (prev.length === 0 ? prev : []));
-      return;
-    }
+    if (!showLines) return;
     let active = true;
-    void searchTransitLines(trimmed).then((matches) => { if (active) setLines(matches); }).catch(() => {
-      if (active) setLines([]);
-    });
+    const update = (items: TransitLine[]) => {
+      if (active) setLineMatches({ query: trimmed, cityId, items });
+    };
+    void searchTransitLines(trimmed).then(update).catch(() => update([]));
     return () => { active = false; };
-  }, [showLines, trimmed]);
+  }, [showLines, trimmed, cityId]);
 
   const personal = useMemo(() => {
     if (!trimmed || (savedQuick.length === 0 && recent.length === 0)) return [];
@@ -363,10 +366,10 @@ export function SearchSheet({
       append(s.search.suggestedPlaces, ordered);
       return out;
     }
-    if (lines.length) {
+    if (linesForQuery?.length) {
       out.push({ type: 'header', label: s.lineTimetable.title });
       const seenRoutes = new Set<string>();
-      for (const line of lines) {
+      for (const line of linesForQuery) {
         if (seenRoutes.has(line.routeId)) continue;
         seenRoutes.add(line.routeId);
         out.push({ type: 'line', line, subtitle: formatStopTitle(line.longName || s.lineTimetable.searchHint) });
@@ -375,7 +378,11 @@ export function SearchSheet({
     }
     append(s.search.resultsFor(trimmed, ranked.length), ranked);
     return out;
-  }, [trimmed, recent, ranked, s, lines, onOpenLiveMap]);
+  }, [trimmed, recent, ranked, s, linesForQuery, onOpenLiveMap]);
+
+  function selectSuggestion(item: Suggestion) {
+    if (typedQuery.current === trimmed && !closing.current) onSelect(item);
+  }
 
   const fieldLayout = (endpoint: 'from' | 'to') => ({
     flexDirection: 'row' as const, alignItems: 'center' as const, paddingLeft: 4, paddingRight: 6, gap: 10,
@@ -439,7 +446,7 @@ export function SearchSheet({
         {divider}
         {field === 'from' ? otherRow : inputRow}
         <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
-          <KineticRail active={loading && Boolean(trimmed)} height={2.5} />
+          <KineticRail active={searching && Boolean(trimmed)} height={2.5} />
         </View>
       </View>
     </View>
@@ -467,7 +474,7 @@ export function SearchSheet({
                   {savedQuick.slice(0, QUICK_CHIPS).map((item) => {
                     const tone = item.savedIcon ? placeIconTone(item.savedIcon) : { bg: 'primaryContainer', fg: 'onPrimaryContainer' } as const;
                     return (
-                      <Pressable key={item.id} label={s.search.savedA11y(item.title)} onPress={() => onSelect(item)}
+                      <Pressable key={item.id} label={s.search.savedA11y(item.title)} onPress={() => selectSuggestion(item)}
                         layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 42, paddingHorizontal: 13 }}
                         style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
                         <Icon name={item.savedIcon ? placeIcon(item.savedIcon) : 'place'} size={15} color={scheme[tone.fg]} />
@@ -514,7 +521,9 @@ export function SearchSheet({
                   if (row.type === 'line') {
                     return (
                       <Pressable key={row.line.routeId} label={s.lineTimetable.open(row.line.shortName)}
-                        onPress={() => onSelectLine?.(row.line)}
+                        onPress={() => {
+                          if (typedQuery.current === trimmed && !closing.current) onSelectLine?.(row.line);
+                        }}
                         layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 60, paddingHorizontal: 14,
                           paddingVertical: 10 }}
                         style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
@@ -533,7 +542,7 @@ export function SearchSheet({
                   }
                   const { meta, title, address, distance } = row;
                   return (
-                    <Pressable key={row.item.id} label={title} onPress={() => onSelect(row.item)}
+                    <Pressable key={row.item.id} label={title} onPress={() => selectSuggestion(row.item)}
                       layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingHorizontal: 14,
                         paddingVertical: 11 }}
                       style={{
@@ -578,10 +587,10 @@ export function SearchSheet({
                       <Icon name="search" size={26} color={scheme.onPrimaryContainer} />
                     </View>
                     <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" textAlign="center" color={scheme.onSurface}>
-                      {loading ? s.search.searching(s.city.loc(targetCity ?? cityId)) : trimmed ? s.search.noResultsFor(trimmed) : s.search.emptyTitle}
+                      {searching ? s.search.searching(s.city.loc(targetCity ?? cityId)) : trimmed ? s.search.noResultsFor(trimmed) : s.search.emptyTitle}
                     </Text>
                     <Text fontSize={type.bodyMedium.fontSize} lineHeight={20} textAlign="center" color={scheme.onSurfaceVariant}>
-                      {loading ? undefined : trimmed ? s.search.noResultsHint(targetCity ?? cityId) : s.search.emptyHint}
+                      {searching ? undefined : trimmed ? s.search.noResultsHint(targetCity ?? cityId) : s.search.emptyHint}
                     </Text>
                   </View>
                 )}

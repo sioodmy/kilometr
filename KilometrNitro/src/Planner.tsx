@@ -74,6 +74,48 @@ function Caption({ text }: { text: string }) {
   return <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurfaceVariant}>{text}</Text>;
 }
 
+const EMPTY_SUGGESTIONS: Suggestion[] = [];
+
+function useSheetSearch(
+  scope: string, field: 'from' | 'to' | null | undefined, query: string, city: CityId,
+  lat?: number, lon?: number,
+) {
+  const text = field ? query.trim() : '';
+  const targetReady = useSearchCityReady(text, city);
+  const request = useMemo(() => ({
+    text, field, city, targetReady, coords: lat != null && lon != null ? { lat, lon } : undefined,
+  }), [text, field, city, targetReady, lat, lon]);
+  const [response, setResponse] = useState<{
+    request: typeof request; results: Suggestion[]; status: 'loading' | 'ready' | 'error';
+  }>();
+
+  useEffect(() => {
+    if (!request.text) return;
+    let active = true;
+    let results = EMPTY_SUGGESTIONS;
+    void SearchService.search(request.text, request.coords, scope, (partial) => {
+      if (!active || !partial.length) return;
+      results = partial;
+      setResponse({ request, results, status: 'loading' });
+    }).then((matches) => {
+      if (active) setResponse({ request, results: matches, status: 'ready' });
+    }).catch(() => {
+      if (active) setResponse({ request, results, status: 'error' });
+    });
+    return () => {
+      active = false;
+      SearchService.cancel(scope);
+    };
+  }, [request, scope]);
+
+  const current = response?.request === request ? response : undefined;
+  return {
+    results: current?.results ?? EMPTY_SUGGESTIONS,
+    loading: Boolean(text) && (!current || current.status === 'loading'),
+    error: current?.status === 'error',
+  };
+}
+
 export function SearchField({
   label,
   value,
@@ -212,9 +254,7 @@ export function Planner() {
   const [gps, setGps] = useState<'idle' | 'locating' | 'failed'>('idle');
   const [sheet, setSheet] = useState<'from' | 'to' | null>(null);
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState<Suggestion[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState(false);
+  const search = useSheetSearch('nitro-home-sheet', sheet, query, city, from?.lat, from?.lon);
   const [history, setHistory] = useState<Suggestion[]>([]);
   const [dismissedOnboardKey, setDismissedOnboardKey] = useState<string | null>(null);
   const [liveVersion, setLiveVersion] = useState(0);
@@ -259,7 +299,6 @@ export function Planner() {
     if (!params?.openSearch || consumedOpenSearch.current === params.openSearch) return;
     consumedOpenSearch.current = params.openSearch;
     setQuery('');
-    setResults([]);
     setSheet('to');
   }, [params?.openSearch]);
 
@@ -313,7 +352,6 @@ export function Planner() {
         setBoarded(origin);
         if (pending?.openDestination) {
           setQuery('');
-          setResults([]);
           setSheet('to');
         }
         setFrom({
@@ -376,38 +414,6 @@ export function Planner() {
     if (!sheet) return;
     void SearchService.recent().then(setHistory).catch(() => undefined);
   }, [sheet, city]);
-
-  const targetReady = useSearchCityReady(sheet ? query : '', city);
-
-  useEffect(() => {
-    if (!sheet) return;
-    const seq = query.trim();
-    if (!seq) {
-      setResults([]);
-      setSearching(false);
-      setSearchError(false);
-      return;
-    }
-    let active = true;
-    setSearching(true);
-    setSearchError(false);
-    const coords = from ? { lat: from.lat, lon: from.lon } : undefined;
-    void SearchService.search(seq, coords, 'nitro-home-sheet', (partial) => {
-      if (active && partial.length) setResults(partial);
-    }).then((items) => {
-      if (!active) return;
-      setResults(items);
-      setSearching(false);
-    }).catch(() => {
-      if (!active) return;
-      setSearchError(true);
-      setSearching(false);
-    });
-    return () => {
-      active = false;
-      SearchService.cancel('nitro-home-sheet');
-    };
-  }, [sheet, query, from, city, targetReady]);
 
   useEffect(() => {
     navigation.setOptions({ onAndroidBackPress: sheet ? closeSearch : undefined });
@@ -499,7 +505,6 @@ export function Planner() {
     returnToDestination.current = returnToSearch;
     setTo(undefined);
     setQuery('');
-    setResults([]);
     setSheet(field);
   }
 
@@ -651,9 +656,7 @@ export function Planner() {
         <SearchSheet key={sheet}
           sharedHeaderId={sharedHeaderId}
           query={query}
-          loading={searching}
-          error={searchError}
-          results={results}
+          {...search}
           recent={sheet === 'from'
             ? [{ id: '__gps', title: s.home.gpsTitle, address: s.home.gpsAddressHome, kind: 'history', lat: 0, lon: 0 }, ...history]
             : history}
@@ -830,14 +833,13 @@ export function Connections() {
   const [choosingTime, setChoosingTime] = useState(false);
   const [editing, setEditing] = useState<'from' | 'to'>();
   const [editQuery, setEditQuery] = useState('');
-  const [editResults, setEditResults] = useState<Suggestion[]>([]);
-  const [editLoading, setEditLoading] = useState(false);
-  const [editError, setEditError] = useState(false);
   const [editSaved, setEditSaved] = useState<Suggestion[]>([]);
   const [gpsIssue, setGpsIssue] = useState<'outside' | 'unavailable'>();
   const gpsTicket = useRef(0);
   const city = useActiveCityId();
-  const editTargetReady = useSearchCityReady(editing ? editQuery : '', city);
+  const editSearch = useSheetSearch(
+    'nitro-route-sheet', editing, editQuery, city, route.current.fromLat, route.current.fromLon,
+  );
   const [editRecent, setEditRecent] = useState<Suggestion[]>([]);
   const [liveOnly, setLiveOnly] = useState(false);
   const [bikeMode, setBikeMode] = useState(false);
@@ -860,33 +862,9 @@ export function Connections() {
   useEffect(() => {
     navigation.setOptions({ onAndroidBackPress: filters ? () => setFilters(false)
       : choosingTime ? () => setChoosingTime(false) : editing ? () => {
-      setEditing(undefined); setEditQuery(''); setEditResults([]);
+      setEditing(undefined); setEditQuery('');
     } : undefined });
   }, [navigation, editing, choosingTime, filters]);
-
-  useEffect(() => {
-    if (!editing) return;
-    setEditError(false);
-    const seq = editQuery.trim();
-    if (!seq) {
-      setEditResults([]);
-      setEditLoading(false);
-      return;
-    }
-    let active = true;
-    setEditLoading(true);
-    void SearchService.search(seq, { lat: route.current.fromLat, lon: route.current.fromLon }, 'nitro-route-sheet', (partial) => {
-      if (active && partial.length) setEditResults(partial);
-    }).then((items) => {
-      if (!active) return;
-      setEditResults(items);
-      setEditLoading(false);
-    }).catch(() => { if (active) { setEditLoading(false); setEditError(true); } });
-    return () => {
-      active = false;
-      SearchService.cancel('nitro-route-sheet');
-    };
-  }, [editing, editQuery, editTargetReady]);
 
   useEffect(() => {
     let active = true;
@@ -1151,7 +1129,6 @@ export function Connections() {
             setChoosingTime(false);
             setFilters(false);
             setEditQuery('');
-            setEditResults([]);
             setEditing(editing === field ? undefined : field);
           }}
           onTime={() => {
@@ -1245,9 +1222,7 @@ export function Connections() {
       {editing && (
         <SearchSheet key={editing}
           query={editQuery}
-          loading={editLoading}
-          error={editError}
-          results={editResults}
+          {...editSearch}
           recent={editing === 'from' && gpsIssue !== 'outside' ? [
             { id: '__gps', title: s.home.gpsTitle, address: s.routes.gpsAddress, kind: 'history', lat: 0, lon: 0 }, ...editRecent,
           ] : editRecent}
@@ -1260,12 +1235,11 @@ export function Connections() {
           field={editing}
           otherTitle={editing === 'to' ? query.fromTitle : query.toTitle}
           onQuery={setEditQuery}
-          onClose={() => { setEditing(undefined); setEditQuery(''); setEditResults([]); }}
+          onClose={() => { setEditing(undefined); setEditQuery(''); }}
           onSelect={(place) => {
             if (place.id === '__gps') {
               setEditing(undefined);
               setEditQuery('');
-              setEditResults([]);
               void selectGpsOrigin();
               return;
             }
@@ -1276,7 +1250,6 @@ export function Connections() {
               : { toId: place.id, toTitle: place.title, toLat: place.lat, toLon: place.lon });
             setEditing(undefined);
             setEditQuery('');
-            setEditResults([]);
           }}
         />
       )}
