@@ -107,7 +107,7 @@ export function ConnectionPagination(props: Props) {
   }
 
   function edgeControl(edge: Edge, status?: Status) {
-    if (!status) return null;
+    if (!status || (edge === 'earlier' && status === 'idle')) return null;
     const loading = status === 'loading';
     const failed = status === 'failed';
     const title = loading ? (edge === 'earlier' ? s.routes.earlierLoading : s.routes.loadingMore)

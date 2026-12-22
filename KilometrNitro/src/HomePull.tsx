@@ -152,7 +152,8 @@ export function HomePull({ header, children, enabled, extraBottom = 0 }: {
           {header}
         </View>
         <Page horizontal={PLANNER_GUTTER} gap={11} top={11}
-          bottom={Math.max(insets.bottom, 14) + 18 + extraBottom} onScroll={scroll}>{children}</Page>
+          bottom={Math.max(insets.bottom, 14) + 18 + extraBottom}
+          showsVerticalScrollIndicator={false} onScroll={scroll}>{children}</Page>
       </View>
     </View>
   );

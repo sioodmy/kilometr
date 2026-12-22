@@ -125,7 +125,7 @@ export function Welcome() {
     <View layout={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom + 8 }} style={{ background: scheme.surface }}>
       <View layout={sidePad}><OnboardingHeader step={0} /></View>
       {compact ? (
-        <ScrollView layout={{ flex: 1 }} contentInsetAdjustmentBehavior="never">
+        <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
           <ScrollViewContent layout={{ gap: 16, paddingTop: 8, paddingBottom: 12 }}>
             <WelcomeNetwork height={heroHeight} />
             {copyBlock}
@@ -310,7 +310,7 @@ export function OnboardingPermissions() {
     <View layout={{ flex: 1, paddingTop: insets.top }} style={{ background: scheme.surface }}>
       <View layout={{ paddingLeft: insets.left + 20, paddingRight: insets.right + 20 }}><OnboardingHeader step={2} /></View>
       <View layout={{ flex: 1 }}>
-        <Page horizontal={20} gap={14} top={10} bottom={12}>
+        <Page horizontal={20} gap={14} top={10} bottom={12} showsVerticalScrollIndicator={false}>
           <TimetableProgress />
           <View ref={headerCopyRef} layout={{ gap: 6, marginTop: 8, marginBottom: 4 }}>
             <Text fontSize={34} lineHeight={40} fontWeight="bold" color={scheme.onSurface}>{s.onboarding.travelAssist}</Text>
