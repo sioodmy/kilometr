@@ -132,9 +132,11 @@ export function SharedJourney() {
             )}
             <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}
               layout={{ paddingHorizontal: 4 }}>{s.share.itinerary}</Text>
-            {connection.legs.map((leg, index) => (
-              <LegCard key={leg.id} leg={leg} legs={connection.legs} index={index} />
-            ))}
+            <View>
+              {connection.legs.map((leg, index) => (
+                <LegCard key={leg.id} leg={leg} legs={connection.legs} index={index} />
+              ))}
+            </View>
           </View>
         </Page>
       ) : (
@@ -157,9 +159,11 @@ export function SharedJourney() {
                 }} />
             </Card>
             {progressCard}
-            {connection.legs.map((leg, index) => (
-              <LegCard key={leg.id} leg={leg} legs={connection.legs} index={index} />
-            ))}
+            <View>
+              {connection.legs.map((leg, index) => (
+                <LegCard key={leg.id} leg={leg} legs={connection.legs} index={index} />
+              ))}
+            </View>
           </Page>
         </>
       )}

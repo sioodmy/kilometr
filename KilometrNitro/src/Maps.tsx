@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { TransitMap } from 'app-transitmap';
-import { registerView, ScrollView, ScrollViewContent, Text, View, viewPropsSetters, useSafeAreaInsets, type SharedViewProps, type ViewRef } from 'nitro-ui-renderer';
+import { registerView, Text, View, viewPropsSetters, useSafeAreaInsets, type SharedViewProps, type ViewRef } from 'nitro-ui-renderer';
 import { getCity, type CityId } from '../../src/cities';
 import { distanceMeters, warsawNow } from '../../src/gtfs/geo';
 import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
@@ -29,7 +29,6 @@ import { queryPoisInViewport, type MapPoiItem } from '../../src/services/poiData
 import { ensureCityPoiDb } from '../../src/services/poiSync';
 import { buildMapRoute, resolveGeometry, type Coord } from '../../src/services/routeGeometry';
 import { buildMapStages, resolveStageSelection, useEnrichedConnection } from '../../src/map/stages';
-import { formatWalkDistance } from '../../src/services/settings';
 import { RouteLineBadge } from './ConnectionVisuals';
 import { normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { gtfsStore } from '../../src/services/routing/store';
@@ -45,7 +44,7 @@ import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { useFocusEffect } from './platform/focus';
 import { Linking } from './platform/runtime';
 import { useRouteLive } from '../../src/map/useRouteLive';
-import { MapButtons, StageDeck } from './MapTools';
+import { MapButtons, RouteStagePicker } from './MapTools';
 import { LiveStopBoard, LiveVehicleBoard, liveBoardListHeight } from './LiveMapBoards';
 import { LiveMapControls, type LiveModeFilter, normalizeMapSearch, matchesLiveMode } from './LiveMapControls';
 import { formatStopTitle } from './textFormat';
@@ -217,7 +216,6 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
   if (stable.current.key !== key) stable.current = { key, route: current };
   const route = stable.current.route;
   const [picked, setPicked] = useState(selectedLegId);
-  const [collapsed, setCollapsed] = useState(false);
   const [pois, setPois] = useState(true);
   const [follow, setFollow] = useState(false);
   const stages = useMemo(() => buildMapStages(route), [route]);
@@ -246,10 +244,8 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
   const [failed, setFailed] = useState(false);
   const { resources, failed: resourceError } = useMapResources(route, revision, warm?.key === key && warm.city === city && revision === 0);
   const showVehicleCtx = Boolean(vehicle && !selected && !place && !failed);
-  const hasContext = Boolean(failed || resourceError || showVehicleCtx || place || selected);
-  const deckHeight = (collapsed ? 66 : 138) + (hasContext ? 68 : 0) + insets.bottom;
   const padding = useMemo<[number, number, number, number]>(() => preview ? [insets.top + 58, 28, 26, 28]
-    : [insets.top + 74, 72, deckHeight + 18, 28], [preview, deckHeight, insets.top]);
+    : [insets.top + 74, 72, 30, 28], [preview, insets.top]);
 
   useEffect(() => {
     if (warm?.ready) setReady(true);
@@ -406,44 +402,52 @@ export function RouteMapSurface({ connection, preview = false, selectedLegId = n
     </View>
   ) : undefined;
 
+  const fitWholeRoute = () => {
+    choose(null);
+    if (!stage && ready) mailMap(map, { t: 'fit', pad: padding });
+  };
+
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
-      <View layout={{ position: 'absolute', top: insets.top + 8, left: insets.left + 12, right: insets.right + 12,
-        flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        <View style={{
-          background: scheme.surfaceContainerHigh,
-          cornerRadius: 24,
-          boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 16, color: '#00000055' }],
-        }}>
-          <IconButton grouped icon="arrow-back" label={s.map.backA11y} onPress={nav.goBack} />
-        </View>
-        <View layout={{ flex: 1 }} style={{
-          background: scheme.surfaceContainerHigh,
-          cornerRadius: shape.full,
-          boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 16, color: '#00000055' }],
-        }}>
-          <Pressable label={s.map.fitRouteA11y}
-            onPress={() => { choose(null); if (!stage) mailMap(map, { t: 'fit', pad: padding }); }}
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, paddingHorizontal: 14 }}>
-            <Text fontSize={14} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>
-              {`${connection.departAt} → ${connection.arriveAt}`}
+      <View layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+        <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
+        <View layout={{ position: 'absolute', top: insets.top + 8, left: insets.left + 12, right: insets.right + 12,
+          flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 12, paddingVertical: 3 }}
+          style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.large }}>
+          <IconButton grouped icon="arrow-back" label={s.map.backToDetails} onPress={nav.goBack} />
+          <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text fontSize={15} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>
+              {formatStopTitle(connection.toTitle)}
             </Text>
-            <Text fontSize={12.5} color={scheme.onSurfaceVariant} numberOfLines={1} layout={{ flex: 1 }}>
-              {`· ${ready ? s.common.durMin(connection.durationMin) : s.map.assembling} · ${formatStopTitle(connection.toTitle)}`}
+            <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>
+              {ready ? `${connection.departAt} → ${connection.arriveAt} · ${s.common.durMin(connection.durationMin)}` : s.map.assembling}
             </Text>
-          </Pressable>
+          </View>
         </View>
+        {ready && (
+          <MapButtons bottom={12} send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
+            <IconButton grouped icon="layers" label={s.map.togglePoiA11y} selected={pois} onPress={() => setPois(!pois)} />
+          </MapButtons>
+        )}
       </View>
-      {ready && (
-        <MapButtons bottom={deckHeight + 16} send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
-          <IconButton grouped icon="center-focus-strong" label={s.map.fitRouteA11y} selected={!stage && !follow}
-            onPress={() => { choose(null); if (!stage) mailMap(map, { t: 'fit', pad: padding }); }} />
-          <IconButton grouped icon="layers" label={s.map.togglePoiA11y} selected={pois} onPress={() => setPois(!pois)} />
-        </MapButtons>
-      )}
-      <StageDeck stages={stages} selected={stage} onSelect={choose}
-        collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} headerContext={headerContext} />
+      <View style={{ background: scheme.surface }} layout={{
+        paddingTop: 8, paddingBottom: Math.max(insets.bottom, 10),
+        paddingLeft: insets.left + 12, paddingRight: insets.right + 12, gap: 6,
+      }}>
+        {headerContext}
+        <RouteStagePicker stages={stages} selected={stage}
+          onSelect={(id) => { if (id === null) fitWholeRoute(); else choose(id); }}
+          action={ready && (
+            <Pressable label={s.map.fitRouteA11y} onPress={fitWholeRoute}
+              layout={{ minWidth: 48, minHeight: 48, maxWidth: '43%', flexDirection: 'row', gap: 6,
+                alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 }}
+              style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.large }}>
+              <Icon name="center-focus-strong" size={20} color={scheme.primary} />
+              {stage && <Text fontSize={12.5} fontWeight="semibold" layout={{ flexShrink: 1 }}
+                numberOfLines={1} color={scheme.primary}>{s.map.showWholeRoute}</Text>}
+            </Pressable>
+          )} />
+      </View>
     </View>
   );
 }
@@ -464,10 +468,6 @@ export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onO
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const selected = stages.find((stage) => stage.id === selectedStageId) ?? null;
   const heroHeight = 246 + insets.top;
-  const chipGap = 6;
-  const wholeWidth = 136;
-  const stageWidth = (stage: typeof stages[number]) => stage.leg.mode === 'walk' ? 100 : 158;
-  const chipRowWidth = wholeWidth + stages.reduce((width, stage) => width + stageWidth(stage) + chipGap, 0) + 24;
 
   return (
     <View style={{ background: scheme.surfaceContainerLow }}>
@@ -499,48 +499,18 @@ export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onO
           )}
         </View>
       </View>
-      <View layout={{ gap: 4, paddingBottom: 8 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 14, paddingRight: 8 }}>
-          <Text fontSize={13.5} fontWeight="bold" layout={{ flex: 1 }} color={scheme.onSurface}>{s.map.title}</Text>
-          <Pressable label={s.map.openFullscreen} onPress={() => onOpenMap(selected?.id)}
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 7, minHeight: 44, paddingHorizontal: 10 }}>
-            <Icon name="open-in-full" size={16} color={scheme.primary} />
-            <Text fontSize={13} fontWeight="semibold" color={scheme.primary}>{s.map.openFullscreen}</Text>
-          </Pressable>
-        </View>
-        {stages.length > 1 && (
-          <ScrollView layout={{ height: 48, flex: 0 }} isNestedScrollingEnabled
-            showsHorizontalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
-            <ScrollViewContent layout={{ width: chipRowWidth, flexDirection: 'row', alignItems: 'center', gap: chipGap, paddingHorizontal: 12 }}>
-              <Pressable label={s.map.showWholeRoute} selected={!selected} haptic="selection"
-                onPress={() => setSelectedStageId(null)}
-                layout={{ width: wholeWidth, minHeight: 44, flexShrink: 0, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' }}
-                style={{ background: selected ? scheme.surfaceContainerHigh : scheme.primaryContainer, cornerRadius: shape.full }}>
-                <Text fontSize={type.labelMedium.fontSize} fontWeight="bold" numberOfLines={1}
-                  color={selected ? scheme.onSurfaceVariant : scheme.onPrimaryContainer}>{s.map.showWholeRoute}</Text>
-              </Pressable>
-              {stages.map((stage) => {
-                const active = selected?.id === stage.id;
-                const walk = stage.leg.mode === 'walk';
-                const stop = formatStopTitle(stage.toStop);
-                const label = walk ? formatWalkDistance(stage.walkM ?? 0) : stop;
-                const ink = active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
-                return (
-                  <Pressable key={stage.id} label={walk ? s.map.walkStageA11y(label) : s.map.lineStageA11y(stage.leg.line ?? '', stop)}
-                    selected={active} haptic="selection" onPress={() => setSelectedStageId(active ? null : stage.id)}
-                    layout={{ width: stageWidth(stage), flexShrink: 0, flexDirection: 'row', alignItems: 'center',
-                      gap: 6, minHeight: 44, paddingHorizontal: 10 }}
-                    style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-                    {walk ? <Icon name="directions-walk" size={15} color={ink} />
-                      : <RouteLineBadge compact leg={stage.leg} />}
-                    <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" numberOfLines={1}
-                      layout={{ flex: 1, minWidth: 0 }} color={ink}>{label}</Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollViewContent>
-          </ScrollView>
-        )}
+      <View layout={{ paddingHorizontal: 12, paddingVertical: 8 }}>
+        <RouteStagePicker stages={stages} selected={selected} onSelect={setSelectedStageId}
+          action={
+            <Pressable label={s.map.openFullscreen} onPress={() => onOpenMap(selected?.id)}
+              layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44,
+                maxWidth: '43%', paddingHorizontal: 9 }}
+              style={{ background: scheme.primaryContainer, cornerRadius: shape.medium }}>
+              <Icon name="open-in-full" size={17} color={scheme.onPrimaryContainer} />
+              <Text fontSize={12.5} fontWeight="semibold" layout={{ flexShrink: 1 }}
+                color={scheme.onPrimaryContainer}>{s.map.openFullscreen}</Text>
+            </Pressable>
+          } />
       </View>
       <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant }} />
     </View>
