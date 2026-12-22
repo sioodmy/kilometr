@@ -17,21 +17,20 @@ export function RailPlatformSign({
   if (!parsed) return null;
 
   const compact = size === 'compact';
-  const numFontSize = compact ? 15 : 20;
+  const numFontSize = compact ? 14 : 18;
   const labelFontSize = compact ? 11 : 13;
-  const rowLineHeight = compact ? 18 : 23;
-  const rowGap = compact ? 1 : 2;
+  const rowLineHeight = compact ? 18 : 22;
+  const segmentGap = compact ? 4 : 5;
 
   return (
     <View
       layout={{
         flexDirection: 'row',
-        alignItems: 'stretch',
+        alignItems: 'center',
         alignSelf: 'flex-start',
         borderWidth: 1,
-        paddingVertical: compact ? 4 : 6,
-        paddingLeft: compact ? 8 : 11,
-        paddingRight: compact ? 10 : 13,
+        paddingVertical: compact ? 4 : 5,
+        paddingHorizontal: compact ? 8 : 11,
       }}
       style={{
         background: railSign.background,
@@ -40,60 +39,14 @@ export function RailPlatformSign({
         cornerCurve: 'continuous',
       }}
     >
-      <View
-        layout={{
-          minWidth: compact ? 19 : 25,
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: rowGap,
-        }}
-      >
-        {parsed.platform ? (
-          <Text
-            fontSize={numFontSize}
-            lineHeight={rowLineHeight}
-            fontWeight="bold"
-            textAlign="center"
-            numberOfLines={1}
-            color={railSign.text}
-          >
-            {parsed.platform}
-          </Text>
-        ) : null}
-        {parsed.track ? (
-          <Text
-            fontSize={numFontSize}
-            lineHeight={rowLineHeight}
-            fontWeight="bold"
-            textAlign="center"
-            numberOfLines={1}
-            color={railSign.text}
-          >
-            {parsed.track}
-          </Text>
-        ) : null}
-      </View>
-
-      <View
-        layout={{
-          width: 1,
-          marginHorizontal: compact ? 6 : 8,
-          marginVertical: 1,
-        }}
-        style={{
-          background: railSign.separator,
-          cornerRadius: 1,
-        }}
-      />
-
-      <View
-        layout={{
-          alignItems: 'flex-start',
-          justifyContent: 'center',
-          gap: rowGap,
-        }}
-      >
-        {parsed.platform ? (
+      {parsed.platform ? (
+        <View
+          layout={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: segmentGap,
+          }}
+        >
           <Text
             fontSize={labelFontSize}
             lineHeight={rowLineHeight}
@@ -103,8 +56,40 @@ export function RailPlatformSign({
           >
             {s.leg.railPlatformWord}
           </Text>
-        ) : null}
-        {parsed.track ? (
+          <Text
+            fontSize={numFontSize}
+            lineHeight={rowLineHeight}
+            fontWeight="bold"
+            numberOfLines={1}
+            color={railSign.text}
+          >
+            {parsed.platform}
+          </Text>
+        </View>
+      ) : null}
+
+      {parsed.platform && parsed.track ? (
+        <View
+          layout={{
+            width: 1,
+            height: compact ? 14 : 18,
+            marginHorizontal: compact ? 7 : 10,
+          }}
+          style={{
+            background: railSign.separator,
+            cornerRadius: 1,
+          }}
+        />
+      ) : null}
+
+      {parsed.track ? (
+        <View
+          layout={{
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: segmentGap,
+          }}
+        >
           <Text
             fontSize={labelFontSize}
             lineHeight={rowLineHeight}
@@ -114,8 +99,17 @@ export function RailPlatformSign({
           >
             {s.leg.railTrackWord}
           </Text>
-        ) : null}
-      </View>
+          <Text
+            fontSize={numFontSize}
+            lineHeight={rowLineHeight}
+            fontWeight="bold"
+            numberOfLines={1}
+            color={railSign.text}
+          >
+            {parsed.track}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }

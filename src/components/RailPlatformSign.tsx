@@ -12,7 +12,7 @@ interface RailPlatformSignProps {
 
 /**
  * Granatowo-biała tablica peronu i toru inspirowana oznakowaniem dworców PKP PLK:
- * kolumna numerów po lewej, ciągła biała kreska w środku, etykiety po prawej.
+ * peron i tor ułożone poziomo obok siebie z pionowym separatorem pośrodku.
  */
 export const RailPlatformSign = memo(function RailPlatformSign({
   platform,
@@ -38,33 +38,31 @@ export const RailPlatformSign = memo(function RailPlatformSign({
       accessibilityLabel={a11yLabel}
       style={[s.sign, isCompact && s.signCompact]}
     >
-      <View style={[s.numCol, isCompact && s.numColCompact]}>
-        {parsed.platform ? (
-          <Text style={[s.numText, isCompact && s.numTextCompact]} numberOfLines={1}>
-            {parsed.platform}
-          </Text>
-        ) : null}
-        {parsed.track ? (
-          <Text style={[s.numText, isCompact && s.numTextCompact]} numberOfLines={1}>
-            {parsed.track}
-          </Text>
-        ) : null}
-      </View>
-
-      <View style={[s.divider, isCompact && s.dividerCompact]} />
-
-      <View style={[s.labelCol, isCompact && s.labelColCompact]}>
-        {parsed.platform ? (
+      {parsed.platform ? (
+        <View style={[s.segment, isCompact && s.segmentCompact]}>
           <Text style={[s.labelText, isCompact && s.labelTextCompact]} numberOfLines={1}>
             {t.leg.railPlatformWord}
           </Text>
-        ) : null}
-        {parsed.track ? (
+          <Text style={[s.numText, isCompact && s.numTextCompact]} numberOfLines={1}>
+            {parsed.platform}
+          </Text>
+        </View>
+      ) : null}
+
+      {parsed.platform && parsed.track ? (
+        <View style={[s.divider, isCompact && s.dividerCompact]} />
+      ) : null}
+
+      {parsed.track ? (
+        <View style={[s.segment, isCompact && s.segmentCompact]}>
           <Text style={[s.labelText, isCompact && s.labelTextCompact]} numberOfLines={1}>
             {t.leg.railTrackWord}
           </Text>
-        ) : null}
-      </View>
+          <Text style={[s.numText, isCompact && s.numTextCompact]} numberOfLines={1}>
+            {parsed.track}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 });
@@ -72,35 +70,31 @@ export const RailPlatformSign = memo(function RailPlatformSign({
 const s = StyleSheet.create({
   sign: {
     flexDirection: 'row',
-    alignItems: 'stretch',
+    alignItems: 'center',
     alignSelf: 'flex-start',
     backgroundColor: railSign.background,
     borderWidth: 1,
     borderColor: railSign.border,
     borderRadius: shape.medium,
-    paddingVertical: 6,
-    paddingLeft: 11,
-    paddingRight: 13,
+    paddingVertical: 5,
+    paddingHorizontal: 11,
   },
   signCompact: {
     borderRadius: shape.small,
     paddingVertical: 4,
-    paddingLeft: 8,
-    paddingRight: 10,
+    paddingHorizontal: 8,
   },
-  numCol: {
-    minWidth: 25,
+  segment: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 2,
+    gap: 5,
   },
-  numColCompact: {
-    minWidth: 19,
-    gap: 1,
+  segmentCompact: {
+    gap: 4,
   },
   numText: {
-    fontSize: 20,
-    lineHeight: 23,
+    fontSize: 18,
+    lineHeight: 22,
     fontWeight: '800',
     letterSpacing: -0.3,
     color: railSign.text,
@@ -109,32 +103,24 @@ const s = StyleSheet.create({
     textAlignVertical: 'center',
   },
   numTextCompact: {
-    fontSize: 15,
+    fontSize: 14,
     lineHeight: 18,
     letterSpacing: -0.2,
   },
   divider: {
     width: 1,
+    height: 18,
     borderRadius: 1,
     backgroundColor: railSign.separator,
-    marginHorizontal: 8,
-    marginVertical: 1,
+    marginHorizontal: 10,
   },
   dividerCompact: {
-    marginHorizontal: 6,
-    marginVertical: 1,
-  },
-  labelCol: {
-    alignItems: 'flex-start',
-    justifyContent: 'center',
-    gap: 2,
-  },
-  labelColCompact: {
-    gap: 1,
+    height: 14,
+    marginHorizontal: 7,
   },
   labelText: {
     fontSize: 13,
-    lineHeight: 23,
+    lineHeight: 22,
     fontWeight: '600',
     letterSpacing: -0.1,
     color: railSign.text,
