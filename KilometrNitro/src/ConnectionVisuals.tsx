@@ -6,7 +6,7 @@ import { formatStopTitle } from './textFormat';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { SystemPreferences } from 'app-systempreferences';
 import { SharedElement } from 'nitro-ui-navigation';
-import { Image, Text, View, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
+import { Image, ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
 import { secondsToTimeString } from '../../src/gtfs/geo';
 import { analyzeConnection, type ConnectionInsights } from '../../src/components/connectionInsights';
 import { interchangeStops, journeyStripModel } from '../../src/components/journeyStripModel';
@@ -45,6 +45,10 @@ import routeArrow from './assets/route-arrow.svg';
 import { Icon, modeIcons, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
+import {
+  PLANNER_CARD_PADDING, PLANNER_DESTINATION_HEIGHT, PLANNER_FIELD_GAP, PLANNER_ORIGIN_HEIGHT,
+  PLANNER_TOOLBAR_GAP, PLANNER_TOOLBAR_HEIGHT, plannerCardLayout, plannerCardShape,
+} from './plannerLayout';
 
 export function ScreenHeader({ title, subtitle, back, children, plain = false, loading = false }: {
   title: string;
@@ -135,8 +139,9 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
   }
 
   const header = (
-      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 4, overflow: 'hidden', borderWidth: 1 }}
-        style={{ background: scheme.surfaceContainerHigh, borderColor: scheme.outline, cornerRadius: 24, cornerCurve: 'continuous' }}>
+      <View layout={{ ...plannerCardLayout, flexDirection: 'row', alignItems: 'center', gap: 6,
+        paddingHorizontal: 4, paddingVertical: PLANNER_CARD_PADDING - 1, borderWidth: 1 }}
+        style={{ ...plannerCardShape, background: scheme.surfaceContainerHigh, borderColor: scheme.outline }}>
         {onBack && (
           <Pressable label={s.map.backA11y} onPress={onBack}
             layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
@@ -145,28 +150,36 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
           </Pressable>
         )}
         <View layout={{ flex: 1, minWidth: 0 }}>
-          <View layout={{ flexDirection: 'row', alignItems: 'center', paddingLeft: onBack ? 0 : 10, paddingVertical: 2, gap: 10 }}>
-            <View layout={{ width: 12, alignItems: 'center', justifyContent: 'center', gap: 4 }}>
-              <View layout={{ width: 8, height: 8, borderWidth: 2 }}
-                style={{ borderColor: query.boardedTrip ? scheme.tertiary : scheme.primary, cornerRadius: 4 }} />
-              {[0, 1].map((dot) => <View key={dot} layout={{ width: 2.5, height: 2.5 }}
-                style={{ background: scheme.outline, cornerRadius: 1.25 }} />)}
-              <View layout={{ width: 8, height: 8 }} style={{ background: scheme.primary, cornerRadius: 4 }} />
+          <View layout={{ flexDirection: 'row', alignItems: 'center', paddingLeft: onBack ? 4 : 10, gap: 10 }}>
+            <View layout={{ width: 14, alignItems: 'center' }}>
+              <View layout={{ height: PLANNER_ORIGIN_HEIGHT, justifyContent: 'center' }}>
+                <View layout={{ width: 8, height: 8, borderWidth: 2 }}
+                  style={{ borderColor: query.boardedTrip ? scheme.tertiary : scheme.primary, cornerRadius: 4 }} />
+              </View>
+              <View layout={{ position: 'absolute', top: PLANNER_ORIGIN_HEIGHT - 6, alignItems: 'center', gap: 4 }}>
+                {[0, 1].map((dot) => <View key={dot} layout={{ width: 2.5, height: 2.5 }}
+                  style={{ background: scheme.outline, cornerRadius: 1.25 }} />)}
+              </View>
+              <View layout={{ height: PLANNER_DESTINATION_HEIGHT, marginTop: PLANNER_FIELD_GAP, justifyContent: 'center' }}>
+                <View layout={{ width: 8, height: 8 }} style={{ background: scheme.primary, cornerRadius: 4 }} />
+              </View>
             </View>
             <View layout={{ flex: 1, minWidth: 0 }}>
               <View ref={fromRow}>
                 <Pressable label={s.routes.changeFromA11y(formatStopTitle(query.fromTitle))} onPress={() => onEdit('from')}
-                  layout={{ minHeight: 44, justifyContent: 'center', paddingVertical: 4 }}>
+                  layout={{ height: PLANNER_ORIGIN_HEIGHT, justifyContent: 'center', paddingVertical: 4 }}>
                   {query.boardedTrip ? <View layout={{ flexDirection: 'row' }}>
                     <RouteLineBadge leg={{ line: query.boardedTrip.line, mode: query.boardedTrip.mode ?? 'bus' }} compact />
                   </View> : <Text fontSize={14} fontWeight="medium" numberOfLines={1}
                     color={scheme.onSurfaceVariant}>{formatStopTitle(query.fromTitle)}</Text>}
                 </Pressable>
               </View>
-              <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
+              <View layout={{ height: PLANNER_FIELD_GAP, justifyContent: 'center' }}>
+                <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
+              </View>
               <View ref={toRow}>
                 <Pressable label={s.routes.changeToA11y(formatStopTitle(query.toTitle))} onPress={() => onEdit('to')}
-                  layout={{ minHeight: 44, justifyContent: 'center', paddingVertical: 4 }}>
+                  layout={{ height: PLANNER_DESTINATION_HEIGHT, justifyContent: 'center', paddingVertical: 4 }}>
                   <Text fontSize={15} fontWeight="bold" numberOfLines={1}
                     color={scheme.onSurface}>{formatStopTitle(query.toTitle)}</Text>
                 </Pressable>
@@ -180,27 +193,32 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
               </View>
             </Pressable>
           </View>
-          <KineticRail active={loading} height={2.5} />
+          <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
+            <KineticRail active={loading} height={2.5} />
+          </View>
         </View>
       </View>
   );
   return (
-    <View layout={{ gap: 8 }}>
-      {sharedHeaderId ? <SharedElement id={sharedHeaderId}>{header}</SharedElement> : header}
-      <View layout={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-        <RouteChip icon={query.arriveBySec === undefined ? 'schedule' : 'flag'} title={time}
-          label={s.routesBar.timeA11y(time)} onPress={onTime} active={timeSec !== undefined} trailing="expand-more" />
-        {onToggleDirect && (
-          <RouteChip icon="arrow-forward" title={s.routesFilters.transfersDirect}
-            label={s.routesFilters.transfersDirect} onPress={onToggleDirect} active={directOnly} />
-        )}
-        <RouteChip icon="tune" title={s.routesFilters.filterButton} label={s.routesFilters.filterA11y}
-          onPress={onFilters} active={filterCount > 0} count={filterCount} />
-        {onToggleBike && (
-          <RouteChip icon="directions-bike" title={s.routesBar.bikePill}
-            label={s.routesBar.bikeA11y} onPress={onToggleBike} active={bikeMode} tone="tertiary" loading={bikeLoading} />
-        )}
-      </View>
+    <View layout={{ gap: PLANNER_TOOLBAR_GAP }}>
+      <ScrollView layout={{ height: PLANNER_TOOLBAR_HEIGHT, flexGrow: 0, flexShrink: 0 }}
+        showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
+        <ScrollViewContent layout={{ flexDirection: 'row', gap: 6 }}>
+          <RouteChip icon={query.arriveBySec === undefined ? 'schedule' : 'flag'} title={time}
+            label={s.routesBar.timeA11y(time)} onPress={onTime} active={timeSec !== undefined} trailing="expand-more" />
+          {onToggleDirect && (
+            <RouteChip icon="arrow-forward" title={s.routesFilters.transfersDirect}
+              label={s.routesFilters.transfersDirect} onPress={onToggleDirect} active={directOnly} />
+          )}
+          <RouteChip icon="tune" title={s.routesFilters.filterButton} label={s.routesFilters.filterA11y}
+            onPress={onFilters} active={filterCount > 0} count={filterCount} />
+          {onToggleBike && (
+            <RouteChip icon="directions-bike" title={s.routesBar.bikePill}
+              label={s.routesBar.bikeA11y} onPress={onToggleBike} active={bikeMode} tone="tertiary" loading={bikeLoading} />
+          )}
+        </ScrollViewContent>
+      </ScrollView>
+      {sharedHeaderId ? <SharedElement id={sharedHeaderId} layout={plannerCardLayout}>{header}</SharedElement> : header}
     </View>
   );
 }
@@ -224,7 +242,8 @@ function RouteChip({ icon, title, label, onPress, active, count, trailing, tone 
     : scheme.onSurfaceVariant;
   return (
     <Pressable label={label} onPress={onPress} selected={active} haptic="selection"
-      layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', minHeight: 44, paddingHorizontal: 11, gap: 5 }}
+      layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', height: PLANNER_TOOLBAR_HEIGHT,
+        minWidth: PLANNER_TOOLBAR_HEIGHT, flexShrink: 0, paddingHorizontal: 11, gap: 5 }}
       style={{ background, cornerRadius: shape.full, opacity: loading ? 0.72 : 1 }}>
       <Icon name={icon} size={16} color={foreground} />
       <Text fontSize={type.labelMedium.fontSize} fontWeight={active ? 'bold' : 'semibold'}

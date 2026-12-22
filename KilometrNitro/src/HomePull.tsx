@@ -14,6 +14,7 @@ import { useKilometrNavigation } from './navigation';
 import { useFocusEffect } from './platform/focus';
 import { routeQuery } from './routeQuery';
 import { formatStopTitle } from './textFormat';
+import { PLANNER_GUTTER, PLANNER_TOP, PLANNER_TOOLBAR_GAP } from './plannerLayout';
 
 function Direction({ trip, reverse, activate }: { trip: TripHistoryItem; reverse: boolean; activate: () => void }) {
   const s = useStrings();
@@ -56,7 +57,12 @@ function Direction({ trip, reverse, activate }: { trip: TripHistoryItem; reverse
   );
 }
 
-export function HomePull({ children, enabled, extraBottom = 0 }: { children: ReactNode; enabled: boolean; extraBottom?: number }) {
+export function HomePull({ header, children, enabled, extraBottom = 0 }: {
+  header: ReactNode;
+  children: ReactNode;
+  enabled: boolean;
+  extraBottom?: number;
+}) {
   const nav = useKilometrNavigation();
   const city = useActiveCityId();
   const insets = useSafeAreaInsets();
@@ -141,7 +147,12 @@ export function HomePull({ children, enabled, extraBottom = 0 }: { children: Rea
         <Direction trip={trip} reverse={reverse} activate={() => open(false)} />
       </View>}
       <View ref={page} layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-        <Page standalone gap={11} top={6} bottom={Math.max(insets.bottom, 14) + 18 + extraBottom} onScroll={scroll}>{children}</Page>
+        <View layout={{ paddingTop: insets.top + PLANNER_TOP, paddingLeft: insets.left + PLANNER_GUTTER,
+          paddingRight: insets.right + PLANNER_GUTTER, gap: PLANNER_TOOLBAR_GAP }}>
+          {header}
+        </View>
+        <Page horizontal={PLANNER_GUTTER} gap={11} top={11}
+          bottom={Math.max(insets.bottom, 14) + 18 + extraBottom} onScroll={scroll}>{children}</Page>
       </View>
     </View>
   );
