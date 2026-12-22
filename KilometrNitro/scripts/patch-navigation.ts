@@ -128,7 +128,7 @@ const previousStackBlock = `${animationGuard}
         )
       }
     }`;
-const newStackBlock = `${animationGuard}
+const previousNewStackBlock = `${animationGuard}
       val popping = previous != null && next != null && previous !in cards && next.fragment.isAdded
       if (sharedTransition != null) {
         if (popping) {
@@ -142,6 +142,39 @@ const newStackBlock = `${animationGuard}
             com.margelo.nitroui.runtime.R.anim.kilometr_shared_exit,
           )
         }
+      } else if (popping) {
+        transaction.setCustomAnimations(
+          com.margelo.nitroui.runtime.R.anim.kilometr_pop_enter,
+          com.margelo.nitroui.runtime.R.anim.kilometr_pop_exit,
+        )
+      } else {
+        transaction.setCustomAnimations(
+          com.margelo.nitroui.runtime.R.anim.kilometr_push_enter,
+          com.margelo.nitroui.runtime.R.anim.kilometr_push_exit,
+        )
+      }
+    }`;
+// Przy resecie stosu (np. wyjście z onboardingu do ekranu głównego) używamy czystego fade bez ruchu w poziomie.
+const newStackBlock = `${animationGuard}
+      val popping = previous != null && next != null && previous !in cards && next.fragment.isAdded
+      val resettingRoot = previous != null && next != null && previous !in cards && !next.fragment.isAdded && cards.size == 1
+      if (sharedTransition != null) {
+        if (popping) {
+          transaction.setCustomAnimations(
+            com.margelo.nitroui.runtime.R.anim.kilometr_shared_pop_enter,
+            com.margelo.nitroui.runtime.R.anim.kilometr_shared_pop_exit,
+          )
+        } else {
+          transaction.setCustomAnimations(
+            com.margelo.nitroui.runtime.R.anim.kilometr_shared_enter,
+            com.margelo.nitroui.runtime.R.anim.kilometr_shared_exit,
+          )
+        }
+      } else if (resettingRoot) {
+        transaction.setCustomAnimations(
+          com.margelo.nitroui.runtime.R.anim.kilometr_shared_enter,
+          com.margelo.nitroui.runtime.R.anim.kilometr_shared_exit,
+        )
       } else if (popping) {
         transaction.setCustomAnimations(
           com.margelo.nitroui.runtime.R.anim.kilometr_pop_enter,
@@ -196,8 +229,10 @@ stack = stack.replace(
 );
 stack = stack.replace('    if (animated && content.isAttachedToWindow) {\n      val popping',
   `${animationGuard}\n      val popping`);
-if (!stack.includes('kilometr_shared_enter')) {
-  if (stack.includes(previousStackBlock)) {
+if (!stack.includes('val resettingRoot =')) {
+  if (stack.includes(previousNewStackBlock)) {
+    stack = stack.replace(previousNewStackBlock, newStackBlock);
+  } else if (stack.includes(previousStackBlock)) {
     stack = stack.replace(previousStackBlock, newStackBlock);
   } else if (stack.includes(oldStackBlock)) {
     stack = stack.replace(oldStackBlock, newStackBlock);
