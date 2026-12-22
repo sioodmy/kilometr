@@ -1876,6 +1876,16 @@ export default function HomeScreen() {
                       styles.iconBtn,
                       !getCity(cityId).features.news ? styles.iconBtnStart : styles.iconBtnMid,
                     ]}
+                    onPressIn={() => {
+                      void import('../src/services/liveMapWarmup')
+                        .then((m) => m.warmupLiveMapIntent())
+                        .catch(() => {});
+                    }}
+                    onHoverIn={() => {
+                      void import('../src/services/liveMapWarmup')
+                        .then((m) => m.warmupLiveMapIntent())
+                        .catch(() => {});
+                    }}
                     onPress={() =>
                       router.push({ pathname: '/live-map', params: { returnTo: 'home' } })
                     }
@@ -1973,6 +1983,11 @@ export default function HomeScreen() {
                     </SpringPressable>
                   ))}
                   <SpringPressable
+                    onPressIn={() => {
+                      void import('../src/services/liveMapWarmup')
+                        .then((m) => m.warmupLiveMapIntent())
+                        .catch(() => {});
+                    }}
                     onPress={() =>
                       router.push({ pathname: '/live-map', params: { returnTo: 'home' } })
                     }

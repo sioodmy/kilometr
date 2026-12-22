@@ -190,6 +190,7 @@ export function buildLiveMapStops(
     }
   }
 
+  const modeColorCache = new Map<Exclude<LegMode, 'walk'>, { bg: string; fg: string }>();
   const out: LiveMapStopItem[] = [];
   for (const stop of store.stops.values()) {
     if (!Number.isFinite(stop.stop_lat) || !Number.isFinite(stop.stop_lon)) continue;
@@ -207,7 +208,11 @@ export function buildLiveMapStops(
       }
     }
 
-    const { bg, fg } = getLiveMapModeColors(mode, undefined, cityId);
+    let colors = modeColorCache.get(mode);
+    if (!colors) {
+      colors = getLiveMapModeColors(mode, undefined, cityId);
+      modeColorCache.set(mode, colors);
+    }
     out.push({
       id: stop.stop_id,
       name,
@@ -215,8 +220,8 @@ export function buildLiveMapStops(
       lat: stop.stop_lat,
       lon: stop.stop_lon,
       mode,
-      bg,
-      fg,
+      bg: colors.bg,
+      fg: colors.fg,
       bearing,
     });
   }

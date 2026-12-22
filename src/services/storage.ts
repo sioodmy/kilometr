@@ -252,6 +252,10 @@ export async function kvFilterExistingKeys(keys: readonly string[]): Promise<str
   }
 }
 
+export function kvGetCachedSync(key: string): string | null {
+  return memCache.get(key) ?? null;
+}
+
 export async function kvGet(key: string): Promise<string | null> {
   try {
     return await kvGetStrict(key);
