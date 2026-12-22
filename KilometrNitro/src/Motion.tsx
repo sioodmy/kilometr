@@ -62,10 +62,10 @@ export function useEntrance(x = 0, y = 0, scale = 1, delay = 0, enabled = true, 
     };
     const motion = moves
       ? Math.abs(y) > 160
-        ? view.animate(0.26, AnimationCurve.EaseOut, reset)
-        : view.animateSpring(0.28, 0.84, reset)
+        ? view.animate(0.28, AnimationCurve.EaseOut, reset)
+        : view.animateSpring(0.36, 0.82, reset)
       : undefined;
-    const reveal = fade ? view.animate(0.18, AnimationCurve.EaseOut, () => { view.opacity = 1; }) : undefined;
+    const reveal = fade ? view.animate(0.24, AnimationCurve.EaseOut, () => { view.opacity = 1; }) : undefined;
     motion?.startAnimation(delay);
     reveal?.startAnimation(delay);
     return () => {
@@ -73,6 +73,22 @@ export function useEntrance(x = 0, y = 0, scale = 1, delay = 0, enabled = true, 
       reveal?.stopAnimation(false);
     };
   }, [x, y, scale, delay, enabled, fade]);
+  return ref;
+}
+
+export function useSpringPop(trigger: unknown, scaleFrom = 0.86) {
+  const ref = useRef<ViewRef>(null);
+  const previous = useRef(trigger);
+  useLayoutEffect(() => {
+    const changed = previous.current !== trigger;
+    previous.current = trigger;
+    const view = ref.current;
+    if (!changed || !trigger || !view || !SystemPreferences.motionEnabled()) return;
+    view.setScale(scaleFrom, scaleFrom, 1);
+    const animation = view.animateSpring(0.28, 0.66, () => view.setScale(1, 1, 1));
+    animation.startAnimation();
+    return () => animation.stopAnimation(false);
+  }, [trigger, scaleFrom]);
   return ref;
 }
 
@@ -293,10 +309,15 @@ export function DisclosureIcon({ expanded, size = 18, color }: { expanded: boole
 }
 
 export function WelcomeLogo() {
-  const ref = useEntrance(0, 8, 0.84, 0, true, true);
+  const ref = useEntrance(0, 6, 0.82, 0, true, true);
   return (
-    <View ref={ref} layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}
-      style={{ background: scheme.primary, cornerRadius: 12 }}>
+    <View ref={ref} layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
+      style={{
+        background: scheme.primary,
+        cornerRadius: 13,
+        cornerCurve: 'continuous',
+        boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 14, color: `${scheme.primary}44` }],
+      }}>
       <Logo ink={scheme.onPrimary} badge={scheme.primary} layout={{ width: 36, height: 36 }} />
     </View>
   );
@@ -310,8 +331,9 @@ const Scene = registerView('KilometrTransitScene', () => new TransitScene(), {
 });
 
 export function WelcomeNetwork({ height }: { height: number }) {
+  const ref = useEntrance(0, 0, 0.985, 0.02, true, true);
   return (
-    <View layout={{ height, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
+    <View ref={ref} layout={{ height, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
       <Scene layout={{ width: '100%', height: '100%' }}
         routeColor={scheme.primary} branchColor={scheme.tertiary} surfaceColor={scheme.surface} />
     </View>
@@ -323,13 +345,17 @@ export function StepSegment({ active, complete }: { active: boolean; complete: b
   useLayoutEffect(() => {
     const view = ref.current;
     if (!active || !view || !SystemPreferences.motionEnabled()) return;
-    view.setScale(0.25, 1, 1);
-    const expand = view.animateSpring(0.38, 0.86, () => view.setScale(1, 1, 1));
+    view.setScale(0.32, 1, 1);
+    const expand = view.animateSpring(0.42, 0.78, () => view.setScale(1, 1, 1));
     expand.startAnimation();
     return () => expand.stopAnimation(true);
   }, [active]);
   return (
-    <View ref={ref} layout={{ width: active ? 32 : 8, height: 8 }}
-      style={{ cornerRadius: 4, background: active || complete ? scheme.primary : scheme.outline }} />
+    <View ref={ref} layout={{ width: active ? 28 : 8, height: 7 }}
+      style={{
+        cornerRadius: shape.full,
+        background: active || complete ? scheme.primary : scheme.outline,
+        opacity: active ? 1 : complete ? 0.55 : 0.42,
+      }} />
   );
 }
