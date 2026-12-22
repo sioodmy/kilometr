@@ -682,11 +682,22 @@ function formatMetroEntranceLabel(
   return base;
 }
 
-function MetroEntranceHint({ hint }: { hint: string }) {
+function StopLocationBox({
+  label,
+  hint,
+}: {
+  label?: string | null;
+  hint: string;
+}) {
   return (
     <View style={s.stopHintBox}>
-      <MapPin size={14} color={scheme.primary} style={s.stopHintIcon} />
-      <Text style={s.stopHintText}>{hint}</Text>
+      <View style={s.stopHintIconWrap}>
+        <MapPin size={14} color={scheme.primary} />
+      </View>
+      <View style={s.stopHintBody}>
+        {label ? <Text style={s.stopHintLabel}>{label}</Text> : null}
+        <Text style={s.stopHintText}>{hint}</Text>
+      </View>
     </View>
   );
 }
@@ -700,14 +711,16 @@ function MetroEntranceBlock({
   kind: 'entrance' | 'exit';
   entrance: MetroEntranceRef;
 }) {
+  const label = formatMetroEntranceLabel(t, kind, entrance);
   return (
     <View style={s.entranceConnectorWrap}>
-      <View style={s.platformBadge}>
-        <Text style={s.platformBadgeText}>
-          {formatMetroEntranceLabel(t, kind, entrance)}
-        </Text>
-      </View>
-      {entrance.hint ? <MetroEntranceHint hint={entrance.hint} /> : null}
+      {entrance.hint ? (
+        <StopLocationBox label={label} hint={entrance.hint} />
+      ) : (
+        <View style={s.platformBadge}>
+          <Text style={s.platformBadgeText}>{label}</Text>
+        </View>
+      )}
     </View>
   );
 }
@@ -1288,39 +1301,57 @@ const TransitLegCard = memo(function TransitLegCard({
             {isBoardedLeg ? t.home.boardedInVehicle : leg.fromStop}
           </Text>
 
-          {!isBoardedLeg &&
-          (railDepartureSign || departurePlatform || (showFromEntrance && leg.fromEntrance)) ? (
-            <View style={s.departureMetaRow}>
-              {railDepartureSign ? (
-                <RailPlatformSign
-                  platform={railDepartureSign.platform}
-                  track={railDepartureSign.track}
-                />
-              ) : departurePlatform ? (
-                <View style={s.platformBadge}>
-                  <Text style={s.platformBadgeText}>{departurePlatform}</Text>
-                </View>
-              ) : null}
-              {showFromEntrance && leg.fromEntrance ? (
-                <View style={s.platformBadge}>
-                  <Text style={s.platformBadgeText}>
-                    {formatMetroEntranceLabel(t, 'entrance', leg.fromEntrance)}
-                  </Text>
-                </View>
-              ) : null}
-            </View>
-          ) : null}
+          {(() => {
+            const combinedDeparturePlatformLabel =
+              !railDepartureSign && departurePlatform && stopHint ? departurePlatform : null;
+            const fromEntranceLabel =
+              showFromEntrance && leg.fromEntrance
+                ? formatMetroEntranceLabel(t, 'entrance', leg.fromEntrance)
+                : null;
+            const combinedFromEntranceHint =
+              !isBoardedLeg && showFromEntrance && leg.fromEntrance?.hint
+                ? leg.fromEntrance.hint
+                : null;
+            const showDepartureMetaRow =
+              !isBoardedLeg &&
+              Boolean(
+                railDepartureSign ||
+                  (departurePlatform && !combinedDeparturePlatformLabel) ||
+                  (fromEntranceLabel && !combinedFromEntranceHint),
+              );
 
-          {!isBoardedLeg && showFromEntrance && leg.fromEntrance?.hint ? (
-            <MetroEntranceHint hint={leg.fromEntrance.hint} />
-          ) : null}
+            return (
+              <>
+                {showDepartureMetaRow ? (
+                  <View style={s.departureMetaRow}>
+                    {railDepartureSign ? (
+                      <RailPlatformSign
+                        platform={railDepartureSign.platform}
+                        track={railDepartureSign.track}
+                      />
+                    ) : departurePlatform && !combinedDeparturePlatformLabel ? (
+                      <View style={s.platformBadge}>
+                        <Text style={s.platformBadgeText}>{departurePlatform}</Text>
+                      </View>
+                    ) : null}
+                    {fromEntranceLabel && !combinedFromEntranceHint ? (
+                      <View style={s.platformBadge}>
+                        <Text style={s.platformBadgeText}>{fromEntranceLabel}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
 
-          {stopHint ? (
-            <View style={s.stopHintBox}>
-              <MapPin size={14} color={scheme.primary} style={s.stopHintIcon} />
-              <Text style={s.stopHintText}>{stopHint}</Text>
-            </View>
-          ) : null}
+                {combinedFromEntranceHint && fromEntranceLabel ? (
+                  <StopLocationBox label={fromEntranceLabel} hint={combinedFromEntranceHint} />
+                ) : null}
+
+                {stopHint ? (
+                  <StopLocationBox label={combinedDeparturePlatformLabel} hint={stopHint} />
+                ) : null}
+              </>
+            );
+          })()}
         </View>
       </View>
 
@@ -1558,49 +1589,66 @@ const TransitLegCard = memo(function TransitLegCard({
 
         <View style={s.arrivalContentCol}>
           <Text style={s.endpointTitle}>{leg.toStop}</Text>
-          {railArrivalSign || arrivalPlatform || doorSide || (showToEntrance && leg.toEntrance) ? (
-            <View style={s.arrivalMetaRow}>
-              {railArrivalSign ? (
-                <RailPlatformSign
-                  platform={railArrivalSign.platform}
-                  track={railArrivalSign.track}
-                />
-              ) : arrivalPlatform ? (
-                <View style={s.platformBadge}>
-                  <Text style={s.platformBadgeText}>{arrivalPlatform}</Text>
-                </View>
-              ) : null}
-              {showToEntrance && leg.toEntrance ? (
-                <View style={s.platformBadge}>
-                  <Text style={s.platformBadgeText}>
-                    {formatMetroEntranceLabel(t, 'exit', leg.toEntrance)}
-                  </Text>
-                </View>
-              ) : null}
-              {doorSide ? (
-                <View
-                  style={s.doorSideHint}
-                  accessible
-                  accessibilityLabel={
-                    doorSide === 'left' ? t.doorSide.leftA11y : t.doorSide.rightA11y
-                  }
-                >
-                  {doorSide === 'left' ? (
-                    <ChevronLeft size={12} color={scheme.onSurfaceVariant} />
-                  ) : null}
-                  <Text style={s.doorSideText} numberOfLines={1}>
-                    {doorSide === 'left' ? t.doorSide.left : t.doorSide.right}
-                  </Text>
-                  {doorSide === 'right' ? (
-                    <ChevronRight size={12} color={scheme.onSurfaceVariant} />
-                  ) : null}
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-          {showToEntrance && leg.toEntrance?.hint ? (
-            <MetroEntranceHint hint={leg.toEntrance.hint} />
-          ) : null}
+          {(() => {
+            const toEntranceLabel =
+              showToEntrance && leg.toEntrance
+                ? formatMetroEntranceLabel(t, 'exit', leg.toEntrance)
+                : null;
+            const combinedToEntranceHint =
+              showToEntrance && leg.toEntrance?.hint ? leg.toEntrance.hint : null;
+            const showArrivalMetaRow = Boolean(
+              railArrivalSign ||
+                arrivalPlatform ||
+                doorSide ||
+                (toEntranceLabel && !combinedToEntranceHint),
+            );
+
+            return (
+              <>
+                {showArrivalMetaRow ? (
+                  <View style={s.arrivalMetaRow}>
+                    {railArrivalSign ? (
+                      <RailPlatformSign
+                        platform={railArrivalSign.platform}
+                        track={railArrivalSign.track}
+                      />
+                    ) : arrivalPlatform ? (
+                      <View style={s.platformBadge}>
+                        <Text style={s.platformBadgeText}>{arrivalPlatform}</Text>
+                      </View>
+                    ) : null}
+                    {toEntranceLabel && !combinedToEntranceHint ? (
+                      <View style={s.platformBadge}>
+                        <Text style={s.platformBadgeText}>{toEntranceLabel}</Text>
+                      </View>
+                    ) : null}
+                    {doorSide ? (
+                      <View
+                        style={s.doorSideHint}
+                        accessible
+                        accessibilityLabel={
+                          doorSide === 'left' ? t.doorSide.leftA11y : t.doorSide.rightA11y
+                        }
+                      >
+                        {doorSide === 'left' ? (
+                          <ChevronLeft size={12} color={scheme.onSurfaceVariant} />
+                        ) : null}
+                        <Text style={s.doorSideText} numberOfLines={1}>
+                          {doorSide === 'left' ? t.doorSide.left : t.doorSide.right}
+                        </Text>
+                        {doorSide === 'right' ? (
+                          <ChevronRight size={12} color={scheme.onSurfaceVariant} />
+                        ) : null}
+                      </View>
+                    ) : null}
+                  </View>
+                ) : null}
+                {combinedToEntranceHint && toEntranceLabel ? (
+                  <StopLocationBox label={toEntranceLabel} hint={combinedToEntranceHint} />
+                ) : null}
+              </>
+            );
+          })()}
           {showStationAmenities ? (
             <StationAmenities
               stopId={leg.toStopId}
@@ -2240,18 +2288,33 @@ const s = StyleSheet.create({
   stopHintBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 7,
+    gap: 8,
     backgroundColor: scheme.surfaceContainerLow,
     borderRadius: 14,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
   },
-  stopHintIcon: {
-    marginTop: 2,
+  stopHintIconWrap: {
+    width: 18,
+    height: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  stopHintBody: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  stopHintLabel: {
+    ...type.labelMedium,
+    fontSize: 12.5,
+    lineHeight: 17,
+    fontWeight: '700',
+    color: scheme.onSurface,
   },
   stopHintText: {
     ...type.bodySmall,
-    flex: 1,
     fontSize: 12.5,
     lineHeight: 17.5,
     color: scheme.onSurfaceVariant,
