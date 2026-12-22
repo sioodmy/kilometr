@@ -294,10 +294,12 @@ export function LineTimetable() {
                     <View layout={{ flex: 1, minWidth: 0, gap: 3, paddingVertical: 10 }}>
                       <Text fontSize={15} fontWeight="semibold" numberOfLines={2}
                         color={active ? scheme.onSurface : scheme.onSurfaceVariant}>{stop.name}</Text>
-                      <View layout={{ flexDirection: 'row', gap: 5, flexWrap: 'wrap' }}>
-                        {stop.code && <StopCode label={t.stopCode(stop.code)} />}
-                        {(boarding || alighting) && hint && <StopCode primary label={hint} />}
-                      </View>
+                      {(stop.code || ((boarding || alighting) && hint)) && (
+                        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          {stop.code && <Text fontSize={12} color={scheme.onSurfaceVariant}>{t.stopCode(stop.code)}</Text>}
+                          {(boarding || alighting) && hint && <StopCode primary label={hint} />}
+                        </View>
+                      )}
                     </View>
                     <View layout={{ alignItems: 'flex-end', gap: 2, maxWidth: '32%' }}>
                       <Text fontSize={next ? 15 : 12} fontWeight="bold" color={next ? scheme.onSurface : scheme.onSurfaceVariant}>{time}</Text>
@@ -341,13 +343,15 @@ export function Departures() {
       {!fullscreen && <View layout={{ marginBottom: -8 }}><SheetHandle /></View>}
       <View layout={{ flexDirection: 'row', gap: 8, paddingHorizontal: 16, alignItems: 'center' }}>
         <RouteLineBadge leg={{ line, mode }} compact />
-        <View layout={{ flex: 1, gap: 5 }}>
+        <View layout={{ flex: 1, gap: 4 }}>
           <Text fontSize={20} fontWeight="bold" numberOfLines={2} color={scheme.onSurface}>{stop.name}</Text>
-          <View layout={{ flexDirection: 'row', gap: 4, flexWrap: 'wrap' }}>
-            {stop.code && <StopCode label={t.stopCode(stop.code)} />}
-            {index === params.boarding && <StopCode primary label={t.boardingStop} />}
-            {index === params.alighting && <StopCode primary label={t.alightingStop} />}
-          </View>
+          {(stop.code || index === params.boarding || index === params.alighting) && (
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              {stop.code && <Text fontSize={12} color={scheme.onSurfaceVariant}>{t.stopCode(stop.code)}</Text>}
+              {index === params.boarding && <StopCode primary label={t.boardingStop} />}
+              {index === params.alighting && <StopCode primary label={t.alightingStop} />}
+            </View>
+          )}
         </View>
         {!fullscreen && <IconButton icon="open-in-full" label={t.openFullScreen}
           onPress={() => navigation.replace('Departures', { ...params, index, fullscreen: true })} />}
