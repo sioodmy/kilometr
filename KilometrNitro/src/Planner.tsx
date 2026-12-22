@@ -68,6 +68,7 @@ import { CityTimetableDownload, searchCityScope, useSearchCityReady } from './Ci
 import { scopedRouteCities } from '../../src/services/routing/query';
 import { Icon, modeIcons, type IconName } from './icons';
 import { formatStopTitle } from './textFormat';
+import { PLANNER_GUTTER, PLANNER_TOP } from './plannerLayout';
 
 function Caption({ text }: { text: string }) {
   return <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurfaceVariant}>{text}</Text>;
@@ -479,7 +480,7 @@ export function Planner() {
     }
     navigation.push('Connections', {
       ...query,
-      sharedHeaderId: fromSearch ? sharedHeaderId : undefined,
+      sharedHeaderId,
       boardedTrip: origin.id === boarded?.tripId ? boarded : undefined,
     });
   }
@@ -558,13 +559,17 @@ export function Planner() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <HomePull enabled={!sheet} extraBottom={trip ? 72 : 0}>
-        <HomeTopBar city={city} onCity={() => navigation.push('City', { onboarding: false })}
-          onSettings={() => navigation.push('Settings')} />
-        <HomePlanner origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
-          customOrigin={from?.source === 'manual'} needsOrigin={!from && gps !== 'locating'} updating={updating}
-          onSearch={() => openSheet('to')} onOrigin={() => openSheet('from')}
-          onReset={() => { void setStartFromGps(); }} />
+      <HomePull enabled={!sheet} extraBottom={trip ? 72 : 0} header={
+        <>
+          <HomeTopBar city={city} onCity={() => navigation.push('City', { onboarding: false })}
+            onSettings={() => navigation.push('Settings')} />
+          <HomePlanner origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
+            customOrigin={from?.source === 'manual'} needsOrigin={!from && gps !== 'locating'} updating={updating}
+            sharedHeaderId={sheet ? 'home-search-header' : sharedHeaderId}
+            onSearch={() => openSheet('to')} onOrigin={() => openSheet('from')}
+            onReset={() => { void setStartFromGps(); }} />
+        </>
+      }>
         <HomeShortcuts city={city} onMap={() => navigation.push('LiveMap')}
           onNews={() => navigation.push('News')} hasUrgentNews={hasUrgentNews} />
         {data.state !== 'ready' && !updating && <TimetableStatus />}
@@ -654,7 +659,8 @@ export function Planner() {
             : history}
           savedQuick={places.map(savedSuggestion)}
           placeholder={sheet === 'from' ? s.home.searchPlaceholderFrom : s.home.searchPlaceholderTo}
-          originTitle={sheet === 'to' ? from?.title ?? s.home.locationFallback : undefined}
+          field={sheet}
+          otherTitle={sheet === 'to' ? from?.title ?? s.home.locationFallback : to?.title}
           onChangeOrigin={sheet === 'to' ? () => openSheet('from', true) : undefined}
           onOpenLiveMap={sheet === 'from' ? () => { setSheet(null); navigation.push('LiveMap'); } : undefined}
           onSelectLine={(line) => { setSheet(null); navigation.push('Line', { routeId: line.routeId, line: line.shortName }); }}
@@ -1130,8 +1136,8 @@ export function Connections() {
 
   return (
     <View ref={resultsView} layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <View layout={{ paddingTop: insets.top + 8, paddingBottom: 8,
-        paddingLeft: insets.left + 14, paddingRight: insets.right + 14 }}>
+      <View layout={{ paddingTop: insets.top + PLANNER_TOP, paddingBottom: 8,
+        paddingLeft: insets.left + PLANNER_GUTTER, paddingRight: insets.right + PLANNER_GUTTER }}>
         <RouteControls query={query} filterCount={filterCount} onReverse={reverse}
           sharedHeaderId={params.sharedHeaderId}
           onBack={navigation.goBack}
@@ -1252,7 +1258,8 @@ export function Connections() {
             navigation.push('LiveMap', { returnTo: 'routes' });
           } : undefined}
           placeholder={editing === 'from' ? s.home.searchPlaceholderFrom : s.home.searchPlaceholderTo}
-          originTitle={editing === 'to' ? query.fromTitle : undefined}
+          field={editing}
+          otherTitle={editing === 'to' ? query.fromTitle : query.toTitle}
           onQuery={setEditQuery}
           onClose={() => { setEditing(undefined); setEditQuery(''); setEditResults([]); }}
           onSelect={(place) => {

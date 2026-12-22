@@ -1,4 +1,5 @@
 import { Text, View, useSafeAreaInsets, type SharedViewProps } from 'nitro-ui-renderer';
+import { SharedElement } from 'nitro-ui-navigation';
 import { getCity, type CityId } from '../../src/cities';
 import { normalizePolish } from '../../src/gtfs/geo';
 import type { TrackedTrip, TripProgress } from '../../src/services/notifications/types';
@@ -13,6 +14,10 @@ import { AnimatedSegment, KineticRail, Reveal } from './Motion';
 import { DepartureCountdownPill, RouteLineBadge, useNextDeparture } from './ConnectionVisuals';
 import type { DeparturePreview } from './departurePreview';
 import { formatStopTitle } from './textFormat';
+import {
+  PLANNER_CARD_PADDING, PLANNER_DESTINATION_HEIGHT, PLANNER_FIELD_GAP, PLANNER_ORIGIN_HEIGHT,
+  PLANNER_TOOLBAR_HEIGHT, plannerCardLayout, plannerCardShape,
+} from './plannerLayout';
 
 type Corners = NonNullable<NonNullable<SharedViewProps['style']>['maskedCorners']>;
 const TOP_CORNERS: Corners = ['topLeft', 'topRight'];
@@ -47,7 +52,7 @@ export function HomeTopBar({ city, onCity, onSettings }: {
 }) {
   const s = useStrings();
   return (
-    <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+    <View layout={{ height: PLANNER_TOOLBAR_HEIGHT, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
       <Pressable label={`${s.city.name(city)}, ${s.city.changeAction}`} onPress={onCity}
         layout={{ flexDirection: 'row', alignItems: 'center', paddingLeft: 7, paddingRight: 13,
           minHeight: 44, gap: 8, flexShrink: 1 }}
@@ -170,56 +175,59 @@ export function HomeTrackedTrip({ trip, progress, onOpen, onProtection }: {
   );
 }
 
-export function HomePlanner({ origin, customOrigin, needsOrigin, updating, onSearch, onOrigin, onReset }: {
+export function HomePlanner({ origin, customOrigin, needsOrigin, updating, onSearch, onOrigin, onReset, sharedHeaderId }: {
   origin: string; customOrigin: boolean; needsOrigin: boolean; updating?: string;
   onSearch: () => void; onOrigin: () => void; onReset: () => void;
+  sharedHeaderId: string;
 }) {
   const s = useStrings();
   const title = formatStopTitle(origin);
   const originLabel = needsOrigin ? s.home.pickStart : s.home.startFrom(title);
   return (
-    <View layout={{ overflow: 'hidden' }}
-      style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge, cornerCurve: 'continuous' }}>
-      <View layout={{ padding: 7, gap: 4 }}>
-        <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
-          <Pressable label={needsOrigin ? s.home.pickStart : customOrigin
-            ? s.home.startCustomA11y(title) : s.home.startGpsA11y(title)} onPress={onOrigin}
-            layout={{ flex: 1, minWidth: 0, minHeight: 46, flexDirection: 'row', alignItems: 'center',
-              gap: 10, paddingHorizontal: 8, paddingVertical: 6 }}>
-            <View layout={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-              style={{ background: customOrigin ? scheme.tertiaryContainer : scheme.surfaceContainerHigh,
-                cornerRadius: shape.full }}>
-              <Icon name={customOrigin ? 'location-on' : 'my-location'} size={16}
-                color={customOrigin ? scheme.onTertiaryContainer : scheme.primary} />
-            </View>
-            <Text fontSize={14} fontWeight="medium" numberOfLines={1} layout={{ flex: 1 }} color={scheme.onSurfaceVariant}>
-              {originLabel}
-            </Text>
-            <Icon name="chevron-right" size={17} color={scheme.onSurfaceVariant} />
-          </Pressable>
-          {customOrigin && (
-            <Pressable label={s.home.resetStartA11y} onPress={onReset}
-              layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-              <View layout={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}
-                style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-                <Icon name="my-location" size={16} color={scheme.primary} />
+    <View>
+      <SharedElement id={sharedHeaderId} layout={plannerCardLayout}>
+        <View layout={{ ...plannerCardLayout, padding: PLANNER_CARD_PADDING, gap: PLANNER_FIELD_GAP }}
+          style={{ ...plannerCardShape, background: scheme.surfaceContainer }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
+            <Pressable label={needsOrigin ? s.home.pickStart : customOrigin
+              ? s.home.startCustomA11y(title) : s.home.startGpsA11y(title)} onPress={onOrigin}
+              layout={{ flex: 1, minWidth: 0, height: PLANNER_ORIGIN_HEIGHT, flexDirection: 'row', alignItems: 'center',
+                gap: 10, paddingHorizontal: 8, paddingVertical: 6 }}>
+              <View layout={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                style={{ background: customOrigin ? scheme.tertiaryContainer : scheme.surfaceContainerHigh,
+                  cornerRadius: shape.full }}>
+                <Icon name={customOrigin ? 'location-on' : 'my-location'} size={16}
+                  color={customOrigin ? scheme.onTertiaryContainer : scheme.primary} />
               </View>
+              <Text fontSize={14} fontWeight="medium" numberOfLines={1} layout={{ flex: 1 }} color={scheme.onSurfaceVariant}>
+                {originLabel}
+              </Text>
+              <Icon name="chevron-right" size={17} color={scheme.onSurfaceVariant} />
             </Pressable>
-          )}
-        </View>
-        <Pressable label={s.home.searchA11y} onPress={onSearch} haptic="light"
-          layout={{ minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12,
-            paddingLeft: 15, paddingRight: 12, paddingVertical: 10 }}
-          style={{ background: scheme.primaryContainer, cornerRadius: 21, cornerCurve: 'continuous' }}>
-          <Icon name="search" size={22} color={scheme.onPrimaryContainer} />
-          <Text fontSize={20} fontWeight="bold" numberOfLines={1} layout={{ flex: 1, minWidth: 0 }}
-            color={scheme.onPrimaryContainer}>{s.home.searchLabel}</Text>
-          <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-            style={{ background: scheme.primary, cornerRadius: shape.full }}>
-            <Icon name="arrow-forward" size={20} color={scheme.onPrimary} />
+            {customOrigin && (
+              <Pressable label={s.home.resetStartA11y} onPress={onReset}
+                layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+                <View layout={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}
+                  style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+                  <Icon name="my-location" size={16} color={scheme.primary} />
+                </View>
+              </Pressable>
+            )}
           </View>
-        </Pressable>
-      </View>
+          <Pressable label={s.home.searchA11y} onPress={onSearch} haptic="light"
+            layout={{ height: PLANNER_DESTINATION_HEIGHT, flexDirection: 'row', alignItems: 'center', gap: 12,
+              paddingLeft: 15, paddingRight: 12, paddingVertical: 10 }}
+            style={{ background: scheme.primaryContainer, cornerRadius: 21, cornerCurve: 'continuous' }}>
+            <Icon name="search" size={22} color={scheme.onPrimaryContainer} />
+            <Text fontSize={20} fontWeight="bold" numberOfLines={1} layout={{ flex: 1, minWidth: 0 }}
+              color={scheme.onPrimaryContainer}>{s.home.searchLabel}</Text>
+            <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+              style={{ background: scheme.primary, cornerRadius: shape.full }}>
+              <Icon name="arrow-forward" size={20} color={scheme.onPrimary} />
+            </View>
+          </Pressable>
+        </View>
+      </SharedElement>
       {updating && (
         <>
           <Text fontSize={12} numberOfLines={2} layout={{ paddingHorizontal: 14, paddingBottom: 8 }}
