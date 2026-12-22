@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { SharedElement } from 'nitro-ui-navigation';
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from 'nitro-ui-renderer';
 import { normalizePolish } from '../../src/gtfs/geo';
 import type { LiveMapStopItem } from '../../src/map/liveVehiclesMapDocument';
@@ -11,6 +12,8 @@ import { liveStopTitle } from './LiveMapBoards';
 import { Icon, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
+import { useEntrance } from './Motion';
+import { PLANNER_CARD_PADDING, PLANNER_FIELD_GAP, plannerCardLayout, plannerCardShape, plannerFieldLayout } from './plannerLayout';
 import { formatStopTitle } from './textFormat';
 
 export type LiveModeFilter = 'all' | 'tram' | 'bus' | 'train';
@@ -42,7 +45,7 @@ function LayerTile({ title, icon, active, onPress }: { title: string; icon: Icon
   );
 }
 
-export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, waiting, offline, layers, onBack, onMode, onLine, onStop }: {
+export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, waiting, offline, layers, onBack, onMode, onLine, onStop, sharedId }: {
   vehicles: TrackedVehicle[];
   visibleCount: number;
   stops: LiveMapStopItem[];
@@ -50,6 +53,7 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
   line: string | null;
   waiting: boolean;
   offline: boolean;
+  sharedId?: string;
   layers: { title: string; icon: IconName; active: boolean; toggle: () => void }[];
   onBack: () => void;
   onMode: (mode: LiveModeFilter) => void;
@@ -61,6 +65,7 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const filtersEntrance = useEntrance(0, 0, 1, 0.34, Boolean(sharedId), true);
   useEffect(() => {
     if (searchOpen) input.current?.focus();
   }, [searchOpen]);
@@ -97,14 +102,11 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
     setSearchOpen(false);
   }
 
-  return (
-    <View layout={{ gap: 8 }}>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 52, paddingHorizontal: 4, gap: 2 }}
-        style={{
-          background: scheme.surfaceContainer,
-          cornerRadius: shape.full,
-          boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 18, color: '#00000055' }],
-        }}>
+  const header = (
+      <View layout={{ flexDirection: 'row', alignItems: 'center', height: plannerFieldLayout.height,
+        paddingHorizontal: 3, gap: 2, borderWidth: 1 }}
+        style={{ background: scheme.surface, cornerRadius: 17, cornerCurve: 'continuous',
+          borderColor: searchOpen ? scheme.primary : 'transparent' }}>
         <IconButton grouped icon="arrow-back" label={s.backA11y} onPress={searchOpen ? closeSearch : onBack} />
         {searchOpen ? (
           <>
@@ -122,7 +124,8 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
               <Text fontSize={14} fontWeight="medium" color={scheme.onSurface} numberOfLines={1} layout={{ flex: 1 }}>
                 {s.title}
               </Text>
-              <Text fontSize={12} fontWeight="semibold" color={scheme.onSurfaceVariant} numberOfLines={1}>
+              <Text fontSize={12} fontWeight="semibold" color={scheme.onSurfaceVariant} numberOfLines={1}
+                layout={{ maxWidth: '50%', flexShrink: 1 }}>
                 {waiting ? s.loadingVehicles : String(visibleCount)}
               </Text>
             </Pressable>
@@ -131,7 +134,52 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
           </>
         )}
       </View>
+  );
 
+  const filters = !searchOpen && (
+    <View ref={filtersEntrance} layout={{ height: plannerFieldLayout.height, flexDirection: 'row',
+      alignItems: 'center', gap: 4, paddingHorizontal: 4 }}>
+      {line ? (
+        <Pressable label={line} selected haptic="selection" onPress={() => onMode('all')}
+          layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14 }}
+          style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
+          <Icon name="close" size={16} color={scheme.onPrimaryContainer} />
+          <Text fontSize={13} fontWeight="bold" color={scheme.onPrimaryContainer}>{line}</Text>
+        </Pressable>
+      ) : modeFilters.map((entry) => {
+        const count = vehicles.filter((vehicle) => matchesLiveMode(vehicle.type, entry.mode)).length;
+        if (!count && entry.mode !== 'all' && entry.mode !== mode) return null;
+        const active = mode === entry.mode;
+        const color = active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+        return (
+          <Pressable key={entry.mode} label={entry.title + ', ' + s.vehiclesCount(count)}
+            selected={active} haptic="selection" onPress={() => onMode(entry.mode)}
+            layout={{ flex: 1, flexDirection: 'row', minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 5 }}
+            style={{ background: active ? scheme.primaryContainer : undefined, cornerRadius: 15 }}>
+            {entry.mode !== 'all' && <Icon name={entry.icon} size={17} color={color} />}
+            <Text fontSize={12.5} numberOfLines={1} color={color} fontWeight="bold">
+              {entry.mode === 'all' ? entry.title : String(count)}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+  const panelLayout = searchOpen ? { ...plannerCardLayout, height: plannerFieldLayout.height + 2 * PLANNER_CARD_PADDING }
+    : plannerCardLayout;
+  const panel = (
+    <View layout={{ ...panelLayout, padding: PLANNER_CARD_PADDING, gap: PLANNER_FIELD_GAP }}
+      style={{ ...plannerCardShape, background: scheme.surfaceContainer }}>
+      {header}
+      {filters}
+    </View>
+  );
+
+  return (
+    <View layout={{ gap: 8 }}>
+      <View style={{ ...plannerCardShape, boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 18, color: '#00000055' }] }}>
+        {sharedId ? <SharedElement id={sharedId} layout={panelLayout}>{panel}</SharedElement> : panel}
+      </View>
       {searchOpen && q ? (
         <View layout={{ overflow: 'hidden' }}
           style={{
@@ -173,52 +221,17 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
             </ScrollViewContent>
           </ScrollView>
         </View>
-      ) : !searchOpen && (
-        <View layout={{ gap: 8 }}>
-          <View layout={{ flexDirection: 'row', gap: 3, padding: 3, alignSelf: line ? 'flex-start' : 'stretch' }}
-            style={{
-              background: scheme.surfaceContainer,
-              cornerRadius: shape.full,
-              boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 14, color: '#00000044' }],
-            }}>
-            {line ? (
-              <Pressable label={line} selected haptic="selection" onPress={() => onMode('all')}
-                layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 40, paddingHorizontal: 14 }}
-                style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-                <Icon name="close" size={16} color={scheme.onPrimaryContainer} />
-                <Text fontSize={13} fontWeight="bold" color={scheme.onPrimaryContainer}>{line}</Text>
-              </Pressable>
-            ) : modeFilters.map((entry) => {
-              const count = vehicles.filter((vehicle) => matchesLiveMode(vehicle.type, entry.mode)).length;
-              if (!count && entry.mode !== 'all' && entry.mode !== mode) return null;
-              const active = mode === entry.mode && !line;
-              const color = active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
-              return (
-                <Pressable key={entry.mode} label={entry.title + ', ' + s.vehiclesCount(count)}
-                  selected={active} haptic="selection" onPress={() => onMode(entry.mode)}
-                  layout={{ flex: 1, flexDirection: 'row', minHeight: 40, alignItems: 'center', justifyContent: 'center', gap: 5 }}
-                  style={{ background: active ? scheme.primaryContainer : undefined, cornerRadius: shape.full }}>
-                  {entry.mode !== 'all' && <Icon name={entry.icon} size={17} color={color} />}
-                  <Text fontSize={12.5} numberOfLines={1} color={color} fontWeight="bold">
-                    {entry.mode === 'all' ? entry.title : String(count)}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          {layersOpen && (
-            <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, padding: 10 }}
-              style={{
-                background: scheme.surfaceContainer,
-                cornerRadius: 22,
-                cornerCurve: 'continuous',
-                boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 20, color: '#00000055' }],
-              }}>
-              {layers.map(({ title, icon, active, toggle }) => (
-                <LayerTile key={title} title={title} icon={icon} active={active} onPress={toggle} />
-              ))}
-            </View>
-          )}
+      ) : !searchOpen && layersOpen && (
+        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7, padding: 10 }}
+          style={{
+            background: scheme.surfaceContainer,
+            cornerRadius: 22,
+            cornerCurve: 'continuous',
+            boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 20, color: '#00000055' }],
+          }}>
+          {layers.map(({ title, icon, active, toggle }) => (
+            <LayerTile key={title} title={title} icon={icon} active={active} onPress={toggle} />
+          ))}
         </View>
       )}
       {offline && (

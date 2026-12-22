@@ -1,6 +1,8 @@
 import { suggestionCategory } from '../theme/suggestionCategories';
 import { memo, useCallback, useRef, useState } from 'react';
 import { selectDestination } from '../services/destinationTransition';
+import { describeRequestStop } from '../gtfs/requestStop';
+import { MaterialIcons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   Beer,
@@ -201,7 +203,9 @@ export const SuggestionRow = memo(function SuggestionRow({
 
   const distanceText = item.distanceM != null ? formatDistance(item.distanceM) : '';
   const subtitle = [cleanAddress, distanceText].filter(Boolean).join(' • ');
-  const displayTitle = suggestionDisplayTitle(item);
+  const stop = item.kind === 'stop' ? describeRequestStop(suggestionDisplayTitle(item), item.requestStop)
+    : { name: suggestionDisplayTitle(item), onRequest: false };
+  const displayTitle = stop.name;
 
   return (
     <Pressable
@@ -210,7 +214,7 @@ export const SuggestionRow = memo(function SuggestionRow({
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       accessibilityRole="button"
-      accessibilityLabel={`${displayTitle}${subtitle ? `, ${subtitle}` : ''}`}
+      accessibilityLabel={[displayTitle, stop.onRequest ? s.suggestion.requestStop : undefined, subtitle].filter(Boolean).join(', ')}
       style={({ pressed }) => [
         styles.row,
         segment && styles.segment,
@@ -222,16 +226,16 @@ export const SuggestionRow = memo(function SuggestionRow({
       ]}
     >
       <View style={[styles.icon, { backgroundColor: iconBg }, segment && styles.segmentIcon]}>
-        <Icon size={20} color={iconFg} />
+        {stop.onRequest ? <MaterialIcons name="front-hand" size={20} color={iconFg} /> : <Icon size={20} color={iconFg} />}
       </View>
       <View style={styles.mid}>
         <HighlightedTitle text={displayTitle} query={query} prominent={prominent} />
-        {(segment ? cleanAddress : subtitle) ? (
+        {(stop.onRequest || (segment ? cleanAddress : subtitle)) ? (
           <Text
             style={[styles.sub, prominent && styles.subProminent]}
             numberOfLines={segment ? 2 : 1}
           >
-            {segment ? cleanAddress : subtitle}
+            {stop.onRequest ? s.suggestion.requestStop : segment ? cleanAddress : subtitle}
           </Text>
         ) : null}
       </View>

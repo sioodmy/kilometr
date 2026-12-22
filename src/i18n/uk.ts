@@ -2206,6 +2206,7 @@ export const uk: Strings = {
     downloadingPlain: 'Завантаження…',
     downloadAction: 'Завантажити розклад',
     earlierAction: 'Раніші сполучення',
+    pullRelease: 'Відпусти, щоб завантажити',
     earlierPullHint: 'Потягни для раніших',
     earlierReleaseHint: 'Відпусти для раніших',
     earlierLoading: 'Завантажую раніші сполучення…',
@@ -2528,13 +2529,13 @@ export const uk: Strings = {
     fromStopLabel: (stop: string) => `від: ${stop}`,
     exitStopLabel: (stop: string) => `вихід: ${stop}`,
     finalWalkPill: (min: number) => `${min}' до мети`,
-    variantAlternativeHeading: 'Альтернативно',
+    variantAlternativeHeading: 'Інші варіанти',
     variantFasterBy: (min: number) => `Швидше на ${min} хв`,
     variantDirect: 'Прямо',
     variantSlackShort: (min: number) => (min <= 0 ? 'впритул' : `${min} хв запасу`),
     variantCardA11y: (label: string, arrAt: string) =>
       `Альтернативний варіант ${label}, прибуття ${arrAt}`,
-    variantSwitcherA11y: 'Варіанти пересадок цього рейсу',
+    variantSwitcherA11y: 'Варіанти поїздки',
     variantOptionSelectedA11y: (label: string, arrAt: string, duration: string) =>
       `${label}, прибуття ${arrAt}, ${duration}`,
   },
@@ -2683,6 +2684,7 @@ export const uk: Strings = {
   },
   suggestion: {
     stopFallback: 'Зупинка',
+    requestStop: 'На вимогу',
   },
   intercity: {
     stationAddress: 'Залізнична станція',

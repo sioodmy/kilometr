@@ -1729,6 +1729,7 @@ export const de: Strings = {
     downloadingPlain: 'Wird geladen…',
     downloadAction: 'Fahrplan laden',
     earlierAction: 'Frühere Verbindungen',
+    pullRelease: 'Zum Laden loslassen',
     earlierPullHint: 'Ziehen für frühere',
     earlierReleaseHint: 'Loslassen für frühere',
     earlierLoading: 'Frühere Verbindungen werden geladen…',
@@ -2042,13 +2043,13 @@ export const de: Strings = {
     fromStopLabel: (stop: string) => `ab: ${stop}`,
     exitStopLabel: (stop: string) => `Ausstieg: ${stop}`,
     finalWalkPill: (min: number) => `${min}' zum Ziel`,
-    variantAlternativeHeading: 'Alternativ',
+    variantAlternativeHeading: 'Weitere Varianten',
     variantFasterBy: (min: number) => `${min} Min. schneller`,
     variantDirect: 'Direkt',
     variantSlackShort: (min: number) => (min <= 0 ? 'knapp' : `${min} Min. Puffer`),
     variantCardA11y: (label: string, arrAt: string) =>
       `Alternative Option ${label}, Ankunft ${arrAt}`,
-    variantSwitcherA11y: 'Umstiegsoptionen dieser Fahrt',
+    variantSwitcherA11y: 'Fahrtvarianten',
     variantOptionSelectedA11y: (label: string, arrAt: string, duration: string) =>
       `${label}, Ankunft ${arrAt}, ${duration}`,
   },
@@ -2183,6 +2184,7 @@ export const de: Strings = {
   },
   suggestion: {
     stopFallback: 'Haltestelle',
+    requestStop: 'Bei Bedarf',
   },
   intercity: {
     stationAddress: 'Bahnhof',

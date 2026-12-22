@@ -1,5 +1,6 @@
 import { Text, View, useSafeAreaInsets, type SharedViewProps } from 'nitro-ui-renderer';
 import { SharedElement } from 'nitro-ui-navigation';
+import { describeRequestStop } from '../../src/gtfs/requestStop';
 import { getCity, type CityId } from '../../src/cities';
 import { normalizePolish } from '../../src/gtfs/geo';
 import type { TrackedTrip, TripProgress } from '../../src/services/notifications/types';
@@ -75,7 +76,7 @@ export function HomeTopBar({ city, onCity, onSettings }: {
 }
 
 export function HomeShortcuts({ city, onMap, onNews, hasUrgentNews }: {
-  city: CityId; onMap: () => void; onNews: () => void; hasUrgentNews: boolean;
+  city: CityId; onMap: (sharedId: string) => void; onNews: (sharedId: string) => void; hasUrgentNews: boolean;
 }) {
   const s = useStrings();
   const items = [
@@ -102,8 +103,10 @@ export function HomeShortcuts({ city, onMap, onNews, hasUrgentNews }: {
     <View layout={{ flexDirection: 'row', gap: 8 }}>
       {items.map(({ icon, title, label, onPress, urgent, badgeBg, badgeFg }) => {
         const color = urgent ? scheme.onWarningContainer : scheme.onSurface;
+        const sharedId = `planner-${icon}`;
         return (
-          <Pressable key={icon} label={label} onPress={onPress}
+          <SharedElement key={icon} id={sharedId} layout={{ flex: 1, minWidth: 0 }}>
+          <Pressable label={label} onPress={() => onPress(sharedId)}
             layout={{ flex: 1, minWidth: 0, minHeight: 56, flexDirection: 'row', alignItems: 'center',
               paddingHorizontal: 11, paddingVertical: 10, gap: 9 }}
             style={{ background: urgent ? scheme.warningContainer : scheme.surfaceContainer,
@@ -116,6 +119,7 @@ export function HomeShortcuts({ city, onMap, onNews, hasUrgentNews }: {
               layout={{ flex: 1, minWidth: 0 }} color={color}>{title}</Text>
             <Icon name="chevron-right" size={16} color={urgent ? color : scheme.onSurfaceVariant} />
           </Pressable>
+          </SharedElement>
         );
       })}
     </View>
@@ -175,13 +179,14 @@ export function HomeTrackedTrip({ trip, progress, onOpen, onProtection }: {
   );
 }
 
-export function HomePlanner({ origin, customOrigin, needsOrigin, updating, onSearch, onOrigin, onReset, sharedHeaderId }: {
-  origin: string; customOrigin: boolean; needsOrigin: boolean; updating?: string;
+export function HomePlanner({ origin, originRequestStop, customOrigin, needsOrigin, updating, onSearch, onOrigin, onReset, sharedHeaderId }: {
+  origin: string; originRequestStop?: boolean; customOrigin: boolean; needsOrigin: boolean; updating?: string;
   onSearch: () => void; onOrigin: () => void; onReset: () => void;
   sharedHeaderId: string;
 }) {
   const s = useStrings();
-  const title = formatStopTitle(origin);
+  const stop = describeRequestStop(origin, originRequestStop);
+  const title = formatStopTitle(stop.name);
   const originLabel = needsOrigin ? s.home.pickStart : s.home.startFrom(title);
   return (
     <View>
@@ -189,14 +194,14 @@ export function HomePlanner({ origin, customOrigin, needsOrigin, updating, onSea
         <View layout={{ ...plannerCardLayout, padding: PLANNER_CARD_PADDING, gap: PLANNER_FIELD_GAP }}
           style={{ ...plannerCardShape, background: scheme.surfaceContainer }}>
           <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
-            <Pressable label={needsOrigin ? s.home.pickStart : customOrigin
-              ? s.home.startCustomA11y(title) : s.home.startGpsA11y(title)} onPress={onOrigin}
+            <Pressable label={[needsOrigin ? s.home.pickStart : customOrigin
+              ? s.home.startCustomA11y(title) : s.home.startGpsA11y(title), stop.onRequest && s.suggestion.requestStop].filter(Boolean).join(' ')} onPress={onOrigin}
               layout={{ flex: 1, minWidth: 0, height: PLANNER_ORIGIN_HEIGHT, flexDirection: 'row', alignItems: 'center',
                 gap: 10, paddingHorizontal: 8, paddingVertical: 6 }}>
               <View layout={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
                 style={{ background: customOrigin ? scheme.tertiaryContainer : scheme.surfaceContainerHigh,
                   cornerRadius: shape.full }}>
-                <Icon name={customOrigin ? 'location-on' : 'my-location'} size={16}
+                <Icon name={stop.onRequest ? 'front-hand' : customOrigin ? 'location-on' : 'my-location'} size={16}
                   color={customOrigin ? scheme.onTertiaryContainer : scheme.primary} />
               </View>
               <Text fontSize={14} fontWeight="medium" numberOfLines={1} layout={{ flex: 1 }} color={scheme.onSurfaceVariant}>

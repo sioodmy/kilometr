@@ -18,7 +18,7 @@ import { Icon, type IconName } from './icons';
 import { IconButton, Page, Pressable } from './layout';
 import { RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
 import { useStrings } from './locale';
-import { AnimatedSegment, DisclosureIcon, SkeletonPulse } from './Motion';
+import { AnimatedSegment, DisclosureIcon, SkeletonPulse, useEntrance } from './Motion';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { formatStopTitle } from './textFormat';
 
@@ -123,10 +123,12 @@ function NewsState({ icon, title, body, action }: {
 }
 
 export function News() {
+  const { params } = useKilometrRoute<'News'>();
   const s = useStrings();
   const city = useActiveCityId();
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
+  const feedEntrance = useEntrance(0, 0, 1, 0.34, Boolean(params?.sharedId), true);
   const [feed] = useState(() => new ListDataSource<Feed>());
   const [items, setItems] = useState(() => getCachedNews() ?? []);
   const [lines, setLines] = useState<string[] | null>(null);
@@ -213,14 +215,14 @@ export function News() {
   };
   const search = () => nav.popTo('Planner', { openSearch: Date.now() });
   const waiting = (loading && !items.length) || (scope === 'mine' && lines === null);
-
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader plain title={s.news.title} subtitle={s.city.name(city)} back={nav.goBack} loading={loading && !visible.length}>
+      <ScreenHeader plain title={s.news.title} subtitle={s.city.name(city)} back={nav.goBack}
+        sharedId={params?.sharedId} loading={loading && !visible.length}>
         <IconButton icon="map" label={s.home.liveMapA11y} onPress={() => nav.push('LiveMap')} />
         <IconButton icon="refresh" label={s.news.refreshA11y} onPress={refresh} />
       </ScreenHeader>
-      <View layout={{ flex: 1, paddingLeft: insets.left + 16, paddingRight: insets.right + 16,
+      <View ref={feedEntrance} layout={{ flex: 1, paddingLeft: insets.left + 16, paddingRight: insets.right + 16,
         paddingBottom: insets.bottom, paddingTop: 4 }}>
         <AnimatedSegment<'all' | 'mine'> value={scope} onChange={selectScope} options={[
           { value: 'all', label: s.news.filterAll },

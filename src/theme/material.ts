@@ -129,3 +129,11 @@ export const type = {
   labelMedium: { fontSize: 12, fontWeight: '500' },
   labelSmall: { fontSize: 11, fontWeight: '500' },
 } as const;
+
+// Stały granat odróżnia oznaczenie peronu od kolorów poszczególnych linii.
+export const railSign = {
+  background: 'rgb(25, 56, 88)',
+  border: 'rgba(190, 218, 247, 0.32)',
+  text: 'rgb(248, 251, 255)',
+  separator: 'rgba(220, 236, 255, 0.50)',
+} as const;

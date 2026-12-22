@@ -30,6 +30,16 @@ test('stop_times deduplikuje (trip_id, stop_sequence) i waliduje kolumny', () =>
   );
 });
 
+test('import stop_times zachowuje wsiadanie i wysiadanie na żądanie', () => {
+  const rows = parseStopTimesByTrip([
+    'trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type',
+    'T1,13:00:00,13:00:00,S1,1,3,1',
+    'T1,13:04:00,13:04:00,S2,2,0,3',
+    'T1,13:10:00,13:10:00,S3,3,0,0',
+  ].join('\n')).get('T1');
+  assert.deepEqual(rows?.map((row) => row.slice(4)), [[3, 1], [0, 3], []]);
+});
+
 test('selectMpkFeeds wybiera bieżący feed i dołącza nadchodzący rozkład MPK Wrocław', () => {
   const cands = [
     { id: 172, url: 'https://x/172/', filename: 'OtwartyWroclaw_rozklad_jazdy_GTFS_14122026.zip', eff: Date.UTC(2026, 11, 14) },

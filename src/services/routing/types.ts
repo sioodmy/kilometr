@@ -15,6 +15,7 @@ export type JourneyTimeMode = 'departure' | 'arrival';
 export interface LegStop {
   stopId: string;
   name: string;
+  requestStop?: boolean;
   lat?: number;
   lon?: number;
   seq: number;

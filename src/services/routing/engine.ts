@@ -58,12 +58,14 @@ function mergedOvernight(today: DayIndex, other: DayIndex, prefix = 'y_', offset
 export async function buildTripStops(tripId: string, store: LocalGtfsStore = tripId.startsWith('pl:') ? polskaStore : gtfsStore): Promise<LegStop[]> {
   const isNational = store === polskaStore || tripId.startsWith('pl:');
   const mem = store.stopTimes.get(tripId);
-  const toLegStops = (times: { stop_id: string; arrival_sec: number; departure_sec: number; stop_sequence: number }[]) =>
+  const toLegStops = (times: { stop_id: string; arrival_sec: number; departure_sec: number;
+    stop_sequence: number; requestStop?: boolean }[]) =>
     times.map((t) => {
       const s = store.stops.get(t.stop_id);
       return {
         stopId: t.stop_id,
         name: s?.stop_name || t.stop_id,
+        requestStop: t.requestStop,
         lat: s?.stop_lat,
         lon: s?.stop_lon,
         seq: t.stop_sequence,
@@ -81,6 +83,7 @@ export async function buildTripStops(tripId: string, store: LocalGtfsStore = tri
       return rows.map((r) => ({
         stopId: r.stop_id,
         name: r.name || r.stop_id,
+        requestStop: r.pickup_type === 3 || r.drop_off_type === 3,
         lat: r.lat ?? undefined,
         lon: r.lon ?? undefined,
         seq: r.seq,
@@ -337,6 +340,7 @@ export function buildLegStops(
     out[i - startIdx] = {
       stopId: t.stop_id,
       name: s?.stop_name || t.stop_id,
+      requestStop: t.requestStop,
       lat: s?.stop_lat,
       lon: s?.stop_lon,
       seq: t.stop_sequence,

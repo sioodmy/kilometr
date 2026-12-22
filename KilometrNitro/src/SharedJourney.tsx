@@ -123,7 +123,7 @@ export function SharedJourney() {
       {sameCity ? (
         <Page horizontal={0} gap={0} top={0} bottom={88 + insets.bottom}>
           <RouteMapHero connection={base ?? connection} onBack={nav.goBack} onOpenMap={openMap}
-            previewReady actions={shareAction} centerChip={contextChip} />
+            actions={shareAction} centerChip={contextChip} />
           <View layout={{ paddingHorizontal: 14, paddingTop: 12, gap: 12 }}>
             {progressCard}
             {loading && <KineticRail active height={2.5} />}
