@@ -1,24 +1,301 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { List, ListDataSource, ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets, type ListRenderers } from 'nitro-ui-renderer';
 import { Linking } from 'nitro-links';
+import type { CityId } from '../../src/cities';
+import { getLocaleSync } from '../../src/i18n';
 import { useActiveCityId } from '../../src/services/cityStore';
+import { buildLiveMapDisruptions } from '../../src/services/liveMapDisruptions';
 import {
   fetchArticle, fetchCityNews, formatNewsDate, getCachedNews, loadNewsCache, markNewsSeen, normalizeArticleUrl,
   subscribeNewsCache, type ArticleBlock, type LineChange, type MpkNewsItem,
 } from '../../src/services/mpkNews';
 import { loadRecentRouteLines, newsTouchesLines } from '../../src/services/recentRouteLines';
+import { gtfsStore } from '../../src/services/routing/store';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import { Button, Card, Divider } from './Controls';
-import { Icon } from './icons';
+import { Button, Divider } from './Controls';
+import { Icon, type IconName } from './icons';
 import { IconButton, Page, Pressable } from './layout';
-import { RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
+import { ScreenHeader } from './ConnectionVisuals';
 import { useStrings } from './locale';
-import { AnimatedSegment, DisclosureIcon } from './Motion';
+import { AnimatedSegment, DisclosureIcon, SkeletonPulse } from './Motion';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { formatStopTitle } from './textFormat';
 
-type Feed = { text: string; item: MpkNewsItem };
+type Strings = ReturnType<typeof useStrings>;
+type NoticeSection = 'urgent' | 'changes' | 'planned' | 'city' | 'ended';
+type Notice = { item: MpkNewsItem; section: NoticeSection };
+type Feed = { heading: string; notice: Notice & { last: boolean } };
+
+function noticeSection(item: MpkNewsItem, now: number): NoticeSection {
+  const alert = item.disruption;
+  if (alert?.is_resolved || (alert?.valid_to && Date.parse(alert.valid_to) < now)) return 'ended';
+  if (alert?.valid_from && Date.parse(alert.valid_from) > now) return 'planned';
+  if (item.urgent) return 'urgent';
+  return item.source === 'city' ? 'city' : 'changes';
+}
+
+function noticeSource(item: MpkNewsItem, city: CityId, strings: Strings) {
+  if (item.source === 'gps') return strings.news.sourceGps;
+  if (item.source === 'mpk') return strings.news.sourceMpk(strings.city.operator(city));
+  return strings.news.sourceCity(strings.city.portal(city));
+}
+
+function noticeDate({ item, section }: Notice) {
+  const start = section === 'planned' ? Date.parse(item.disruption?.valid_from ?? '') : NaN;
+  if (Number.isFinite(start)) {
+    return new Intl.DateTimeFormat(getLocaleSync(), { day: 'numeric', month: 'short', timeZone: 'Europe/Warsaw' }).format(start);
+  }
+  return item.pubDate ? formatNewsDate(item.pubDate) : item.dateLabel;
+}
+
+function NoticeLines({ lines, limit = lines.length }: { lines: string[]; limit?: number }) {
+  if (!lines.length) return null;
+  return (
+    <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
+      {lines.slice(0, limit).map((line) => (
+        <Text key={line} fontSize={12} fontWeight="bold" color={scheme.onSurface}
+          layout={{ minWidth: 29, paddingHorizontal: 7, paddingVertical: 3 }}
+          textAlign="center" style={{ background: scheme.surfaceContainerHigh, cornerRadius: 7 }}>{line}</Text>
+      ))}
+      {lines.length > limit && (
+        <Text fontSize={12} color={scheme.onSurfaceVariant}>{`+${lines.length - limit}`}</Text>
+      )}
+    </View>
+  );
+}
+
+function NoticeRow({ notice, city, onOpen }: {
+  notice: Feed['notice']; city: CityId; onOpen: (item: MpkNewsItem) => void;
+}) {
+  const strings = useStrings();
+  const { item, section, last } = notice;
+  const s = strings.news;
+  const urgent = section === 'urgent';
+  const resolved = item.disruption?.is_resolved;
+  const title = item.title.trim();
+  const summary = (item.disruption?.glance?.problem || item.description).trim();
+  const date = noticeDate(notice);
+  const source = resolved ? s.resolved : noticeSource(item, city, strings);
+  const meta = [source, date].filter(Boolean).join(' · ');
+  const icon = urgent ? 'warning' : resolved ? 'check-circle' : section === 'planned' ? 'event' : 'announcement';
+  const tone = urgent ? scheme.onWarningContainer : resolved ? scheme.success : scheme.onSecondaryContainer;
+  return (
+    <View>
+      <Pressable label={[title, meta, ...item.lines].filter(Boolean).join(', ')} onPress={() => onOpen(item)}
+        layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, minHeight: 64, paddingVertical: 13,
+          paddingHorizontal: urgent ? 12 : 2, marginBottom: urgent && !last ? 6 : 0 }}
+        style={urgent ? { background: scheme.surfaceContainer, cornerRadius: shape.large } : undefined}>
+        <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          style={{ background: urgent ? scheme.warningContainer : scheme.surfaceContainerHigh, cornerRadius: 12 }}>
+          <Icon name={icon} size={19} color={tone} />
+        </View>
+        <View layout={{ flex: 1, minWidth: 0, gap: 5 }}>
+          <Text fontSize={urgent ? 17 : 15.5} lineHeight={22} fontWeight="bold" numberOfLines={3}
+            color={scheme.onSurface}>{title}</Text>
+          {!!meta && <Text fontSize={12} lineHeight={17} color={scheme.onSurfaceVariant}>{meta}</Text>}
+          {section !== 'ended' && summary && summary !== title ? (
+            <Text fontSize={13.5} lineHeight={19} numberOfLines={2} color={scheme.onSurfaceVariant}>{summary}</Text>
+          ) : null}
+          <NoticeLines lines={item.lines} limit={5} />
+        </View>
+        <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
+      </Pressable>
+      {!urgent && !last && <View layout={{ marginLeft: 50 }}><Divider /></View>}
+    </View>
+  );
+}
+
+function NewsState({ icon, title, body, action }: {
+  icon: IconName; title: string; body: string; action?: { label: string; onPress: () => void };
+}) {
+  return (
+    <View layout={{ alignItems: 'flex-start', gap: 11, padding: 18, marginTop: 16 }}
+      style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge }}>
+      <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+        style={{ background: scheme.secondaryContainer, cornerRadius: 14 }}>
+        <Icon name={icon} size={23} color={scheme.onSecondaryContainer} />
+      </View>
+      <Text fontSize={18} fontWeight="bold" color={scheme.onSurface}>{title}</Text>
+      <Text fontSize={14} lineHeight={21} color={scheme.onSurfaceVariant}>{body}</Text>
+      {action && <Button title={action.label} onPress={action.onPress} />}
+    </View>
+  );
+}
+
+export function News() {
+  const s = useStrings();
+  const city = useActiveCityId();
+  const nav = useKilometrNavigation();
+  const insets = useSafeAreaInsets();
+  const [feed] = useState(() => new ListDataSource<Feed>());
+  const [items, setItems] = useState(() => getCachedNews() ?? []);
+  const [lines, setLines] = useState<string[] | null>(null);
+  const [scope, setScope] = useState<'all' | 'mine'>('all');
+  const [lineFilter, setLineFilter] = useState<string | null>(null);
+  const [showLines, setShowLines] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [error, setError] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const refresh = () => setRevision((value) => value + 1);
+
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const update = (next: MpkNewsItem[] | null) => { if (active && next) setItems(next); };
+    const unsub = subscribeNewsCache(() => update(getCachedNews()));
+    setLoading(true);
+    setError(false);
+    void loadRecentRouteLines().then((next) => { if (active) setLines(next); }, () => { if (active) setLines([]); });
+    void (async () => {
+      update(getCachedNews() ?? await loadNewsCache(city));
+      if (!active) return;
+      const next = await fetchCityNews(controller.signal);
+      update(next);
+      if (active) void markNewsSeen(next).catch(() => undefined);
+    })().catch(() => { if (active) setError(true); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; controller.abort(); unsub(); };
+  }, [city, revision]);
+
+  const personal = useMemo(() => {
+    const recent = new Set(lines);
+    return items.filter((item) => newsTouchesLines(item, recent));
+  }, [items, lines]);
+  const scoped = scope === 'mine' ? personal : items;
+  const filterLines = useMemo(() => [...new Set(scoped.flatMap((item) => item.lines))]
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [scoped]);
+  const effectiveFilter = lineFilter && filterLines.includes(lineFilter) ? lineFilter : null;
+  const visible = useMemo(() => effectiveFilter
+    ? scoped.filter((item) => item.lines.includes(effectiveFilter)) : scoped, [effectiveFilter, scoped]);
+
+  useLayoutEffect(() => {
+    const now = Date.now();
+    const groups: Record<NoticeSection, MpkNewsItem[]> = { urgent: [], changes: [], planned: [], city: [], ended: [] };
+    const seen = new Set<string>();
+    for (const item of visible) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      groups[noticeSection(item, now)].push(item);
+    }
+    const titles: Record<NoticeSection, string> = {
+      urgent: s.news.sectionUrgent, changes: s.news.sectionChanges, planned: s.news.sectionPlanned,
+      city: s.news.sectionCity, ended: s.news.sectionEnded,
+    };
+    feed.replaceData((Object.keys(groups) as NoticeSection[]).flatMap((section) => {
+      const group = groups[section];
+      if (!group.length) return [];
+      return [
+        { type: 'heading' as const, key: `head:${section}`, data: titles[section] },
+        ...group.map((item, index) => ({
+          type: 'notice' as const, key: item.id, data: { item, section, last: index === group.length - 1 },
+        })),
+      ];
+    }));
+  }, [feed, s, visible]);
+
+  const onOpen = useCallback((item: MpkNewsItem) => nav.push('Article', { item }), [nav]);
+  const renderers: ListRenderers<Feed> = useMemo(() => ({
+    heading: ({ item }) => (
+      <Text fontSize={16} fontWeight="bold" color={scheme.onSurface}
+        layout={{ paddingTop: 17, paddingBottom: 8, paddingHorizontal: 2 }}>{item.data}</Text>
+    ),
+    notice: ({ item }) => <NoticeRow notice={item.data as Feed['notice']} city={city} onOpen={onOpen} />,
+  }), [city, onOpen]);
+
+  const selectScope = (next: 'all' | 'mine') => {
+    setScope(next);
+    setLineFilter(null);
+    setShowLines(false);
+  };
+  const selectFilter = (line: string | null) => {
+    setLineFilter(line);
+    setShowLines(false);
+  };
+  const search = () => nav.popTo('Planner', { openSearch: Date.now() });
+  const waiting = (loading && !items.length) || (scope === 'mine' && lines === null);
+
+  return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      <ScreenHeader plain title={s.news.title} subtitle={s.city.name(city)} back={nav.goBack} loading={loading && !visible.length}>
+        <IconButton icon="map" label={s.home.liveMapA11y} onPress={() => nav.push('LiveMap')} />
+        <IconButton icon="refresh" label={s.news.refreshA11y} onPress={refresh} />
+      </ScreenHeader>
+      <View layout={{ flex: 1, paddingLeft: insets.left + 16, paddingRight: insets.right + 16,
+        paddingBottom: insets.bottom, paddingTop: 4 }}>
+        <AnimatedSegment<'all' | 'mine'> value={scope} onChange={selectScope} options={[
+          { value: 'all', label: s.news.filterAll },
+          { value: 'mine', label: s.news.filterMyLines },
+        ]} />
+        {filterLines.length > 0 && (
+          <View layout={{ marginTop: 6 }}>
+            <Pressable label={effectiveFilter ? s.news.forLine(effectiveFilter) : s.news.allLinesChip}
+              selected={showLines} onPress={() => setShowLines(!showLines)}
+              layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 6 }}>
+              <Icon name="filter-list" size={19} color={effectiveFilter ? scheme.primary : scheme.onSurfaceVariant} />
+              <Text fontSize={13.5} fontWeight="semibold" layout={{ flex: 1 }}
+                color={effectiveFilter ? scheme.primary : scheme.onSurfaceVariant}>
+                {effectiveFilter ? s.news.forLine(effectiveFilter) : s.news.allLinesChip}
+              </Text>
+              <DisclosureIcon expanded={showLines} size={18} />
+            </Pressable>
+            {showLines && (
+              <ScrollView layout={{ height: 48, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
+                <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                  {[null, ...filterLines].map((line) => (
+                    <LineChoice key={line ?? ''} label={line ?? s.news.allLinesChip}
+                      selected={line === effectiveFilter} onPress={() => selectFilter(line)} />
+                  ))}
+                </ScrollViewContent>
+              </ScrollView>
+            )}
+          </View>
+        )}
+        {error && items.length > 0 && (
+          <Pressable label={s.news.refreshA11y} onPress={refresh}
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, minHeight: 44, marginTop: 8 }}
+            style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.medium }}>
+            <Text fontSize={13} layout={{ flex: 1 }} color={scheme.onSurfaceVariant}>{s.news.cachedNotices}</Text>
+            <Icon name="refresh" size={19} color={scheme.primary} />
+          </Pressable>
+        )}
+        {visible.length > 0 ? (
+          <List key={`${scope}:${effectiveFilter ?? ''}`} layout={{ flex: 1 }} dataSource={feed} renderers={renderers}
+            estimatedItemSize={118} showsVerticalScrollIndicator={false} contentPadding={{ bottom: 18 }}
+            refreshControl={{ refreshing: loading, onRefresh: refresh, tintColor: scheme.primary }} />
+        ) : waiting ? (
+          <View layout={{ gap: 12, paddingTop: 18 }}>
+            <Text fontSize={13} color={scheme.onSurfaceVariant}>{s.news.loading}</Text>
+            {[0, 1, 2].map((index) => <SkeletonPulse key={index} delay={index * 100}
+              layout={{ height: 68 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }} />)}
+          </View>
+        ) : error && items.length === 0 ? (
+          <NewsState icon="cloud-off" title={s.news.unavailableTitle} body={s.news.fetchFail}
+            action={{ label: s.common.retry, onPress: refresh }} />
+        ) : scope === 'mine' && !lines?.length ? (
+          <NewsState icon="commute" title={s.news.filterNoHistoryTitle} body={s.news.filterNoHistoryBody}
+            action={{ label: s.news.searchConnection, onPress: search }} />
+        ) : scope === 'mine' ? (
+          <NewsState icon="check-circle" title={s.news.filterEmptyTitle} body={s.news.filterEmptyBody}
+            action={{ label: s.news.showAllNotices, onPress: () => selectScope('all') }} />
+        ) : (
+          <NewsState icon="announcement" title={s.news.emptyTitle} body={s.news.emptyCity(s.city.name(city))}
+            action={{ label: s.news.refreshA11y, onPress: refresh }} />
+        )}
+      </View>
+    </View>
+  );
+}
+
+function LineChoice({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  return (
+    <Pressable label={label} selected={selected} haptic="selection" onPress={onPress}
+      layout={{ minHeight: 44, minWidth: 44, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center' }}
+      style={{ background: selected ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: shape.medium }}>
+      <Text fontSize={13} fontWeight="bold" color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>{label}</Text>
+    </Pressable>
+  );
+}
 
 function changeLabel(change: LineChange['change'], s: ReturnType<typeof useStrings>['news']['detail']): string {
   switch (change) {
@@ -33,230 +310,18 @@ function changeLabel(change: LineChange['change'], s: ReturnType<typeof useStrin
   }
 }
 
-export function News() {
-  const s = useStrings();
-  const city = useActiveCityId();
-  const nav = useKilometrNavigation();
-  const insets = useSafeAreaInsets();
-  const [feed] = useState(() => new ListDataSource<Feed>());
-  const [items, setItems] = useState<MpkNewsItem[]>([]);
-  const [lines, setLines] = useState<string[]>([]);
-  const [scope, setScope] = useState<'all' | 'mine'>('all');
-  const [lineFilter, setLineFilter] = useState<string | null>(null);
-  const [revision, setRevision] = useState(0);
-  const [error, setError] = useState(false);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    let active = true;
-    const controller = new AbortController();
-    const update = (next: MpkNewsItem[] | null) => { if (active && next) setItems(next); };
-    const unsub = subscribeNewsCache(() => update(getCachedNews()));
-    setLoading(true);
-    setError(false);
-    void loadRecentRouteLines().then((next) => { if (active) setLines(next); });
-    void (async () => {
-      update(getCachedNews() ?? await loadNewsCache(city));
-      if (!active) return;
-      const next = await fetchCityNews(controller.signal);
-      update(next);
-      if (active) await markNewsSeen(next);
-    })().catch(() => { if (active) setError(true); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; controller.abort(); unsub(); };
-  }, [city, revision]);
-
-  const recentSet = useMemo(() => new Set(lines), [lines]);
-  const myCount = useMemo(() => items.filter((item) => newsTouchesLines(item, recentSet)).length, [items, recentSet]);
-  const activeUrgentCount = useMemo(
-    () => items.filter((item) => item.urgent && !item.disruption?.is_resolved).length,
-    [items],
-  );
-  const quickLines = useMemo(() => {
-    const counts = new Map<string, number>();
-    const pool = scope === 'mine' ? items.filter((item) => newsTouchesLines(item, recentSet)) : items;
-    for (const item of pool) {
-      for (const line of item.lines) counts.set(line, (counts.get(line) ?? 0) + 1);
-    }
-    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 10).map(([line]) => line);
-  }, [items, recentSet, scope]);
-
-  useEffect(() => {
-    if (lineFilter && !quickLines.includes(lineFilter)) setLineFilter(null);
-  }, [lineFilter, quickLines]);
-
-  useEffect(() => {
-    const scoped = scope === 'mine' ? items.filter((item) => newsTouchesLines(item, recentSet)) : items;
-    const visible = lineFilter ? scoped.filter((item) => item.lines.includes(lineFilter)) : scoped;
-    const groups = [
-      { source: 'gps', title: s.news.sectionGps },
-      { source: 'mpk', title: s.news.sectionChanges },
-      { source: 'city', title: s.news.sectionCity },
-    ];
-    feed.replaceData(groups.flatMap(({ source, title }) => {
-      const group = visible.filter((item) => item.source === source);
-      if (!group.length) return [];
-      return [
-        { type: 'text' as const, key: `head:${source}`, data: title },
-        ...group.map((item) => ({ type: 'item' as const, key: item.id, data: item })),
-      ];
-    }));
-  }, [feed, items, lineFilter, recentSet, s, scope]);
-
-  const operator = s.city.operator(city);
-  const portal = s.city.portal(city);
-  const onOpen = useCallback((item: MpkNewsItem) => nav.push('Article', { item }), [nav]);
-
-  const renderers: ListRenderers<Feed> = useMemo(() => ({
-    text: ({ item }) => (
-      <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}
-        layout={{ paddingTop: 12, paddingBottom: 6, paddingHorizontal: 4 }}>{item.data}</Text>
-    ),
-    item: ({ item }) => {
-      const news = item.data as MpkNewsItem;
-      const resolved = Boolean(news.disruption?.is_resolved);
-      const urgent = news.urgent && !resolved;
-      const sourceLabel = news.source === 'gps' ? s.news.sourceGps
-        : news.source === 'mpk' ? s.news.sourceMpk(operator) : s.news.sourceCity(portal);
-      const dateLabel = news.pubDate ? formatNewsDate(news.pubDate) : news.dateLabel;
-      const solution = news.disruption?.glance?.solution;
-      const description = news.disruption?.glance?.problem || news.description;
-
-      if (resolved) {
-        return (
-          <Pressable onPress={() => onOpen(news)} label={news.title}
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52,
-              paddingHorizontal: 14, paddingVertical: 10, marginBottom: 6 }}
-            style={{ background: scheme.surfaceContainerLowest, cornerRadius: 16, cornerCurve: 'continuous' }}>
-            <Icon name="check-circle" size={16} color={scheme.onSurfaceVariant} />
-            <Text fontSize={14} fontWeight="medium" numberOfLines={1} layout={{ flex: 1, minWidth: 0 }}
-              color={scheme.onSurfaceVariant}>{news.title}</Text>
-            <Text fontSize={12} fontWeight="medium" color={scheme.outline}>{s.news.resolved}</Text>
-          </Pressable>
-        );
-      }
-
-      const meta = [sourceLabel, dateLabel].filter(Boolean).join(' · ');
-      return (
-        <Pressable onPress={() => onOpen(news)} label={news.title}
-          layout={{ padding: 16, gap: 9, marginBottom: 10 }}
-          style={{
-            background: urgent ? scheme.surfaceContainerHigh : scheme.surfaceContainer,
-            cornerRadius: 24,
-            cornerCurve: 'continuous',
-          }}>
-          <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }}>
-              {news.lines.slice(0, 6).map((line: string) => <RouteLineBadge key={line} leg={{ line, mode: 'bus' }} compact />)}
-              {news.lines.length > 6 && (
-                <Text fontSize={11.5} fontWeight="semibold" color={scheme.onSurfaceVariant}>{`+${news.lines.length - 6}`}</Text>
-              )}
-              {!news.lines.length && (
-                <Text fontSize={12} fontWeight="semibold" color={urgent ? scheme.warning : scheme.onSurfaceVariant}>
-                  {urgent ? s.news.chip : sourceLabel}
-                </Text>
-              )}
-            </View>
-            <Text fontSize={12} color={urgent ? scheme.warning : scheme.onSurfaceVariant} numberOfLines={1}>
-              {urgent && news.lines.length ? `${s.news.chip}${dateLabel ? ` · ${dateLabel}` : ''}` : meta}
-            </Text>
-          </View>
-          <Text fontSize={16.5} fontWeight="bold" lineHeight={22} color={scheme.onSurface}>{news.title}</Text>
-          {description ? (
-            <Text fontSize={14} lineHeight={20} numberOfLines={3} color={scheme.onSurfaceVariant}>{description}</Text>
-          ) : null}
-          {solution ? (
-            <View layout={{ gap: 8 }}>
-              <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant, opacity: 0.4 }} />
-              <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6 }}>
-                <Icon name="subdirectory-arrow-right" size={16} color={scheme.primary} />
-                <Text fontSize={13.5} lineHeight={19} fontWeight="medium" layout={{ flex: 1 }} color={scheme.primary}>
-                  {solution}
-                </Text>
-              </View>
-            </View>
-          ) : null}
-        </Pressable>
-      );
-    },
-  }), [onOpen, portal, operator, s]);
-
-  return (
-    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader plain title={s.news.title} subtitle={s.city.name(city)} back={nav.goBack} loading={loading}>
-        <IconButton icon="refresh" label={s.news.refreshA11y} onPress={() => setRevision((value) => value + 1)} />
-      </ScreenHeader>
-      <View layout={{ flex: 1, paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 8, paddingTop: 4 }}>
-        {activeUrgentCount > 0 && (
-          <Text fontSize={13.5} fontWeight="semibold" color={scheme.warning} layout={{ paddingHorizontal: 4 }}>
-            {s.news.activeSummary(activeUrgentCount)}
-          </Text>
-        )}
-        <AnimatedSegment<'all' | 'mine'>
-          value={scope}
-          onChange={setScope}
-          compact
-          options={[
-            { value: 'all', label: s.news.filterAll, badge: items.length },
-            { value: 'mine', label: s.news.filterMyLines, badge: myCount },
-          ]}
-        />
-        {quickLines.length > 0 && (
-          <ScrollView layout={{ height: 44, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
-            <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Pressable label={s.news.allLinesChip} selected={lineFilter === null} haptic="selection"
-                onPress={() => setLineFilter(null)}
-                layout={{ minHeight: 40, paddingHorizontal: 13, justifyContent: 'center' }}
-                style={{
-                  background: lineFilter === null ? scheme.primaryContainer : scheme.surfaceContainer,
-                  cornerRadius: shape.full,
-                }}>
-                <Text fontSize={type.labelMedium.fontSize} fontWeight="bold"
-                  color={lineFilter === null ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
-                  {s.news.allLinesChip}
-                </Text>
-              </Pressable>
-              {quickLines.map((line) => {
-                const selected = lineFilter === line;
-                return (
-                  <Pressable key={line} label={line} selected={selected} haptic="selection"
-                    onPress={() => setLineFilter(selected ? null : line)}
-                    layout={{ minHeight: 40, paddingHorizontal: 13, justifyContent: 'center' }}
-                    style={{
-                      background: selected ? scheme.primaryContainer : scheme.surfaceContainer,
-                      cornerRadius: shape.full,
-                    }}>
-                    <Text fontSize={type.labelMedium.fontSize} fontWeight="bold"
-                      color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
-                      {line}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollViewContent>
-          </ScrollView>
-        )}
-        {loading && !items.length && <Text color={scheme.onSurfaceVariant} layout={{ paddingHorizontal: 4 }}>{s.news.loading}</Text>}
-        {error && <Text color={scheme.error} layout={{ paddingHorizontal: 4 }}>{s.news.fetchFail}</Text>}
-        {!loading && !items.length && !error && <Text color={scheme.onSurfaceVariant} layout={{ paddingHorizontal: 4 }}>{s.news.emptyTitle}</Text>}
-        {scope === 'mine' && !lines.length && <Text color={scheme.onSurfaceVariant} layout={{ paddingHorizontal: 4 }}>{s.news.filterNoHistoryBody}</Text>}
-        <List layout={{ flex: 1 }} dataSource={feed} renderers={renderers} estimatedItemSize={150} />
-      </View>
-    </View>
-  );
-}
-
 export function Article() {
-  const { params: { item } } = useKilometrRoute<'Article'>();
+  const { params: { item, fromMap } } = useKilometrRoute<'Article'>();
   const strings = useStrings();
   const s = strings.news;
   const navigation = useKilometrNavigation();
   const city = useActiveCityId();
   const url = normalizeArticleUrl(item.link);
-  const [loadOriginal, setLoadOriginal] = useState(!item.disruption);
+  const disruption = item.disruption;
+  const [loadOriginal, setLoadOriginal] = useState(!disruption);
   const [blocks, setBlocks] = useState<ArticleBlock[]>([]);
   const [status, setStatus] = useState<'idle' | 'loading' | 'error' | 'ready'>('idle');
-  const [selectedLine, setSelectedLine] = useState<string | null>(null);
+  const [selectedLine, setSelectedLine] = useState<number | null>(0);
 
   useEffect(() => {
     if (!url || !loadOriginal) return;
@@ -272,234 +337,195 @@ export function Article() {
     return () => controller.abort();
   }, [loadOriginal, url]);
 
-  const sourceLabel = item.source === 'gps' ? s.sourceGps
-    : item.source === 'mpk' ? s.sourceMpk(strings.city.operator(city)) : s.sourceCity(strings.city.portal(city));
-  const dateLabel = item.pubDate ? formatNewsDate(item.pubDate) : item.dateLabel;
-  const disruption = item.disruption;
+  const section = noticeSection(item, Date.now());
+  const date = noticeDate({ item, section });
+  const source = noticeSource(item, city, strings);
+  const problem = (disruption?.glance?.problem || item.description).trim();
+  const solution = disruption?.glance?.solution;
+  const timeframe = disruption?.glance?.timeframe;
   const lineChanges = disruption?.line_changes ?? [];
-  const activeLineChange = lineChanges.length
-    ? lineChanges.find((entry) => entry.line === selectedLine) ?? lineChanges[0]
-    : undefined;
-
-  const corridorFrom = activeLineChange?.from_stop ?? disruption?.corridor?.from_stop ?? null;
-  const corridorTo = activeLineChange?.to_stop ?? disruption?.corridor?.to_stop ?? null;
-  const corridorSkipped = activeLineChange?.omitted_stops?.length
-    ? activeLineChange.omitted_stops
-    : disruption?.stops?.filter((st) => st.action === 'omitted').map((st) => st.name) ?? [];
-  const corridorVia = activeLineChange?.via ?? [];
-  const corridorReplacement = activeLineChange?.replacement_line ?? null;
-  const showCorridor = Boolean(corridorFrom || corridorTo || corridorSkipped.length || corridorVia.length || corridorReplacement);
-
+  const corridor = disruption?.corridor;
+  const affectedStops = disruption?.stops?.filter((stop) => stop.action === 'omitted').map((stop) => stop.name) ?? [];
+  const mapMarker = useMemo(() => fromMap || !item.disruption ? undefined
+    : buildLiveMapDisruptions([item], gtfsStore.cityId === city ? gtfsStore : null, null)[0], [city, fromMap, item]);
+  const stateLabel = disruption?.is_resolved ? s.resolved
+    : section === 'urgent' ? s.urgentChip : section === 'planned' ? s.sectionPlanned
+      : section === 'ended' ? s.sectionEnded : undefined;
   const openExternal = () => {
     if (!url) return;
     void Linking.openURL(url).catch(() => navigation.navigate('LinkError', {
-      title: s.openBrowser,
-      message: s.articleFail,
+      title: s.openBrowser, message: s.articleFail,
     }));
   };
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader plain title={sourceLabel} back={navigation.goBack}>
+      <ScreenHeader plain title={s.noticeTitle} back={navigation.goBack}>
         {url && <IconButton icon="open-in-new" label={s.openBrowser} onPress={openExternal} />}
       </ScreenHeader>
-      <Page horizontal={16} gap={14}>
-        <View layout={{ gap: 8 }}>
-          <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-            {disruption?.is_resolved ? (
-              <Text fontSize={13} fontWeight="bold" color={scheme.success}>{s.resolved}</Text>
-            ) : item.urgent ? (
-              <Text fontSize={13} fontWeight="bold" color={scheme.warning}>{s.urgentChip}</Text>
-            ) : null}
-            {dateLabel && (
-              <Text fontSize={13} color={scheme.onSurfaceVariant}>
-                {`${(disruption?.is_resolved || item.urgent) ? '· ' : ''}${dateLabel}`}
-              </Text>
-            )}
-            {disruption?.glance.timeframe ? (
-              <Text fontSize={13} color={scheme.onSurfaceVariant}>{`· ${disruption.glance.timeframe}`}</Text>
-            ) : null}
-          </View>
-          <Text fontSize={24} lineHeight={30} fontWeight="bold" color={scheme.onSurface}>{item.title}</Text>
-          {!!item.lines.length && (
-            <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 5, paddingTop: 2 }}>
-              {item.lines.map((line) => <RouteLineBadge key={line} leg={{ line, mode: 'bus' }} compact />)}
+      <Page horizontal={18} gap={19} showsVerticalScrollIndicator={false}>
+        <View layout={{ gap: 10 }}>
+          {stateLabel && (
+            <Text fontSize={13} fontWeight="bold"
+              color={section === 'urgent' ? scheme.warning : disruption?.is_resolved ? scheme.success : scheme.onSurfaceVariant}>
+              {stateLabel}
+            </Text>
+          )}
+          <Text fontSize={29} lineHeight={35} fontWeight="bold" color={scheme.onSurface}>{item.title}</Text>
+          <Text fontSize={13} lineHeight={18} color={scheme.onSurfaceVariant}>
+            {[source, date].filter(Boolean).join(' · ')}
+          </Text>
+          {timeframe && timeframe !== date && (
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+              <Icon name="schedule" size={17} color={scheme.onSurfaceVariant} />
+              <Text fontSize={13.5} layout={{ flex: 1 }} color={scheme.onSurface}>{timeframe}</Text>
             </View>
           )}
+          <NoticeLines lines={item.lines} />
         </View>
 
-        {disruption && (
-          <View layout={{ gap: 12 }}>
-            <Card gap={10} padding={16}>
-              <Text fontSize={15.5} lineHeight={22} fontWeight="semibold" color={scheme.onSurface}>
-                {disruption.glance.problem}
+        {!!problem && problem !== item.title.trim() && (
+          <Text fontSize={16} lineHeight={24} color={scheme.onSurface}>{problem}</Text>
+        )}
+        {solution && (
+          <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 11, padding: 14 }}
+            style={{ background: scheme.secondaryContainer, cornerRadius: shape.large }}>
+            <Icon name="alt-route" size={21} color={scheme.onSecondaryContainer} />
+            <View layout={{ flex: 1, gap: 4 }}>
+              <Text fontSize={14} fontWeight="bold" color={scheme.onSecondaryContainer}>
+                {section === 'ended' ? s.detourLabel : s.detail.howToTravel}
               </Text>
-              {disruption.glance.solution ? (
-                <>
-                  <Divider />
-                  <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 7 }}>
-                    <Icon name="subdirectory-arrow-right" size={18} color={scheme.primary} />
-                    <View layout={{ flex: 1, gap: 2 }}>
-                      <Text fontSize={12} fontWeight="semibold" color={scheme.primary}>{s.solutionLabel}</Text>
-                      <Text fontSize={14.5} lineHeight={21} color={scheme.onSurface}>{disruption.glance.solution}</Text>
-                    </View>
-                  </View>
-                </>
-              ) : null}
-            </Card>
-
-            {showCorridor && (
-              <Card gap={10} padding={16}>
-                <Text fontSize={13} fontWeight="bold" color={scheme.onSurfaceVariant}>{s.detourCorridorTitle}</Text>
-                <View layout={{ gap: 8 }}>
-                  {corridorFrom && (
-                    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <View layout={{ width: 10, height: 10, borderWidth: 2 }}
-                        style={{ borderColor: scheme.primary, background: scheme.surfaceContainerLow, cornerRadius: 5 }} />
-                      <Text fontSize={14} fontWeight="bold" color={scheme.onSurface}>{formatStopTitle(corridorFrom)}</Text>
-                    </View>
-                  )}
-                  {corridorSkipped.length > 0 && (
-                    <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 10, paddingVertical: 8 }}
-                      style={{ background: scheme.surfaceContainer, cornerRadius: 12 }}>
-                      <Icon name="close" size={16} color={scheme.error} />
-                      <View layout={{ flex: 1, gap: 2 }}>
-                        <Text fontSize={12} fontWeight="semibold" color={scheme.error}>{s.skippedStopsShort}</Text>
-                        <Text fontSize={13} lineHeight={18} color={scheme.onSurfaceVariant}>
-                          {corridorSkipped.map(formatStopTitle).join(' · ')}
-                        </Text>
-                      </View>
-                    </View>
-                  )}
-                  {(corridorVia.length > 0 || corridorReplacement) && (
-                    <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 10, paddingVertical: 8 }}
-                      style={{ background: scheme.surfaceContainer, cornerRadius: 12 }}>
-                      <Icon name="alt-route" size={16} color={scheme.primary} />
-                      <View layout={{ flex: 1, gap: 4 }}>
-                        {corridorReplacement && (
-                          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <RouteLineBadge leg={{ line: corridorReplacement, mode: 'bus' }} compact />
-                            <Text fontSize={12.5} fontWeight="semibold" color={scheme.primary}>{s.replacementBus}</Text>
-                          </View>
-                        )}
-                        {corridorVia.length > 0 && (
-                          <Text fontSize={13} lineHeight={18} color={scheme.onSurface}>
-                            {corridorVia.map(formatStopTitle).join(' → ')}
-                          </Text>
-                        )}
-                      </View>
-                    </View>
-                  )}
-                  {corridorTo && (
-                    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <View layout={{ width: 10, height: 10 }} style={{ background: scheme.primary, cornerRadius: 5 }} />
-                      <Text fontSize={14} fontWeight="bold" color={scheme.onSurface}>{formatStopTitle(corridorTo)}</Text>
-                    </View>
-                  )}
-                </View>
-              </Card>
-            )}
-
-            {lineChanges.length > 0 && (
-              <View layout={{ gap: 8 }}>
-                <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}
-                  layout={{ paddingHorizontal: 2 }}>{s.detail.linesSection}</Text>
-                <ScrollView layout={{ height: 44, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
-                  <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    {lineChanges.map((entry) => {
-                      const active = activeLineChange?.line === entry.line;
-                      return (
-                        <Pressable key={entry.line} label={entry.line} selected={active} haptic="selection"
-                          onPress={() => setSelectedLine(entry.line)}
-                          layout={{ minHeight: 40, paddingHorizontal: 14, justifyContent: 'center' }}
-                          style={{
-                            background: active ? scheme.primaryContainer : scheme.surfaceContainer,
-                            cornerRadius: shape.full,
-                          }}>
-                          <Text fontSize={13.5} fontWeight="bold"
-                            color={active ? scheme.onPrimaryContainer : scheme.onSurface}>
-                            {entry.line}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollViewContent>
-                </ScrollView>
-                {activeLineChange && (
-                  <Card gap={10} padding={16}>
-                    <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
-                        <RouteLineBadge leg={{ line: activeLineChange.line, mode: 'bus' }} compact />
-                        <Text fontSize={14.5} fontWeight="bold" color={scheme.onSurface}>
-                          {changeLabel(activeLineChange.change, s.detail)}
-                        </Text>
-                      </View>
-                      <Pressable label={s.detail.openLineTimetableA11y(activeLineChange.line)}
-                        onPress={() => navigation.push('Line', { routeId: '', line: activeLineChange.line })}
-                        layout={{ minHeight: 40, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <Text fontSize={12.5} fontWeight="semibold" color={scheme.primary}>{strings.lineTimetable.title}</Text>
-                        <Icon name="chevron-right" size={16} color={scheme.primary} />
-                      </Pressable>
-                    </View>
-                    {activeLineChange.direction && (
-                      <Text fontSize={13} color={scheme.onSurfaceVariant}>
-                        {s.detail.directionPrefix(formatStopTitle(activeLineChange.direction))}
-                      </Text>
-                    )}
-                    {activeLineChange.details ? (
-                      <Text fontSize={14} lineHeight={20} color={scheme.onSurface}>{activeLineChange.details}</Text>
-                    ) : null}
-                    {activeLineChange.temporary_stops.length > 0 && (
-                      <Text fontSize={13} lineHeight={18} color={scheme.onSurfaceVariant}>
-                        {`${s.detail.temporaryStopsLabel}: ${activeLineChange.temporary_stops.map(formatStopTitle).join(' · ')}`}
-                      </Text>
-                    )}
-                  </Card>
-                )}
-              </View>
-            )}
-
-            {disruption.ticket_honoring?.active && (
-              <Card gap={4} padding={16}>
-                <Text fontSize={13} fontWeight="bold" color={scheme.primary}>{s.detail.ticketHonoring}</Text>
-                <Text fontSize={14} lineHeight={20} color={scheme.onSurface}>{disruption.ticket_honoring.summary}</Text>
-              </Card>
-            )}
-
-            {item.description && (
-              <Text fontSize={14.5} lineHeight={22} color={scheme.onSurfaceVariant}>{item.description}</Text>
+              <Text fontSize={15} lineHeight={22} color={scheme.onSecondaryContainer}>{solution}</Text>
+            </View>
+          </View>
+        )}
+        {(mapMarker || section === 'urgent' || section === 'planned') && (
+          <View layout={{ gap: 7 }}>
+            {mapMarker && <Button icon="map" title={s.showOnLiveMap}
+              onPress={() => navigation.push('LiveMap', { notice: mapMarker })} />}
+            {(section === 'urgent' || section === 'planned') && (
+              <Button icon="search" variant={mapMarker ? 'outlined' : 'tonal'} title={s.searchConnection}
+                onPress={() => navigation.popTo('Planner', { openSearch: Date.now() })} />
             )}
           </View>
         )}
 
-        {!disruption && (
-          <Text fontSize={15} lineHeight={23} color={scheme.onSurfaceVariant}>{item.description}</Text>
+        {(corridor?.from_stop || corridor?.to_stop || affectedStops.length > 0) ? (
+          <View layout={{ gap: 8 }}>
+            <Text fontSize={17} fontWeight="bold" color={scheme.onSurface}>{s.detail.corridorLabel}</Text>
+            <NoticeCorridor from={corridor?.from_stop} to={corridor?.to_stop} skipped={affectedStops} />
+          </View>
+        ) : null}
+        {lineChanges.length > 0 && (
+          <View layout={{ gap: 6 }}>
+            <Text fontSize={17} fontWeight="bold" color={scheme.onSurface}>{s.detail.linesSection}</Text>
+            <View style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.large }}
+              layout={{ paddingHorizontal: 13 }}>
+              {lineChanges.map((entry, index) => {
+                const expanded = selectedLine === index;
+                const label = changeLabel(entry.change, s.detail);
+                const direction = entry.direction ? s.detail.directionPrefix(formatStopTitle(entry.direction)) : undefined;
+                return (
+                  <View key={`${entry.line}:${index}`}>
+                    {index > 0 && <Divider />}
+                    <Pressable label={[s.forLine(entry.line), label, direction].filter(Boolean).join(', ')}
+                      selected={expanded} onPress={() => setSelectedLine(expanded ? null : index)}
+                      layout={{ minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 8 }}>
+                      <NoticeLines lines={[entry.line]} />
+                      <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        <Text fontSize={14} fontWeight="bold" color={scheme.onSurface}>{label}</Text>
+                        {direction && <Text fontSize={12.5} color={scheme.onSurfaceVariant}>{direction}</Text>}
+                      </View>
+                      <DisclosureIcon expanded={expanded} size={19} />
+                    </Pressable>
+                    {expanded && (
+                      <View layout={{ gap: 8, paddingTop: 1, paddingBottom: 8 }}>
+                        {!!entry.details && <Text fontSize={14} lineHeight={21} color={scheme.onSurface}>{entry.details}</Text>}
+                        <NoticeCorridor from={entry.from_stop} to={entry.to_stop} skipped={entry.omitted_stops}
+                          via={entry.via} replacement={entry.replacement_line} />
+                        {entry.temporary_stops?.length > 0 && (
+                          <Text fontSize={13.5} lineHeight={20} color={scheme.onSurfaceVariant}>
+                            {`${s.detail.temporaryStopsLabel} · ${entry.temporary_stops.map(formatStopTitle).join(', ')}`}
+                          </Text>
+                        )}
+                        <Pressable label={s.detail.openLineTimetableA11y(entry.line)}
+                          onPress={() => navigation.push('Line', { routeId: '', line: entry.line })}
+                          layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                          <Icon name="schedule" size={17} color={scheme.primary} />
+                          <Text fontSize={13.5} fontWeight="semibold" color={scheme.primary}>{strings.lineTimetable.title}</Text>
+                          <Icon name="chevron-right" size={16} color={scheme.primary} />
+                        </Pressable>
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+          </View>
         )}
 
-        {status === 'loading' && <Text color={scheme.onSurfaceVariant}>{s.loading}</Text>}
-        {status === 'error' && <Text color={scheme.error}>{s.articleFail}</Text>}
-        {status === 'ready' && !blocks.length && <Text color={scheme.onSurfaceVariant}>{s.articleEmpty}</Text>}
-        {blocks.map((block, index) => (
-          <Text key={index} fontSize={block.kind === 'h' ? type.titleLarge.fontSize : type.bodyLarge.fontSize}
-            lineHeight={block.kind === 'h' ? 28 : 24} fontWeight={block.kind === 'h' ? 'semibold' : 'regular'}
-            color={scheme.onSurface}>{block.text}</Text>
-        ))}
+        {disruption?.ticket_honoring?.active && (
+          <View layout={{ gap: 6 }}>
+            <Text fontSize={17} fontWeight="bold" color={scheme.onSurface}>{s.detail.ticketHonoring}</Text>
+            <Text fontSize={14} lineHeight={21} color={scheme.onSurfaceVariant}>{disruption.ticket_honoring.summary}</Text>
+          </View>
+        )}
 
+        {disruption && item.description && item.description.trim() !== problem && (
+          <Text fontSize={14} lineHeight={21} color={scheme.onSurfaceVariant}>{item.description}</Text>
+        )}
         {disruption && url && (
           <Pressable label={loadOriginal ? s.detail.originalNoticeHide : s.detail.originalNoticeShow}
             selected={loadOriginal} onPress={() => setLoadOriginal(!loadOriginal)}
-            layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 48, paddingHorizontal: 14 }}
-            style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
-            <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, paddingVertical: 6 }}>
+            <Icon name="description" size={18} color={scheme.onSurfaceVariant} />
+            <Text fontSize={14} fontWeight="semibold" layout={{ flex: 1 }} color={scheme.onSurface}>
               {loadOriginal ? s.detail.originalNoticeHide : s.detail.originalNoticeShow}
             </Text>
             <DisclosureIcon expanded={loadOriginal} size={18} />
           </Pressable>
         )}
-        {url && (
-          <Button variant="tonal" icon="open-in-new" title={s.openBrowser} onPress={openExternal} />
+        {loadOriginal && url && (
+          <View layout={{ gap: 12 }}>
+            {status === 'loading' && <Text color={scheme.onSurfaceVariant}>{s.loading}</Text>}
+            {status === 'error' && <Text color={scheme.error}>{s.articleFail}</Text>}
+            {status === 'ready' && !blocks.length && <Text color={scheme.onSurfaceVariant}>{s.articleEmpty}</Text>}
+            {status === 'ready' && blocks.filter((block) => {
+              const text = block.text.trim();
+              return text !== item.title.trim() && text !== problem;
+            }).map((block, index) => (
+              <Text key={index} fontSize={block.kind === 'h' ? type.titleLarge.fontSize : type.bodyLarge.fontSize}
+                lineHeight={block.kind === 'h' ? 28 : 24} fontWeight={block.kind === 'h' ? 'semibold' : 'regular'}
+                color={scheme.onSurface}>{block.text}</Text>
+            ))}
+          </View>
         )}
       </Page>
     </View>
+  );
+}
+
+function NoticeCorridor({ from, to, skipped, via, replacement }: {
+  from?: string | null; to?: string | null; skipped?: string[]; via?: string[] | null; replacement?: string | null;
+}) {
+  const { news: s } = useStrings();
+  const endpoints = [from, to].filter((stop): stop is string => Boolean(stop)).map(formatStopTitle);
+  return (
+    <>
+      {endpoints.length > 0 && <Text fontSize={14} lineHeight={21} fontWeight="semibold"
+        color={scheme.onSurface}>{endpoints.join(' → ')}</Text>}
+      {!!via?.length && <Text fontSize={13.5} lineHeight={20} color={scheme.onSurfaceVariant}>
+        {`${s.detail.viaLabel} · ${via.map(formatStopTitle).join(' → ')}`}
+      </Text>}
+      {!!skipped?.length && <Text fontSize={13.5} lineHeight={20} color={scheme.onSurfaceVariant}>
+        {`${s.detail.omittedLabel} · ${skipped.map(formatStopTitle).join(', ')}`}
+      </Text>}
+      {replacement && (
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+          <NoticeLines lines={[replacement]} />
+          <Text fontSize={13.5} fontWeight="semibold" color={scheme.primary}>{s.replacementBus}</Text>
+        </View>
+      )}
+    </>
   );
 }
