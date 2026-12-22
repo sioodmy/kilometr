@@ -14,6 +14,7 @@ import { useKilometrNavigation } from './navigation';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
 import { RouteLineBadge } from './ConnectionVisuals';
+import { RailPlatformSign } from './RailPlatformSign';
 import { Icon, type IconName } from './icons';
 import { haptic, useEntrance } from './Motion';
 import { useSheetPan } from './RouteSheet';
@@ -106,12 +107,18 @@ function JourneyCard({ journey }: { journey: SharedConnection }) {
         <Step node time={formatShareTime(start.departure)} after={showDetailedSteps ? first.railColor : scheme.outlineVariant}
           before={leadingWalk && showDetailedSteps ? scheme.outlineVariant : undefined}>
           <Text fontSize={14} lineHeight={18} fontWeight="bold" numberOfLines={2} color={scheme.onSurface}>{formatStopTitle(start.from)}</Text>
-          {showDetailedSteps && first.platformText && (
+          {showDetailedSteps && (first.leg.mode === 'train' && (first.leg.platform || first.leg.track) ? (
+            <RailPlatformSign
+              platform={first.leg.platform}
+              track={first.leg.track}
+              size="compact"
+            />
+          ) : first.platformText ? (
             <View layout={{ alignSelf: 'flex-start', paddingHorizontal: 7, paddingVertical: 3 }}
               style={{ background: scheme.secondaryContainer, cornerRadius: 6 }}>
               <Text fontSize={11} fontWeight="bold" color={scheme.onSecondaryContainer}>{first.platformText}</Text>
             </View>
-          )}
+          ) : null)}
         </Step>
         {showDetailedSteps ? steps.map(({ leg, durationMin, railColor, transferAfter }, index) => (
           <Fragment key={index}>

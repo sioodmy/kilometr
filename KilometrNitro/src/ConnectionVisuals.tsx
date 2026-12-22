@@ -22,7 +22,8 @@ import { railLogos } from './assets/rail';
 import { StationAmenities, TrainAmenities, TrainArrival } from './RailInfo';
 import { shouldShowStationAmenities } from '../../src/components/stationAmenitiesGate';
 import { inferRailAgency, railAgencyFullName, railDirectionLabel, isTrainLeg, railBadgeLine } from '../../src/services/railIdentity';
-import { formatPlatformLabel } from '../../src/services/platformLabel';
+import { formatPlatformLabel, parseRailPlatformTrack } from '../../src/services/platformLabel';
+import { RailPlatformSign } from './RailPlatformSign';
 import { liveTracker } from '../../src/services/liveTracker';
 import { getOnboardEstimate } from '../../src/services/onboardGps';
 import { ensureTrainTrack, type TrainTrack } from '../../src/services/trainTrack';
@@ -761,9 +762,14 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
       </View>
     );
   }
+  const railDepartureSign = !bike && train
+    ? parseRailPlatformTrack(leg.platformCode, leg.trackCode)
+    : null;
   const platform = bike
     ? (leg.bikeAvailable != null ? s.bike.bikesAvailable(leg.bikeAvailable) : undefined)
-    : (formatPlatformLabel(s, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode) ?? undefined);
+    : railDepartureSign
+      ? undefined
+      : (formatPlatformLabel(s, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode) ?? undefined);
   const specs = bike ? null : classifyVehicleModel(liveModel ?? leg.vehicleModel, leg.mode);
   const specParts = [
     specs?.model,
@@ -824,6 +830,12 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
               </View>
             )}
           </View>
+          {railDepartureSign && (
+            <RailPlatformSign
+              platform={railDepartureSign.platform}
+              track={railDepartureSign.track}
+            />
+          )}
           {stopHint && (
             <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 6, paddingHorizontal: 10, paddingVertical: 7 }}
               style={{ background: scheme.surfaceContainer, cornerRadius: 12 }}>

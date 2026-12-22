@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Text, View } from 'nitro-ui-renderer';
 import { useRailAmenities } from '../../src/components/RailAmenities';
 import { RoutingService } from '../../src/services/api';
-import { formatPlatformLabel } from '../../src/services/platformLabel';
+import { formatPlatformLabel, parseRailPlatformTrack } from '../../src/services/platformLabel';
+import { RailPlatformSign } from './RailPlatformSign';
 import {
   downloadNationalTimetable, getNationalTimetableState, nationalTimetableReady, nationalTimetableSizeMb,
   subscribeNationalTimetable,
@@ -145,18 +146,26 @@ export function TrainArrival({ leg, stops }: { leg: Leg; stops: LegStop[] }) {
     return () => { active = false; };
   }, [stops, tripId, mode, line, fromStop, toStop, fromStopId, toStopId, toLat, toLon, timetableVersion]);
 
-  const platform = arrival?.platform || arrival?.track
+  const railArrivalSign = arrival
+    ? parseRailPlatformTrack(arrival.platform, arrival.track)
+    : null;
+  const platform = !railArrivalSign && (arrival?.platform || arrival?.track)
     ? formatPlatformLabel(s, arrival.platform, mode, toStop, arrival.track)
     : null;
-  if (!platform && !side) return null;
+  if (!railArrivalSign && !platform && !side) return null;
   return (
-    <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 }}>
-      {platform && (
+    <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+      {railArrivalSign ? (
+        <RailPlatformSign
+          platform={railArrivalSign.platform}
+          track={railArrivalSign.track}
+        />
+      ) : platform ? (
         <View layout={{ paddingHorizontal: 8, paddingVertical: 3 }}
           style={{ background: scheme.secondaryContainer, cornerRadius: 8 }}>
           <Text fontSize={11.5} fontWeight="bold" color={scheme.onSecondaryContainer}>{platform}</Text>
         </View>
-      )}
+      ) : null}
       {side && <Text fontSize={12} color={scheme.onSurfaceVariant}>{side === 'left' ? s.doorSide.left : s.doorSide.right}</Text>}
     </View>
   );

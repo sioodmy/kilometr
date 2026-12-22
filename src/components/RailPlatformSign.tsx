@@ -4,13 +4,13 @@ import { useStrings } from '../i18n';
 import { parseRailPlatformTrack } from '../services/platformLabel';
 import { elev } from '../theme/tokens';
 
-// Autentyczny granat kolejowy z systemu informacji pasażerskiej PKP PLK (RAL 5003).
+// Granat kolejowy inspirowany tablicami PKP PLK (RAL 5003), lekko rozjaśniony dla czytelności na ciemnym tle.
 // Zapis rgb() chroni stałe barwy znaku przed przemalowaniem przez hook dynamicznego motywu.
-const PKP_SIGN_BG = 'rgb(20, 63, 112)';
-const PKP_SIGN_BORDER = 'rgba(186, 217, 255, 0.28)';
+const PKP_SIGN_BG = 'rgb(22, 70, 122)';
+const PKP_SIGN_BORDER = 'rgba(186, 217, 255, 0.30)';
 const PKP_SIGN_INK = 'rgb(255, 255, 255)';
 const PKP_SIGN_LABEL = 'rgba(255, 255, 255, 0.94)';
-const PKP_SIGN_DIVIDER = 'rgba(255, 255, 255, 0.88)';
+const PKP_SIGN_DIVIDER = 'rgba(255, 255, 255, 0.90)';
 
 interface RailPlatformSignProps {
   platform?: string | null;
@@ -87,29 +87,29 @@ const s = StyleSheet.create({
     borderColor: PKP_SIGN_BORDER,
     borderRadius: 6,
     paddingVertical: 5,
-    paddingLeft: 9,
+    paddingLeft: 10,
     paddingRight: 12,
     ...elev.level1,
   },
   signCompact: {
     borderRadius: 5,
     paddingVertical: 4,
-    paddingLeft: 7,
+    paddingLeft: 8,
     paddingRight: 10,
   },
   numCol: {
-    minWidth: 20,
+    minWidth: 22,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
   },
   numColCompact: {
-    minWidth: 16,
+    minWidth: 18,
     gap: 1,
   },
   numText: {
-    fontSize: 15,
-    lineHeight: 18,
+    fontSize: 16.5,
+    lineHeight: 20,
     fontWeight: '800',
     letterSpacing: -0.3,
     color: PKP_SIGN_INK,
@@ -118,8 +118,8 @@ const s = StyleSheet.create({
     textAlignVertical: 'center',
   },
   numTextCompact: {
-    fontSize: 12.5,
-    lineHeight: 15,
+    fontSize: 13.5,
+    lineHeight: 16,
     letterSpacing: -0.2,
   },
   divider: {
@@ -143,8 +143,8 @@ const s = StyleSheet.create({
     gap: 1,
   },
   labelText: {
-    fontSize: 12.5,
-    lineHeight: 18,
+    fontSize: 13,
+    lineHeight: 20,
     fontWeight: '600',
     letterSpacing: -0.1,
     color: PKP_SIGN_LABEL,
@@ -152,8 +152,8 @@ const s = StyleSheet.create({
     textAlignVertical: 'center',
   },
   labelTextCompact: {
-    fontSize: 10.5,
-    lineHeight: 15,
+    fontSize: 11,
+    lineHeight: 16,
     letterSpacing: -0.05,
   },
 });
