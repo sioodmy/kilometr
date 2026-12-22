@@ -56,7 +56,7 @@ function Direction({ trip, reverse, activate }: { trip: TripHistoryItem; reverse
   );
 }
 
-export function HomePull({ children, enabled }: { children: ReactNode; enabled: boolean }) {
+export function HomePull({ children, enabled, extraBottom = 0 }: { children: ReactNode; enabled: boolean; extraBottom?: number }) {
   const nav = useKilometrNavigation();
   const city = useActiveCityId();
   const insets = useSafeAreaInsets();
@@ -141,7 +141,7 @@ export function HomePull({ children, enabled }: { children: ReactNode; enabled: 
         <Direction trip={trip} reverse={reverse} activate={() => open(false)} />
       </View>}
       <View ref={page} layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-        <Page standalone gap={12} top={6} bottom={148} onScroll={scroll}>{children}</Page>
+        <Page standalone gap={12} top={6} bottom={148 + extraBottom} onScroll={scroll}>{children}</Page>
       </View>
     </View>
   );

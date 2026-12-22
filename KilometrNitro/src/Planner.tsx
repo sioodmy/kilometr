@@ -28,7 +28,7 @@ import { loadEarlierConnections } from '../../src/services/routing/earlierConnec
 import { gtfsStore } from '../../src/services/routing/store';
 import { beginUiScroll, endUiScroll } from '../../src/services/routing/yieldFrame';
 import { isOutsideServiceArea } from '../../src/services/serviceArea';
-import { getSettingsSync, useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
+import { useRoutingSettings, useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
 import { useRailLiveConnections } from '../../src/services/useRailLiveConnections';
 import { buildRoutesLink, mergeWidgetSnapshot } from '../../src/services/widgetSnapshot';
 import { deleteOfflineMap, downloadOfflineMap, getOfflineMapState } from '../../src/services/offlineMap';
@@ -44,13 +44,13 @@ import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { getForegroundPermissionsAsync, requestForegroundPermissionsAsync } from './platform/location';
 import { useFocusEffect } from './platform/focus';
+import { AppState } from './platform/runtime';
 import { ShareSheet } from './ShareSheet';
 import { createSharedConnection, type SharedConnection } from '../../src/sharing/connection';
-import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
 import { hasTransfer } from '../../src/services/notifications/transferTypes';
 import { startConnectionTracking, TripTracking } from './TripTracking';
 import { routeQuery } from './routeQuery';
-import { departurePreview, getDeparturePreviews, rememberDeparturePreviews } from './departurePreview';
+import { departurePreview, getDeparturePreviews, refreshDeparturePreview, rememberDeparturePreviews } from './departurePreview';
 import { availableTransitModes, filterConnections, type ModeFilter, type TransferFilter } from '../../src/services/routing/routeFilters';
 import { RouteSheet } from './RouteSheet';
 import { TripTime } from './TripTime';
@@ -60,7 +60,7 @@ import { hasPreloadedRoutePreview, preloadRoutePreview, RouteMapHero } from './M
 import { ConnectionPeek } from './ConnectionPeek';
 import { HomePull } from './HomePull';
 import { AnimatedSegment, haptic, Reveal } from './Motion';
-import { HomeDock, HomeTabs, HomeTopBar, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
+import { HomeDock, HomeTabs, HomeTopBar, HomeTrackedTrip, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
 import { SearchSheet } from './SearchSheet';
 import { CityTimetableDownload, searchCityScope, useSearchCityReady } from './CityTimetableDownload';
 import { scopedRouteCities } from '../../src/services/routing/query';
@@ -205,7 +205,7 @@ export function Planner() {
   const [savedTab, setSavedTab] = useState(false);
   const [departureClockActive, setDepartureClockActive] = useState(false);
   const [smart, setSmart] = useState<SmartDestination[]>([]);
-  const { trip } = useTrackedTrip();
+  const { trip, progress } = useTrackedTrip();
   const [gps, setGps] = useState<'idle' | 'locating' | 'failed'>('idle');
   const [sheet, setSheet] = useState<'from' | 'to' | null>(null);
   const [query, setQuery] = useState('');
@@ -451,13 +451,14 @@ export function Planner() {
     }
   }
 
-  function planFrom(origin: Suggestion, destination: Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>, gpsOrigin: boolean) {
+  const { settings } = useRoutingSettings();
+  const planFrom = useCallback((origin: Suggestion, destination: Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>, gpsOrigin: boolean) => {
     const query = routeQuery(origin, destination);
     const anchor = gpsOrigin
-      ? findAnchorForLocation(origin.lat, origin.lon, origin.title, places, getSettingsSync().anchorRadiusM)
+      ? findAnchorForLocation(origin.lat, origin.lon, origin.title, places, settings.anchorRadiusM)
       : null;
     return anchor ? { ...query, anchorStopId: anchor.stopId, anchorStopLat: anchor.lat, anchorStopLon: anchor.lon } : query;
-  }
+  }, [places, settings.anchorRadiusM]);
 
   function openRoutes(origin: Suggestion, destination: Suggestion, gpsOrigin = false) {
     const query = planFrom(origin, destination, gpsOrigin);
@@ -500,7 +501,35 @@ export function Planner() {
     }
   }, [params, from, to]);
 
-  const recent = smart.filter((item) => !places.some((place) => place.placeId === item.id));
+  const recent = useMemo(() => smart.filter((item) => !places.some((place) => place.placeId === item.id)), [places, smart]);
+  const [, updatePreviews] = useState(0);
+  useEffect(() => {
+    if (!departureClockActive || sheet || boarded || !from || data.state !== 'ready') return;
+    const destinations = [...places.slice(0, 2).map((place) => ({ ...place, title: place.name })),
+      ...(savedTab ? [] : recent.slice(0, 2))];
+    if (!destinations.length) return;
+    let active = true;
+    let running = false;
+    const canRefresh = () => active && AppState.currentState === 'active';
+    const refresh = async () => {
+      if (running || !canRefresh()) return;
+      running = true;
+      try {
+        for (const destination of destinations) {
+          if (!canRefresh()) return;
+          const query = planFrom(from, destination, from.source === 'gps');
+          await refreshDeparturePreview(city, query, canRefresh).catch(() => undefined);
+          if (canRefresh()) startTransition(() => updatePreviews((value) => value + 1));
+        }
+      } finally {
+        running = false;
+      }
+    };
+    const start = setTimeout(() => { void refresh(); }, 600);
+    const periodic = setInterval(() => { void refresh(); }, 180_000);
+    const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') void refresh(); });
+    return () => { active = false; clearTimeout(start); clearInterval(periodic); foreground.remove(); };
+  }, [boarded, city, data.state, departureClockActive, from, places, planFrom, recent, savedTab, settings, sheet]);
   const placeDepartures = {
     active: departureClockActive,
     previews: (item: Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>) =>
@@ -511,22 +540,11 @@ export function Planner() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <HomePull enabled={!sheet}>
+      <HomePull enabled={!sheet} extraBottom={trip ? 72 : 0}>
         <HomeTopBar city={city} onCity={() => navigation.push('City', { onboarding: false })}
           onMap={() => navigation.push('LiveMap')} onNews={() => navigation.push('News')}
           onSettings={() => navigation.push('Settings')} hasUrgentNews={hasUrgentNews} />
         <Text fontSize={36} lineHeight={42} fontWeight="bold" color={scheme.onSurface}>{s.home.title}</Text>
-        {trip && (
-          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View layout={{ flex: 1 }}>
-              <Action icon="near-me" title={s.widgets.trackingTitle} detail={trip.toTitle} selected
-                onPress={() => navigation.push('Connection', { connection: trip.connection })} />
-            </View>
-            <IconButton icon={trip.protectionEnabled ? 'shield' : 'notifications-off'}
-              label={trip.protectionEnabled ? s.transferGuard.title : s.routes.stopTrackingTripA11y}
-              onPress={() => navigation.push('TransferProtection')} />
-          </View>
-        )}
         {data.state !== 'ready' && !updating && <TimetableStatus />}
         {onboardCandidates.length > 0 && !boarded && (
           <View layout={{ padding: 14, gap: 10, borderWidth: 0.5 }}
@@ -599,7 +617,11 @@ export function Planner() {
             </Reveal>
         )}
       </HomePull>
-      <HomeDock origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
+      <HomeDock trackedTrip={trip ? (
+        <HomeTrackedTrip trip={trip} progress={progress}
+          onOpen={() => navigation.push('Connection', { connection: trip.connection })}
+          onProtection={trip.protectionEnabled ? () => navigation.push('TransferProtection') : undefined} />
+      ) : undefined} origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
         customOrigin={from?.source === 'manual'} needsOrigin={gps === 'failed'} updating={updating}
         onSearch={() => openSheet('to')}
         onOrigin={() => openSheet('from')}
@@ -1522,18 +1544,6 @@ export function ConnectionDetails() {
                 }} />
             </Reveal>
           )}
-          {(showTicket || showProtection) && (
-            <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
-              <View layout={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
-                {showTicket && <View layout={{ flex: 1, minWidth: 0 }}>
-                  <TicketTile connection={connection} ticket={railTicket.ticket} onPress={() => setTicketConnection(connection)} />
-                </View>}
-                {showProtection && <View layout={{ flex: 1, minWidth: 0 }}>
-                  <TripTracking guard connection={connection} trackedId={isTracked ? trip.id : undefined} />
-                </View>}
-              </View>
-            </Reveal>
-          )}
           {connection.legs.map((leg, index) => (
             <Reveal key={leg.id + (leg.tripId ?? '')} index={revealSlot++} y={12} delay={sectionDelay}>
               <LegCard leg={leg} legs={connection.legs} index={index}
@@ -1550,6 +1560,18 @@ export function ConnectionDetails() {
               </LegCard>
             </Reveal>
           ))}
+          {(showTicket || showProtection) && (
+            <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
+              <View layout={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
+                {showTicket && <View layout={{ flex: 1, minWidth: 0 }}>
+                  <TicketTile connection={connection} ticket={railTicket.ticket} onPress={() => setTicketConnection(connection)} />
+                </View>}
+                {showProtection && <View layout={{ flex: 1, minWidth: 0 }}>
+                  <TripTracking guard connection={connection} trackedId={isTracked ? trip.id : undefined} />
+                </View>}
+              </View>
+            </Reveal>
+          )}
           {settled && <RouteReliability connection={connection} city={city} />}
         </View>
       </Page>
@@ -1608,53 +1630,49 @@ function LegAlternatives({ slot, onSwap, retry }: {
   const t = s.leg;
   if (slot?.status === 'error') {
     return (
-      <View>
-        <View layout={{ height: 1 }} style={{ background: scheme.outlineVariant }} />
-        <View layout={{ paddingHorizontal: 14, paddingVertical: 10 }}
-          style={{ background: scheme.surfaceContainerLow }}>
-          <Pressable label={t.swapRetry} onPress={retry} layout={{ minHeight: 44, justifyContent: 'center' }}>
-            <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.primary}>{t.swapRetry}</Text>
-          </Pressable>
-        </View>
-      </View>
+      <Pressable label={t.swapRetry} onPress={retry} layout={{ minHeight: 44, gap: 2, justifyContent: 'center' }}>
+        <Text fontSize={12} color={scheme.onSurfaceVariant}>{t.swapError}</Text>
+        <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.primary}>{t.swapRetry}</Text>
+      </Pressable>
     );
   }
-  if (slot?.status !== 'ready' && slot?.status !== 'loading') return null;
-  const earlier = Boolean(slot?.hasEarlier || slot?.canLoadMoreEarlier);
-  const later = Boolean(slot?.hasLater || slot?.canLoadMoreLater);
-  if (slot?.status === 'ready' && !earlier && !later) return null;
-  const badge = (alt: LegSwapSlotState['earlierAlt']) => {
-    if (!alt) return null;
-    const { bg, fg, normalizedLine } = resolveLineBadgeIdentity({ mode: alt.mode, line: alt.line, compact: true });
-    return <View layout={{ paddingHorizontal: 6, paddingVertical: 2 }} style={{ background: bg, cornerRadius: 4 }}>
-      <Text fontSize={10} fontWeight="bold" numberOfLines={1} color={fg}>{normalizedLine}</Text>
-    </View>;
-  };
-  const earlierTime = slot?.earlierAlt ? secondsToTimeString(slot.earlierAlt.effectiveDepartureSec) : undefined;
-  const laterTime = slot?.laterAlt ? secondsToTimeString(slot.laterAlt.effectiveDepartureSec) : undefined;
+  if (slot?.status === 'loading') {
+    return <Text fontSize={12} color={scheme.onSurfaceVariant}>{t.swapLoading}</Text>;
+  }
+  if (slot?.status !== 'ready') return null;
+  const options = [
+    { direction: 'earlier' as const, label: t.swapEarlier, alternative: slot.earlierAlt, more: slot.canLoadMoreEarlier },
+    { direction: 'later' as const, label: t.swapLater, alternative: slot.laterAlt, more: slot.canLoadMoreLater },
+  ].filter(({ alternative, more }) => alternative || more);
+  if (!options.length) return null;
   return (
-    <View>
-      <View layout={{ height: 1 }} style={{ background: scheme.outlineVariant }} />
-      <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 44, paddingHorizontal: 8 }}
-        style={{ background: scheme.surfaceContainerLow }}>
-        <Pressable label={t.swapEarlier} haptic="selection" disabled={!earlier || Boolean(slot?.loadingDirection)} onPress={() => onSwap('earlier')}
-          layout={{ flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 6 }}
-          style={{ opacity: earlier ? 1 : 0.36 }}>
-          <Icon name="chevron-left" size={15} color={scheme.onSurfaceVariant} />
-          <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>{t.swapEarlier}</Text>
-          {badge(slot.earlierAlt)}
-          {earlierTime && <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{earlierTime}</Text>}
-        </Pressable>
-        <View layout={{ width: 1, height: 18 }} style={{ background: scheme.outlineVariant }} />
-        <Pressable label={t.swapLater} haptic="selection" disabled={!later || Boolean(slot?.loadingDirection)} onPress={() => onSwap('later')}
-          layout={{ flex: 1, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 5, paddingHorizontal: 6 }}
-          style={{ opacity: later ? 1 : 0.36 }}>
-          {laterTime && <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>{laterTime}</Text>}
-          {badge(slot.laterAlt)}
-          <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>{t.swapLater}</Text>
-          <Icon name="chevron-right" size={15} color={scheme.onSurfaceVariant} />
-        </Pressable>
-      </View>
+    <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingVertical: 3 }}>
+      {options.map(({ direction, label, alternative }) => {
+        const earlier = direction === 'earlier';
+        const time = alternative ? secondsToTimeString(alternative.effectiveDepartureSec) : undefined;
+        const a11y = alternative && time
+          ? (earlier ? t.swapEarlierA11y : t.swapLaterA11y)(alternative.line, time)
+          : earlier ? t.swapLoadMoreEarlierA11y : t.swapLoadMoreLaterA11y;
+        return (
+          <Pressable key={direction} label={a11y} disabled={Boolean(slot.loadingDirection)} haptic="selection"
+            onPress={() => onSwap(direction)}
+            layout={{ flex: 1, minWidth: 92, minHeight: 54, gap: 3, paddingHorizontal: 8, paddingVertical: 6 }}
+            style={{ background: scheme.surfaceContainerHigh, cornerRadius: 12 }}>
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+              <Icon name={earlier ? 'chevron-left' : 'chevron-right'} size={14} color={scheme.primary} />
+              <Text fontSize={11.5} layout={{ flex: 1 }} color={scheme.onSurfaceVariant}>{label}</Text>
+            </View>
+            {slot.loadingDirection === direction
+              ? <Text fontSize={11.5} color={scheme.onSurfaceVariant}>{t.swapLoading}</Text>
+              : alternative && (
+                <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
+                  <Text fontSize={14} fontWeight="bold" color={scheme.onSurface}>{time}</Text>
+                  <RouteLineBadge leg={alternative} compact />
+                </View>
+              )}
+          </Pressable>
+        );
+      })}
     </View>
   );
 }

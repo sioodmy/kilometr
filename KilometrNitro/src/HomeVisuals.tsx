@@ -1,5 +1,7 @@
+import type { ReactNode } from 'react';
 import { ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getCity, type CityId } from '../../src/cities';
+import type { TrackedTrip, TripProgress } from '../../src/services/notifications/types';
 import { placeIconTone } from '../../src/services/placeIcons';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
@@ -8,7 +10,7 @@ import { Icon, placeIcon, type IconName } from './icons';
 import { Pressable } from './layout';
 import { useStrings } from './locale';
 import { AnimatedSegment, KineticRail, Reveal } from './Motion';
-import { DeparturePill } from './ConnectionVisuals';
+import { DeparturePill, RouteLineBadge, useNextDeparture } from './ConnectionVisuals';
 import type { DeparturePreview } from './departurePreview';
 import { formatStopTitle } from './textFormat';
 
@@ -70,7 +72,54 @@ export function HomeTopBar({ city, onCity, onNews, onMap, onSettings, hasUrgentN
   );
 }
 
-export function HomeDock({ origin, customOrigin, needsOrigin, updating, onSearch, onOrigin, onReset }: {
+export function HomeTrackedTrip({ trip, progress, onOpen, onProtection }: {
+  trip: TrackedTrip;
+  progress: TripProgress | null;
+  onOpen: () => void;
+  onProtection?: () => void;
+}) {
+  const s = useStrings();
+  const title = formatStopTitle(trip.toTitle);
+  const next = progress?.phase === 'riding' && progress.nextStop
+    ? s.liveMap.nextStop(formatStopTitle(progress.nextStop))
+    : undefined;
+  const arrival = progress?.arriveAt ?? trip.connection.arriveAt;
+  const details = next ?? `${s.routeDetails.arrival} ${arrival}`;
+  const leg = progress?.leg?.mode !== 'walk' && progress?.leg?.line ? progress.leg
+    : progress?.line && progress.lineMode !== 'walk' ? { mode: progress.lineMode, line: progress.line } : undefined;
+  const fraction = progress ? Math.max(0, Math.min(1, progress.progress)) : 0;
+  return (
+    <View layout={{ overflow: 'hidden' }} style={{ background: scheme.surfaceContainer, cornerRadius: 20 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', paddingRight: 6 }}>
+        <Pressable label={`${s.widgets.trackingTitle}, ${title}, ${details}`} onPress={onOpen}
+          layout={{ flex: 1, minWidth: 0, minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 }}>
+          {leg ? <RouteLineBadge leg={leg} compact /> : <Icon name="near-me" size={20} color={scheme.primary} />}
+          <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+            <Text fontSize={15} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{title}</Text>
+            <Text fontSize={12} numberOfLines={1} color={scheme.onSurfaceVariant}>{details}</Text>
+          </View>
+          <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
+        </Pressable>
+        {onProtection && (
+          <Pressable label={s.transferGuard.title} onPress={onProtection}
+            layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}>
+            <Icon name="shield" size={19} color={scheme.onSecondaryContainer} />
+          </Pressable>
+        )}
+      </View>
+      {progress && (
+        <View layout={{ marginHorizontal: 12, marginBottom: 6, height: 2.5 }}
+          style={{ background: scheme.outlineVariant, cornerRadius: shape.full }}>
+          <View layout={{ width: `${fraction * 100}%`, height: '100%' }}
+            style={{ background: scheme.primary, cornerRadius: shape.full }} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+export function HomeDock({ origin, customOrigin, needsOrigin, updating, onSearch, onOrigin, onReset, trackedTrip }: {
   origin: string;
   customOrigin: boolean;
   needsOrigin: boolean;
@@ -78,6 +127,7 @@ export function HomeDock({ origin, customOrigin, needsOrigin, updating, onSearch
   onSearch: () => void;
   onOrigin: () => void;
   onReset: () => void;
+  trackedTrip?: ReactNode;
 }) {
   const s = useStrings();
   const insets = useSafeAreaInsets();
@@ -85,7 +135,7 @@ export function HomeDock({ origin, customOrigin, needsOrigin, updating, onSearch
   return (
     <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0,
       paddingTop: 22, paddingBottom: Math.max(insets.bottom, 12),
-      paddingLeft: insets.left + 16, paddingRight: insets.right + 16 }}
+      paddingLeft: insets.left + 16, paddingRight: insets.right + 16, gap: 6 }}
       style={{
         background: {
           type: 'linear-gradient',
@@ -95,6 +145,7 @@ export function HomeDock({ origin, customOrigin, needsOrigin, updating, onSearch
           end: { x: 0.5, y: 1 },
         },
       }}>
+      {trackedTrip}
       <View layout={{ overflow: 'hidden' }}
         style={{
           background: scheme.surfaceContainerHigh,
@@ -211,13 +262,17 @@ function PlaceTile({ place, fixed, onPress, previews, active = false }: {
   const title = place?.name ?? s.places.addNew;
   const tone = place ? placeIconTone(place.icon) : { bg: 'secondaryContainer', fg: 'onSecondaryContainer' } as const;
   const subtitle = place ? formatStopTitle(place.address) : '';
+  const next = useNextDeparture(previews, active && Boolean(previews));
   return (
     <Pressable label={title} onPress={onPress}
       layout={{ ...(fixed ? { width: 162 } : { flex: 1, minWidth: 0 }), minHeight: 98, justifyContent: 'space-between',
         padding: 13, gap: 10 }}
       style={{ background: place ? scheme.surfaceContainer : scheme.surfaceContainerLow,
         cornerRadius: 24, cornerCurve: 'continuous' }}>
-      <PlaceTileIcon icon={place ? placeIcon(place.icon) : 'add'} background={scheme[tone.bg]} color={scheme[tone.fg]} />
+      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+        <PlaceTileIcon icon={place ? placeIcon(place.icon) : 'add'} background={scheme[tone.bg]} color={scheme[tone.fg]} />
+        {next && <Text fontSize={14} fontWeight="bold" color={scheme.onSurface}>{s.common.durMin(next.durationMin)}</Text>}
+      </View>
       <View layout={{ gap: 2 }}>
         <Text fontSize={15.5} fontWeight="bold" numberOfLines={1}
           color={place ? scheme.onSurface : scheme.onSurfaceVariant}>{title}</Text>
