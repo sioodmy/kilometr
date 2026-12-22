@@ -378,6 +378,8 @@ export interface PlanOptions {
   minTransferSec?: number;
   /** metry, default 800. Jak daleko wolno iść na przystanek / z przystanku. */
   maxWalkM?: number;
+  /** metry po drodze, default 5000. Maksymalny dystans odcinka rowerem miejskim. */
+  maxBikeM?: number;
   /** m/s, default 1.34. Tempo chodzenia użytkownika (dojścia i przesiadki). */
   walkSpeedMps?: number;
   /**

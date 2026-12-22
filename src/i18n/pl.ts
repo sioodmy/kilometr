@@ -1794,6 +1794,8 @@ export const pl = {
       'Pobrany rozkład nie ma pociągów. Sprawdź aktualizacje powyżej, żeby włączyć przesiadki na pociągi.',
     walkTitle: 'Maks. pieszo',
     walkHintShort: 'Dojście na start i z końca do celu.',
+    maxBikeTitle: 'Maks. rowerem',
+    maxBikeHintShort: 'Limit pojedynczego odcinka rowerem miejskim.',
     speedTitle: 'Tempo chodzenia',
     paceSlow: 'Wolno',
     paceNormal: 'Normalnie',
@@ -2451,6 +2453,7 @@ export const pl = {
     returnZone: 'Strefa zwrotu',
     noticeUnavailable: 'Brak aktywnych stacji rowerów miejskich w pobliżu tej trasy.',
     noticeOffline: 'Nie udało się pobrać stacji rowerowych. Sprawdź połączenie z internetem.',
+    noticeLimit: (km: number) => `Brak trasy rowerowej w limicie ${km} km. Zwiększ limit w ustawieniach planowania.`,
   },
   routesFilters: {
     title: 'Filtry',

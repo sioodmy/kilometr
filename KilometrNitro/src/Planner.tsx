@@ -837,7 +837,9 @@ export function Connections() {
   const [bikeMode, setBikeMode] = useState(false);
   const [bikeConnections, setBikeConnections] = useState<Connection[]>([]);
   const [bikeLoading, setBikeLoading] = useState(false);
-  const [bikeNotice, setBikeNotice] = useState<'none' | 'offline' | null>(null);
+  const [bikeNotice, setBikeNotice] = useState<'none' | 'offline' | 'limit' | null>(null);
+  const { settings: routingSettings } = useRoutingSettings();
+  const maxBikeM = routingSettings.maxBikeM;
   const revision = useRef(0);
   const recorded = useRef(false);
 
@@ -1053,7 +1055,7 @@ export function Connections() {
     setBikeLoading(true);
     setBikeNotice(null);
     void RoutingService.getBikeConnections(
-      { ...route.current, bikeMode: true },
+      { ...route.current, bikeMode: true, maxBikeM },
       transitConnectionsRef.current,
       controller.signal,
     ).then((res) => {
@@ -1061,6 +1063,7 @@ export function Connections() {
       setBikeConnections(res.connections);
       setBikeLoading(false);
       if (res.status === 'offline') setBikeNotice('offline');
+      else if (res.status === 'limit') setBikeNotice('limit');
       else if (res.status === 'none' || res.connections.length === 0) setBikeNotice('none');
       else setBikeNotice(null);
     }).catch(() => {
@@ -1073,7 +1076,7 @@ export function Connections() {
       active = false;
       controller.abort();
     };
-  }, [bikeMode, bikeEligible, retry, bikeBaselineKey]);
+  }, [bikeMode, bikeEligible, retry, bikeBaselineKey, maxBikeM]);
 
   const combinedConnections = useMemo(
     () => (bikeMode && bikeEligible && bikeConnections.length
@@ -1184,7 +1187,13 @@ export function Connections() {
             onPress={() => navigation.push('Timetable')} />
         )}
         {bikeMode && bikeEligible && !bikeLoading && bikeNotice && (
-          <Caption text={bikeNotice === 'offline' ? s.bike.noticeOffline : s.bike.noticeUnavailable} />
+          <Caption text={
+            bikeNotice === 'offline'
+              ? s.bike.noticeOffline
+              : bikeNotice === 'limit'
+                ? s.bike.noticeLimit(Math.round(maxBikeM / 1000))
+                : s.bike.noticeUnavailable
+          } />
         )}
         {!result.loading && !result.issue && !combinedConnections.length && (isIntercityRouteQuery(query)
           ? <Action icon="train" title={s.intercity.noTrainsTitle} detail={s.intercity.noTrainsHint} onPress={() => setChoosingTime(true)} />

@@ -1368,6 +1368,8 @@ export const en: Strings = {
       'The downloaded timetable has no trains. Check for updates above to enable train transfers.',
     walkTitle: 'Max walk',
     walkHintShort: 'Walk to the first stop and from the last to your destination.',
+    maxBikeTitle: 'Max bike distance',
+    maxBikeHintShort: 'Limit for a single city bike leg.',
     speedTitle: 'Walking speed',
     paceSlow: 'Slow',
     paceNormal: 'Normal',
@@ -1971,6 +1973,7 @@ export const en: Strings = {
     returnZone: 'Return zone',
     noticeUnavailable: 'No active city bike stations near this route.',
     noticeOffline: 'Could not load bike stations. Check your internet connection.',
+    noticeLimit: (km: number) => `No bike route within the ${km} km limit. Increase the limit in routing settings.`,
   },
   routesFilters: {
     title: 'Filters',
