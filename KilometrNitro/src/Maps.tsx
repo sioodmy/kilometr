@@ -35,7 +35,7 @@ import { gtfsStore } from '../../src/services/routing/store';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import type { Connection, VehiclePosition } from '../../src/types/models';
+import type { Connection, Suggestion, VehiclePosition } from '../../src/types/models';
 import { Action, IconButton, Pressable } from './layout';
 import { Icon } from './icons';
 import { Button } from './Controls';
@@ -745,7 +745,11 @@ export function LiveMap() {
   const bodyHeight = rowCount ? liveBoardListHeight(rowCount, !!selected, boardExpanded, boardSize.windowHeight)
     : selected ? 36 : 44;
   const boardHeight = departureBoardOpen
-    ? 104 + bodyHeight + (selected ? 84 : 0) + Math.max(insets.bottom, 16) : 0;
+    ? 104 + bodyHeight + (selected ? 84 : 60) + Math.max(insets.bottom, 16) : 0;
+
+  function planToPlace(place: Suggestion) {
+    nav.popTo('Planner', { selection: { field: 'to', place } });
+  }
 
   useEffect(() => {
     if (ready) mailMap(map, { t: 'pad', bottom: boardHeight || insets.bottom });
@@ -933,9 +937,9 @@ export function LiveMap() {
             boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 22, color: '#00000066' }],
           }}>
             <Pressable label={poi.name} onPress={() => {
-              nav.navigate('Planner', { destination: {
+              planToPlace({
                 id: `poi:${poi.id}`, title: poi.name, address: poi.address, lat: poi.lat, lon: poi.lon, kind: 'place',
-              } });
+              });
             }}
               layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
               <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
@@ -954,7 +958,11 @@ export function LiveMap() {
       {departureBoardOpen && <View layout={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}>
         {selectedStop && (
           <LiveStopBoard key={selectedStop.id} stop={selectedStop} departures={departures} scheduleAvailable={!!schedule}
-            now={now} onVehicle={selectVehicle} onClose={clearSelection} size={boardSize} cityId={city} />
+            now={now} onVehicle={selectVehicle} onClose={clearSelection} size={boardSize} cityId={city}
+            onPlan={() => planToPlace({
+              id: `stop-${selectedStop.id}`, title: selectedStop.name, address: '', kind: 'stop',
+              lat: selectedStop.lat, lon: selectedStop.lon,
+            })} />
         )}
         {selected && (
           <>
