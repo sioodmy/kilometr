@@ -68,10 +68,20 @@ export interface MapVehicle extends LatLon {
   color: string;
   /** kurs pojazdu w stopniach (0 = północ) */
   heading: number;
-  delaySec: number;
+  delaySec: number | null;
+  /** Pozostały dojazd do przystanku w kolejności GeoJSON. */
+  approach?: [number, number][];
   currentStopName?: string;
   nextStopName?: string;
   updatedAt: number;
+}
+
+export interface RouteIncident {
+  legId: string;
+  kind: 'delay' | 'disruption';
+  label: string;
+  detail: string;
+  coords: [number, number][];
 }
 
 export interface MapPoiFeature {
@@ -124,9 +134,10 @@ export type MapInMessage =
       pad?: [number, number, number, number];
     }
   | { t: 'fit'; pad?: [number, number, number, number] }
+  | { t: 'incidents'; items: RouteIncident[] }
   | { t: 'vehicle'; vehicle: MapVehicle | null }
   | { t: 'user'; lat: number | null; lon: number | null }
-  | { t: 'center'; lat: number; lon: number; zoom?: number }
+  | { t: 'center'; lat: number; lon: number; zoom?: number; follow?: boolean }
   | { t: 'zoom'; delta: number }
   | { t: 'poi'; visible: boolean }
   | { t: 'pois'; pois: MapPoiFeature[]; selectedPoiId?: number | null };

@@ -36,6 +36,7 @@ export interface GtfsStopTime {
   departure_sec: number; // sekundy od północy
   stop_id: string;
   stop_sequence: number;
+  requestStop?: boolean;
 }
 
 export interface GtfsCalendar {

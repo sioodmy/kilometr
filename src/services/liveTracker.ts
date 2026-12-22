@@ -830,6 +830,8 @@ class LiveTracker {
       let rows: RawVehicleRow[] | null = null;
       let rail: RailFeed[] | null = null;
       let usedViewportBbox: ViewportBbox | null = null;
+      let previewPublished = false;
+      const isColdStart = this.byId.size === 0;
 
       if (isKilometrApiAvailable()) {
         const backendBatch = await fetchBackendVehicles(cityAtStart, {
@@ -845,6 +847,11 @@ class LiveTracker {
           } else {
             this.lastFullCitySyncAt = Date.now();
           }
+          if (isColdStart && safeCityId() === cityAtStart) {
+            if (this.publishUnmatchedPreview(rows, rail, Date.now(), true)) {
+              previewPublished = true;
+            }
+          }
           // Asynchronicznie odświeżamy profile opóźnień linii (własny TTL 45 s, best-effort).
           void fetchBackendLineDelays(cityAtStart).catch(() => {});
         } else {
@@ -853,7 +860,39 @@ class LiveTracker {
       }
 
       if (rows === null && rail === null) {
-        [rows, rail] = await Promise.all([this.fetchAll(), this.fetchRailSafe()]);
+        const urbanPromise = this.fetchAll();
+        const railPromise = this.fetchRailSafe();
+        // Na zimnym starcie publikujemy pojazdy miejskie i kolejowe zaraz po przyjściu
+        // odpowiedzi HTTP, zanim załaduje się lokalne GTFS i skończy dopasowanie w Rust/WASM.
+        if (isColdStart) {
+          void urbanPromise.then((urbanRows) => {
+            if (
+              !urbanRows ||
+              urbanRows.length === 0 ||
+              this.activePollToken !== pollToken ||
+              safeCityId() !== cityAtStart
+            ) {
+              return;
+            }
+            if (this.publishUnmatchedPreview(urbanRows, null, Date.now(), true)) {
+              previewPublished = true;
+            }
+          });
+          void railPromise.then((railFeeds) => {
+            if (
+              !railFeeds ||
+              railFeeds.length === 0 ||
+              this.activePollToken !== pollToken ||
+              safeCityId() !== cityAtStart
+            ) {
+              return;
+            }
+            if (this.publishUnmatchedPreview(null, railFeeds, Date.now(), true)) {
+              previewPublished = true;
+            }
+          });
+        }
+        [rows, rail] = await Promise.all([urbanPromise, railPromise]);
         this.lastFullCitySyncAt = Date.now();
       }
 
@@ -889,12 +928,12 @@ class LiveTracker {
         ok = true;
         if (!rows || rows.length === 0) void this.persistSnapshot([], rails, cityAtStart);
       }
-      // Pociągi ogólnopolskie: osobno od feedu miasta, tylko gdy ekran je pokazuje.
-      await this.pollNational();
-      if (ok && safeCityId() === cityAtStart) {
-        this.lastOk = Date.now();
+      if ((ok || previewPublished) && safeCityId() === cityAtStart) {
+        if (ok) this.lastOk = Date.now();
         this.notify();
       }
+      // Pociągi ogólnopolskie: osobno od feedu miasta, nie blokują publikacji pojazdów miejskich.
+      await this.pollNational();
     } catch (err) {
       console.warn('[LiveTracker] poll failed:', err);
     } finally {
@@ -1019,7 +1058,7 @@ class LiveTracker {
   private async fetchAll(): Promise<RawVehicleRow[] | null> {
     const first = await this.fetchZbCity();
     if (first) return first;
-    await new Promise((r) => setTimeout(r, 1200));
+    await new Promise((r) => setTimeout(r, 400));
     const second = await this.fetchZbCity();
     if (second) return second;
     try {
@@ -1151,6 +1190,128 @@ class LiveTracker {
   }
 
   /**
+   * Natychmiastowa publikacja pozycji bez czekania na załadowanie GTFS i pełny matching.
+   * Nie wpisuje `matchedTripId` ani `tripDelays`, więc RAPTOR nigdy nie dostaje niedopasowanych
+   * danych, a mapa live pokazuje wszystkie pojazdy w kilka milisekund po odpowiedzi z sieci lub dysku.
+   */
+  private publishUnmatchedPreview(
+    rows: RawVehicleRow[] | null,
+    rails: RailFeed[] | null,
+    atMs: number,
+    markFresh: boolean,
+  ): boolean {
+    const nowMs = Date.now();
+    let added = 0;
+
+    const addTracked = (tracked: TrackedVehicle) => {
+      // Nie nadpisujemy już dopasowanych pojazdów surowym podglądem.
+      const existing = this.byId.get(tracked.vehicleId);
+      if (existing?.matchedTripId) return;
+      this.byId.set(tracked.vehicleId, tracked);
+      const keys = tracked.aliases?.length ? [tracked.line, ...tracked.aliases] : [tracked.line];
+      for (const k of keys) {
+        const key = k.trim().toUpperCase();
+        let list = this.byLine.get(key);
+        if (!list) {
+          list = [];
+          this.byLine.set(key, list);
+        }
+        const idx = list.findIndex((v) => v.vehicleId === tracked.vehicleId);
+        if (idx >= 0) list[idx] = tracked;
+        else list.push(tracked);
+      }
+      added += 1;
+    };
+
+    if (rows && rows.length > 0) {
+      const routeTypeByLine = new Map<string, TrackedVehicle['type']>();
+      const resolveFastType = (
+        line: string,
+        rawType?: string,
+      ): TrackedVehicle['type'] => {
+        const cachedType = routeTypeByLine.get(line);
+        if (cachedType) return cachedType;
+        let resolved: TrackedVehicle['type'] =
+          rawType === 'tram' ? 'tram' : rawType === 'trolleybus' ? 'trolleybus' : 'bus';
+        if (gtfsStore.isLoaded) {
+          const rids = gtfsStore.getRouteIdsByShortName(line);
+          if (rids.length > 0) {
+            const rt = gtfsStore.routes.get(rids[0])?.route_type;
+            if (rt === 0) resolved = 'tram';
+            else if (rt === 1) resolved = 'subway';
+            else if (rt === 2) resolved = 'train';
+            else if (rt === 11) resolved = 'trolleybus';
+          }
+        }
+        routeTypeByLine.set(line, resolved);
+        return resolved;
+      };
+
+      const seen = new Set<string>();
+      for (const row of rows) {
+        if (!row.x || !row.y || !row.name) continue;
+        const line = row.name.trim().toUpperCase();
+        if (!line) continue;
+        const vehicleId = `${line}-${row.k}`;
+        if (seen.has(vehicleId)) continue;
+        const ts = sampleTime(row, nowMs);
+        if (ts == null) continue;
+        seen.add(vehicleId);
+        const rawDelay =
+          typeof row.delaySec === 'number' &&
+          Number.isFinite(row.delaySec) &&
+          Math.abs(row.delaySec) <= DELAY_CAP_SEC
+            ? row.delaySec
+            : null;
+        addTracked({
+          vehicleId,
+          line,
+          lat: row.x,
+          lon: row.y,
+          bearing: row.bearing,
+          type: resolveFastType(line, row.type),
+          delaySec: rawDelay,
+          nextStopName: row.upcomingStops?.[0]?.name,
+          updatedAt: ts,
+          model: row.model,
+        });
+      }
+    }
+
+    if (rails && rails.length > 0) {
+      for (const feed of rails) {
+        for (const veh of feed.vehicles) {
+          if (!veh.lat || !veh.lon || !veh.trainNumber) continue;
+          const vehicleId = `${feed.prefix}${veh.trainNumber}:${veh.id}`;
+          const aliases = veh.line ? [veh.line.trim().toUpperCase()] : undefined;
+          const outOfRange = Math.abs(veh.delaySec) > DELAY_CAP_SEC;
+          addTracked({
+            vehicleId,
+            line: veh.trainNumber,
+            aliases,
+            lat: veh.lat,
+            lon: veh.lon,
+            bearing: veh.bearing,
+            type: 'train',
+            delaySec: outOfRange ? null : veh.delaySec,
+            currentStopName: veh.currentStopName,
+            nextStopName: veh.nextStopName,
+            updatedAt: veh.updatedAt,
+            model: veh.model,
+          });
+        }
+      }
+    }
+
+    if (added === 0) return false;
+    if (markFresh && atMs > this.lastOk) {
+      this.lastOk = atMs;
+    }
+    this.notify();
+    return true;
+  }
+
+  /**
    * Po restarcie apki mamy zero danych, dopóki pierwszy poll nie wróci (~8 s).
    * Odtwarzamy więc ostatni udany snapshot z dysku: opóźnione dane są lepsze
    * niż „brak danych live”. Świeży poll i tak nadpisze je w tle.
@@ -1158,9 +1319,10 @@ class LiveTracker {
   private async restoreSnapshot(): Promise<void> {
     if (this.restored) return;
     this.restored = true;
+    const cityAtStart = safeCityId();
     try {
-      const raw = await kvGet(snapshotKey());
-      if (!raw) return;
+      const raw = await kvGet(snapshotKey(cityAtStart));
+      if (!raw || safeCityId() !== cityAtStart) return;
       const parsed = JSON.parse(raw) as StoredSnapshot;
       if (
         !parsed ||
@@ -1170,22 +1332,36 @@ class LiveTracker {
       // Stary snapshot to nie „live”: bez tego apka po dłuższej przerwie
       // pokazywałaby nieaktualne pojazdy, dopóki nie wróci pierwszy poll.
       if (!snapshotIsUsable(parsed.at, Date.now())) return;
-      if (Array.isArray(parsed.rows) && parsed.rows.length > 0) {
-        await this.matchAll(
-          parsed.rows.map((row) => ({ ...row, timestamp: row.timestamp ?? parsed.at })),
-        );
-      }
+      // Jeśli świeży poll z sieci już zdążył przyjść, nie cofamy stanu starszym snapshotem.
+      if (this.lastOk > parsed.at) return;
+
+      const stampedRows =
+        Array.isArray(parsed.rows) && parsed.rows.length > 0
+          ? parsed.rows.map((row) => ({ ...row, timestamp: row.timestamp ?? parsed.at }))
+          : [];
       const rails: RailFeed[] = Array.isArray(parsed.rails)
         ? parsed.rails
         : Array.isArray(parsed.kd)
           ? [{ vehicles: parsed.kd, prefix: parsed.railPrefix || 'KD:' }]
           : [];
+
+      // Faza 1: natychmiastowy podgląd pozycji bez czekania na ładowanie SQLite/GTFS.
+      if (this.byId.size === 0) {
+        this.publishUnmatchedPreview(stampedRows, rails, parsed.at, true);
+      }
+
+      // Faza 2: pełne dopasowanie do rozkładu (chyba że nowszy poll z sieci już go zastąpił).
+      if (this.lastOk > parsed.at || safeCityId() !== cityAtStart) return;
+      if (stampedRows.length > 0) {
+        await this.matchAll(stampedRows);
+      }
+      if (this.lastOk > parsed.at || safeCityId() !== cityAtStart) return;
       for (const feed of rails) {
         if (feed.vehicles.length > 0) await this.matchRailAll(feed.vehicles, feed.prefix);
       }
-      if (this.byId.size === 0) return;
+      if (this.byId.size === 0 || safeCityId() !== cityAtStart) return;
       // Wiek liczymy od chwili snapshotu, nie od teraz, żeby stare dane nie udawały świeżych.
-      this.lastOk = parsed.at;
+      if (parsed.at > this.lastOk) this.lastOk = parsed.at;
       this.notify();
     } catch (err) {
       console.warn('[LiveTracker] snapshot restore failed:', err);
@@ -1744,9 +1920,9 @@ class LiveTracker {
     const matched = new Map<string, { tracked: TrackedVehicle; score: number }>();
     const now = Date.now();
     // Na natywnym Androidzie/iOS invokeRustAsync działa na wątku roboczym, więc
-    // wysyłamy pełny wsad. W przeglądarce (WASM na wątku głównym) tniemy wsad na
-    // małe porcje z przerwą między nimi, żeby scroll pozostał płynny.
-    const batchSize = isNativeRustAsyncAvailable() ? usable.length : 64;
+    // wysyłamy pełny wsad. W przeglądarce (WASM na wątku głównym) dzielimy wsad na
+    // porcje 256 pojazdów, żeby uniknąć narzutu throtlowanych timerów przy dużych miastach.
+    const batchSize = isNativeRustAsyncAvailable() ? usable.length : 256;
 
     for (let start = 0; start < usable.length; start += batchSize) {
       const end = Math.min(usable.length, start + batchSize);

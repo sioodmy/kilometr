@@ -1146,8 +1146,9 @@ export class LocalGtfsStore {
     for (let i = 0; i < ids.length; i += CHUNK) {
       const chunk = ids.slice(i, i + CHUNK);
       const placeholders = chunk.map(() => '?').join(',');
-      const stRows = await db.getAllAsync<{trip_id: string, stop_id: string, arr_sec: number, dep_sec: number, seq: number}>(
-        `SELECT trip_id, stop_id, arr_sec, dep_sec, seq FROM stop_times WHERE trip_id IN (${placeholders}) ORDER BY trip_id, seq`,
+      const stRows = await db.getAllAsync<{trip_id: string, stop_id: string, arr_sec: number, dep_sec: number, seq: number,
+        pickup_type?: number, drop_off_type?: number}>(
+        `SELECT * FROM stop_times WHERE trip_id IN (${placeholders}) ORDER BY trip_id, seq`,
         ...chunk,
       );
       this.ingestStopTimeRows(stRows);
@@ -1162,7 +1163,8 @@ export class LocalGtfsStore {
    * a wszystkie podróże leciały do odrzucenia jako bezsensowne.
    */
   private ingestStopTimeRows(
-    rows: { trip_id: string; stop_id: string; arr_sec: number; dep_sec: number; seq: number }[],
+    rows: { trip_id: string; stop_id: string; arr_sec: number; dep_sec: number; seq: number;
+      pickup_type?: number; drop_off_type?: number }[],
   ): void {
     const timesByTrip = new Map<string, GtfsStopTime[]>();
     for (const r of rows) {
@@ -1171,13 +1173,15 @@ export class LocalGtfsStore {
         group = [];
         timesByTrip.set(r.trip_id, group);
       }
-      group.push({
+      const time: GtfsStopTime = {
         trip_id: r.trip_id,
         stop_id: r.stop_id,
         arrival_sec: r.arr_sec,
         departure_sec: r.dep_sec,
         stop_sequence: r.seq,
-      });
+      };
+      if (r.pickup_type === 3 || r.drop_off_type === 3) time.requestStop = true;
+      group.push(time);
     }
     for (const [tripId, group] of timesByTrip) {
       this.stopTimes.set(tripId, group);

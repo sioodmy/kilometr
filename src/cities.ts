@@ -3093,7 +3093,7 @@ const CITY_NAME_ALIASES: ReadonlyArray<readonly [CityId, readonly string[]]> = [
 ];
 
 function normalizeCityName(name: string): string {
-  return name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l');
+  return name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l');
 }
 
 let supportedCityMap: Map<string, CityId> | null = null;
@@ -3103,7 +3103,7 @@ function getSupportedCityMap(): Map<string, CityId> {
   const map = new Map<string, CityId>();
   // Najpierw dokładne nazwy i ID (mają najwyższy priorytet, jak dotychczasowe CITIES.find).
   for (const c of CITIES) {
-    const lowerName = c.name.toLocaleLowerCase();
+    const lowerName = c.name.toLowerCase();
     if (!map.has(lowerName)) map.set(lowerName, c.id);
     const normalized = normalizeCityName(lowerName);
     if (!map.has(normalized)) map.set(normalized, c.id);
@@ -3125,7 +3125,7 @@ export function resolveSupportedCityId(name?: string | null): CityId | undefined
   if (!name) return undefined;
   const n = name
     .trim()
-    .toLocaleLowerCase()
+    .toLowerCase()
     .replace(/^(gmina|miasto|powiat|wieś)\s+/i, '');
   return getSupportedCityMap().get(n);
 }

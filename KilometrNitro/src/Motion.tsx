@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { RouteLogo, SystemPreferences } from 'app-systempreferences';
+import { RouteLogo, SystemPreferences, TransitScene } from 'app-systempreferences';
 import {
   AnimationCurve, registerView, Text, View, viewPropsSetters, type SharedViewProps, type ViewRef,
 } from 'nitro-ui-renderer';
-import { defaultScheme, shape, type } from '../../src/theme/material';
+import { shape, type } from '../../src/theme/material';
 import { scheme } from '../../src/theme/scheme';
 import { Icon, type IconName } from './icons';
 import { Pressable } from './layout';
@@ -30,8 +30,11 @@ export function haptic(style: HapticStyle) {
 
 type LogoProps = SharedViewProps & { ink: string; badge: string };
 
+type SceneProps = SharedViewProps & { routeColor: string; branchColor: string; surfaceColor: string };
+
 declare module 'nitro-ui-renderer' {
   interface ViewDefinitionMap {
+    KilometrTransitScene: { view: TransitScene; props: SceneProps };
     KilometrRouteLogo: { view: RouteLogo; props: LogoProps };
   }
 }
@@ -59,10 +62,10 @@ export function useEntrance(x = 0, y = 0, scale = 1, delay = 0, enabled = true, 
     };
     const motion = moves
       ? Math.abs(y) > 160
-        ? view.animate(0.26, AnimationCurve.EaseOut, reset)
-        : view.animateSpring(0.28, 0.84, reset)
+        ? view.animate(0.28, AnimationCurve.EaseOut, reset)
+        : view.animateSpring(0.36, 0.82, reset)
       : undefined;
-    const reveal = fade ? view.animate(0.18, AnimationCurve.EaseOut, () => { view.opacity = 1; }) : undefined;
+    const reveal = fade ? view.animate(0.24, AnimationCurve.EaseOut, () => { view.opacity = 1; }) : undefined;
     motion?.startAnimation(delay);
     reveal?.startAnimation(delay);
     return () => {
@@ -70,6 +73,22 @@ export function useEntrance(x = 0, y = 0, scale = 1, delay = 0, enabled = true, 
       reveal?.stopAnimation(false);
     };
   }, [x, y, scale, delay, enabled, fade]);
+  return ref;
+}
+
+export function useSpringPop(trigger: unknown, scaleFrom = 0.86) {
+  const ref = useRef<ViewRef>(null);
+  const previous = useRef(trigger);
+  useLayoutEffect(() => {
+    const changed = previous.current !== trigger;
+    previous.current = trigger;
+    const view = ref.current;
+    if (!changed || !trigger || !view || !SystemPreferences.motionEnabled()) return;
+    view.setScale(scaleFrom, scaleFrom, 1);
+    const animation = view.animateSpring(0.28, 0.66, () => view.setScale(1, 1, 1));
+    animation.startAnimation();
+    return () => animation.stopAnimation(false);
+  }, [trigger, scaleFrom]);
   return ref;
 }
 
@@ -109,33 +128,67 @@ export function Reveal({ children, index = 0, y = 10, delay = 0, fade = true, st
   return <View ref={ref} layout={layout} style={style}>{children}</View>;
 }
 
-export function LivePulse({ children, active = true }: { children: ReactNode; active?: boolean }) {
-  const ref = useRef<ViewRef>(null);
+export function KineticRail({ active, color = scheme.primary, height = 2.5 }: {
+  active: boolean;
+  color?: string;
+  height?: number;
+}) {
+  const trackRef = useRef<ViewRef>(null);
+  const runnerRef = useRef<ViewRef>(null);
   useEffect(() => {
-    const view = ref.current;
-    if (!view) return;
-    if (!active || !SystemPreferences.motionEnabled()) {
-      view.opacity = 1;
+    const track = trackRef.current;
+    const runner = runnerRef.current;
+    if (!track || !runner) return;
+    if (!active) {
+      runner.opacity = 0;
       return;
     }
-    let dim = true;
-    let current: ReturnType<ViewRef['animate']> | undefined;
-    const step = () => {
-      current?.stopAnimation(true);
-      const target = dim ? 0.44 : 1;
-      dim = !dim;
-      current = view.animate(0.75, AnimationCurve.EaseInOut, () => { view.opacity = target; });
-      current.startAnimation();
+    if (!SystemPreferences.motionEnabled()) {
+      runner.setTranslation(0, 0, 0);
+      runner.opacity = 0.55;
+      return;
+    }
+    let cancelled = false;
+    let anim: ReturnType<ViewRef['animate']> | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const sweep = () => {
+      if (cancelled) return;
+      const width = track.getFrame().width || 360;
+      const barWidth = Math.max(96, Math.round(width * 0.42));
+      runner.setTranslation(-barWidth, 0, 0);
+      runner.opacity = 1;
+      anim?.stopAnimation(true);
+      anim = runner.animate(0.95, AnimationCurve.EaseInOut, () => {
+        runner.setTranslation(width + 12, 0, 0);
+      });
+      anim.startAnimation();
+      timer = setTimeout(sweep, 1020);
     };
-    step();
-    const timer = setInterval(step, 820);
+    const startTimer = setTimeout(sweep, 140);
     return () => {
-      clearInterval(timer);
-      current?.stopAnimation(true);
-      view.opacity = 1;
+      cancelled = true;
+      clearTimeout(startTimer);
+      if (timer !== undefined) clearTimeout(timer);
+      anim?.stopAnimation(true);
+      runner.opacity = 0;
     };
   }, [active]);
-  return <View ref={ref}>{children}</View>;
+  return (
+    <View ref={trackRef} layout={{ height, overflow: 'hidden', width: '100%' }}
+      style={{ background: active ? scheme.surfaceContainerHighest : '#00000000' }}>
+      <View ref={runnerRef} layout={{ position: 'absolute', top: 0, bottom: 0, left: 0, width: '42%' }}
+        style={{
+          opacity: 0,
+          cornerRadius: height / 2,
+          background: {
+            type: 'linear-gradient',
+            colors: ['#00000000', color, '#00000000'],
+            start: { x: 0, y: 0.5 },
+            end: { x: 1, y: 0.5 },
+          },
+        }} />
+    </View>
+  );
 }
 
 export function SkeletonPulse({ children, delay = 0, style, layout }: {
@@ -172,10 +225,12 @@ export function SkeletonPulse({ children, delay = 0, style, layout }: {
   return <View ref={ref} layout={layout} style={style}>{children}</View>;
 }
 
-export function AnimatedSegment<T extends string>({ options, value, onChange }: {
+export function AnimatedSegment<T extends string>({ options, value, onChange, tone = 'primary', compact = false }: {
   options: readonly { value: T; label: string; icon?: IconName; badge?: number }[];
   value: T;
   onChange: (next: T) => void;
+  tone?: 'primary' | 'surface';
+  compact?: boolean;
 }) {
   const activeIndex = Math.max(0, options.findIndex((item) => item.value === value));
   const indicator = useRef<ViewRef>(null);
@@ -192,32 +247,36 @@ export function AnimatedSegment<T extends string>({ options, value, onChange }: 
     animation.startAnimation();
     return () => animation.stopAnimation(false);
   }, [activeIndex]);
+  const activeBg = tone === 'surface' ? scheme.secondaryContainer : scheme.primaryContainer;
+  const activeFg = tone === 'surface' ? scheme.onSecondaryContainer : scheme.onPrimaryContainer;
   return (
-    <View layout={{ flexDirection: 'row', padding: 5, gap: 4, borderWidth: 0.5 }}
-      style={{ background: scheme.surfaceContainerLow, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}>
-      <View layout={{ position: 'absolute', top: 5, bottom: 5, left: 5, right: 5, flexDirection: 'row', gap: 4 }}>
+    <View layout={{ flexDirection: 'row', padding: 4, gap: 4 }}
+      style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.full, cornerCurve: 'continuous' }}>
+      <View layout={{ position: 'absolute', top: 4, bottom: 4, left: 4, right: 4, flexDirection: 'row', gap: 4 }}>
         {options.map((option, index) => (
           index === activeIndex
             ? <View key={option.value} ref={indicator} layout={{ flex: 1 }}
-              style={{ background: scheme.primaryContainer, cornerRadius: shape.full }} />
+              style={{ background: activeBg, cornerRadius: shape.full }} />
             : <View key={option.value} layout={{ flex: 1 }} />
         ))}
       </View>
       {options.map((option) => {
         const selected = option.value === value;
-        const color = selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+        const color = selected ? activeFg : scheme.onSurfaceVariant;
         return (
           <Pressable key={option.value} label={option.label} selected={selected} haptic="selection"
             onPress={() => { if (!selected) onChange(option.value); }}
-            layout={{ flex: 1, minHeight: 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, paddingHorizontal: 8 }}
+            layout={{ flex: 1, minHeight: compact ? 44 : 46, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: compact ? 6 : 8 }}
             style={{ cornerRadius: shape.full }}>
-            {option.icon && <Icon name={option.icon} size={17} color={color} />}
-            <Text fontSize={type.labelLarge.fontSize} fontWeight={selected ? 'bold' : 'semibold'}
+            {option.icon && <Icon name={option.icon} size={16} color={color} />}
+            <Text fontSize={compact ? type.labelMedium.fontSize : type.labelLarge.fontSize}
+              fontWeight={selected ? 'bold' : 'semibold'}
               numberOfLines={1} layout={{ flexShrink: 1 }} color={color}>{option.label}</Text>
             {option.badge !== undefined && option.badge > 0 && (
-              <View layout={{ minWidth: 22, height: 22, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}
+              <View layout={{ minWidth: 20, height: 20, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 }}
                 style={{ background: selected ? scheme.surfaceContainerLow : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-                <Text fontSize={type.labelSmall.fontSize} color={selected ? scheme.onSurface : scheme.onSurfaceVariant}>
+                <Text fontSize={type.labelSmall.fontSize} fontWeight="bold"
+                  color={selected ? scheme.onSurface : scheme.onSurfaceVariant}>
                   {String(option.badge)}
                 </Text>
               </View>
@@ -250,11 +309,53 @@ export function DisclosureIcon({ expanded, size = 18, color }: { expanded: boole
 }
 
 export function WelcomeLogo() {
-  const ref = useEntrance(0, 8, 0.84, 0, true, true);
+  const ref = useEntrance(0, 6, 0.82, 0, true, true);
   return (
-    <View ref={ref} layout={{ width: 104, height: 104, alignItems: 'center', justifyContent: 'center' }}
-      style={{ background: defaultScheme.primary, cornerRadius: 28 }}>
-      <Logo ink={defaultScheme.onPrimary} badge={defaultScheme.primary} layout={{ width: 90, height: 90 }} />
+    <View ref={ref} layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
+      style={{
+        background: scheme.primary,
+        cornerRadius: 13,
+        cornerCurve: 'continuous',
+        boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 14, color: `${scheme.primary}44` }],
+      }}>
+      <Logo ink={scheme.onPrimary} badge={scheme.primary} layout={{ width: 36, height: 36 }} />
     </View>
+  );
+}
+
+const Scene = registerView('KilometrTransitScene', () => new TransitScene(), {
+  ...viewPropsSetters,
+  routeColor: (view, value) => { view.routeColor = value; },
+  branchColor: (view, value) => { view.branchColor = value; },
+  surfaceColor: (view, value) => { view.surfaceColor = value; },
+});
+
+export function WelcomeNetwork({ height }: { height: number }) {
+  const ref = useEntrance(0, 0, 0.985, 0.02, true, true);
+  return (
+    <View ref={ref} layout={{ height, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
+      <Scene layout={{ width: '100%', height: '100%' }}
+        routeColor={scheme.primary} branchColor={scheme.tertiary} surfaceColor={scheme.surface} />
+    </View>
+  );
+}
+
+export function StepSegment({ active, complete }: { active: boolean; complete: boolean }) {
+  const ref = useRef<ViewRef>(null);
+  useLayoutEffect(() => {
+    const view = ref.current;
+    if (!active || !view || !SystemPreferences.motionEnabled()) return;
+    view.setScale(0.32, 1, 1);
+    const expand = view.animateSpring(0.42, 0.78, () => view.setScale(1, 1, 1));
+    expand.startAnimation();
+    return () => expand.stopAnimation(true);
+  }, [active]);
+  return (
+    <View ref={ref} layout={{ width: active ? 28 : 8, height: 7 }}
+      style={{
+        cornerRadius: shape.full,
+        background: active || complete ? scheme.primary : scheme.outline,
+        opacity: active ? 1 : complete ? 0.55 : 0.42,
+      }} />
   );
 }

@@ -4,7 +4,7 @@
 import React, { forwardRef, useEffect, useId, useImperativeHandle, useMemo, useRef } from 'react';
 
 export interface WebMapFrameHandle {
-  postMessage: (json: string) => void;
+  postMessage: (data: string | object) => void;
 }
 
 interface WebMapFrameProps {
@@ -46,9 +46,9 @@ export const WebMapFrame = forwardRef<WebMapFrameHandle, WebMapFrameProps>(funct
   useImperativeHandle(
     ref,
     () => ({
-      postMessage: (json: string) => {
+      postMessage: (data: string | object) => {
         try {
-          iframeRef.current?.contentWindow?.postMessage(json, '*');
+          iframeRef.current?.contentWindow?.postMessage(data, '*');
         } catch {
           // ramka może być jeszcze w trakcie ładowania
         }

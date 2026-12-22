@@ -140,7 +140,7 @@ export interface LegAlternativesResult {
 }
 
 /** Sprawdza, czy noga jest pociągiem (regionalnym lub ogólnopolskim). */
-function isRailOrNationalLeg(leg: Leg): boolean {
+export function isRailOrNationalLeg(leg: Leg): boolean {
   if (isTrainLeg(leg)) return true;
   if (leg.routeId?.startsWith('pl:')) return true;
   if (leg.toStopId?.startsWith('pl:') || leg.toStopId?.startsWith('stop-pl:')) return true;
@@ -460,8 +460,8 @@ function isModeAllowed(
   allowedModes?: AllowedTransferModes,
   cableEnabled = true,
 ): boolean {
-  // Pociągów nigdy nie dopuszczamy jako zamiennika miejskiego.
-  if (mode === 'train' || mode === 'walk') return false;
+  // Pociągów, spacerów ani rowerów miejskich nie dopuszczamy jako zamiennika miejskiego kursu.
+  if (mode === 'train' || mode === 'walk' || mode === 'bike') return false;
   if (mode === originalMode) return true;
   if (mode === 'cable' && !cableEnabled) return false;
   if (!allowedModes) return true;

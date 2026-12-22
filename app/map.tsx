@@ -42,8 +42,7 @@ import { elev, scheme, shape, type } from '../src/theme/tokens';
 import { RoutingService } from '../src/services';
 import { getPlannedConnection } from '../src/services/api';
 import { useScreenTransitionSettled } from '../src/hooks/useScreenTransitionSettled';
-import { liveTracker } from '../src/services/liveTracker';
-import { isLegRunning, matchVehicleToLeg, type LegVehicleMatch } from '../src/services/liveVehicle';
+import { useRouteLive } from '../src/map/useRouteLive';
 import {
   buildMapRoute,
   resolveGeometry,
@@ -51,12 +50,7 @@ import {
   pinRouteGeometry,
 } from '../src/services/routeGeometry';
 import { RouteMap, type MapStopTap, type RouteMapHandle } from '../src/components/RouteMap';
-import {
-  getLineColors,
-  inferTransitMode,
-  LineBadge,
-  mapLineColor,
-} from '../src/components/LineBadge';
+import { LineBadge } from '../src/components/LineBadge';
 import { buildMapStages, resolveStageSelection, useEnrichedConnection } from '../src/map/stages';
 import { acquireMapServerForRoute } from '../src/services/mapServerLease';
 import { useActiveCity } from '../src/services/cityStore';
@@ -71,23 +65,16 @@ import {
 import { subscribePoiDbChanged } from '../src/services/poiSync';
 import { formatWalkDistance } from '../src/services/settings';
 import type { Connection } from '../src/types/models';
-import type { MapLeg, MapRoute, MapVehicle } from '../src/map/types';
+import type { MapRoute } from '../src/map/types';
 import { useStrings } from '../src/i18n';
 import { useTrackedTrip } from '../src/services/notifications';
-import { getOnboardEstimate } from '../src/services/onboardGps';
 import { normalizeConnectionId } from '../src/services/routing/connectionIdentity';
 import { isFallbackOrigin } from '../src/config';
 
 type Coord = [number, number];
 
-const VEHICLE_POLL_MS = 6000;
 /** Nie pokazuj błędu podczas pierwszych prób wczytania lokalnych kafelków. */
 const OFFLINE_PILL_MS = 2500;
-
-function nowSec(): number {
-  const d = new Date();
-  return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds();
-}
 
 function formatClockSec(sec?: number): string | null {
   if (typeof sec !== 'number' || !Number.isFinite(sec)) return null;
@@ -125,7 +112,7 @@ export default function RouteMapScreen() {
   const [headerHeight, setHeaderHeight] = useState(72);
   const [selectedStageId, setSelectedStageId] = useState<string | null>(initialStageId ?? null);
   const [geometryVersion, setGeometryVersion] = useState(0);
-  const [vehicle, setVehicle] = useState<MapVehicle | null>(null);
+  const [focused, setFocused] = useState(false);
   const [followVehicle, setFollowVehicle] = useState(false);
   const [poiVisible, setPoiVisible] = useState(true);
   const [poiDbAvailable, setPoiDbAvailable] = useState(false);
@@ -153,8 +140,8 @@ export default function RouteMapScreen() {
   // Mapa pokazuje pojazd na żywo, więc poll działa tylko, gdy ekran jest aktywny.
   useFocusEffect(
     useCallback(() => {
-      liveTracker.acquire();
-      return () => liveTracker.release();
+      setFocused(true);
+      return () => setFocused(false);
     }, []),
   );
 
@@ -247,7 +234,6 @@ export default function RouteMapScreen() {
       }
     };
   }, [poiDbAvailable, poiVisible, refreshViewportPois]);
-  const shownVehicleRef = useRef<string | null>(null);
 
   const clearOfflinePillTimer = useCallback(() => {
     if (offlinePillTimer.current) {
@@ -440,94 +426,9 @@ export default function RouteMapScreen() {
     }
   }, [activeStage]);
 
-  // ─── Pojazd na żywo ───────────────────────────────────────────
-  useEffect(() => {
-    if (!transitionSettled || !item) return;
-    let cancelled = false;
-
-    const update = () => {
-      if (cancelled) return;
-      const legs = (route?.legs ?? []).filter((l) => l.mode !== 'walk' && l.line);
-      const sec = nowSec();
-      if (legs.length === 0) {
-        setVehicle(null);
-        shownVehicleRef.current = null;
-        return;
-      }
-      const onboard = getOnboardEstimate();
-      if (trackedConnection && onboard && Date.now() - onboard.fix.timestamp <= 60_000) {
-        const leg = legs.find((l) => l.id === onboard.legId);
-        if (leg) {
-          const { bg } = getLineColors(leg.line, leg.mode);
-          const vehMode = inferTransitMode(leg.mode, leg.line);
-          setVehicle({
-            vehicleId: 'onboard',
-            legId: leg.id,
-            line: leg.line || '',
-            mode: vehMode === 'walk' ? 'bus' : vehMode,
-            color: mapLineColor(bg),
-            lat: onboard.fix.lat,
-            lon: onboard.fix.lon,
-            heading: onboard.fix.heading ?? 0,
-            delaySec: onboard.delaySec ?? 0,
-            updatedAt: onboard.fix.timestamp,
-          });
-          shownVehicleRef.current = 'onboard';
-          return;
-        }
-      }
-      const ordered = [...legs].sort((a, b) => {
-        const run = (l: MapLeg) => (isLegRunning(l, sec) ? 0 : 1);
-        return run(a) - run(b);
-      });
-      const snapshot = liveTracker.snapshot();
-      let match: LegVehicleMatch | null = null;
-      let matchLeg: MapLeg | null = null;
-      for (const leg of ordered) {
-        const coords = geometryRef.current.get(leg.id) ?? straightGeometry(leg);
-        const found = matchVehicleToLeg(snapshot, leg, coords, {
-          preferVehicleId: shownVehicleRef.current,
-          nowSec: sec,
-        });
-        if (found) {
-          match = found;
-          matchLeg = leg;
-          break;
-        }
-      }
-      if (!match || !matchLeg) {
-        setVehicle(null);
-        shownVehicleRef.current = null;
-        return;
-      }
-      const leg = matchLeg;
-      shownVehicleRef.current = match.vehicle.vehicleId;
-      const displayLine = leg.line || match.vehicle.line;
-      const { bg } = getLineColors(displayLine, leg.mode);
-      const vehMode = inferTransitMode(leg.mode, displayLine);
-      setVehicle({
-        vehicleId: match.vehicle.vehicleId,
-        legId: leg.id,
-        line: displayLine,
-        mode: vehMode === 'walk' ? 'bus' : vehMode,
-        color: mapLineColor(bg),
-        lat: match.projectedLat ?? match.vehicle.lat,
-        lon: match.projectedLon ?? match.vehicle.lon,
-        heading: match.heading,
-        delaySec: match.delaySec,
-        currentStopName: match.vehicle.currentStopName,
-        nextStopName: match.vehicle.nextStopName,
-        updatedAt: match.vehicle.updatedAt,
-      });
-    };
-
-    update();
-    const interval = setInterval(update, VEHICLE_POLL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [item, route, trackedConnection, transitionSettled]);
+  const { vehicle, incidents } = useRouteLive(
+    route, item, geometryRef.current, cityId, focused && transitionSettled, !!trackedConnection,
+  );
 
   // Automatyczne podążanie kamery za pojazdem live, dopóki użytkownik nie przesunie mapy.
   useEffect(() => {
@@ -536,7 +437,7 @@ export default function RouteMapScreen() {
       setFollowVehicle(false);
       return;
     }
-    mapRef.current?.centerOn(vehicle.lat, vehicle.lon, 15.6);
+    mapRef.current?.centerOn(vehicle.lat, vehicle.lon, 15.6, true);
   }, [followVehicle, vehicle]);
 
   // ─── Akcje ────────────────────────────────────────────────────
@@ -636,13 +537,7 @@ export default function RouteMapScreen() {
 
   const handleToggleFollowVehicle = useCallback(() => {
     if (!vehicle) return;
-    setFollowVehicle((prev) => {
-      const next = !prev;
-      if (next) {
-        mapRef.current?.centerOn(vehicle.lat, vehicle.lon, 15.6);
-      }
-      return next;
-    });
+    setFollowVehicle((prev) => !prev);
   }, [vehicle]);
 
   const goBack = useCallback(() => {
@@ -691,26 +586,14 @@ export default function RouteMapScreen() {
         onPress: () => setPoiVisible((v) => !v),
       },
     ];
-    if (vehicle) {
-      list.unshift({
-        id: 'follow-vehicle',
-        icon: Navigation,
-        accessibilityLabel: s.map.followVehicleA11y,
-        active: followVehicle,
-        onPress: handleToggleFollowVehicle,
-      });
-    }
     return list;
   }, [
     activeStage,
     followVehicle,
     handleShowRoute,
-    handleToggleFollowVehicle,
     poiVisible,
     s.map.fitRouteA11y,
-    s.map.followVehicleA11y,
     s.map.togglePoiA11y,
-    vehicle,
   ]);
 
   const zoomPair = useMemo<[MapActionItem, MapActionItem]>(
@@ -814,6 +697,7 @@ export default function RouteMapScreen() {
           ref={mapRef}
           route={route}
           vehicle={vehicle}
+          incidents={incidents}
           userLat={userLoc?.lat ?? null}
           userLon={userLoc?.lon ?? null}
           selectedLegId={activeStage?.legId ?? null}
@@ -869,26 +753,17 @@ export default function RouteMapScreen() {
             accessibilityRole="button"
             accessibilityLabel={s.map.fitRouteA11y}
           >
-            {item.fromTitle === item.toTitle ? (
-              <Text style={styles.headerTitle} numberOfLines={fontScale > 1.3 ? undefined : 1}>
-                {item.toTitle}
-              </Text>
-            ) : (
-              <View style={styles.headerTitleRow}>
-                <Text style={styles.headerTitle} numberOfLines={1}>
-                  {item.fromTitle}
-                </Text>
-                <ArrowRight size={14} color={scheme.primary} />
-                <Text style={styles.headerTitle} numberOfLines={1}>
-                  {item.toTitle}
-                </Text>
-              </View>
-            )}
-            <Text style={styles.headerSub} numberOfLines={1}>
-              {item.departAt}
-              {'\u2013'}
-              {item.arriveAt} {'\u2022'} {s.common.durMin(item.durationMin)}
-              {item.transfers > 0 ? s.map.transfersSuffix(item.transfers) : ''}
+            <View style={styles.headerStops}>
+              {[[item.departAt, item.fromTitle], [item.arriveAt, item.toTitle]].map(([time, name], index) => (
+                <View key={index} style={styles.headerTitleRow}>
+                  <Text style={styles.headerClock}>{time}</Text>
+                  <View style={[styles.headerDot, index === 1 && styles.headerDotEnd]} />
+                  <Text style={styles.headerTitle} numberOfLines={1}>{name}</Text>
+                </View>
+              ))}
+            </View>
+            <Text style={styles.headerSub} numberOfLines={2}>
+              {s.common.durMin(item.durationMin)}
               {delayMin !== 0 ? s.map.delaySuffix(delayMin) : ''}
             </Text>
           </SpringPressable>
@@ -918,6 +793,28 @@ export default function RouteMapScreen() {
           </View>
         )}
       </View>
+
+      {vehicle && !inspectedStop && !inspectedPoi && (
+        <SpringPressable
+          style={[styles.liveCard, { bottom: panelHeight + 24 }, followVehicle && styles.liveCardActive]}
+          accessibilityRole="button"
+          accessibilityLabel={s.map.followVehicleA11y}
+          accessibilityState={{ selected: followVehicle }}
+          onPress={handleToggleFollowVehicle}
+          haptic="selection"
+        >
+          <LineBadge mode={vehicle.mode} line={vehicle.line} compact />
+          <View style={styles.liveLabel}>
+            <Text style={styles.headerTitle} numberOfLines={1}>
+              {vehicle.approach ? s.map.approaching : s.map.liveVehiclePill(vehicle.line)}
+            </Text>
+            {vehicle.nextStopName && <Text style={styles.headerSub} numberOfLines={1}>
+              {s.liveMap.nextStop(vehicle.nextStopName)}
+            </Text>}
+          </View>
+          <Navigation size={18} color={scheme.primary} />
+        </SpringPressable>
+      )}
 
       {/* Szyna akcji po prawej krawędzi mapy */}
       <View
@@ -1342,10 +1239,11 @@ const styles = StyleSheet.create({
   },
   summaryCapsule: {
     flex: 1,
-    minHeight: 48,
+    minHeight: 62,
     minWidth: 0,
-    justifyContent: 'center',
-    gap: 2,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 22,
@@ -1354,6 +1252,18 @@ const styles = StyleSheet.create({
     borderColor: scheme.outlineVariant,
     ...elev.level2,
   },
+  headerStops: { flex: 1, gap: 4 },
+  headerClock: { ...type.labelLarge, color: scheme.primary, fontVariant: ['tabular-nums'], fontWeight: '700' },
+  headerDot: { width: 7, height: 7, borderRadius: 4, borderWidth: 1.5, borderColor: scheme.primary },
+  headerDotEnd: { backgroundColor: scheme.primary },
+  liveCard: {
+    position: 'absolute', left: 14, maxWidth: '72%', minHeight: 52, borderRadius: 20,
+    backgroundColor: scheme.surfaceContainerHigh, flexDirection: 'row', alignItems: 'center',
+    paddingHorizontal: 12, paddingVertical: 8, gap: 10, borderWidth: 1, borderColor: scheme.outlineVariant,
+    ...elev.level2,
+  },
+  liveCardActive: { borderColor: scheme.primary },
+  liveLabel: { flexShrink: 1 },
   headerTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',

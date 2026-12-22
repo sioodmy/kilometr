@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { eachStopTime, parseStopTimesByTrip, selectMpkFeeds } from './build-timetable.mjs';
+import { eachStopTime, parseEffectiveDate, parseStopTimesByTrip, selectMpkFeeds } from './build-timetable.mjs';
 
 // Szczecin cytuje pola i wrzuca przecinek do trip_id, więc split(',')
 // rozjeżdżał kolumny i wywalał UNIQUE constraint failed.
@@ -30,6 +30,16 @@ test('stop_times deduplikuje (trip_id, stop_sequence) i waliduje kolumny', () =>
   );
 });
 
+test('import stop_times zachowuje wsiadanie i wysiadanie na żądanie', () => {
+  const rows = parseStopTimesByTrip([
+    'trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type',
+    'T1,13:00:00,13:00:00,S1,1,3,1',
+    'T1,13:04:00,13:04:00,S2,2,0,3',
+    'T1,13:10:00,13:10:00,S3,3,0,0',
+  ].join('\n')).get('T1');
+  assert.deepEqual(rows?.map((row) => row.slice(4)), [[3, 1], [0, 3], []]);
+});
+
 test('selectMpkFeeds wybiera bieżący feed i dołącza nadchodzący rozkład MPK Wrocław', () => {
   const cands = [
     { id: 172, url: 'https://x/172/', filename: 'OtwartyWroclaw_rozklad_jazdy_GTFS_14122026.zip', eff: Date.UTC(2026, 11, 14) },
@@ -50,4 +60,50 @@ test('selectMpkFeeds wybiera bieżący feed i dołącza nadchodzący rozkład MP
   assert.equal(monEarlyCet.id, 172);
   assert.equal(monEarlyCet.effectiveDate, '2026-12-14');
   assert.deepEqual(monEarlyCet.upcoming, []);
+});
+
+test('parseEffectiveDate rozpoznaje YYYYMMDD i DDMMYYYY oraz odrzuca błędne daty', () => {
+  assert.equal(parseEffectiveDate('20261228_20270110.zip'), Date.UTC(2026, 11, 28));
+  assert.equal(parseEffectiveDate('OtwartyWroclaw_rozklad_jazdy_GTFS_22122026.zip'), Date.UTC(2026, 11, 22));
+  assert.equal(parseEffectiveDate('OtwartyWroclaw_rozklad_jazdy_GTFS_22122026'), Date.UTC(2026, 11, 22));
+  assert.equal(parseEffectiveDate('OtwartyWroclaw_rozklad_jazdy_GTFS_21122026.zip'), Date.UTC(2026, 11, 21));
+  assert.equal(parseEffectiveDate('20260230.zip'), null);
+  assert.equal(parseEffectiveDate('GTFS_32132026.zip'), null);
+  assert.equal(parseEffectiveDate('archive_123456789012.zip'), null);
+  assert.equal(parseEffectiveDate('bez_daty.zip'), null);
+});
+
+test('selectMpkFeeds wybiera bieżący feed z 2026-12-21 mimo wielu zapowiedzi i formatu YYYYMMDD', () => {
+  const names = [
+    [181, 'OtwartyWroclaw_rozklad_jazdy_GTFS_22122026.zip'],
+    [182, 'OtwartyWroclaw_rozklad_jazdy_GTFS_28122026.zip'],
+    [180, 'OtwartyWroclaw_rozklad_jazdy_GTFS_26122026.zip'],
+    [179, 'OtwartyWroclaw_rozklad_jazdy_GTFS_22122026'],
+    [178, '20261228_20270110.zip'],
+    [176, 'OtwartyWroclaw_rozklad_jazdy_GTFS_23122026.zip'],
+    [175, 'OtwartyWroclaw_rozklad_jazdy_GTFS_21122026.zip'],
+  ];
+  const cands = names.map(([id, filename]) => ({
+    id,
+    url: `https://x/${id}/`,
+    filename,
+    eff: parseEffectiveDate(filename) || 0,
+  }));
+  const picked = selectMpkFeeds(cands, Date.UTC(2026, 11, 21, 21, 50));
+  assert.equal(picked.id, 175);
+  assert.equal(picked.effectiveDate, '2026-12-21');
+  assert.deepEqual(
+    picked.upcoming.map((u) => [u.id, u.effectiveDate]),
+    [
+      [181, '2026-12-22'],
+      [176, '2026-12-23'],
+      [180, '2026-12-26'],
+      [182, '2026-12-28'],
+    ],
+  );
+
+  // Gdy żaden feed jeszcze nie obowiązuje, wygrywa najwcześniejsza przyszła data.
+  const onlyFuture = selectMpkFeeds(cands.filter((c) => c.id !== 175), Date.UTC(2026, 11, 21, 21, 50));
+  assert.equal(onlyFuture.id, 181);
+  assert.equal(onlyFuture.effectiveDate, '2026-12-22');
 });

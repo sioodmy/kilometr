@@ -33,6 +33,7 @@ import type {
   MapRoute,
   MapStopRole,
   MapVehicle,
+  RouteIncident,
 } from '../map/types';
 import { scheme } from '../theme/tokens';
 
@@ -50,7 +51,7 @@ export interface RouteMapHandle {
   /** Dopasuj widok do trasy (całej albo wybranej nogi, patrz selectedLegId). */
   fit: () => void;
   /** Wyśrodkuj kamerę na punkcie [lat, lon] z opcjonalnym zoomem. */
-  centerOn: (lat: number, lon: number, zoom?: number) => void;
+  centerOn: (lat: number, lon: number, zoom?: number, follow?: boolean) => void;
   /** Przybliż lub oddal mapę o zadany krok zoomu. */
   zoomBy: (delta: number) => void;
   /** Przełącz widoczność warstw POI bez przeładowywania WebView. */
@@ -62,6 +63,7 @@ export interface RouteMapHandle {
 interface RouteMapProps {
   route: MapRoute | null;
   vehicle?: MapVehicle | null;
+  incidents?: RouteIncident[];
   userLat?: number | null;
   userLon?: number | null;
   selectedLegId?: string | null;
@@ -111,6 +113,7 @@ export const RouteMap = memo(
   {
     route,
     vehicle = null,
+    incidents,
     userLat = null,
     userLon = null,
     selectedLegId = null,
@@ -186,6 +189,8 @@ export const RouteMap = memo(
   );
   userPosRef.current =
     typeof userLat === 'number' && typeof userLon === 'number' ? [userLon, userLat] : null;
+  const liveRef = useRef({ vehicle, incidents });
+  liveRef.current = { vehicle, incidents };
   const poiVisibleRef = useRef(poiVisible);
   poiVisibleRef.current = poiVisible;
   const poisRef = useRef<MapPoiFeature[]>(pois);
@@ -254,7 +259,7 @@ export const RouteMap = memo(
           pad: padRef.current,
         }),
       fit: () => send({ t: 'fit', pad: padRef.current }),
-      centerOn: (lat, lon, zoom) => send({ t: 'center', lat, lon, zoom }),
+      centerOn: (lat, lon, zoom, follow) => send({ t: 'center', lat, lon, zoom, follow }),
       zoomBy: (delta) => send({ t: 'zoom', delta }),
       setPoiVisible: (visible) => send({ t: 'poi', visible }),
       reload: restart,
@@ -270,6 +275,10 @@ export const RouteMap = memo(
     sentRouteId.current = route.id;
     send({ t: 'route', route, fit: refit, pad: padRef.current });
   }, [route, routeKey, send]);
+
+  useEffect(() => {
+    if (incidents) send({ t: 'incidents', items: incidents });
+  }, [send, incidents]);
 
   useEffect(() => {
     send({ t: 'vehicle', vehicle });
@@ -317,6 +326,9 @@ export const RouteMap = memo(
         return;
       }
       if (msg.t === 'ready') {
+        const live = liveRef.current;
+        if (live.incidents) send({ t: 'incidents', items: live.incidents });
+        send({ t: 'vehicle', vehicle: live.vehicle });
         const latest = latestRouteRef.current;
         const latestKey = latestRouteKeyRef.current;
         if (latest && latestKey && latestKey !== sentRouteKey.current) {

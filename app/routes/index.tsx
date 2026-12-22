@@ -23,6 +23,7 @@ import {
   ChevronUp,
   Clock3,
   CloudOff,
+  DirectionsBike,
   Flag,
   MapPin,
   RouteOff,
@@ -658,7 +659,34 @@ export default function RoutesScreen() {
       : 'all',
   );
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const availableModes = useMemo(() => availableTransitModes(items), [items]);
+  const [bikeMode, setBikeMode] = useState(false);
+  const [bikeItems, setBikeItems] = useState<Connection[]>([]);
+  const [bikeLoading, setBikeLoading] = useState(false);
+  const [bikeNotice, setBikeNotice] = useState<'none' | 'offline' | null>(null);
+  // Podróż między miastami bez pobranego rozkładu kolejowego: zamiast pustki
+  // "brak połączeń" pokazujemy kartę pobrania bazy `polska`.
+  const intercityQuery = useMemo(
+    () =>
+      isIntercityRouteQuery({
+        fromLat,
+        fromLon,
+        toLat,
+        toLon,
+        toId: toId || undefined,
+        trainsEnabled: getSettingsSync().trainsEnabled,
+      }),
+    [fromLat, fromLon, toLat, toLon, toId],
+  );
+  const bikeEligible = !intercityQuery && !boardedTrip && !samePlace;
+
+  const combinedItems = useMemo(
+    () =>
+      bikeMode && bikeEligible && bikeItems.length > 0
+        ? deduplicateConnections([...bikeItems, ...items])
+        : items,
+    [bikeEligible, bikeItems, bikeMode, items],
+  );
+  const availableModes = useMemo(() => availableTransitModes(combinedItems), [combinedItems]);
 
   useEffect(() => {
     if (modeFilter !== 'all' && availableModes.length > 0 && !availableModes.includes(modeFilter)) {
@@ -671,7 +699,7 @@ export default function RoutesScreen() {
     [offline, liveStale, liveTick],
   );
   const liveItems = useRailLiveConnections(
-    items,
+    combinedItems,
     tripDelays,
     !offline && transitionSettled,
     isFocusedRef,
@@ -756,8 +784,51 @@ export default function RoutesScreen() {
       // w wycinku, który liveTracker i tak buduje na starcie. Kolej
       // międzymiastowa ma własny horyzont w planIntercity.
       searchAheadSec: intercityQuery ? undefined : (searchAheadOverride ?? 3600),
+      bikeMode: bikeMode || undefined,
     };
   };
+
+  // Tryb roweru miejskiego: dociąga stacje on-device i wyznacza przejazd rowerem oraz przesiadki
+  // bez czyszczenia bieżącej listy połączeń komunikacji.
+  const bikeBaselineKey = items.length > 0 ? `${items.length}:${items[0].id}` : '0';
+  const bikeItemsRef = useRef(items);
+  bikeItemsRef.current = items;
+  useEffect(() => {
+    if (!bikeMode || !bikeEligible) {
+      setBikeItems([]);
+      setBikeLoading(false);
+      setBikeNotice(null);
+      return;
+    }
+    const controller = new AbortController();
+    let active = true;
+    setBikeLoading(true);
+    setBikeNotice(null);
+    const q = queryAt(targetTimeSec);
+    RoutingService.getBikeConnections(q, bikeItemsRef.current, controller.signal)
+      .then((res) => {
+        if (!active || controller.signal.aborted) return;
+        setBikeItems(res.connections);
+        setBikeLoading(false);
+        if (res.status === 'offline') {
+          setBikeNotice('offline');
+        } else if (res.status === 'none' || res.connections.length === 0) {
+          setBikeNotice('none');
+        } else {
+          setBikeNotice(null);
+        }
+      })
+      .catch(() => {
+        if (!active || controller.signal.aborted) return;
+        setBikeItems([]);
+        setBikeLoading(false);
+        setBikeNotice('offline');
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [bikeMode, bikeEligible, fromLat, fromLon, toLat, toLon, targetTimeSec, arrivalMode, bikeBaselineKey]);
 
   // Wyszukiwarka startu / celu: ta sama co na ekranie głównym
   const [sheetFor, setSheetFor] = useState<'from' | 'to' | null>(null);
@@ -769,20 +840,6 @@ export default function RoutesScreen() {
   const [savedQuick, setSavedQuick] = useState<Suggestion[]>([]);
   // GPS spoza strefy aktywnego miasta nie może być startem trasy.
   const [gpsOutside, setGpsOutside] = useState(false);
-  // Podróż między miastami bez pobranego rozkładu kolejowego: zamiast pustki
-  // "brak połączeń" pokazujemy kartę pobrania bazy `polska`.
-  const intercityQuery = useMemo(
-    () =>
-      isIntercityRouteQuery({
-        fromLat,
-        fromLon,
-        toLat,
-        toLon,
-        toId: toId || undefined,
-        trainsEnabled: getSettingsSync().trainsEnabled,
-      }),
-    [fromLat, fromLon, toLat, toLon, toId],
-  );
   const [railDbReady, setRailDbReady] = useState<boolean | null>(null);
   useEffect(() => {
     let alive = true;
@@ -1776,6 +1833,8 @@ export default function RoutesScreen() {
         return s.routes.vehicleTrolleyGen;
       case 'subway':
         return s.routes.vehicleSubwayGen;
+      case 'bike':
+        return s.bike.modeGen;
       default:
         return '';
     }
@@ -2064,6 +2123,37 @@ export default function RoutesScreen() {
             />
           </SpringPressable>
 
+          {bikeEligible && (
+            <SpringPressable
+              onPress={() => setBikeMode((v) => !v)}
+              scaleDelta={0.025}
+              haptic="selection"
+              style={[styles.actionCard, bikeMode && styles.actionCardBikeActive]}
+              accessibilityRole="button"
+              accessibilityState={{ selected: bikeMode }}
+              accessibilityLabel={s.routesBar.bikeA11y}
+            >
+              {bikeLoading ? (
+                <ActivityIndicator
+                  size="small"
+                  color={bikeMode ? scheme.onTertiaryContainer : scheme.onSurfaceVariant}
+                  style={styles.bikeSpinner}
+                />
+              ) : (
+                <DirectionsBike
+                  size={17}
+                  color={bikeMode ? scheme.onTertiaryContainer : scheme.onSurfaceVariant}
+                />
+              )}
+              <Text
+                style={[styles.actionCardText, bikeMode && styles.actionCardBikeTextActive]}
+                numberOfLines={1}
+              >
+                {s.routesBar.bikePill}
+              </Text>
+            </SpringPressable>
+          )}
+
           <SpringPressable
             onPress={() => setFiltersOpen(true)}
             scaleDelta={0.025}
@@ -2093,6 +2183,15 @@ export default function RoutesScreen() {
             )}
           </SpringPressable>
         </View>
+
+        {bikeMode && bikeEligible && !bikeLoading && bikeNotice ? (
+          <View style={styles.bikeNoticeRow}>
+            <DirectionsBike size={14} color={scheme.onSurfaceVariant} />
+            <Text style={styles.bikeNoticeText} numberOfLines={2}>
+              {bikeNotice === 'offline' ? s.bike.noticeOffline : s.bike.noticeUnavailable}
+            </Text>
+          </View>
+        ) : null}
       </View>
     ),
     [
@@ -2114,6 +2213,10 @@ export default function RoutesScreen() {
       headerStyle,
       anchorKey,
       reduceMotion,
+      bikeEligible,
+      bikeMode,
+      bikeLoading,
+      bikeNotice,
     ],
   );
 
@@ -2726,7 +2829,7 @@ const styles = StyleSheet.create({
   },
   filterCardsRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 8,
     marginTop: 10,
   },
   actionCard: {
@@ -2739,14 +2842,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 14,
+    paddingHorizontal: 10,
     paddingVertical: 10,
-    gap: 7,
+    gap: 6,
   },
   actionCardTimeActive: {
     backgroundColor: scheme.primaryContainer,
     borderWidth: 1,
     borderColor: scheme.primary,
+  },
+  actionCardBikeActive: {
+    backgroundColor: scheme.tertiaryContainer,
+    borderWidth: 1,
+    borderColor: scheme.tertiary,
   },
   actionCardFilterActive: {
     backgroundColor: scheme.secondaryContainer,
@@ -2764,9 +2872,31 @@ const styles = StyleSheet.create({
     color: scheme.onPrimaryContainer,
     fontWeight: '800',
   },
+  actionCardBikeTextActive: {
+    color: scheme.onTertiaryContainer,
+    fontWeight: '800',
+  },
   actionCardFilterTextActive: {
     color: scheme.onSecondaryContainer,
     fontWeight: '800',
+  },
+  bikeSpinner: {
+    transform: [{ scale: 0.78 }],
+  },
+  bikeNoticeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: shape.medium,
+    backgroundColor: scheme.surfaceContainerLow,
+  },
+  bikeNoticeText: {
+    ...type.bodySmall,
+    color: scheme.onSurfaceVariant,
+    flex: 1,
   },
   filterCountPill: {
     minWidth: 22,

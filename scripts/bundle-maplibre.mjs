@@ -24,13 +24,23 @@ function bundle(entry, format, globalName) {
 
 const js = bundle('dist/maplibre-gl.mjs', 'iife', 'maplibregl');
 const worker = bundle('dist/maplibre-gl-worker.mjs', 'iife');
+const jsWithLicense = `/*\n${license}\n*/\n${js}`;
+const escapeScript = (source) => source.replace(/<\/script/gi, '<\\/script');
+const headInline =
+  `<style data-maplibre>${css.replace(/<\/style/gi, '<\\/style')}</style>` +
+  `<script data-maplibre>${escapeScript(jsWithLicense)}</script>` +
+  `<script data-maplibre>(function(){` +
+  `var url=URL.createObjectURL(new Blob([${escapeScript(JSON.stringify(worker))}],{type:'text/javascript'}));` +
+  `maplibregl.setWorkerUrl(url+'#maplibre-worker.cjs');` +
+  `})();</script>`;
 
 writeFileSync(
   new URL('../src/map/maplibreAssets.generated.ts', import.meta.url),
   [
     '// Generowane przez npm postinstall z przypiętej paczki maplibre-gl.\n',
-    `export const MAPLIBRE_JS = ${JSON.stringify(`/*\n${license}\n*/\n${js}`)};\n`,
+    `export const MAPLIBRE_JS = ${JSON.stringify(jsWithLicense)};\n`,
     `export const MAPLIBRE_WORKER = ${JSON.stringify(worker)};\n`,
     `export const MAPLIBRE_CSS = ${JSON.stringify(css)};\n`,
+    `export const MAPLIBRE_HEAD_INLINE = ${JSON.stringify(headInline)};\n`,
   ].join(''),
 );

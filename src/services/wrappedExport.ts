@@ -39,6 +39,7 @@ export const WRAPPED_PALETTE: WrappedThemePalette = {
     subway: '#B7B8FF',
     trolleybus: '#8EE09C',
     cable: '#FF9EB8',
+    bike: '#22A86B',
     walk: '#9EC2B9',
   },
 };

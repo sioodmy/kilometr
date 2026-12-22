@@ -234,9 +234,11 @@ export function analyzeConnection(
       const tightCeilingSec =
         nextLeg.mode === 'train'
           ? Math.max(300, thresholds.trainMinTransferSec)
-          : 180;
+          : leg.mode === 'bike'
+            ? 120
+            : 180;
 
-      if (slackSec < 60 || slackSec < requiredBufferSec || slackSec <= tightCeilingSec) {
+      if (slackSec < 60 || slackSec < requiredBufferSec || (leg.mode === 'bike' ? slackSec < tightCeilingSec : slackSec <= tightCeilingSec)) {
         const level: TransferRiskInfo['level'] = slackSec < 60 ? 'critical' : 'tight';
         const slackMin = slackSec <= 0 ? 0 : Math.floor(slackSec / 60);
         transferRiskAfter = {

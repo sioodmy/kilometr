@@ -31,8 +31,8 @@ const PINS_MAX = 40;
 const WAYPOINTS_PER_REQUEST = 20;
 const REQUEST_TIMEOUT_MS = 8000;
 
-/** Rozdziela cache dróg autobusowych, chodników i sieci szynowych. */
-type RouteProfile = 'bus' | 'tram' | 'subway' | 'rail' | 'foot';
+/** Rozdziela cache dróg autobusowych, chodników, rowerów i sieci szynowych. */
+type RouteProfile = 'bus' | 'tram' | 'subway' | 'rail' | 'foot' | 'bike';
 
 /** Tylko kolejka linowa zostaje przy prostej linii między stacjami. */
 function isApproxOnlyLeg(leg: MapLeg): boolean {
@@ -44,6 +44,7 @@ function legProfile(leg: MapLeg): RouteProfile {
   if (leg.mode === 'tram') return 'tram';
   if (leg.mode === 'subway') return 'subway';
   if (leg.mode === 'walk') return 'foot';
+  if (leg.mode === 'bike') return 'bike';
   return 'bus';
 }
 
@@ -122,7 +123,10 @@ function legStops(leg: Leg): MapStop[] {
 }
 
 function legToMapLeg(leg: Leg): MapLeg {
-  const { bg } = getLineColors(leg.line, leg.mode);
+  const { bg } =
+    leg.mode === 'bike' && leg.bikeSystemColor
+      ? { bg: leg.bikeSystemColor }
+      : getLineColors(leg.line, leg.mode);
   const stops = legStops(leg);
   return {
     id: leg.id,
@@ -636,8 +640,11 @@ async function fetchLegGeometry(
   let resolved: Coord[] | null = null;
   let usedRemoteOsrm = false;
 
-  if (profile === 'foot') {
+  if (profile === 'foot' || profile === 'bike') {
     resolved = await routeFootLocal(points, signal);
+    if (!resolved && profile === 'bike' && !signal?.aborted) {
+      resolved = await routeTransitLocal(points, 'bus', signal);
+    }
   } else if (profile === 'rail' || profile === 'tram' || profile === 'subway') {
     resolved = await routeTransitLocal(points, profile, signal);
   } else {

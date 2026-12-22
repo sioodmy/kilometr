@@ -8,7 +8,7 @@ import { useStrings } from '../i18n';
 import type { WrappedSafeSummary } from '../services/userStatsModel';
 import { WRAPPED_PALETTE } from '../services/wrappedExport';
 import { shape, type } from '../theme/tokens';
-import { BusFront, CableCar, Clock3, Eco, Footprints, Layers, TrainFront, TramFront } from './icons';
+import { BusFront, CableCar, Clock3, DirectionsBike, Eco, Footprints, Layers, TrainFront, TramFront } from './icons';
 import type { LegMode } from '../types/models';
 
 function KilometrBrandMark({ size = 28 }: { size?: number }) {
@@ -49,6 +49,7 @@ function ModeIcon({ mode, color, size = 14 }: { mode: LegMode; color: string; si
   if (mode === 'tram') return <TramFront size={size} color={color} />;
   if (mode === 'train' || mode === 'subway') return <TrainFront size={size} color={color} />;
   if (mode === 'cable') return <CableCar size={size} color={color} />;
+  if (mode === 'bike') return <DirectionsBike size={size} color={color} />;
   if (mode === 'walk') return <Footprints size={size} color={color} />;
   return <BusFront size={size} color={color} />;
 }
