@@ -42,7 +42,7 @@ fi
 
 echo "============================================================"
 echo " Kilometr API (tryb lokalny)"
-echo "  Adres lokalny / Web PWA / ADB : http://127.0.0.1:${PORT}"
+echo "  Adres lokalny / ADB           : http://127.0.0.1:${PORT}"
 if [[ -n "$LAN_IP" ]]; then
   echo "  Adres w sieci Wi-Fi (telefon) : http://${LAN_IP}:${PORT}"
 fi
@@ -53,7 +53,6 @@ echo "  Tryb demo (seed historii)     : ${SEED_DEMO}"
 echo "------------------------------------------------------------"
 echo "  Aby podpiac aplikacje lokalnie, ustaw w .env:"
 echo "    EXPO_PUBLIC_BACKEND_URL=http://127.0.0.1:${PORT}"
-echo "  (lub uruchom: EXPO_PUBLIC_BACKEND_URL=http://127.0.0.1:${PORT} npm run web)"
 echo "============================================================"
 
 export KILOMETR_HOST="0.0.0.0"

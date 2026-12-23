@@ -1,5 +1,5 @@
 {
-  description = "Kilometr Nitro UI i Web/PWA";
+  description = "Kilometr Nitro UI";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

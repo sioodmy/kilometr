@@ -312,7 +312,7 @@ export function TripMap() {
   return <RouteMapSurface connection={connection ?? params.connection} selectedLegId={params.stageId} sharedId={params.sharedId} />;
 }
 
-export function RouteMapSurface({
+function RouteMapSurface({
   connection, preview = false, selectedLegId = null, previewHeight = 256, sharedId, onPreviewReady,
 }: {
   connection: Connection;

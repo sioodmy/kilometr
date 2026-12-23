@@ -40,7 +40,7 @@ export interface LiveMapStopItem {
   bearing?: number;
 }
 
-export interface LiveMapDisruptionItem {
+interface LiveMapDisruptionItem {
   id: string;
   label: string;
   severity: 'info' | 'minor' | 'major' | 'blocking';
@@ -70,13 +70,13 @@ interface LiveMapSelectedRouteStop {
   isNext: boolean;
 }
 
-export interface LiveMapSelectedRoute {
+interface LiveMapSelectedRoute {
   color: string;
   coords: [number, number][];
   stops: LiveMapSelectedRouteStop[];
 }
 
-export interface LiveMapPoiItem {
+interface LiveMapPoiItem {
   id: number;
   name: string;
   category: string;

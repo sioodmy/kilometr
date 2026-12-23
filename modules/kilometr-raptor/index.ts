@@ -133,7 +133,7 @@ function decodeBase64(b64: string): Uint8Array {
  * Asynchroniczna inicjalizacja modułu WASM (wymagana w przeglądarce, gdzie
  * synchroniczny `new WebAssembly.Module` ma limit 4 KB na głównym wątku).
  */
-export async function initRaptorWasmAsync(): Promise<boolean> {
+async function initRaptorWasmAsync(): Promise<boolean> {
   if (getNativeModule()) return true;
   if (cachedWasm) return true;
   if (typeof WebAssembly === 'undefined') return false;

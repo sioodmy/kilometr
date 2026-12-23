@@ -11,7 +11,7 @@ import { RailIcon, isRailAgency } from './RailIcon';
 
 // Kolor i typ linii żyją w serwisie: korzysta z nich również silnik
 // powiadomień, a serwis nie może importować komponentu.
-export { getLineColors, mapLineColor } from '../services/lineIdentity';
+;
 
 export function resolveLegBadgeColors({
   leg,

@@ -21,7 +21,7 @@ let stopPromise: Promise<void> | null = null;
  * miasta), każdy kafel 404owałby i nie było fallbacku na CDN: pusta mapa
  * przy pełnym łączu.
  */
-export async function acquireMapServer(): Promise<MapServerLease> {
+async function acquireMapServer(): Promise<MapServerLease> {
   if (Platform.OS === 'web') {
     return { base: null, release: () => undefined };
   }

@@ -8,3 +8,7 @@ export function useRailLiveConnections(
 ): Connection[] {
   return connections;
 }
+
+export function useRailLiveConnectionsWithStatus(connections: Connection[]) {
+  return { items: connections, loading: false };
+}

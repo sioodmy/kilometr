@@ -120,7 +120,6 @@ export const en: ShareStrings = {
   scheduledTime: (time) => `scheduled ${time}`,
   typicalDelayNote: (min) => `Usually about +${min} min at this hour`,
   share: 'Share',
-  openInPwa: 'Open web app',
   fullscreenMap: 'Fullscreen',
   showWholeRoute: 'Full route',
   stageCounter: (current, total) => `Leg ${current}/${total}`,

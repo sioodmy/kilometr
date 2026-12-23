@@ -3,19 +3,26 @@
   "workspaces": {
     ".": {
       "entry": [
-        "app/**/*.{ts,tsx}",
         "scripts/*.{ts,cjs,mjs}",
+        "src/services/notifications/response.ts",
+        "test/*.test.ts",
+        "video/{scripts,src,ui}/*.{ts,tsx}",
         ".github/scripts/*.mjs"
       ],
       "project": [
-        "app/**/*.{ts,tsx}",
+        "video/**/*.{ts,tsx}",
         "src/**/*.{ts,tsx}",
         "modules/**/*.ts",
         "scripts/*.{ts,cjs,mjs}",
         ".github/scripts/*.mjs",
         "*.{js,mjs}"
-      ],
-      "ignoreDependencies": ["expo-updates"]
+      ]
+    },
+    "KilometrNitro": {
+      "entry": ["src/index.tsx", "src/platform/*.ts", "scripts/*.ts"],
+      "project": ["src/**/*.{ts,tsx}", "scripts/*.ts"],
+      "ignoreDependencies": ["nitro-ui-layout-yoga"],
+      "expo": false
     },
     "server": {
       "entry": ["scripts/*.ts"],

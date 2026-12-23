@@ -139,7 +139,6 @@ export const uk: ShareStrings = {
   scheduledTime: (time) => `за планом ${time}`,
   typicalDelayNote: (min) => `Зазвичай близько +${min} хв у цю годину`,
   share: 'Поділитися',
-  openInPwa: 'Відкрити у вебверсії',
   fullscreenMap: 'На весь екран',
   showWholeRoute: 'Весь маршрут',
   stageCounter: (current, total) => `Етап ${current}/${total}`,

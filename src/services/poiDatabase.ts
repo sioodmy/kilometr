@@ -517,13 +517,3 @@ export async function queryPoisInViewport(
     minZoom: r.min_zoom,
   }));
 }
-
-export async function getPoiById(id: number, cityId?: string): Promise<RichPoiRow | null> {
-  if (!Number.isInteger(id) || id <= 0) return null;
-  if (!(await hasPoiDb(cityId))) return null;
-  const db = await getPoiDbHandle(cityId);
-  return db.getFirstAsync<RichPoiRow>(
-    `SELECT ${POI_SELECT_COLS} FROM pois p WHERE p.id = ? LIMIT 1`,
-    id,
-  );
-}

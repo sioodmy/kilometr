@@ -17,7 +17,7 @@ export interface WidgetLineBadge {
   fg?: string;
 }
 
-export interface WidgetQuickItem {
+interface WidgetQuickItem {
   id: string;
   title: string;
   /** Ikona zapisanego miejsca (SavedPlaceIcon) albo 'history'. */
@@ -46,7 +46,7 @@ export interface WidgetPinned {
   deepLink: string;
 }
 
-export interface WidgetPlace {
+interface WidgetPlace {
   id: string;
   name: string;
   icon: string;

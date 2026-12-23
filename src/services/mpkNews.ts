@@ -70,9 +70,9 @@ function newsTitleFallback(): string {
   return tr().newsSvc.untitled;
 }
 
-export type NewsSource = 'city' | 'mpk' | 'gps';
+type NewsSource = 'city' | 'mpk' | 'gps';
 
-export interface DisruptionImpactedLine {
+interface DisruptionImpactedLine {
   line: string;
   direction: string | null;
   impact_type: string;
@@ -83,7 +83,7 @@ export interface DisruptionImpactedLine {
 }
 
 /** Okno czasowe w ciągu doby ("11:45" do "13:00"), tylko z treści komunikatu. */
-export interface DisruptionHours {
+interface DisruptionHours {
   from: string;
   to: string;
 }
@@ -120,7 +120,7 @@ export interface LineChange {
 }
 
 /** Linia uruchamiana czasowo (mecz, święta, komunikacja zastępcza), spoza stałego rozkładu. */
-export interface TemporaryLine {
+interface TemporaryLine {
   line: string;
   /** Pełna trasa linii w kolejności jazdy z tekstu. */
   via: string[];
@@ -131,7 +131,7 @@ export interface TemporaryLine {
   details: string;
 }
 
-export interface DisruptionStop {
+interface DisruptionStop {
   name: string;
   action: string;
   lines: string[];
@@ -140,20 +140,20 @@ export interface DisruptionStop {
   details: string;
 }
 
-export interface DisruptionCorridor {
+interface DisruptionCorridor {
   label: string;
   from_stop: string | null;
   to_stop: string | null;
   stops?: string[];
 }
 
-export interface DisruptionTicketHonoring {
+interface DisruptionTicketHonoring {
   active: boolean;
   summary: string;
   operators: string[];
 }
 
-export interface DisruptionPhase {
+interface DisruptionPhase {
   label: string;
   from: string | null;
   to: string | null;
@@ -2480,10 +2480,6 @@ function notifyNewsCacheListeners(): void {
     }
   }
 }
-let inMemoryLastSeenDate: string | null = null;
-let inMemoryLastSeenTs: number | null = null;
-let inMemorySeenCity: string | null = null;
-let inMemorySeenUrgentIds: Set<string> | null = null;
 
 // Zmiana miasta czyści komunikaty w pamięci, żeby nagłówki i karty innego miasta
 // nie widziały wpisów poprzedniego przewoźnika (np. MPK Wrocław po przełączeniu).
@@ -2491,10 +2487,6 @@ subscribeActiveCity(() => {
   cachedNewsItems = null;
   cachedNewsCity = null;
   cachedNewsFetchedAt = 0;
-  inMemoryLastSeenDate = null;
-  inMemoryLastSeenTs = null;
-  inMemorySeenCity = null;
-  inMemorySeenUrgentIds = null;
   transientNewsItems.clear();
   notifyNewsCacheListeners();
 });
@@ -2521,41 +2513,6 @@ export function rememberNewsItemForDetail(item: MpkNewsItem): void {
     const oldest = transientNewsItems.keys().next();
     if (!oldest.done) transientNewsItems.delete(oldest.value);
   }
-}
-
-/** Odszukuje komunikat po id lub linku z pamięci i trwałego cache miasta. */
-export async function findNewsItemForDetail(
-  id?: string,
-  url?: string,
-): Promise<MpkNewsItem | null> {
-  const cleanId = id?.trim() || '';
-  const cleanUrl = url ? normalizeArticleUrl(url) || url.trim() : '';
-
-  if (cleanId) {
-    const direct = transientNewsItems.get(cleanId);
-    if (direct) return direct;
-  }
-
-  const matchInList = (list: MpkNewsItem[] | null | undefined): MpkNewsItem | null => {
-    if (!list || list.length === 0) return null;
-    if (cleanId) {
-      const byId = list.find((i) => i.id === cleanId);
-      if (byId) return byId;
-    }
-    if (cleanUrl) {
-      const byUrl = list.find((i) => (normalizeArticleUrl(i.link) || i.link) === cleanUrl);
-      if (byUrl) return byUrl;
-    }
-    return null;
-  };
-
-  const memHit = matchInList(getCachedNews());
-  if (memHit) return memHit;
-
-  const diskHit = matchInList(await loadNewsCache());
-  if (diskHit) return diskHit;
-
-  return null;
 }
 
 /**
@@ -2712,7 +2669,7 @@ async function rememberNews(items: MpkNewsItem[], cityId: string): Promise<MpkNe
   return items;
 }
 
-export async function fetchDisruptionsFromWorker(
+async function fetchDisruptionsFromWorker(
   cityId: string,
   signal?: AbortSignal,
 ): Promise<MpkNewsItem[] | null> {
@@ -2763,8 +2720,7 @@ function hasRichDisruptions(items: MpkNewsItem[] | null | undefined): boolean {
 
 /** Bezpośrednie źródła miasta: RSS/JSON/HTML scrapery. null = brak feedu. */
 function fetchCityFeed(cityId: string, signal?: AbortSignal): Promise<MpkNewsItem[] | null> {
-  // W przeglądarce bezpośrednie RSS/HTML przewoźników są blokowane przez CORS;
-  // PWA korzysta z disruptions.json z workera (CORS *).
+  // CORS blokuje bezpośrednie pobieranie RSS i HTML przewoźników w przeglądarce.
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     return Promise.resolve(null);
   }
@@ -3257,84 +3213,15 @@ export async function markNewsSeen(items?: MpkNewsItem[]): Promise<void> {
   const cityId = activeCityId();
   const today = getTodayDateString();
   const now = Date.now();
-  inMemoryLastSeenDate = today;
-  inMemoryLastSeenTs = now;
-  inMemorySeenCity = cityId;
 
   const currentItems = items || (cachedNewsCity === cityId ? cachedNewsItems : null) || [];
   const urgentIds = currentItems
     .filter((i) => i.urgent && isToday(i.pubDate))
     .map((i) => i.id);
 
-  inMemorySeenUrgentIds = new Set(urgentIds);
-
   await Promise.all([
     kvSet(cityKey(KEY_NEWS_LAST_SEEN_DATE, cityId), today),
     kvSet(cityKey(KEY_NEWS_LAST_SEEN_TS, cityId), String(now)),
     kvSet(cityKey(KEY_NEWS_SEEN_URGENT_IDS, cityId), JSON.stringify(urgentIds)),
   ]);
-}
-
-/**
- * Sprawdza czy należy pokazać wykrzyknik przy dzwonku powiadomień.
- * Jeśli użytkownik wszedł już dzisiaj do sekcji aktualności i widział bieżące utrudnienia,
- * wykrzyknik nie jest pokazywany (znika).
- * Pojawia się ponownie tylko w nowym dniu lub gdy pojawi się nowy pilny komunikat
- * opublikowany po wizycie użytkownika.
- */
-export async function shouldShowNewsAlert(items: MpkNewsItem[]): Promise<boolean> {
-  const todayUrgent = items.filter((i) => i.urgent && isToday(i.pubDate));
-  if (todayUrgent.length === 0) return false;
-
-  const today = getTodayDateString();
-  const cityId = activeCityId();
-
-  // Sprawdź pamięć podręczną lub KV store
-  let lastSeenDate = inMemorySeenCity === cityId ? inMemoryLastSeenDate : null;
-  if (!lastSeenDate) {
-    lastSeenDate = await kvGet(cityKey(KEY_NEWS_LAST_SEEN_DATE, cityId));
-    if (inMemorySeenCity === cityId) inMemoryLastSeenDate = lastSeenDate;
-  }
-
-  // Jeśli użytkownik w ogóle nie wchodził dzisiaj w sekcję aktualności -> pokaż wykrzyknik
-  if (lastSeenDate !== today) {
-    return true;
-  }
-
-  // Użytkownik wszedł dzisiaj w tę sekcję. Sprawdź, czy są jakieś NOWE utrudnienia,
-  // których wcześniej nie widział.
-  let seenIds = inMemorySeenCity === cityId ? inMemorySeenUrgentIds : null;
-  if (!seenIds) {
-    const rawSeen = await kvGet(cityKey(KEY_NEWS_SEEN_URGENT_IDS, cityId));
-    if (rawSeen) {
-      try {
-        seenIds = new Set<string>(JSON.parse(rawSeen));
-      } catch {
-        seenIds = new Set<string>();
-      }
-    } else {
-      seenIds = new Set<string>();
-    }
-    if (inMemorySeenCity === cityId) inMemorySeenUrgentIds = seenIds;
-  }
-
-  let lastSeenTs = inMemorySeenCity === cityId ? inMemoryLastSeenTs : null;
-  if (lastSeenTs == null) {
-    const rawTs = await kvGet(cityKey(KEY_NEWS_LAST_SEEN_TS, cityId));
-    lastSeenTs = rawTs ? Number(rawTs) : 0;
-    if (inMemorySeenCity === cityId) inMemoryLastSeenTs = lastSeenTs;
-  }
-
-  // Czy pojawił się nowy komunikat, którego nie było na liście i ma pubDate po wizycie?
-  const hasUnseenNewUrgent = todayUrgent.some((item) => {
-    if (seenIds.has(item.id)) return false;
-    // Jeśli nie ma w seenIds, ale pubDate jest starszy niż wizyta (np. zmiana linku/ID lub brak pubDate),
-    // nie spamujemy wykrzyknikiem jeśli użytkownik był już dzisiaj.
-    if (item.pubDate != null && lastSeenTs > 0 && item.pubDate <= lastSeenTs + 60000) {
-      return false;
-    }
-    return true;
-  });
-
-  return hasUnseenNewUrgent;
 }

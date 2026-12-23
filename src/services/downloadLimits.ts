@@ -68,11 +68,6 @@ export async function markTimetableDownloaded(cityId?: string): Promise<void> {
   await setMeta(TIMETABLE_LAST_META, new Date().toISOString(), cityId);
 }
 
-/** Do UI: pełne dni w górę (1 = „jutro” / „1 dzień”). */
-export function remainingDays(retryAfterMs: number): number {
-  return Math.max(1, Math.ceil(retryAfterMs / (24 * 60 * 60 * 1000)));
-}
-
 /** Do UI: pełne godziny w górę. */
 export function remainingHours(retryAfterMs: number): number {
   return Math.max(1, Math.ceil(retryAfterMs / (60 * 60 * 1000)));

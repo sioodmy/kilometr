@@ -894,7 +894,7 @@ export function isTicketExpired(
 /**
  * Usuwa przedawnione bilety z bazy i dysku w operacji atomowej.
  */
-export async function cleanupExpiredTickets(
+async function cleanupExpiredTickets(
   retentionDays = DEFAULT_RETENTION_DAYS,
   now = Date.now(),
 ): Promise<number> {

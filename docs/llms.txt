@@ -7,7 +7,6 @@ Kilometr combines urban transit (buses, trams, trolleybuses, metro, cable cars) 
 ## Pages and App
 
 - [Landing Page](https://kilometr.app/): Overview, supported cities map, screenshots, and download links.
-- [Web PWA](https://web.kilometr.app/): Browser version of the Kilometr trip planner.
 - [iOS Installation Guide](https://kilometr.app/#ios): Instructions for sideloading the unsigned IPA via Sideloadly.
 - [Privacy Policy](https://kilometr.app/#polityka): Local data storage, optional location usage, and external service requests.
 
