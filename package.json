@@ -2,12 +2,10 @@
   "name": "kilometr",
   "version": "1.0.0",
   "license": "GPL-3.0-or-later",
-  "main": "expo-router/entry",
   "dependencies": {
     "@expo/vector-icons": "^15.1.1",
     "@gorhom/bottom-sheet": "^5.2.14",
     "@material/material-color-utilities": "^0.4.0",
-    "babel-preset-expo": "~57.0.16",
     "expo": "~57.0.31",
     "expo-clipboard": "~57.0.2",
     "expo-constants": "~57.0.22",
@@ -27,7 +25,6 @@
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-native": "0.86.3",
-    "react-native-bootsplash": "^7.3.5",
     "react-native-gesture-handler": "~2.32.0",
     "react-native-reanimated": "4.5.5",
     "react-native-safe-area-context": "~5.7.0",
@@ -63,11 +60,8 @@
     "check:android-permissions": "node scripts/check-android-permissions.mjs",
     "check:permission-gate": "node --test scripts/check-android-permissions.test.mjs",
     "check:sharing": "tsx scripts/check-sharing.ts",
-    "start": "expo start --web",
     "android": "npm --prefix KilometrNitro run android",
     "ios": "npm --prefix KilometrNitro run ios",
-    "web": "expo start --web",
-    "build:web": "expo export --platform web --output-dir dist && node scripts/postbuild-web.mjs",
     "server": "npm --prefix server start",
     "server:dev": "npm --prefix server run dev",
     "backend:dev": "bash backend/dev-local.sh",
@@ -120,7 +114,7 @@
     "test:unit": "tsx --require ./scripts/stub-expo.cjs --test test/*.test.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "format": "prettier --write \"src/**/*.{ts,tsx}\" \"app/**/*.{ts,tsx}\" \"scripts/**/*.ts\" \"server/src/**/*.ts\" \"server/scripts/**/*.ts\" \"cloudflare/src/**/*.ts\" \"cloudflare/scripts/**/*.mjs\" \"landing/src/**/*.{ts,tsx}\" \".github/scripts/**/*.mjs\" \"eslint.config.mjs\"",
+    "format": "prettier --write \"src/**/*.{ts,tsx}\" \"video/ui/screens/**/*.{ts,tsx}\" \"scripts/**/*.ts\" \"server/src/**/*.ts\" \"server/scripts/**/*.ts\" \"cloudflare/src/**/*.ts\" \"cloudflare/scripts/**/*.mjs\" \"landing/src/**/*.{ts,tsx}\" \".github/scripts/**/*.mjs\" \"eslint.config.mjs\"",
     "check:nav": "tsx scripts/check-nav.ts",
     "check:navigation-target": "tsx scripts/check-navigation-target.ts",
     "check:nav-map": "tsx --require ./scripts/stub-expo.cjs scripts/check-nav-map.ts",
@@ -155,14 +149,6 @@
     "video:render": "tsx video/scripts/render.ts"
   },
   "private": true,
-  "expo": {
-    "install": {
-      "exclude": [
-        "react-native-bootsplash",
-        "react-native-worklets"
-      ]
-    }
-  },
   "overrides": {
     "react-dom": "$react",
     "expo-application": "57.0.3",

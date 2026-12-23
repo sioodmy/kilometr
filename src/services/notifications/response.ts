@@ -15,7 +15,7 @@ const LINK_KEYS = [
   'sharedTrip',
 ];
 
-export interface TripResponse {
+interface TripResponse {
   /** Dane do nawigacji - null, gdy to nie powiadomienie podróży. */
   link: Record<string, string> | null;
   /** Użytkownik wcisnął „Zakończ śledzenie”. */

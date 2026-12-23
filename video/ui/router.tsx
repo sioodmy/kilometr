@@ -11,7 +11,6 @@ const noop = () => {};
 export const router = { push: noop, back: noop, replace: noop, navigate: noop, setParams: noop, canGoBack: () => true, dismiss: noop };
 export const useRouter = () => router;
 export const useLocalSearchParams = () => window.uiParams ?? {};
-export const useGlobalSearchParams = useLocalSearchParams;
 export const usePathname = () => '/';
 export const useSegments = () => [];
 export const useNavigation = () => ({ addListener: () => noop, setOptions: noop, getState: () => ({ routes: [] }) });

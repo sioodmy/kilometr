@@ -1,6 +1,6 @@
 # Kilometr na Nitro UI
 
-Android i iOS korzystają z Nitro UI 0.6.1. Web/PWA nadal buduje się przez Expo Web w katalogu głównym. `src/` i `modules/` zawierają współdzielony kod rozkładów, routingu, map, biletów, danych użytkownika oraz widgetów.
+Android i iOS korzystają z Nitro UI 0.6.1. `src/` i `modules/` zawierają współdzielony kod rozkładów, routingu, map, biletów, danych użytkownika oraz widgetów.
 
 ## Budowanie
 
@@ -15,6 +15,20 @@ W katalogu głównym uruchom `npm ci`, potem w `KilometrNitro/` uruchom `bun ins
 | GitHub `Build unsigned F-Droid APK` | Niepodpisany APK z platformową lokalizacją bez GMS. |
 
 Android obsługuje `arm64-v8a` i `x86_64`. Minimum to Android 8 (API 26). iOS wymaga 16.4 lub nowszego.
+
+## Symulator iOS
+
+Na Macu z Apple Silicon zainstaluj raz pełne [Xcode 27](https://developer.apple.com/xcode/resources/). W Terminalu przejdź do katalogu głównego repozytorium i uruchom:
+
+```sh
+./scripts/ios-simulator.sh
+```
+
+Skrypt dokończy konfigurację Xcode, pobierze środowisko iOS, jeśli go brakuje, i doinstaluje potrzebne narzędzia. Może poprosić o hasło administratora przy pierwszym uruchomieniu. Otworzy iPhone’a w symulatorze i uruchomi build Release Nitro UI z dołączonym kodem JS. Konto deweloperskie i certyfikat Apple są zbędne.
+
+Ścieżka do katalogu `.ios-simulator/logi.*` pojawi się w terminalu. Znajdziesz tam `build.log` (Xcode), `app.log` (wyjście aplikacji) i `system.log` (logi systemowe aplikacji i widgetów). Wciśnij Ctrl+C, żeby skończyć zbieranie logów. Skrypt zachowuje symulator i dane między uruchomieniami.
+
+Gotowy pakiet dla symulatora możesz uruchomić przez `./scripts/ios-simulator.sh --app /ścieżka/NitroUI.app`, także z katalogu `.ios-simulator/build/Build/Products/Release-iphonesimulator/` po pierwszej kompilacji. Pliki IPA z wydań są zbudowane dla fizycznego iPhone’a. Jeśli Xcode jest poza `/Applications/Xcode.app`, wskaż jego katalog `Contents/Developer` zmienną `DEVELOPER_DIR`. Konkretny iPhone z listy `xcrun simctl list devices available` wybierzesz zmienną `KILOMETR_SIM_UDID`.
 
 ## Podpis i wersje
 

@@ -1,4 +1,4 @@
-/* Tryb udostępnionego połączenia: 1:1 powierzchnia i tokeny M3 aplikacji/PWA */
+/* Tokeny M3 ekranu udostępnionego połączenia. */
 
 body.is-shared-view {
   background: #111414;
@@ -190,7 +190,7 @@ body.is-shared-view {
   }
 }
 
-/* ─── Układ kolumnowy (Mobile 1 kolumna, Desktop 2 kolumny jak PWA) ──────── */
+/* Układ kolumnowy. */
 
 .km-split-layout {
   display: grid;
@@ -221,7 +221,7 @@ body.is-shared-view {
   box-shadow: 0 1px 3px rgb(0 0 0 / 22%);
 }
 
-/* ─── Karta Hero (1:1 SharedJourneyHero.tsx) ─────────────────────────────── */
+/* Nagłówek podróży. */
 
 .km-hero-card {
   padding: 16px;
@@ -613,7 +613,7 @@ body.is-shared-view {
   color: var(--km-on-variant);
 }
 
-/* ─── Karta Mapy (1:1 SharedJourneyMapCard.tsx / RouteMapCard.tsx) ────────── */
+/* Karta mapy. */
 
 .km-map-card {
   padding: 14px;
@@ -1666,25 +1666,6 @@ body.is-shared-view {
   border-top: 1px solid var(--km-outline-variant);
 }
 
-.km-pwa-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 0 14px;
-  border-radius: 999px;
-  background: var(--km-surface-container);
-  border: 1px solid var(--km-outline-variant);
-  color: var(--km-primary);
-  font-size: 0.82rem;
-  font-weight: 700;
-  transition: background-color 0.14s ease;
-}
-
-.km-pwa-link:hover {
-  background: var(--km-surface-high);
-}
-
 .km-mini-footer {
   display: inline-flex;
   align-items: center;
@@ -1802,7 +1783,7 @@ body.is-shared-view {
   }
 }
 
-/* ─── Desktop Split (1024px+): układ 1:1 z app/shared.tsx (PWA) ──────────── */
+/* Dwie kolumny od 1024 px. */
 
 @media (min-width: 1024px) {
   .km-shared-shell {

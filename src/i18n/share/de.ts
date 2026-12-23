@@ -127,7 +127,6 @@ export const de: ShareStrings = {
   scheduledTime: (time) => `planmäßig ${time}`,
   typicalDelayNote: (min) => `Üblich ca. +${min} Min. um diese Zeit`,
   share: 'Teilen',
-  openInPwa: 'In Web-App öffnen',
   fullscreenMap: 'Vollbild',
   showWholeRoute: 'Gesamte Route',
   stageCounter: (current, total) => `Abschnitt ${current}/${total}`,

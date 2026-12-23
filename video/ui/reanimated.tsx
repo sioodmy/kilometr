@@ -26,6 +26,7 @@ export const Easing = {
   inOut: (f: Fn) => f,
 };
 export const ReduceMotion = { System: 'system', Always: 'always', Never: 'never' };
+export const Extrapolation = { CLAMP: 'clamp' };
 export const FadeIn = chain;
 export const FadeInDown = chain;
 export const FadeOut = chain;
@@ -52,6 +53,8 @@ export function useSharedValue<T>(initial: T): SharedValue<T> {
   return ref.current;
 }
 export const useAnimatedStyle = <T,>(fn: () => T) => fn();
+export const useAnimatedProps = <T,>(fn: () => T) => fn();
+export const useAnimatedScrollHandler = () => () => {};
 export const useDerivedValue = <T,>(fn: () => T): SharedValue<T> => ({ value: fn() });
 export const useAnimatedReaction = () => {};
 export const useReducedMotion = () => true;

@@ -10,7 +10,7 @@ import { useActiveCityId } from '../../src/services/cityStore';
 import { useCurrentLocation } from '../../src/services/currentLocation';
 import { isDisruptionActiveForMap } from '../../src/services/liveMapDisruptions';
 import { findAnchorForLocation } from '../../src/services/anchorService';
-import { checkTimetableForUpdates, ensureActiveCityTimetable, getDataStatus, importGtfsFromNetwork, subscribeDataStatus } from '../../src/services/dataManager';
+import { ensureActiveCityTimetable, getDataStatus, importGtfsFromNetwork, subscribeDataStatus } from '../../src/services/dataManager';
 import { consumePendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
 import { isDepartureAlarmSupported, useDepartureAlarm } from '../../src/services/departureAlarm';
 import { ensureNationalTimetable, nationalTimetableReady } from '../../src/services/nationalTimetable';
@@ -34,7 +34,6 @@ import { isOutsideServiceArea } from '../../src/services/serviceArea';
 import { useRoutingSettings, useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
 import { useRailLiveConnections } from '../../src/services/useRailLiveConnections';
 import { buildRoutesLink, mergeWidgetSnapshot } from '../../src/services/widgetSnapshot';
-import { deleteOfflineMap, downloadOfflineMap, getOfflineMapState } from '../../src/services/offlineMap';
 import { FavoritesService, LocationService, RoutingService, SearchService, isIntercityRouteQuery, rememberPlannedConnection, subscribeSavedRoutes } from '../../src/services/api';
 import type { SavedPlace, SavedRoute, SmartDestination } from '../../src/types/models';
 import type { BoardedTripOrigin, Connection, RouteQuery, Suggestion } from '../../src/types/models';
@@ -171,7 +170,7 @@ type SearchState = {
   status: 'loading' | 'ready' | 'failed';
 };
 
-export function LocationPicker({
+function LocationPicker({
   label, selected, onSelect, scope, cityId, autoFocus,
 }: {
   label: string;
@@ -809,68 +808,6 @@ function TimetableStatus() {
       detail={data.state === 'error' ? data.message : s.settings.dataEmpty}
       onPress={() => { void importGtfsFromNetwork().catch(() => undefined); }}
     />
-  );
-}
-
-export function Timetable() {
-  const s = useStrings();
-  const city = useActiveCityId();
-  return (
-    <Page>
-      <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>{s.settings.dataTitle(s.city.operator(city))}</Text>
-      <TimetableStatus />
-      <Action title={s.settings.downloadReady} onPress={() => { void checkTimetableForUpdates().catch(() => undefined); }} />
-      <RailDownload />
-      <OfflineMaps cityId={city} />
-    </Page>
-  );
-}
-
-function OfflineMaps({ cityId }: { cityId: CityId }) {
-  const s = useStrings();
-  const [state, setState] = useState<'missing' | 'ready' | 'invalid'>('missing');
-  const [progress, setProgress] = useState<number>();
-  const [failed, setFailed] = useState(false);
-  const [confirm, setConfirm] = useState(false);
-  const city = s.city.name(cityId);
-  useEffect(() => {
-    let active = true;
-    void getOfflineMapState(cityId).then((value) => { if (active) setState(value); });
-    return () => { active = false; };
-  }, [cityId]);
-  async function download() {
-    setFailed(false);
-    setProgress(0);
-    try {
-      const result = await downloadOfflineMap((event) => setProgress(event.progress), cityId);
-      setFailed(!result.ok);
-      setState(await getOfflineMapState(cityId));
-    } catch {
-      setFailed(true);
-    } finally {
-      setProgress(undefined);
-    }
-  }
-  return (
-    <View layout={{ gap: 8 }}>
-      <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>{s.settings.offlineMapTitle(city)}</Text>
-      {failed && <Caption text={s.map.offlineTitle} />}
-      {progress !== undefined ? (
-        <Caption text={s.settings.offlineMapDownloading(Math.round(progress * 100))} />
-      ) : state === 'ready' ? (
-        <>
-          <Caption text={s.settings.offlineMapReady(city)} />
-          <Action title={confirm ? s.settings.offlineMapDeleteTitle : s.settings.offlineMapDelete}
-            onPress={() => {
-              if (!confirm) setConfirm(true);
-              else void deleteOfflineMap(cityId).then(() => setState('missing')).catch(() => setFailed(true));
-            }} />
-          {confirm && <Action title={s.common.cancel} onPress={() => setConfirm(false)} />}
-        </>
-      ) : (
-        <Action title={s.settings.offlineMapDownload} onPress={() => { void download(); }} />
-      )}
-    </View>
   );
 }
 

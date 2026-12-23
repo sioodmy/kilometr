@@ -35,7 +35,7 @@ import { SwipeableLegCard } from './SwipeableLegCard';
 import type { LegSwapSlotState, SwapDirection } from '../hooks/useLegAlternatives';
 import { isRailOrNationalLeg } from '../services/routing/legAlternatives';
 import type { TransferProtectionState } from '../services/notifications/transferTypes';
-import { formatSlackLabel, transferTone } from './TransferProtectionCard';
+import { formatSlackLabel, transferTone } from '../services/notifications/transferPresentation';
 import { useRailAmenities } from './RailAmenities';
 import { StationAmenities } from './StationAmenities';
 import { shouldShowStationAmenities } from './stationAmenitiesGate';

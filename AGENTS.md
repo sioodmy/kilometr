@@ -15,11 +15,10 @@ Reguły są domyślne. Polecenie usera w wątku ma zawsze pierwszeństwo.
 ## 2. Projekt i architektura
 
 - **Kilometr**: planer podróży komunikacją miejską (132 miasta) i koleją w Polsce.
-- **Stack**: Expo / React Native (Android, iOS, Web PWA na `web.kilometr.app`), lokalny SQLite z GTFS, silnik routingu Range RAPTOR w Rust (`modules/kilometr-raptor`), MapLibre, Cloudflare Workers + R2 (`cloudflare/`), strona w `landing/` (budowana do `docs/`).
+- **Stack**: Nitro UI (Android i iOS), lokalny SQLite z GTFS, silnik routingu Range RAPTOR w Rust (`modules/kilometr-raptor`), MapLibre, Cloudflare Workers + R2 (`cloudflare/`), strona w `landing/` (budowana do `docs/`).
 - **Środowisko shell**: `node`, `npm`, `tsc` nie są w globalnym `PATH`. Każdą komendę uruchamiaj przez `nix develop .#ci -c '<cmd>'`.
 - **Nienaruszalne filary**: działanie offline, niski pobór baterii, szybkość na słabszych telefonach, zero zmyślonych danych.
 - **Prywatność**: nigdy nie umieszczaj w kodzie, testach ani zrzutach ekranu prywatnej lokalizacji usera. Na zrzutach ekranu z telefonu zawsze zamaskuj górny pasek statusu (powiadomienia, ikony systemowe) i ustaw godzinę `13:31`.
-- **Zrzuty ekranu UI na żywo**: aplikacja działa jako Web PWA (`npm run web` / `web.kilometr.app`). Gdy user prosi o pokazanie wyglądu ekranu lub elementu UI, użyj skilla `.agents/skills/pwa-screenshot/SKILL.md` i osadź zrzut w czacie.
 
 ## 3. Jak pracować (Oszczędność tokenów i czasu)
 
@@ -38,7 +37,6 @@ Reguły są domyślne. Polecenie usera w wątku ma zawsze pierwszeństwo.
   - Nie dodawaj nad nagłówkami sztucznych nadtytułów (`eyebrow` / `kicker` typu `NOWOŚĆ`, `FUNKCJA`, `01 // ROZKŁAD`), zbędnych pigułek (`Live GPS`), dekoracyjnych tagów ani opisów powtarzających to, co widać obok.
   - Na kartach i ekranach wyróżniaj tylko pierwszoplanową informację (np. godziny odjazdu/przyjazdu, numer linii). Akcje pomocnicze (np. `Wcześniejszy` / `Późniejszy`) muszą być wyraźnie podporządkowane wizualnie.
   - Kontrast tekstu: minimum WCAG AA (4.5:1 dla zwykłego tekstu, 3:1 dla dużego tekstu i obrysów kontrolek).
-  - Na Web/PWA i mobile pilnuj `visualViewport` przy otwartej klawiaturze, bezpiecznych stref (`safe-area-inset`) i braku poziomego scrolla. Na mobile wyłączaj ciężkie maski CSS (`mask-image`) na animowanych elementach (np. marquee), bo zrzucają animację z GPU.
 - **Zakaz myślników zdaniowych (Em Dash Ban)**:
   - NIGDY nie używaj znaku em dash (`U+2014`), spacjonowanej półpauzy (`U+2013`) ani łącznika ` - ` lub `--` do łączenia części zdania. Dotyczy to UI, i18n, landingu, README, opisów PR, commitów, komentarzy w kodzie i Twoich odpowiedzi na czacie.
   - Zamiast myślnika w zdaniu użyj kropki, przecinka, dwukropka albo nawiasu. Przed commitem sprawdź zmienione pliki pod kątem `U+2014`.
@@ -58,7 +56,7 @@ Reguły są domyślne. Polecenie usera w wątku ma zawsze pierwszeństwo.
 - **Przepływ gałęzi**: `feature/*` (lub `t3/*`, `fix/*`) -> `dev` -> `main` -> `nightly` -> `prod`. Wszystkie 4 główne gałęzie są chronione (zmiany wchodzą wyłącznie przez PR).
   - `dev`: gałąź integracyjna. Testowe APK buduje Azure Pipelines (wyzwalane komentarzem `build machen !!!` pod otwartym PR `dev -> main`).
   - `main`: trzyma otwarty PR `dev -> main` z listą kontrolną (`- [ ]`) zmian do przetestowania. Push na `main` publikuje landing na GitHub Pages (`docs/`).
-  - `nightly` i `prod`: uruchamiają buildy release APK/AAB/IPA na GitHub Actions oraz deploy Web PWA (`deploy-web.yml` idzie z `prod`). Nigdy nie merguj do `nightly` ani `prod` bez wyraźnego polecenia usera w bieżącym wątku.
+  - `nightly` i `prod`: uruchamiają buildy release APK/AAB/IPA na GitHub Actions. Nigdy nie merguj do `nightly` ani `prod` bez wyraźnego polecenia usera w bieżącym wątku.
 - **Format PR**:
   - Tytuł krótki, po polsku, mówi DLACZEGO (np. `fix(mapy): mapa nie znika po powrocie ze szczegółów`).
   - Opis: pierwsze zdanie opisuje problem, kolejne rozwiązanie. Na dole dopisz jedną linię z nazwą swojego modelu.

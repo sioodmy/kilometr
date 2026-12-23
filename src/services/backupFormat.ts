@@ -349,7 +349,7 @@ function readCitySection<T>(v: unknown, readItem: (item: unknown) => T | null): 
 
 // ─── Odczyt kopii ───────────────────────────────────────────────────────────
 
-export type BackupParseFailure = 'noFile' | 'unreadable' | 'notBackup' | 'schemaTooNew';
+type BackupParseFailure = 'noFile' | 'unreadable' | 'notBackup' | 'schemaTooNew';
 
 export type BackupParseResult =
   | { ok: true; envelope: BackupEnvelope; counts: BackupCounts; empty: boolean }

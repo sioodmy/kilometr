@@ -142,7 +142,7 @@ function stubModule(importer: string, module: string): string {
   return [`import stub from ${JSON.stringify(STUB)};`, 'export default stub;', ...[...names].map((n) => `export const ${n} = stub;`)].join('\n');
 }
 
-/** Bundle ekranów aplikacji (app/routes) dla react-native-web. */
+/** Bundle ekranów używanych w filmie. */
 function buildUi() {
   return build({
     entryPoints: [join(UI, 'main.tsx')],

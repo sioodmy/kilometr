@@ -5,6 +5,10 @@ export function getCachedNews(): MpkNewsItem[] | null {
   return [];
 }
 
+export function isCachedNewsFresh(): boolean {
+  return true;
+}
+
 export async function loadNewsCache(): Promise<MpkNewsItem[] | null> {
   return [];
 }

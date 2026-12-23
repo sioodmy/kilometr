@@ -37,7 +37,7 @@ import {
   checkTicketCompensation,
   isTransferProtectionSupported,
 } from '../services/notifications';
-import { transferNeedsAttention } from './TransferProtectionCard';
+import { transferNeedsAttention } from '../services/notifications/transferPresentation';
 import {
   getTrainLegSummary,
   hasTrainLegs,

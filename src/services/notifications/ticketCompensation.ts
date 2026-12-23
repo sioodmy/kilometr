@@ -1,4 +1,4 @@
-import { AppState, Platform } from 'react-native';
+import { Platform } from 'react-native';
 import { tr } from '../../i18n';
 import type { Connection, Leg } from '../../types/models';
 import { RoutingService } from '../api';
@@ -35,7 +35,6 @@ import { getNotificationPreferencesSync } from './preferences';
 // nie obietnica powiadomienia w tle.
 
 const STATE_KEY = 'kilometr.ticketCompensation.v1';
-const CHECK_INTERVAL_MS = 10 * 60_000;
 const STATE_MAX_AGE_MS = 30 * 24 * 3600_000;
 
 interface NotifiedCompensation {
@@ -45,22 +44,7 @@ interface NotifiedCompensation {
 }
 
 type CompensationState = Record<string, NotifiedCompensation>;
-
-let started = false;
 let running: Promise<void> | null = null;
-
-/** Uruchamia monitor raz na proces; kolejne wywołania są ignorowane. */
-export function startTicketCompensationMonitor(): void {
-  if (started) return;
-  started = true;
-  AppState.addEventListener('change', (state) => {
-    if (state === 'active') void checkTicketCompensation();
-  });
-  setInterval(() => {
-    void checkTicketCompensation();
-  }, CHECK_INTERVAL_MS);
-  void checkTicketCompensation();
-}
 
 /** Jednorazowe sprawdzenie; przydatne po dołączeniu biletu i w testach. */
 export function checkTicketCompensation(now = Date.now()): Promise<void> {

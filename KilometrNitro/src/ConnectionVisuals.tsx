@@ -428,7 +428,7 @@ export function DepartureCountdownPill({ leg, label, urgent, compact = false }: 
   );
 }
 
-export function DeparturePill({ previews, active, fallback = null, compact = false }: {
+function DeparturePill({ previews, active, fallback = null, compact = false }: {
   previews: readonly DeparturePreview[]; active: boolean; fallback?: ReactNode; compact?: boolean;
 }) {
   const next = useNextDeparture(previews, active);

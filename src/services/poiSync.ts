@@ -32,7 +32,7 @@ import {
 const CHECK_INTERVAL_MS = 7 * 24 * 3600 * 1000;
 const AUTO_RETRY_MS = 10 * 60 * 1000;
 
-export interface PoiDbManifest {
+interface PoiDbManifest {
   version: string;
   schemaVersion?: number;
   builtAt: string;

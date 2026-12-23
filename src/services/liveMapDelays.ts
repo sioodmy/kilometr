@@ -594,7 +594,7 @@ export function validateRoadGeometry(
   return true;
 }
 
-export function corridorGeometryCacheKey(
+function corridorGeometryCacheKey(
   waypointsLatLon: readonly [number, number][],
   mode: TransitLocalMode,
 ): string {
@@ -611,7 +611,7 @@ function setRoadCache(key: string, coords: [number, number][] | null): void {
 }
 
 /** Zwraca geometrię [lon, lat][] z pamięciowego cache albo undefined, jeśli jeszcze nie liczono. */
-export function getCachedRoadCorridorGeometry(
+function getCachedRoadCorridorGeometry(
   waypointsLatLon: readonly [number, number][],
   mode: TransitLocalMode,
 ): [number, number][] | null | undefined {

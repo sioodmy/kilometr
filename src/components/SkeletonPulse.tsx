@@ -194,30 +194,6 @@ export const SheetLoadingFallback = memo(function SheetLoadingFallback() {
   );
 });
 
-/** Lekki szkielet dla leniwie ładowanych kart sekcji (np. statystyki i diagnostyka). */
-export const CardSkeletonFallback = memo(function CardSkeletonFallback({
-  rows = 3,
-}: {
-  rows?: number;
-}) {
-  return (
-    <View style={styles.cardFallback}>
-      <SkeletonPulse style={styles.cardFallbackPulse}>
-        <SkeletonBone width="44%" height={18} radius={8} />
-        {Array.from({ length: rows }, (_, idx) => (
-          <SkeletonBone
-            key={idx}
-            width={idx % 2 === 0 ? '100%' : '76%'}
-            height={14}
-            radius={6}
-            tone="subtle"
-          />
-        ))}
-      </SkeletonPulse>
-    </View>
-  );
-});
-
 const styles = StyleSheet.create({
   staticPulse: {
     opacity: 0.72,

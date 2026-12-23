@@ -20,6 +20,10 @@ export interface TrainAlerts {
 
 export function resetNationalDisruptionsCache() {}
 
+export function getCachedAlertsForConnection(): TrainAlerts[] | null {
+  return null;
+}
+
 export async function alertsForConnection(connection: Connection): Promise<TrainAlerts[]> {
   const ride = connection.legs.find((l) => l.mode === 'train');
   if (!ride) return [];

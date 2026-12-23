@@ -119,14 +119,6 @@ async function isTilePackValid(uri: string): Promise<boolean> {
 
 const offlineStateCache = new Map<string, OfflineMapState>();
 
-/** Synchroniczny odczyt z pamięci, czy miasto ma gotową mapę offline (`null` = jeszcze niesprawdzone). */
-export function getCachedOfflineMapReady(cityId?: string): boolean | null {
-  if (Platform.OS === 'web') return false;
-  const id = getCity(cityId ?? getActiveCityIdSync()).id;
-  const cached = offlineStateCache.get(id);
-  return cached === undefined ? null : cached === 'ready';
-}
-
 /** Stan pakietu miasta: brak pliku, gotowy do mapy albo uszkodzony. */
 export async function getOfflineMapState(cityId?: string): Promise<OfflineMapState> {
   if (Platform.OS === 'web') return 'missing';
