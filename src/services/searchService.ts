@@ -3,7 +3,7 @@ import { normalizePolish } from '../gtfs/geo';
 import type { Suggestion } from '../types/models';
 import { cityStopId, matchCityStopQuery } from './cityRouteScope';
 import { getActiveCityIdSync } from './cityStore';
-import { hasOfflineAddressIndex, searchAddresses } from './addressIndex';
+import { hasOfflineAddressIndex, searchAddresses, withAddressWarmupYield } from './addressIndex';
 import { hasCityDb, hasNationalDb, searchNationalStations, searchStops } from './gtfsDatabase';
 import { searchNominatimDirect } from './nominatimDirect';
 import { addRecentSuggestion, loadRecent, loadSuggestions, saveSuggestions } from './offlineCache';
@@ -152,15 +152,18 @@ export const SearchService: ISearchService = {
       }
       cache.delete(key);
       ensurePoiIndex();
-      const stopsPromise = searchStops(q, 24).catch(() => []);
-      const poisPromise = searchPois(q, coords?.lat, coords?.lon, 16).catch(() => []);
+      // Przy zimnym indeksie adresowym (np. GZM 618k wierszy) dajemy pierwszeństwo
+      // przystankom, stacjom i POI, żeby ładowanie adresów nie blokowało ich w SQLite.
+      const stopsPromise = withAddressWarmupYield(searchStops(q, 24)).catch(() => []);
+      const poisPromise = withAddressWarmupYield(searchPois(q, coords?.lat, coords?.lon, 16)).catch(
+        () => [],
+      );
+      const stationsPromise = withAddressWarmupYield(
+        hasNationalDb()
+          .then((present) => (present ? searchNationalStations(persistedQuery, 8) : []))
+          .catch(() => [] as Awaited<ReturnType<typeof searchNationalStations>>),
+      );
       const addressesPromise = searchAddresses(q, coords?.lat, coords?.lon, 16).catch(() => []);
-      // Stacje kolejowe ogólnopolskie (dataset polska): tylko przy pobranej
-      // bazie; pomijamy stacje, które ma też baza miasta (np. Wrocław Główny
-      // we Wrocławiu), żeby dojazd liczył miejski silnik z KD.
-      const stationsPromise = hasNationalDb()
-        .then((present) => (present ? searchNationalStations(persistedQuery, 8) : []))
-        .catch(() => [] as Awaited<ReturnType<typeof searchNationalStations>>);
       const [history, offline] = await Promise.all([
         loadRecent(cityId),
         loadSuggestions(persistedQuery, cityId),
@@ -262,9 +265,17 @@ export const SearchService: ISearchService = {
             lon: hit.lon,
             weight: hit.weight,
           }));
+          if (!localBatchDone && hits.length && !completed && !ctrl.signal.aborted && cityId === getActiveCityIdSync()) {
+            earlyAddressPublish = true;
+            schedulePublish();
+          }
         }),
         stationsPromise.then((hits) => {
           stations = railwaySuggestions(hits);
+          if (!localBatchDone && hits.length && !completed && !ctrl.signal.aborted && cityId === getActiveCityIdSync()) {
+            earlyAddressPublish = true;
+            schedulePublish();
+          }
         }),
         poisPromise.then((hits) => {
           pois = hits;

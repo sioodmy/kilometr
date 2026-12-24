@@ -248,6 +248,7 @@ function dbHandle(db: SQLite.SQLiteDatabase, target?: string): GtfsDbHandle {
 function markDbClosed(db: SQLite.SQLiteDatabase): void {
   closedDbs.add(db);
   for (const handle of dbHandles.get(db) ?? []) {
+    stopSearchCache.delete(handle);
     const state = handleStates.get(handle);
     if (state) state.closed = true;
   }
@@ -1012,6 +1013,7 @@ export async function importStopTimesBatch(batch: GtfsStopTime[], cityId?: strin
 export async function clearGtfsTables(cityId?: string): Promise<void> {
   activeServicesCache = new WeakMap<GtfsDbHandle, Map<string, string[]>>();
   const db = await openGtfsDbHandle(cityId);
+  stopSearchCache.delete(db);
   await db.execAsync(
     `DELETE FROM stop_times; DELETE FROM trips; DELETE FROM stops; DELETE FROM routes; DELETE FROM calendar; DELETE FROM calendar_dates;
      DELETE FROM meta WHERE key IN ('${GTFS_IMPORT_COMPLETE_META}', 'gtfs_imported_at', 'timetable_version', 'gtfs_source', 'gtfs_legacy_for_remote');`,
@@ -1070,11 +1072,70 @@ export interface StopSearchHit {
   weight: number;
 }
 
+interface CachedStopRow {
+  stop_id: string;
+  code: string;
+  name: string;
+  norm: string;
+  lat: number;
+  lon: number;
+  weight: number;
+  request_boarding?: number;
+}
+
+const stopSearchCache = new WeakMap<GtfsDbHandle, Promise<CachedStopRow[]>>();
+
 /**
- * Wyszukiwanie przystanków: tani LIKE w SQLite zawęża kandydatów,
- * a ranking robi fuzzyMatch w JS (jak serwer). Znacząca różnica
- * w dopasowaniu tekstu wygrywa, w przeciwnym razie popularność
- * przystanku (waga = liczba odjazdów).
+ * Ładuje unikalne przystanki raz na otwarcie bazy, posortowane malejąco po wadze.
+ * Dla GZM (~7k słupków) eliminuje pełne skany SQLite `LIKE '%...%'` przy każdym znaku
+ * oraz losowe obcinanie `LIMIT 120` bez `ORDER BY weight DESC`.
+ */
+function loadStopSearchCache(db: GtfsDbHandle): Promise<CachedStopRow[]> {
+  const existing = stopSearchCache.get(db);
+  if (existing) return existing;
+  const promise = db
+    .getAllAsync<CachedStopRow>(
+      'SELECT stop_id, code, name, norm, lat, lon, weight, request_boarding FROM stops ORDER BY weight DESC',
+    )
+    .then((rows) => {
+      if (!rows.length) {
+        // Nie cachujemy pustej bazy w trakcie importu.
+        stopSearchCache.delete(db);
+        return [];
+      }
+      const seen = new Set<string>();
+      const unique: CachedStopRow[] = [];
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        if (isFareBoundary(r.name) || seen.has(r.name)) continue;
+        seen.add(r.name);
+        const norm = r.norm ? r.norm : normalizePolish(r.name);
+        unique.push({
+          stop_id: r.stop_id,
+          code: r.code,
+          name: r.name,
+          norm,
+          lat: r.lat,
+          lon: r.lon,
+          weight: r.weight ?? 0,
+          request_boarding: r.request_boarding,
+        });
+      }
+      return unique;
+    })
+    .catch((err) => {
+      stopSearchCache.delete(db);
+      throw err;
+    });
+  stopSearchCache.set(db, promise);
+  return promise;
+}
+
+/**
+ * Wyszukiwanie przystanków: filtr po znormalizowanej nazwie w pamięci
+ * (bez pełnego skanu SQLite i blokady za ładowaniem adresów GZM), ranking
+ * robi fuzzyMatch w JS/Rust. Znacząca różnica w dopasowaniu tekstu wygrywa,
+ * w przeciwnym razie popularność przystanku (waga = liczba odjazdów).
  */
 export async function searchStops(query: string, limit = 8, cityId?: string): Promise<StopSearchHit[]> {
   const q = query.trim().toLowerCase();
@@ -1082,31 +1143,40 @@ export async function searchStops(query: string, limit = 8, cityId?: string): Pr
   const tokens = normalizePolish(q).split(/[\s,./()\\-]+/).filter(Boolean);
   if (!tokens.length) return [];
 
-  // Prefiltr SQL jest tańszy niż fuzzy na całej tabeli, ale nie może gubić
-  // skrótów: "PL. GRUNWALDZKI" nie zawiera "plac grun", więc każde słowo
-  // dopasowujemy osobno (AND) z wariantami synonimów (OR), np. plac/pl.
-  const clauses: string[] = [];
-  const params: string[] = [];
-  for (const token of tokens) {
+  // Prefiltr zachowuje skróty: "PL. GRUNWALDZKI" nie zawiera "plac grun",
+  // więc każde słowo dopasowujemy osobno (AND) z wariantami synonimów (OR).
+  const tokenVariants = tokens.map((token) => {
     const variants = expandTokenSynonyms(token).filter((v) => v.length >= 2);
-    const list = variants.length ? variants : [token];
-    clauses.push(`(${list.map(() => 'norm LIKE ?').join(' OR ')})`);
-    for (const v of list) params.push(`%${v.replace(/[%_]/g, '')}%`);
-  }
+    return variants.length ? variants : [token];
+  });
 
   const db = await (cityId ? openGtfsDbHandle(cityId) : liveHandle());
-  const rows = await db.getAllAsync<{ stop_id: string; code: string; name: string; lat: number; lon: number;
-    weight: number; request_boarding?: number }>(
-    `SELECT * FROM stops WHERE ${clauses.join(' AND ')} LIMIT 120`,
-    ...params,
-  );
-  const seen = new Set<string>();
-  const uniqueRows = rows.filter((r) => {
-    if (isFareBoundary(r.name)) return false;
-    if (seen.has(r.name)) return false;
-    seen.add(r.name);
-    return true;
-  });
+  const catalog = await loadStopSearchCache(db);
+  const uniqueRows: CachedStopRow[] = [];
+  for (let i = 0; i < catalog.length; i++) {
+    const row = catalog[i];
+    const norm = row.norm;
+    let ok = true;
+    for (let t = 0; t < tokenVariants.length; t++) {
+      const variants = tokenVariants[t];
+      let matched = false;
+      for (let v = 0; v < variants.length; v++) {
+        if (norm.includes(variants[v])) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) {
+      uniqueRows.push(row);
+      if (uniqueRows.length >= 120) break;
+    }
+  }
+  if (!uniqueRows.length) return [];
   const platformBases = numberedStopBases(uniqueRows.map((r) => r.name));
   const matches = fuzzyMatchBatch(q, uniqueRows.map((r) => r.name));
   const scored: StopSearchHit[] = [];
@@ -1162,12 +1232,14 @@ export async function searchStops(query: string, limit = 8, cityId?: string): Pr
 export async function computeStopWeights(cityId?: string): Promise<number> {
   try {
     const db = await openGtfsDbHandle(cityId);
+    stopSearchCache.delete(db);
     await db.execAsync(`
       UPDATE stops SET weight = 0;
       UPDATE stops SET weight = agg.c
         FROM (SELECT stop_id, COUNT(*) AS c FROM stop_times GROUP BY stop_id) AS agg
         WHERE agg.stop_id = stops.stop_id;
     `);
+    stopSearchCache.delete(db);
     const row = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM stops WHERE weight > 0');
     return row?.n ?? 0;
   } catch (err) {

@@ -162,10 +162,10 @@ async function openRawPoiDb(name: string): Promise<SQLite.SQLiteDatabase> {
   const p = (async () => {
     const db = await SQLite.openDatabaseAsync(name);
     const nativePragmas =
-      Platform.OS === 'web' ? '' : 'PRAGMA journal_mode = WAL; PRAGMA mmap_size = 33554432;';
+      Platform.OS === 'web' ? '' : 'PRAGMA journal_mode = WAL; PRAGMA mmap_size = 67108864;';
     await db.execAsync(`
       ${nativePragmas}
-      PRAGMA cache_size = -8000;
+      PRAGMA cache_size = -16000;
       PRAGMA temp_store = MEMORY;
       PRAGMA busy_timeout = 10000;
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
@@ -379,9 +379,11 @@ export async function queryRichPoiCandidates(
   const db = await getPoiDbHandle(cityId);
 
   // Dla pojedynczego lub wielu tokenów budujemy zapytanie z podzapytań INTERSECT (bez FTS5).
+  // Sortowanie od najdłuższego tokenu przyspiesza przecięcie w dużych miastach (np. GZM).
+  const orderedTokens = [...tokens].sort((a, b) => b.length - a.length).slice(0, 4);
   const subQueries: string[] = [];
   const params: (string | number)[] = [];
-  for (const tok of tokens.slice(0, 4)) {
+  for (const tok of orderedTokens) {
     const variants = expandTokenSynonyms(tok).filter((v) => v.length >= 2);
     const list = variants.length ? variants.slice(0, 3) : [tok];
     if (list.length === 1) {
@@ -407,7 +409,7 @@ export async function queryRichPoiCandidates(
   );
 
   // Złożona nazwa wpisana jednym ciągiem lub bez spacji (np. "galeriadominikanska").
-  if (rows.length < 5 && tokens.length > 1) {
+  if (rows.length === 0 && tokens.length > 1) {
     const joined = tokens.join('');
     if (joined.length >= 4) {
       const extra = await db.getAllAsync<RichPoiRow>(
@@ -430,9 +432,10 @@ export async function queryRichPoiCandidates(
     }
   }
 
-  // Fallback na literówki: zawężenie po pierwszych 2 znakach głównego tokenu.
-  if (rows.length < 5) {
-    const longest = [...tokens].sort((a, b) => b.length - a.length)[0];
+  // Fallback na literówki uruchamiamy dopiero przy braku dokładnych trafień:
+  // w GZM 2-znakowy prefiks (`LIMIT 400` + JOIN + sort) jest bardzo kosztowny.
+  if (rows.length === 0) {
+    const longest = orderedTokens[0];
     if (longest && longest.length >= 4) {
       const p2 = longest.slice(0, 2);
       const fuzzyPool = await db.getAllAsync<RichPoiRow>(
