@@ -281,6 +281,7 @@ test('SearchService.search: zwraca kolejność przystanki i stacje, potem adresy
       if (request === './addressIndex') {
         return {
           hasOfflineAddressIndex: () => true,
+          withAddressWarmupYield: <T>(task: Promise<T>) => task,
           searchAddresses: async () => [
             {
               id: 'osm-legnicka',

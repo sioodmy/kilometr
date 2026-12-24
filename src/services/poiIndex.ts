@@ -111,26 +111,25 @@ export async function searchPois(
     const rich = await queryRichPoiCandidates(normQ, cityId, Math.max(60, limit * 5)).catch(
       () => [] as RichPoiRow[],
     );
-    if (rich.length) {
-      const matches = fuzzyMatchBatch(
-        normQ,
-        rich.map((row) => row.name),
-      );
-      const scored = scoreRichRowsBatch(rich, normQ, matches, hasPos, userLat, userLon);
-      scored.sort((a, b) => b.score - a.score || b.row.rank - a.row.rank);
-      return scored.slice(0, limit).map(({ row, distM }) => ({
-        id: `poi-db-${row.id}`,
-        title: row.name,
-        address: row.address,
-        kind: 'place' as const,
-        category: row.category,
-        aliases: buildAliases(row),
-        weight: Math.round(row.rank * 1.2),
-        lat: row.lat,
-        lon: row.lon,
-        distanceM: distM,
-      }));
-    }
+    if (!rich.length) return [];
+    const matches = fuzzyMatchBatch(
+      normQ,
+      rich.map((row) => row.name),
+    );
+    const scored = scoreRichRowsBatch(rich, normQ, matches, hasPos, userLat, userLon);
+    scored.sort((a, b) => b.score - a.score || b.row.rank - a.row.rank);
+    return scored.slice(0, limit).map(({ row, distM }) => ({
+      id: `poi-db-${row.id}`,
+      title: row.name,
+      address: row.address,
+      kind: 'place' as const,
+      category: row.category,
+      aliases: buildAliases(row),
+      weight: Math.round(row.rank * 1.2),
+      lat: row.lat,
+      lon: row.lon,
+      distanceM: distM,
+    }));
   }
 
   const candidates = await findPoiCandidates(normQ).catch(() => [] as PoiRow[]);
