@@ -659,6 +659,178 @@ function normalizePolish(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l').replace(/Ł/g, 'l').trim();
 }
 
+function csvEscapeField(value) {
+  const s = value == null ? '' : String(value);
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function csvLineFromRecord(header, record) {
+  return header.map((h) => csvEscapeField(record[h] ?? '')).join(',');
+}
+
+function readGtfsTable(dir, file) {
+  let content;
+  try {
+    content = readFileSync(join(dir, file), 'utf8');
+  } catch {
+    return null;
+  }
+  const header = splitHeader(content).header.map((h) => h.trim());
+  const rows = [];
+  eachRow(content, (cols, idx) => {
+    const row = {};
+    for (const h of header) row[h] = cols[idx[h]] ?? '';
+    rows.push(row);
+  });
+  return { header, rows };
+}
+
+function readGtfsHeader(filePath) {
+  try {
+    return splitHeader(readFileSync(filePath, 'utf8')).header.map((h) => h.trim());
+  } catch {
+    return null;
+  }
+}
+
+function appendGtfsLines(dir, file, lines) {
+  if (lines.length === 0) return;
+  const filePath = join(dir, file);
+  let content = '';
+  try {
+    content = readFileSync(filePath, 'utf8');
+  } catch {}
+  if (content.length > 0 && !content.endsWith('\n')) content += '\n';
+  writeFileSync(filePath, content + lines.join('\n') + '\n', 'utf8');
+}
+
+/**
+ * Wrocławski feed MPK potrafi w nowszej paczce zgubić cały tryb (np. tramwaje)
+ * dla jednego service_id, choć poprzednia paczka go miała. Dokładamy wtedy
+ * brakujące kursy z poprzedniego feedu pod tym samym service_id (daty nadal
+ * wyznacza nowy calendar), żeby dzień nie został z samymi autobusami.
+ */
+export function repairMissingModesFromPrevious(primaryDir, previousDir, { log, warn } = {}) {
+  const empty = { services: [], trips: 0, stopTimes: 0, routes: 0, stops: 0 };
+  const pRoutes = readGtfsTable(primaryDir, 'routes.txt');
+  const pTrips = readGtfsTable(primaryDir, 'trips.txt');
+  const prevRoutes = readGtfsTable(previousDir, 'routes.txt');
+  const prevTrips = readGtfsTable(previousDir, 'trips.txt');
+  if (!pRoutes || !pTrips || !prevRoutes || !prevTrips) return empty;
+
+  const routeTypes = (routes) => new Map(routes.rows.map((r) => [r.route_id.trim(), Number(r.route_type) || 0]));
+  const pRouteType = routeTypes(pRoutes);
+  const prevRouteType = routeTypes(prevRoutes);
+  const typesByService = (trips, routeType) => {
+    const map = new Map();
+    for (const t of trips.rows) {
+      const sid = t.service_id.trim();
+      const type = routeType.get(t.route_id.trim());
+      if (!sid || type === undefined) continue;
+      let set = map.get(sid);
+      if (!set) {
+        set = new Set();
+        map.set(sid, set);
+      }
+      set.add(type);
+    }
+    return map;
+  };
+  const pTypes = typesByService(pTrips, pRouteType);
+  const prevTypes = typesByService(prevTrips, prevRouteType);
+  const pGlobalTypes = new Set(pRouteType.values());
+  const missing = new Map();
+  for (const [sid, prevSet] of prevTypes) {
+    const curSet = pTypes.get(sid);
+    if (!curSet) continue;
+    const miss = [...prevSet].filter((t) => !curSet.has(t) && pGlobalTypes.has(t));
+    if (miss.length > 0) missing.set(sid, new Set(miss));
+  }
+  if (missing.size === 0) return empty;
+
+  const borrowed = [];
+  const tripIdMap = new Map();
+  for (const t of prevTrips.rows) {
+    const sid = t.service_id.trim();
+    const miss = missing.get(sid);
+    if (!miss) continue;
+    const type = prevRouteType.get(t.route_id.trim());
+    if (type === undefined || !miss.has(type)) continue;
+    const oldId = t.trip_id.trim();
+    if (!oldId) continue;
+    const newId = `PREVFIX:${oldId}`;
+    tripIdMap.set(oldId, newId);
+    borrowed.push({ ...t, trip_id: newId });
+  }
+  if (tripIdMap.size === 0) return empty;
+
+  const prevStTxt = (() => {
+    try {
+      return readFileSync(join(previousDir, 'stop_times.txt'), 'utf8');
+    } catch {
+      return null;
+    }
+  })();
+  const pStHeader = readGtfsHeader(join(primaryDir, 'stop_times.txt'));
+  if (!prevStTxt || !pStHeader) return empty;
+
+  const stopTimeLines = [];
+  const usedStopIds = new Set();
+  eachRow(prevStTxt, (cols, idx) => {
+    const oldId = (cols[idx.trip_id] || '').trim();
+    const newId = tripIdMap.get(oldId);
+    if (!newId) return;
+    const rec = {};
+    for (const h of pStHeader) rec[h] = h === 'trip_id' ? newId : (cols[idx[h]] ?? '');
+    stopTimeLines.push(csvLineFromRecord(pStHeader, rec));
+    const stopId = (cols[idx.stop_id] || '').trim();
+    if (stopId) usedStopIds.add(stopId);
+  });
+  if (stopTimeLines.length === 0) return empty;
+
+  const pRouteIds = new Set(pRouteType.keys());
+  const prevRouteById = new Map(prevRoutes.rows.map((r) => [r.route_id.trim(), r]));
+  const routeLines = [];
+  for (const t of borrowed) {
+    const rid = t.route_id.trim();
+    if (pRouteIds.has(rid)) continue;
+    pRouteIds.add(rid);
+    const route = prevRouteById.get(rid);
+    if (route) routeLines.push(csvLineFromRecord(pRoutes.header, route));
+    else warn?.(`brak trasy ${rid} w poprzednim feedzie MPK`);
+  }
+
+  const pStops = readGtfsTable(primaryDir, 'stops.txt');
+  const prevStops = readGtfsTable(previousDir, 'stops.txt');
+  const pStopIds = new Set((pStops?.rows || []).map((s) => s.stop_id.trim()));
+  const prevStopById = new Map((prevStops?.rows || []).map((s) => [s.stop_id.trim(), s]));
+  const stopLines = [];
+  if (pStops) {
+    for (const id of usedStopIds) {
+      if (pStopIds.has(id)) continue;
+      const stop = prevStopById.get(id);
+      if (stop) stopLines.push(csvLineFromRecord(pStops.header, stop));
+      else warn?.(`brak przystanku ${id} w poprzednim feedzie MPK`);
+    }
+  }
+
+  const tripLines = borrowed.map((t) => csvLineFromRecord(pTrips.header, t));
+  appendGtfsLines(primaryDir, 'routes.txt', routeLines);
+  appendGtfsLines(primaryDir, 'stops.txt', stopLines);
+  appendGtfsLines(primaryDir, 'trips.txt', tripLines);
+  appendGtfsLines(primaryDir, 'stop_times.txt', stopTimeLines);
+
+  const services = [...missing.entries()].map(([sid, types]) => `${sid}:${[...types].join('+')}`);
+  log?.(`MPK: uzupełniono ${tripLines.length} kursów z poprzedniego feedu (${services.join(', ')})`);
+  return {
+    services,
+    trips: tripLines.length,
+    stopTimes: stopTimeLines.length,
+    routes: routeLines.length,
+    stops: stopLines.length,
+  };
+}
+
 /** 'WROCŁAW GŁÓWNY' → 'Wrocław Główny' (PDP zwraca nazwy caps-lockiem). */
 function titleCasePl(s) {
   return String(s || '').toLowerCase().replace(/(^|[\s\-/()])([a-ząćęłńóśźż])/g, (m, pre, ch) => pre + ch.toUpperCase());
@@ -963,6 +1135,7 @@ export function selectMpkFeeds(cands, nowMs = Date.now()) {
     .filter((c) => c.eff && c.effectiveDate > todayStr)
     .sort((a, b) => a.eff - b.eff || (b.id || 0) - (a.id || 0));
   const primary = inForce[0] ?? earliestFuture[0] ?? withDate[0];
+  const previous = inForce.find((c) => c.eff < primary.eff) ?? null;
   const seenDates = new Set([primary.effectiveDate]);
   const upcoming = withDate
     .filter((c) => c.eff && primary.eff && c.eff > primary.eff && c.eff <= maxUpcomingMs)
@@ -972,7 +1145,7 @@ export function selectMpkFeeds(cands, nowMs = Date.now()) {
       seenDates.add(c.effectiveDate);
       return true;
     });
-  return { ...primary, upcoming };
+  return { ...primary, upcoming, previous };
 }
 
 async function discoverMpk() {
@@ -1017,7 +1190,7 @@ async function discoverMpk() {
   } catch (e) {
     warn('MPK discovery failed, fallback:', String(e));
   }
-  return { id: 136, url: MPK_FALLBACK_URL, filename: '', effectiveDate: 'unknown', upcoming: [] };
+  return { id: 136, url: MPK_FALLBACK_URL, filename: '', effectiveDate: 'unknown', upcoming: [], previous: null };
 }
 
 /**
@@ -2604,6 +2777,8 @@ async function main() {
       mpk.filename || mpk.url,
       '| effective:',
       mpk.effectiveDate,
+      '| previous:',
+      mpk.previous?.effectiveDate || 'brak',
       upcomingDates.length ? `| upcoming: ${upcomingDates.join(', ')}` : '',
     );
     if (PDP_API_KEY) {
@@ -2869,10 +3044,13 @@ async function main() {
       }
     }
     const mpkUpcoming = (mpk?.upcoming || []).map((u) => u.effectiveDate);
+    const mpkPreviousId = mpk?.previous?.id ?? null;
     const remoteUpcoming = Array.isArray(remote.sources.mpk?.upcomingDates) ? remote.sources.mpk.upcomingDates : [];
+    const remotePreviousId = remote.sources.mpk?.previousId ?? null;
     if (CITY === 'wroclaw'
       && remote.sources.mpk?.effectiveDate === mpk.effectiveDate
       && JSON.stringify(remoteUpcoming) === JSON.stringify(mpkUpcoming)
+      && remotePreviousId === mpkPreviousId
       && (remote.sources.kd?.schedulesVersion || 'none') === kdVersion) {
       // Gdy KD jest wymagane, skip tylko jeśli zdalna baza faktycznie je ma.
       // Inaczej wymuszamy przebudowę (stary manifest mógł być MPK-only/mock).
@@ -2954,6 +3132,31 @@ async function main() {
       warn(`unzip dla ${src.label} zwrócił błąd (kontynuuję, zweryfikuję pliki):`, String((e && e.message) || e).slice(0, 160));
     }
     txtDirs.push({ dir: txtDir, prefix: src.prefix, label: src.label });
+  }
+  // Poprzednia paczka MPK (jeszcze w mocy sprzed primary) służy wyłącznie
+  // jako łatka: jeśli nowa zgubiła cały tryb dla któregoś service_id,
+  // dokładamy te kursy przed importem (patrz repairMissingModesFromPrevious).
+  if (CITY === 'wroclaw' && mpk?.previous?.url) {
+    try {
+      log(`pobieranie poprzedniego MPK${mpk.previous.filename ? ` (${mpk.previous.filename})` : ''}…`);
+      const prevZipPath = join(work, 'gtfs-prev.zip');
+      const prevFeed = await fetchFeed({ url: mpk.previous.url, headers: MPK_UA });
+      writeFileSync(prevZipPath, prevFeed.buf);
+      const prevDir = join(work, 'gtfs-prev');
+      mkdirSync(prevDir, { recursive: true });
+      try {
+        execFileSync('unzip', ['-o', '-j', prevZipPath, ...NEEDED, '-d', prevDir], { stdio: 'pipe' });
+      } catch (e) {
+        if (e && (e.code === 'ENOENT' || /not found/i.test(String(e.message || '')))) {
+          rmSync(work, { recursive: true, force: true });
+          throw new Error('Brak programu `unzip` w PATH (linux/macos: standard; Windows: Git Bash/WSL).');
+        }
+        warn('unzip poprzedniego MPK zwrócił błąd (kontynuuję, zweryfikuję pliki):', String((e && e.message) || e).slice(0, 160));
+      }
+      repairMissingModesFromPrevious(txtDirs[0].dir, prevDir, { log, warn });
+    } catch (e) {
+      warn('nie udało się doładować poprzedniego MPK:', String(e));
+    }
   }
   const readers = txtDirs.map(({ dir }) => (n) => {
     try { return readFileSync(join(dir, n), 'utf8'); } catch { return null; }
@@ -4769,6 +4972,8 @@ async function main() {
           mpk: {
             kind: 'gtfs-zip', catalogueUrl: MPK_CATALOGUE, downloadUrl: mpk.url,
             filename: mpk.filename || null, effectiveDate: mpk.effectiveDate,
+            previousId: mpk.previous?.id ?? null,
+            previousEffectiveDate: mpk.previous?.effectiveDate ?? null,
             upcomingDates: (mpk.upcoming || []).map((u) => u.effectiveDate),
             stops: counts.stops - counts.kdStations, routes: counts.routes - counts.kdRoutes,
             trips: counts.trips - counts.kdTrips, stopTimes: counts.stopTimes - counts.kdStopTimes,
