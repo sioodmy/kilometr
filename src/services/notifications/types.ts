@@ -77,6 +77,14 @@ export interface TripProgress {
 
   /** Opóźnienie w minutach (+ = spóźniony). */
   delayMin: number;
+  /** Opóźnienie zgłoszone przez feed przewoźnika (PKP / GTFS-RT). */
+  reportedDelayMin?: number | null;
+  /** Opóźnienie zmierzone z GPS telefonu pasażera. */
+  gpsDelayMin?: number | null;
+  /** Źródło głównej wartości delayMin. */
+  delaySource?: 'gps' | 'feed' | null;
+  /** true, gdy rozkładowy przyjazd minął, ale GPS wskazuje, że pociąg jest daleko od celu. */
+  arrivalDeferredByGps?: boolean;
   /** Czy mamy realne dane o pojeździe (GPS + dopasowanie do rozkładu). */
   live: boolean;
   /** Czy pozycję pojazdu udało się ustalić (nie tylko estymacja czasowa). */

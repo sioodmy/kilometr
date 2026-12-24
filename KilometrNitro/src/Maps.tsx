@@ -544,9 +544,19 @@ function RouteMapSurface({
             <Text fontSize={15} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>
               {formatStopTitle(connection.toTitle)}
             </Text>
-            <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>
-              {ready ? `${connection.departAt} → ${connection.arriveAt} · ${s.common.durMin(connection.durationMin)}` : s.map.assembling}
-            </Text>
+            {ready ? (
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>{connection.departAt}</Text>
+                <Icon name="arrow-forward" size={12} color={scheme.onSurfaceVariant} />
+                <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }}>
+                  {`${connection.arriveAt} · ${s.common.durMin(connection.durationMin)}`}
+                </Text>
+              </View>
+            ) : (
+              <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>
+                {s.map.assembling}
+              </Text>
+            )}
           </View>
         </View>
         {ready && (

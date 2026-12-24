@@ -2307,6 +2307,11 @@ export const en: Strings = {
     transfers: (n: number) => `${n} ${n === 1 ? 'change' : 'changes'}`,
     newDeparture: (at: string) => `new departure ${at}`,
     delayTitle: (line: string, eta: string) => `Delayed • ${line} • ${eta}`,
+    delayAlertTitle: (line: string, min: number) =>
+      `${line ? `${line} • ` : ''}delayed +${Math.round(min)} min`,
+    delayAlertArrival: (stop: string, at: string) => `Arrival ${stop}: ${at}`,
+    delaySourceGps: (min: number) => `GPS ${min > 0 ? `+${Math.round(min)}` : Math.round(min)} min`,
+    delaySourcePkp: (min: number) => `PKP ${min > 0 ? `+${Math.round(min)}` : Math.round(min)} min`,
     compensationTitle: 'Train delay compensation',
     compensationBody: (train: string, thresholdMin: number, percent: number) =>
       `${train ? `Train ${train}` : 'The train'} was more than ${thresholdMin} minutes late. You can claim a ${percent}% refund of the ticket price.`,

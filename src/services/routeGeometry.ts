@@ -15,7 +15,8 @@
 import { OSRM_BASE_URL } from '../config';
 import { routeFootLocal, routeTransitLocal } from './footRouter';
 import { kvGet, kvSet } from './storage';
-import { getLineColors, mapLineColor } from './lineIdentity';
+import { mapLineColor, resolveLineBadgeIdentity } from './lineIdentity';
+import { inferRailAgency, railBadgeLine } from './railIdentity';
 import { shortDistanceMeters, timeStringToSeconds } from '../gtfs/geo';
 import { putCacheRecord, selectEvictions, type GeometryCacheRecord } from './geometryEviction';
 import type { Connection, Leg } from '../types/models';
@@ -123,10 +124,15 @@ function legStops(leg: Leg): MapStop[] {
 }
 
 function legToMapLeg(leg: Leg): MapLeg {
-  const { bg } =
-    leg.mode === 'bike' && leg.bikeSystemColor
-      ? { bg: leg.bikeSystemColor }
-      : getLineColors(leg.line, leg.mode);
+  const identity = resolveLineBadgeIdentity({
+    mode: leg.mode,
+    line: railBadgeLine(leg),
+    cityId: leg.cityId,
+    compact: true,
+    railColorOverride: leg.railColor,
+    bikeColorOverride: leg.bikeSystemColor,
+    railAgencyOverride: inferRailAgency(leg, leg.cityId),
+  });
   const stops = legStops(leg);
   return {
     id: leg.id,
@@ -134,7 +140,11 @@ function legToMapLeg(leg: Leg): MapLeg {
     mode: leg.mode,
     line: leg.line,
     direction: leg.direction,
-    color: leg.mode === 'walk' ? '#BFC9C5' : mapLineColor(bg),
+    color: leg.mode === 'walk' ? '#BFC9C5' : mapLineColor(identity.bg),
+    badgeBg: leg.mode === 'walk' ? undefined : identity.bg,
+    badgeFg: leg.mode === 'walk' ? undefined : identity.fg,
+    badgeLine: leg.mode === 'walk' ? undefined : identity.normalizedLine,
+    railAgency: identity.railAgency,
     fromStop: leg.fromStop,
     toStop: leg.toStop,
     departAt: leg.departAt,

@@ -2829,6 +2829,11 @@ export const uk: Strings = {
       isOne(n) ? '1 пересадка' : isFew(n) ? `${n} пересадки` : `${n} пересадок`,
     newDeparture: (at: string) => `новий рейс о ${at}`,
     delayTitle: (line: string, eta: string) => `Затримка • ${line} • ${eta}`,
+    delayAlertTitle: (line: string, min: number) =>
+      `${line ? `${line} • ` : ''}затримка +${Math.round(min)} хв`,
+    delayAlertArrival: (stop: string, at: string) => `Прибуття ${stop}: ${at}`,
+    delaySourceGps: (min: number) => `GPS ${min > 0 ? `+${Math.round(min)}` : Math.round(min)} хв`,
+    delaySourcePkp: (min: number) => `PKP ${min > 0 ? `+${Math.round(min)}` : Math.round(min)} хв`,
     compensationTitle: 'Компенсація за затримку потяга',
     compensationBody: (train: string, thresholdMin: number, percent: number) =>
       `${train ? `Потяг ${train}` : 'Потяг'} запізнився більш ніж на ${thresholdMin} хвилин. Ти можеш подати заявку на повернення ${percent}% вартості квитка.`,
