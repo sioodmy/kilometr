@@ -188,11 +188,19 @@ export function LineTimetable() {
             style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
             <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <StopCode primary label={t.yourTrip} />
-              <Text fontSize={12} fontWeight="bold" color={scheme.onSurface}>{params.leg.departAt} → {params.leg.arriveAt}</Text>
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                <Text fontSize={12} fontWeight="bold" color={scheme.onSurface}>{params.leg.departAt}</Text>
+                <Icon name="arrow-forward" size={12} color={scheme.onSurface} />
+                <Text fontSize={12} fontWeight="bold" color={scheme.onSurface}>{params.leg.arriveAt}</Text>
+              </View>
             </View>
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text fontSize={12} fontWeight="semibold" layout={{ flexShrink: 1 }} numberOfLines={2} color={scheme.onSurface}>
-                {params.leg.fromStop} → {params.leg.toStop}
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Text fontSize={12} fontWeight="semibold" layout={{ flexShrink: 1, minWidth: 0 }} numberOfLines={1} color={scheme.onSurface}>
+                {params.leg.fromStop}
+              </Text>
+              <Icon name="arrow-forward" size={12} color={scheme.onSurface} />
+              <Text fontSize={12} fontWeight="semibold" layout={{ flexShrink: 1, minWidth: 0 }} numberOfLines={1} color={scheme.onSurface}>
+                {params.leg.toStop}
               </Text>
               {boarding >= 0 && <Icon name="chevron-right" size={16} />}
             </View>

@@ -4,9 +4,24 @@ import { getLineColors, inferTransitMode } from '../lineIdentity';
 import { clamp01, formatClock, parseClock, toAbsoluteMs } from './format';
 import type { TripPhase, TripProgress } from './types';
 import { isFareBoundary } from '../../gtfs/fareBoundary';
+import { distanceMeters } from '../../gtfs/geo';
 import { sharedTimeMs } from '../../sharing/progress';
+import { clockFromMs } from './format';
 
 const DAY = 86400;
+/** Pociąg dalej niż 1,2 km od stacji końcowej nie mógł jeszcze dojechać na miejsce. */
+const TRAIN_ARRIVAL_RADIUS_M = 1200;
+const MAX_ARRIVAL_HOLD_MS = 3 * 60 * 60 * 1000;
+const MAX_ARRIVAL_FIX_AGE_MS = 120_000;
+const MAX_ARRIVAL_FIX_ACCURACY_M = 150;
+const TRAIN_FALLBACK_SPEED_MPS = 22;
+
+export interface TripProgressLocation {
+  lat: number;
+  lon: number;
+  accuracy: number | null;
+  timestamp: number;
+}
 
 export interface TripProgressInput {
   /** Ustaw, żeby dać odcinkom poprawne daty po północy. */
@@ -15,6 +30,14 @@ export interface TripProgressInput {
   vehicle?: VehiclePosition | null;
   /** Tempo chodzenia - do estymacji dojścia do przystanku. */
   walkSpeedMps?: number;
+  /** Pozycja GPS telefonu pasażera, blokuje przedwczesne "Jesteś na miejscu" w pociągu. */
+  userLocation?: TripProgressLocation | null;
+  /** Opóźnienie zgłoszone przez feed przewoźnika (minuty). */
+  reportedDelayMin?: number | null;
+  /** Opóźnienie zmierzone z GPS telefonu (minuty). */
+  gpsDelayMin?: number | null;
+  /** Źródło głównej wartości delayMin. */
+  delaySource?: 'gps' | 'feed' | null;
 }
 
 interface LegClock {
@@ -218,29 +241,77 @@ export function computeTripProgress(conn: Connection, input: TripProgressInput =
   // Godzina przyjazdu bierzemy z ostatniego odcinka (ma poprawkę na północ);
   // fallback na durationMin, gdy rozkład nie miał sekwencji odcinków.
   const lastLegArriveMs = legArriveMs.length > 0 ? legArriveMs[legArriveMs.length - 1] : null;
-  const arriveAtMs =
+  const baseArriveAtMs =
     lastLegArriveMs != null && lastLegArriveMs > departAtMs
       ? lastLegArriveMs
       : departAtMs + conn.durationMin * 60 * 1000;
 
-  const active = findActiveLeg(legs, legDepartMs, legArriveMs, nowMs);
-  const arrived = nowMs >= arriveAtMs;
+  let lastTransitIndex = -1;
+  for (let i = legs.length - 1; i >= 0; i--) {
+    if (legs[i].mode !== 'walk') {
+      lastTransitIndex = i;
+      break;
+    }
+  }
+  const lastTransitLeg = lastTransitIndex >= 0 ? legs[lastTransitIndex] : null;
+  let arrivalDeferredByGps = false;
+  let arriveAtMs = baseArriveAtMs;
+
+  if (
+    nowMs >= baseArriveAtMs &&
+    nowMs - baseArriveAtMs < MAX_ARRIVAL_HOLD_MS &&
+    lastTransitLeg?.mode === 'train' &&
+    lastTransitLeg.toLat != null &&
+    lastTransitLeg.toLon != null &&
+    input.userLocation
+  ) {
+    const loc = input.userLocation;
+    const fixAge = nowMs - loc.timestamp;
+    const fixFresh = fixAge >= -5_000 && fixAge <= MAX_ARRIVAL_FIX_AGE_MS;
+    const fixAccurate = loc.accuracy == null || loc.accuracy <= MAX_ARRIVAL_FIX_ACCURACY_M;
+    if (fixFresh && fixAccurate) {
+      const distM = distanceMeters(loc.lat, loc.lon, lastTransitLeg.toLat, lastTransitLeg.toLon);
+      if (distM > TRAIN_ARRIVAL_RADIUS_M) {
+        arrivalDeferredByGps = true;
+        const etaExtraMs = Math.max(120_000, Math.round((distM / TRAIN_FALLBACK_SPEED_MPS) * 1000));
+        arriveAtMs = Math.max(baseArriveAtMs, nowMs + etaExtraMs);
+      }
+    }
+  }
+
+  const rawActive = findActiveLeg(legs, legDepartMs, legArriveMs, nowMs);
+  const active =
+    arrivalDeferredByGps && lastTransitLeg && lastTransitIndex >= 0
+      ? {
+          leg: lastTransitLeg,
+          index: lastTransitIndex,
+          departMs: legDepartMs[lastTransitIndex],
+          arriveMs: arriveAtMs,
+        }
+      : rawActive;
+  const arrived = !arrivalDeferredByGps && nowMs >= arriveAtMs;
 
   const nextTransitIndex = nextTransitLegIndex(legs, legDepartMs, nowMs);
   const nextTransit = legs.findIndex((l, i) => l.mode !== 'walk' && legDepartMs[i] > nowMs);
-  const phase = resolvePhase({
-    arrived,
-    nowMs,
-    active,
-    boardIndex,
-    legs,
-    nextTransit,
-    approachEndMs: legArriveMs[boardIndex - 1] ?? 0,
-  });
+  const phase = arrivalDeferredByGps
+    ? 'riding'
+    : resolvePhase({
+        arrived,
+        nowMs,
+        active,
+        boardIndex,
+        legs,
+        nextTransit,
+        approachEndMs: legArriveMs[boardIndex - 1] ?? 0,
+      });
 
   // ─── Postęp całej podróży ────────────────────────────────────────────────
   const totalMs = Math.max(1, arriveAtMs - departAtMs);
-  const progress = arrived ? 1 : clamp01((nowMs - departAtMs) / totalMs);
+  const progress = arrived
+    ? 1
+    : arrivalDeferredByGps
+      ? Math.min(0.99, clamp01((nowMs - departAtMs) / totalMs))
+      : clamp01((nowMs - departAtMs) / totalMs);
 
   // ─── Bieżący odcinek i jego postęp ───────────────────────────────────────
   const activeTransit = active && active.leg.mode !== 'walk' ? active : null;
@@ -323,7 +394,9 @@ export function computeTripProgress(conn: Connection, input: TripProgressInput =
     approachProgress,
     departInSec: (departAtMs - nowMs) / 1000,
     departAt: conn.departAt || formatClock(clock.departSec[boardIndex] ?? 0),
-    arriveAt: conn.arriveAt || formatClock(clock.arriveSec[legArriveMs.length - 1] ?? 0),
+    arriveAt: arrivalDeferredByGps
+      ? clockFromMs(arriveAtMs)
+      : conn.arriveAt || formatClock(clock.arriveSec[legArriveMs.length - 1] ?? 0),
     departAtMs,
     arriveAtMs,
     etaMin: (arriveAtMs - nowMs) / 60000,
@@ -342,6 +415,10 @@ export function computeTripProgress(conn: Connection, input: TripProgressInput =
     nextStopInMin,
     stopsLeft,
     delayMin: conn.delayMin,
+    reportedDelayMin: input.reportedDelayMin ?? null,
+    gpsDelayMin: input.gpsDelayMin ?? null,
+    delaySource: input.delaySource ?? null,
+    arrivalDeferredByGps,
     live: conn.live,
     vehicleTracked: vp.tracked,
     vehicleLabel: vp.label,

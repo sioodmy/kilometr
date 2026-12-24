@@ -63,6 +63,25 @@ export interface TripCopy {
  * zostało. Nigdzie nie ma czasu względnego („za 4 min”), bo zamarzałby po
  * zamknięciu aplikacji.
  */
+function formatDelayLabel(p: TripProgress, n: Strings['notification']): string {
+  const gps = p.gpsDelayMin != null && Number.isFinite(p.gpsDelayMin) ? Math.round(p.gpsDelayMin) : null;
+  const pkp =
+    p.reportedDelayMin != null && Number.isFinite(p.reportedDelayMin)
+      ? Math.round(p.reportedDelayMin)
+      : null;
+  if (p.lineMode === 'train' && gps != null && pkp != null && (Math.abs(gps) >= 2 || Math.abs(pkp) >= 2)) {
+    if (Math.abs(gps - pkp) >= 1) return `${n.delaySourceGps(gps)} · ${n.delaySourcePkp(pkp)}`;
+    return n.delaySourceGps(gps);
+  }
+  if (p.lineMode === 'train' && p.delaySource === 'gps' && gps != null && Math.abs(gps) >= 2) {
+    return n.delaySourceGps(gps);
+  }
+  if (p.lineMode === 'train' && p.delaySource === 'feed' && pkp != null && Math.abs(pkp) >= 2) {
+    return n.delaySourcePkp(pkp);
+  }
+  return p.delayMin >= 2 ? n.delayLate(p.delayMin) : p.delayMin <= -2 ? n.delayEarly(p.delayMin) : '';
+}
+
 export function buildPhaseCopy(
   p: TripProgress,
   conn: Connection,
@@ -96,8 +115,7 @@ export function buildPhaseCopy(
         : n.stops(p.stopsLeft)
       : '';
   const transfers = p.transfers > 0 ? n.transfers(p.transfers) : '';
-  const delay =
-    p.delayMin >= 2 ? n.delayLate(p.delayMin) : p.delayMin <= -2 ? n.delayEarly(p.delayMin) : '';
+  const delay = formatDelayLabel(p, n);
   const position =
     p.vehicleTracked && p.vehicleLabel
       ? p.vehicleLabel
@@ -236,7 +254,7 @@ export function buildTripCopy(
     // „na miejscu 14:25" w trzech miejscach wygląda jak błąd.
     body: join(
       platformText(p, n),
-      p.delayMin >= 2 ? n.delayLate(p.delayMin) : '',
+      formatDelayLabel(p, n),
       p.vehicleLabel ?? '',
     ),
   };
@@ -381,7 +399,11 @@ export function buildLivePlan(
     countdownAtMs,
     countdownDown,
     delayMin: Math.round(p.delayMin),
-    stopAfterMs: options.stopAfterMs ?? endAtMs + ARRIVED_LINGER_MS,
+    stopAfterMs:
+      options.stopAfterMs ??
+      (p.arrivalDeferredByGps
+        ? Math.max(endAtMs, p.computedAt + 10 * 60_000) + ARRIVED_LINGER_MS
+        : endAtMs + ARRIVED_LINGER_MS),
     segments: buildSegments(timeline, startAtMs, endAtMs),
     states: buildStates(p, conn, s, shared),
     alightAlertsEnabled: !shared && (options.alightAlertsEnabled ?? true),

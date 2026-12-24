@@ -513,11 +513,27 @@ function NoticeCorridor({ from, to, skipped, via, replacement }: {
   const endpoints = [from, to].filter((stop): stop is string => Boolean(stop)).map(formatStopTitle);
   return (
     <>
-      {endpoints.length > 0 && <Text fontSize={14} lineHeight={21} fontWeight="semibold"
-        color={scheme.onSurface}>{endpoints.join(' → ')}</Text>}
-      {!!via?.length && <Text fontSize={13.5} lineHeight={20} color={scheme.onSurfaceVariant}>
-        {`${s.detail.viaLabel} · ${via.map(formatStopTitle).join(' → ')}`}
-      </Text>}
+      {endpoints.length > 0 && (
+        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+          {endpoints.map((stop, idx) => (
+            <View key={`${stop}-${idx}`} layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {idx > 0 && <Icon name="arrow-forward" size={14} color={scheme.onSurface} />}
+              <Text fontSize={14} lineHeight={21} fontWeight="semibold" color={scheme.onSurface}>{stop}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+      {!!via?.length && (
+        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+          <Text fontSize={13.5} lineHeight={20} color={scheme.onSurfaceVariant}>{`${s.detail.viaLabel} ·`}</Text>
+          {via.map(formatStopTitle).map((stop, idx) => (
+            <View key={`${stop}-${idx}`} layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {idx > 0 && <Icon name="arrow-forward" size={13} color={scheme.onSurfaceVariant} />}
+              <Text fontSize={13.5} lineHeight={20} color={scheme.onSurfaceVariant}>{stop}</Text>
+            </View>
+          ))}
+        </View>
+      )}
       {!!skipped?.length && <Text fontSize={13.5} lineHeight={20} color={scheme.onSurfaceVariant}>
         {`${s.detail.omittedLabel} · ${skipped.map(formatStopTitle).join(', ')}`}
       </Text>}

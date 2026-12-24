@@ -56,9 +56,12 @@ export function approachingVehicle(
   return {
     vehicleId: v.vehicleId,
     legId: leg.id,
-    line: leg.line || v.line,
+    line: leg.badgeLine || leg.line || v.line,
     mode: leg.mode,
     color: leg.color,
+    badgeBg: leg.badgeBg,
+    badgeFg: leg.badgeFg,
+    railAgency: leg.railAgency,
     lat: v.lat,
     lon: v.lon,
     heading: v.bearing ?? pos.segmentBearingDeg,

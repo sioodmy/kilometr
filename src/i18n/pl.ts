@@ -2810,6 +2810,11 @@ export const pl = {
       n === 1 ? '1 przesiadka' : isFew(n) ? `${n} przesiadki` : `${n} przesiadek`,
     newDeparture: (at: string) => `nowy odjazd ${at}`,
     delayTitle: (line: string, eta: string) => `Opóźnienie • ${line} • ${eta}`,
+    delayAlertTitle: (line: string, min: number) =>
+      `${line ? `${line} • ` : ''}opóźnienie +${Math.round(min)} min`,
+    delayAlertArrival: (stop: string, at: string) => `Przyjazd ${stop}: ${at}`,
+    delaySourceGps: (min: number) => `GPS ${min > 0 ? `+${Math.round(min)}` : Math.round(min)} min`,
+    delaySourcePkp: (min: number) => `PKP ${min > 0 ? `+${Math.round(min)}` : Math.round(min)} min`,
     // Zwrot przysługuje za opóźnienie na końcu podróży, nie za jego wzrost.
     compensationTitle: 'Rekompensata za opóźnienie pociągu',
     compensationBody: (train: string, thresholdMin: number, percent: number) =>

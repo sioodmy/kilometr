@@ -2325,6 +2325,11 @@ export const de: Strings = {
     transfers: (n: number) => `${n} ${n === 1 ? 'Umstieg' : 'Umstiege'}`,
     newDeparture: (at: string) => `neue Abfahrt ${at}`,
     delayTitle: (line: string, eta: string) => `Verspätung • ${line} • ${eta}`,
+    delayAlertTitle: (line: string, min: number) =>
+      `${line ? `${line} • ` : ''}Verspätung +${Math.round(min)} Min.`,
+    delayAlertArrival: (stop: string, at: string) => `Ankunft ${stop}: ${at}`,
+    delaySourceGps: (min: number) => `GPS ${min > 0 ? `+${Math.round(min)}` : Math.round(min)} Min.`,
+    delaySourcePkp: (min: number) => `PKP ${min > 0 ? `+${Math.round(min)}` : Math.round(min)} Min.`,
     compensationTitle: 'Erstattung bei Zugverspätung',
     compensationBody: (train: string, thresholdMin: number, percent: number) =>
       `${train ? `Zug ${train} war` : 'Der Zug war'} über ${thresholdMin} Minuten verspätet. Du kannst eine Erstattung von ${percent} % des Fahrpreises beantragen.`,

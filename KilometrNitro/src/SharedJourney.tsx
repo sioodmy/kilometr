@@ -93,9 +93,15 @@ export function SharedJourney() {
         ) : null}
       </View>
       <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <Text fontSize={28} lineHeight={32} fontWeight="bold" color={scheme.onSurface}>
-          {`${connection.departAt} → ${connection.arriveAt}`}
-        </Text>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Text fontSize={28} lineHeight={32} fontWeight="bold" color={scheme.onSurface}>
+            {connection.departAt}
+          </Text>
+          <Icon name="arrow-forward" size={20} color={scheme.primary} />
+          <Text fontSize={28} lineHeight={32} fontWeight="bold" color={scheme.onSurface}>
+            {connection.arriveAt}
+          </Text>
+        </View>
         <View layout={{ paddingHorizontal: 10, paddingVertical: 4 }}
           style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
           <Text fontSize={13} fontWeight="bold" color={scheme.onSurface}>
@@ -103,9 +109,15 @@ export function SharedJourney() {
           </Text>
         </View>
       </View>
-      <Text fontSize={13} numberOfLines={1} color={scheme.onSurfaceVariant}>
-        {`${formatStopTitle(connection.fromTitle)} → ${formatStopTitle(connection.toTitle)}`}
-      </Text>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <Text fontSize={13} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
+          {formatStopTitle(connection.fromTitle)}
+        </Text>
+        <Icon name="arrow-forward" size={14} color={scheme.onSurfaceVariant} />
+        <Text fontSize={13} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
+          {formatStopTitle(connection.toTitle)}
+        </Text>
+      </View>
       <View layout={{ height: 6, overflow: 'hidden' }}
         style={{ background: scheme.surfaceContainerHighest, cornerRadius: 3 }}>
         <View layout={{ height: 6, width: `${Math.round(progress * 100)}%` }}

@@ -80,9 +80,14 @@ const BOARDING_GRACE_SEC = 240;
 /** Zapis stanu i widgetu najwyżej raz na 30 s, i tylko gdy plan się zmienił. */
 const WRITE_THROTTLE_MS = 30_000;
 
+/** Ile po utracie fixa GPS w pociągu trzymamy ostatnie opóźnienie z telefonu (np. tunel). */
+const ONBOARD_DELAY_HOLD_MS = 5 * 60_000;
+
 let tracked: TrackedTrip | null = null;
 let progress: TripProgress | null = null;
-let lastDelayMin = 0;
+let maxAlertedDelayMin = 0;
+let lastDelayAlertAt = 0;
+let lastOnboardDelay: { legId: string; delaySec: number; measuredAtMs: number } | null = null;
 let arrivedAt = 0;
 /**
  * Po odjeździe przestajemy przeliczać plan. Śledzony jest już konkretny kurs:
@@ -332,10 +337,19 @@ async function refresh(): Promise<void> {
       if (run !== generation) return;
     }
 
+    const currentFix = latestOnboardFix();
     const savedProgress = computeTripProgress(tracked?.connection ?? before.connection, {
       now: new Date(before.startedAt),
+      userLocation: currentFix,
     });
-    if (!before.protectionEnabled && Date.now() >= savedProgress.arriveAtMs + ARRIVED_LINGER_MS) {
+    const liveProgress = computeTripProgress(tracked?.connection ?? before.connection, {
+      userLocation: currentFix,
+    });
+    if (
+      !before.protectionEnabled &&
+      !liveProgress.arrivalDeferredByGps &&
+      Date.now() >= Math.max(savedProgress.arriveAtMs, liveProgress.arriveAtMs) + ARRIVED_LINGER_MS
+    ) {
       await stopTrackingNow();
       return;
     }
@@ -397,24 +411,62 @@ async function refresh(): Promise<void> {
     let conn = trip.connection;
 
     const walkSpeedMps = profileWalkSpeedMps(getSettingsSync().walkPace);
-    let base = computeTripProgress(conn, { walkSpeedMps });
+    const nowMs = Date.now();
+    const userFix = latestOnboardFix();
+    let base = computeTripProgress(conn, { walkSpeedMps, userLocation: userFix });
+
+    // Zachowujemy opóźnienie zgłoszone przez feed (PKP / GTFS-RT) osobno od GPS z telefonu.
+    const rawReportedDelaySec = base.leg?.tripId ? (tripDelays.get(base.leg.tripId) ?? null) : null;
+    const reportedDelayMin =
+      rawReportedDelaySec != null && Number.isFinite(rawReportedDelaySec)
+        ? Math.round(rawReportedDelaySec / 60)
+        : null;
 
     // GPS pasażera: feed PKP potrafi pokazać pociąg na stacji początkowej
     // długie minuty po odjeździe, a telefon zawsze wie, gdzie jesteśmy.
-    // Opóźnienie z przejazdu stacji wchodzi do planu jak opóźnienie z feedu.
+    // Opóźnienie z przejazdu stacji i osi toru wchodzi do planu jako główne źródło.
     const onboardEstimate = observeOnboard(base);
     publishOnboardEstimate(onboardEstimate);
-    if (onboardEstimate?.delaySec != null && base.leg?.tripId) {
+    if (onboardEstimate?.delaySec != null && base.leg?.id) {
+      lastOnboardDelay = {
+        legId: base.leg.id,
+        delaySec: onboardEstimate.delaySec,
+        measuredAtMs: onboardEstimate.measuredAtMs,
+      };
+    }
+    const heldGpsDelaySec =
+      onboardEstimate?.delaySec != null
+        ? onboardEstimate.delaySec
+        : base.leg?.mode === 'train' &&
+            lastOnboardDelay &&
+            lastOnboardDelay.legId === base.leg.id &&
+            nowMs - lastOnboardDelay.measuredAtMs <= ONBOARD_DELAY_HOLD_MS
+          ? lastOnboardDelay.delaySec
+          : null;
+    const gpsDelayMin =
+      heldGpsDelaySec != null && Number.isFinite(heldGpsDelaySec)
+        ? Math.round(heldGpsDelaySec / 60)
+        : null;
+    const delaySource: 'gps' | 'feed' | null =
+      gpsDelayMin != null ? 'gps' : reportedDelayMin != null ? 'feed' : null;
+
+    if (heldGpsDelaySec != null && base.leg?.tripId) {
       const withGps = new Map(tripDelays);
       const withGpsArrival = new Map(tripArrivalDelays);
-      withGps.set(base.leg.tripId, Math.round(onboardEstimate.delaySec));
-      withGpsArrival.set(base.leg.tripId, Math.round(onboardEstimate.delaySec));
+      withGps.set(base.leg.tripId, Math.round(heldGpsDelaySec));
+      withGpsArrival.set(base.leg.tripId, Math.round(heldGpsDelaySec));
       const updated = applyLiveDelays([conn], withGps, withGpsArrival)[0] ?? conn;
       if (updated !== conn) {
         conn = updated;
         setTracked({ ...trip, connection: updated });
         trip = tracked;
-        base = computeTripProgress(updated, { walkSpeedMps });
+        base = computeTripProgress(updated, {
+          walkSpeedMps,
+          userLocation: userFix,
+          reportedDelayMin,
+          gpsDelayMin,
+          delaySource,
+        });
       }
     }
 
@@ -422,24 +474,35 @@ async function refresh(): Promise<void> {
     const vehicle = trip.sharedJourney
       ? sharedVehicle(conn, liveTracker.snapshot())?.vehicle
       : (gpsVehicle ?? vehicleForTrip(base));
-    // Drugi przelot z pojazdem: GPS potrafi wskazać przystanek dokładniej
+    // Drugi przelot z pojazdem i źródłami opóźnień: GPS potrafi wskazać przystanek dokładniej
     // niż interpolacja po czasie, a wynik różni się w tym, ile zostało.
-    const p = vehicle ? computeTripProgress(conn, { vehicle, walkSpeedMps }) : base;
+    const p = computeTripProgress(conn, {
+      ...(vehicle ? { vehicle } : {}),
+      walkSpeedMps,
+      userLocation: userFix,
+      reportedDelayMin,
+      gpsDelayMin,
+      delaySource,
+    });
     setProgress(p);
     if (!planLocked && p.phase !== 'walking' && p.phase !== 'waiting') {
       planLocked = true;
     }
 
-    // Opóźnienie urosło od poprzedniego ticka -> obudź użytkownika.
-    if (prefs.disruptionAlertsEnabled && shouldAlertDelay(lastDelayMin, p.delayMin)) {
+    // Alert o opóźnieniu ma wysoki próg i cooldown względem najwyższego już
+    // zgłoszonego opóźnienia: chwilowa utrata GPS lub wahania feedu nie spamują.
+    if (
+      prefs.disruptionAlertsEnabled &&
+      shouldAlertDelay(maxAlertedDelayMin, p.delayMin, {
+        lastAlertAtMs: lastDelayAlertAt,
+        nowMs,
+        riding: p.phase === 'riding',
+      })
+    ) {
+      maxAlertedDelayMin = p.delayMin;
+      lastDelayAlertAt = nowMs;
       void sendDisruptionAlert(p, trip, prefs);
     }
-    // Zanik danych live zeruje opóźnienie, ale to nie poprawa: bez tego to samo
-    // opóźnienie po powrocie danych alarmowało drugi raz.
-    const measured = conn.legs.some(
-      (l) => l.mode !== 'walk' && (l.live || l.delayConfidence === 'estimated'),
-    );
-    if (measured || p.delayMin > lastDelayMin) lastDelayMin = p.delayMin;
 
     await presentTrip(trip, p, prefs);
     // Jak wyżej: stop w trakcie publikacji nie może pozwolić na dalsze alerty.
@@ -456,6 +519,7 @@ async function refresh(): Promise<void> {
     const arrivalAt = Math.max(p.arriveAtMs, trip.transfer?.arrivalAtMs ?? p.arriveAtMs);
     if (
       p.phase === 'arrived' &&
+      !p.arrivalDeferredByGps &&
       Date.now() >= arrivalAt &&
       (!trip.protectionEnabled || trip.transfer?.status === 'complete')
     ) {
@@ -551,7 +615,9 @@ async function startTrackingNow(trip: TrackedTrip): Promise<void> {
   });
   arrivedAt = 0;
   planLocked = !!trip.sharedJourney || protectionEnabled || trip.transfer?.status === 'changed';
-  lastDelayMin = trip.connection.delayMin;
+  maxAlertedDelayMin = Math.max(0, trip.connection.delayMin);
+  lastDelayAlertAt = 0;
+  lastOnboardDelay = null;
   setProgress(initial);
   notify();
   rescheduleTicker();
@@ -815,7 +881,9 @@ async function updateTrackedConnectionNow(
   });
   planLocked = true;
   arrivedAt = 0;
-  lastDelayMin = connection.delayMin;
+  maxAlertedDelayMin = Math.max(0, connection.delayMin);
+  lastDelayAlertAt = 0;
+  lastOnboardDelay = null;
   setProgress(nextProgress);
   notify();
   rescheduleTicker();
@@ -962,7 +1030,9 @@ async function stopTrackingNow(): Promise<void> {
   setProgress(null);
   arrivedAt = 0;
   planLocked = false;
-  lastDelayMin = 0;
+  maxAlertedDelayMin = 0;
+  lastDelayAlertAt = 0;
+  lastOnboardDelay = null;
   lastPersistAt = 0;
   lastPersistSig = '';
   lastWidgetAt = 0;
@@ -1044,7 +1114,9 @@ export async function restoreTrackedTrip(
     generation++;
     // Jak w startTracking: bez pinu opóźnienia gasną po zablokowaniu ekranu,
     // a bez ostatniego opóźnienia ten sam alert o spóźnieniu dzwoni drugi raz.
-    lastDelayMin = parsed.connection.delayMin;
+    maxAlertedDelayMin = Math.max(0, parsed.connection.delayMin);
+    lastDelayAlertAt = 0;
+    lastOnboardDelay = null;
     liveTracker.pin(true);
     subscribeOnboardFixes();
     await loadNotificationPreferences();
