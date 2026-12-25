@@ -4,14 +4,17 @@ const RAIL_QUERY_MAGIC = 0x5241494c; // "RAIL"
 const TRAM_QUERY_MAGIC = 0x5452414d; // "TRAM"
 const SUBW_QUERY_MAGIC = 0x53554257; // "SUBW"
 const BUS_QUERY_MAGIC = 0x42555320; // "BUS "
+const BIKE_QUERY_MAGIC = 0x42494b45; // "BIKE"
+const BIKE_DETAILED_MAGIC = 0x424b4e56; // "BKNV"
 
-export type LocalRouteMode = "foot" | "rail" | "tram" | "subway" | "bus";
+export type LocalRouteMode = "foot" | "rail" | "tram" | "subway" | "bus" | "bike";
 
 function magicForRouteMode(mode: boolean | LocalRouteMode): number {
   if (mode === true || mode === "rail") return RAIL_QUERY_MAGIC;
   if (mode === "tram") return TRAM_QUERY_MAGIC;
   if (mode === "subway") return SUBW_QUERY_MAGIC;
   if (mode === "bus") return BUS_QUERY_MAGIC;
+  if (mode === "bike") return BIKE_QUERY_MAGIC;
   return FOOT_QUERY_MAGIC;
 }
 
@@ -559,6 +562,26 @@ export const CMD_LIVE_LOAD_SCHEDULE = 25;
 export const CMD_LIVE_MATCH_BATCH = 26;
 export const CMD_MATCH_ZB_KD = 22;
 export const CMD_PLAN_MATCH = 31;
+const CMD_BIKE_ROUTE_DETAILED = 34;
+
+export async function routeBikeDetailedRawAsync(
+  waypoints: ReadonlyArray<readonly [number, number]>,
+): Promise<string | null> {
+  if (waypoints.length < 2) return null;
+  const buf = new ArrayBuffer(8 + waypoints.length * 16);
+  const view = new DataView(buf);
+  view.setUint32(0, BIKE_DETAILED_MAGIC, true);
+  view.setUint32(4, waypoints.length, true);
+  let offset = 8;
+  for (const [lat, lon] of waypoints) {
+    view.setFloat64(offset, lat, true);
+    view.setFloat64(offset + 8, lon, true);
+    offset += 16;
+  }
+  const bytes = await invokeRustAsync(CMD_BIKE_ROUTE_DETAILED, new Uint8Array(buf));
+  if (!bytes || bytes.byteLength === 0) return null;
+  return decodeUtf8(bytes);
+}
 
 function invokeWasmSync(cmd: number, payload: Uint8Array): Uint8Array | null {
   const wasm = getWasmExports();

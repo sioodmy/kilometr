@@ -746,8 +746,8 @@ const LEG_STEM_WIDTH = 4;
 const LEG_STEM_LEFT = (LEG_AXIS_WIDTH - LEG_STEM_WIDTH) / 2;
 const LEG_STEM_OVERLAP = 1;
 
-export function LegCard({ leg, legs, index, children, onHeaderPress }: {
-  leg: Leg; legs: Leg[]; index: number; children?: ReactNode; onHeaderPress?: () => void;
+export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBikeNav }: {
+  leg: Leg; legs: Leg[]; index: number; children?: ReactNode; onHeaderPress?: () => void; onStartBikeNav?: () => void;
 }) {
   const s = useStrings();
   const city = useActiveCityId();
@@ -1058,6 +1058,28 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
           ) : (
             <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingVertical: 2 }}>
               {lineHeader}
+              {bike && onStartBikeNav && (
+                <Pressable
+                  label={s.bike.navButtonA11y(formatStopTitle(leg.toStop))}
+                  haptic="medium"
+                  onPress={onStartBikeNav}
+                  layout={{
+                    minHeight: 44,
+                    paddingHorizontal: 14,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    flexShrink: 0,
+                  }}
+                  style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}
+                >
+                  <Icon name="navigation" size={16} color={scheme.onPrimaryContainer} />
+                  <Text fontSize={13} fontWeight="bold" color={scheme.onPrimaryContainer}>
+                    {s.bike.navButton}
+                  </Text>
+                </Pressable>
+              )}
             </View>
           )}
           {specParts ? (

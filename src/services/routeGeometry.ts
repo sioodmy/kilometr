@@ -13,7 +13,7 @@
 //     i działa offline.
 
 import { OSRM_BASE_URL } from '../config';
-import { routeFootLocal, routeTransitLocal } from './footRouter';
+import { routeBikeLocal, routeFootLocal, routeTransitLocal } from './footRouter';
 import { kvGet, kvSet } from './storage';
 import { mapLineColor, resolveLineBadgeIdentity } from './lineIdentity';
 import { inferRailAgency, railBadgeLine } from './railIdentity';
@@ -622,9 +622,11 @@ async function fetchLegGeometry(
   let resolved: Coord[] | null = null;
   let usedRemoteOsrm = false;
 
-  if (profile === 'foot' || profile === 'bike') {
+  if (profile === 'foot') {
     resolved = await routeFootLocal(points, signal);
-    if (!resolved && profile === 'bike' && !signal?.aborted) {
+  } else if (profile === 'bike') {
+    resolved = await routeBikeLocal(points, signal);
+    if (!resolved && !signal?.aborted) {
       resolved = await routeTransitLocal(points, 'bus', signal);
     }
   } else if (profile === 'rail' || profile === 'tram' || profile === 'subway') {

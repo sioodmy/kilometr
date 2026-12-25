@@ -1,4 +1,5 @@
 pub mod address;
+pub mod bike_nav;
 pub mod foot_router;
 pub mod jni_bridge;
 pub mod live;
@@ -34,6 +35,7 @@ pub fn dispatch_invoke(cmd: i32, payload: &[u8]) -> Vec<u8> {
         31 => trip_engine::handle_plan_match_cmd(payload),
         32 => trip_engine::handle_turn_maneuver_cmd(payload),
         33 => trip_engine::handle_trip_progress_cmd(payload),
+        34 => bike_nav::handle_bike_route_detailed_cmd(payload),
         _ => Vec::new(),
     }
 }

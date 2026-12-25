@@ -1,0 +1,4 @@
+dependencies {
+  implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0'
+  implementation 'com.dylibso.chicory:runtime:1.7.5'
+}

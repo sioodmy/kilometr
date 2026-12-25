@@ -1603,15 +1603,23 @@ export function ConnectionDetails() {
             </Reveal>
           )}
           <Reveal index={revealSlot++} y={12} delay={sectionDelay}>
-            {connection.legs.map((leg, index) => (
-              <LegCard key={leg.id + (leg.tripId ?? '')} leg={leg} legs={connection.legs} index={index}
-                onHeaderPress={leg.mode !== 'bike' && leg.line && leg.routeId
-                  ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}>
-                <LegAlternatives slot={isSwappableUrbanLeg(connection, index) ? swapStates.get(leg.id) : undefined}
-                  onSwap={(direction) => swapLeg(leg.id, direction)}
-                  retry={() => retryLeg(leg.id)} />
-              </LegCard>
-            ))}
+            {connection.legs.map((leg, index) => {
+              const afterBike = leg.mode === 'bike'
+                ? connection.legs.slice(index + 1).find((next) => next.mode !== 'walk' && next.mode !== 'bike')
+                : undefined;
+              return (
+                <LegCard key={leg.id + (leg.tripId ?? '')} leg={leg} legs={connection.legs} index={index}
+                  onHeaderPress={leg.mode !== 'bike' && leg.line && leg.routeId
+                    ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}
+                  onStartBikeNav={leg.mode === 'bike' && leg.fromLat != null && leg.fromLon != null && leg.toLat != null && leg.toLon != null
+                    ? () => nav.push('BikeNav', { leg, nextTransitLine: afterBike?.line })
+                    : undefined}>
+                  <LegAlternatives slot={isSwappableUrbanLeg(connection, index) ? swapStates.get(leg.id) : undefined}
+                    onSwap={(direction) => swapLeg(leg.id, direction)}
+                    retry={() => retryLeg(leg.id)} />
+                </LegCard>
+              );
+            })}
           </Reveal>
           {(showTicket || showProtection) && (
             <Reveal index={revealSlot++} y={10} delay={sectionDelay}>

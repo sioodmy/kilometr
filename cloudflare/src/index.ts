@@ -23,6 +23,7 @@
  *                                 aplikacja tego NA RAZIE nie woła)
  * - GET /api/kd/schedule       → PDP /schedules (cache 1 h, jw.)
  * - GET /api/rail/delays       → live opóźnienia i perony PKP PLK z mkuran.pl (Edge cache 30s)
+ * - GET /voices/wilga-pl/{wersja}/... → model, fonemizer i licencja Wilgi z R2
  * - GET /health
  *
  * UWAGA: klucz PDP_API_KEY jest sekretem Workera (`wrangler secret put`),
@@ -248,7 +249,7 @@ async function serveObject(
   env: Env,
   key: string,
   contentType: string,
-  workflowName: string,
+  workflowName: string | null,
   cacheControl = 'public, max-age=300',
 ): Promise<Response> {
   const obj = await env.TIMETABLE_BUCKET.get(key);
@@ -256,7 +257,7 @@ async function serveObject(
     return json(
       {
         error: 'not-built-yet',
-        hint: `Build jeszcze nie wystartował. Odpal workflow ${workflowName} (workflow_dispatch).`,
+        hint: workflowName ? `Build jeszcze nie wystartował. Odpal workflow ${workflowName} (workflow_dispatch).` : undefined,
       },
       404,
     );
@@ -301,6 +302,15 @@ async function handleRequest(req: Request, env: Env, ctx: ExecutionContext): Pro
         ts: new Date().toISOString(),
         cities: [...CITIES],
       });
+    }
+
+    const voice = /^\/voices\/wilga-pl\/\d+\.\d+\.\d+\/(model\.onnx|wilga_pl\.wasm|LICENSE|NOTICE)$/.exec(url.pathname);
+    if (voice) {
+      const file = voice[1];
+      const contentType = file === 'model.onnx' ? 'application/octet-stream'
+        : file === 'wilga_pl.wasm' ? 'application/wasm'
+        : 'text/plain; charset=utf-8';
+      return serveObject(env, url.pathname.slice(1), contentType, null, 'public, max-age=31536000, immutable');
     }
 
     if (url.pathname === '/api/rail/delays') {
