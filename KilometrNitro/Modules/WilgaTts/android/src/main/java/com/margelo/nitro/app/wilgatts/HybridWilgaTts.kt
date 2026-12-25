@@ -3,7 +3,6 @@ package com.margelo.nitro.app.wilgatts
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
-import ai.onnxruntime.providers.NNAPIFlags
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
@@ -14,8 +13,7 @@ import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
-import com.dylibso.chicory.runtime.Instance
-import com.dylibso.chicory.wasm.Parser
+import android.util.Log
 import com.margelo.nitro.core.Promise
 import com.margelo.nitroui.runtime.NitroActivity
 import com.margelo.nitroui.runtime.NitroActivityInitializer
@@ -26,7 +24,6 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.security.MessageDigest
-import java.util.EnumSet
 import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -39,6 +36,23 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+/**
+ * Mostek JNI do fonemizera Wilga (`wilga_pl.wasm` z SIMD128) działającego w natywnym Rust (`wasmi`).
+ * Nazwa klasy i sygnatury metod są chronione w proguard-rules.pro.
+ */
+object WilgaNativeBridge {
+  val isLoaded: Boolean = try {
+    System.loadLibrary("kilometr_raptor")
+    true
+  } catch (err: Throwable) {
+    Log.e("WilgaTts", "Nie udało się załadować libkilometr_raptor: ${err.message}", err)
+    false
+  }
+
+  @JvmStatic external fun nativeLoadFrontend(wasmBytes: ByteArray): ByteArray?
+  @JvmStatic external fun nativeCallFrontend(fnName: ByteArray, input: ByteArray): ByteArray?
+}
 
 /**
  * Inicjalizator modułu Wilga TTS (polski, wyłącznie głos Marta, voiceId = 1).
@@ -57,11 +71,10 @@ object WilgaTtsInitializer : NitroActivityInitializer {
  * Natywny, w pełni lokalny silnik syntezy mowy Wilga dla Androida.
  *
  * Optymalizacje pod Google Tensor (Pixel 7a/7/8/9) i pozostałe układy ARM64:
- * 1. Automatyczny dobór najszybszego backendu przy pierwszym rozruchu: NNAPI FP16
- *    kontra wielowątkowy XNNPACK NEON na dużych rdzeniach CPU. Zwycięski backend zostaje zapisany
- *    per układ SoC, więc unikamy powolnego podziału grafu.
- * 2. Front-end fonemizujący `wilga_pl.wasm` w lekkim, natywnym runtime JVM (Chicory) utrzymywany
- *    w pamięci bez narzutu ponownego ładowania słowników (~1 do 2 ms na zdanie po rozgrzaniu).
+ * 1. Automatyczny dobór najszybszego backendu przy pierwszym rozruchu: wielowątkowy XNNPACK NEON
+ *    kontra CPU. Zwycięski backend zostaje zapisany per układ SoC.
+ * 2. Front-end fonemizujący `wilga_pl.wasm` (SIMD128) w natywnym runtime Rust (`wasmi` w libkilometr_raptor.so)
+ *    utrzymywany w pamięci bez narzutu GC i bez ponownego ładowania słowników.
  * 3. Dwupoziomowy cache (RAM + dysk PCM16 24 kHz) oraz dedykowany wątek pre-generowania w tle
  *    z deduplikacją zleceń w locie.
  * 4. Odtwarzanie przez AudioTrack (USAGE_ASSISTANCE_NAVIGATION_GUIDANCE) z duckingiem muzyki.
@@ -69,6 +82,7 @@ object WilgaTtsInitializer : NitroActivityInitializer {
 class HybridWilgaTts : HybridWilgaTtsSpec() {
 
   companion object : HybridWilgaTtsSpec.Companion {
+    private const val TAG = "WilgaTts"
     private const val SAMPLE_RATE = 24_000
     private const val VOICE_MARTA_ID = 1L
     private const val MAX_TOKENS = 500
@@ -99,7 +113,7 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
     @Volatile private var activeProvider: String = "uninitialized"
     @Volatile private var loadedModelPath: String? = null
     @Volatile private var loadedWasmPath: String? = null
-    @Volatile private var wasmInstance: Instance? = null
+    @Volatile private var frontendReady: Boolean = false
     @Volatile private var activeTrack: AudioTrack? = null
     @Volatile private var activeFocus: AudioFocusRequest? = null
     @Volatile private var fallbackTts: TextToSpeech? = null
@@ -172,19 +186,15 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
 
     private fun callWasmStringFn(fnName: String, input: String): String {
       synchronized(frontendLock) {
-        val inst = wasmInstance ?: error("Front-end fonemizujący Wilga nie został załadowany")
-        val mem = inst.memory()
-        val allocFn = inst.export("alloc")
-        val freeFn = inst.export("free_string")
-        val targetFn = inst.export(fnName)
-
-        val utf8 = input.toByteArray(Charsets.UTF_8)
-        val inPtr = allocFn.apply(utf8.size.toLong())[0].toInt()
-        mem.write(inPtr, utf8)
-        val outPtr = targetFn.apply(inPtr.toLong(), utf8.size.toLong())[0].toInt()
-        val raw = mem.readCString(outPtr)
-        freeFn.apply(outPtr.toLong())
-        return raw
+        if (!frontendReady) error("Front-end fonemizujący Wilga nie został załadowany")
+        val raw = WilgaNativeBridge.nativeCallFrontend(
+          fnName.toByteArray(Charsets.UTF_8),
+          input.toByteArray(Charsets.UTF_8),
+        ) ?: error("Brak odpowiedzi natywnego fonemizera Wilga")
+        if (raw.isEmpty()) error("Pusta odpowiedź fonemizera Wilga")
+        val payload = String(raw, 1, raw.size - 1, Charsets.UTF_8)
+        if (raw[0].toInt() != 0) error(payload)
+        return payload
       }
     }
 
@@ -241,10 +251,6 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
       opts.addConfigEntry("session.intra_op.allow_spinning", "0")
 
       when (provider) {
-        "nnapi-tensor" -> {
-          val flags = EnumSet.of(NNAPIFlags.USE_FP16, NNAPIFlags.CPU_DISABLED)
-          opts.addNnapi(flags)
-        }
         "xnnpack" -> {
           opts.addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
         }
@@ -458,7 +464,7 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
       val count = synthCount.get()
       val avg = if (count > 0) synthTotalMs.get().toDouble() / count else 0.0
       return WilgaStatus(
-        ready = ortSession != null && wasmInstance != null,
+        ready = ortSession != null && frontendReady,
         provider = activeProvider,
         cachedItems = ramCache.size.toDouble(),
         avgSynthMs = avg,
@@ -482,7 +488,7 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
       return Promise.parallel {
         val t0 = SystemClock.elapsedRealtime()
         synchronized(engineLock) {
-          if (ortSession != null && wasmInstance != null && loadedModelPath == modelPath && loadedWasmPath == frontendWasmPath) {
+          if (ortSession != null && frontendReady && loadedModelPath == modelPath && loadedWasmPath == frontendWasmPath) {
             return@parallel WilgaInitResult(
               ready = true,
               provider = activeProvider,
@@ -495,6 +501,7 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
         val modelFile = File(modelPath.removePrefix("file://"))
         val wasmFile = File(frontendWasmPath.removePrefix("file://"))
         if (!modelFile.exists() || !wasmFile.exists()) {
+          Log.w(TAG, "Brak lokalnych plików modelu Wilga (model=${modelFile.exists()}, wasm=${wasmFile.exists()})")
           return@parallel WilgaInitResult(
             ready = false,
             provider = "missing",
@@ -504,19 +511,31 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
         }
 
         try {
+          if (!WilgaNativeBridge.isLoaded) {
+            error("Biblioteka natywna kilometr_raptor nie została załadowana")
+          }
           synchronized(frontendLock) {
-            val module = Parser.parse(wasmFile)
-            wasmInstance = Instance.builder(module).build()
+            if (!frontendReady || loadedWasmPath != frontendWasmPath) {
+              val wasmBytes = wasmFile.readBytes()
+              val errBytes = WilgaNativeBridge.nativeLoadFrontend(wasmBytes)
+              if (errBytes == null) {
+                error("Natywny loader fonemizera Wilga zwrócił null")
+              }
+              if (errBytes.isNotEmpty()) {
+                error(String(errBytes, Charsets.UTF_8))
+              }
+              frontendReady = true
+            }
           }
 
           val env = OrtEnvironment.getEnvironment()
           val prefs = WilgaTtsInitializer.context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
           val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else Build.MODEL
-          val socKey = "best_ep_v2_${soc}_${Build.VERSION.SDK_INT}"
+          val socKey = "best_ep_v3_${soc}_${Build.VERSION.SDK_INT}"
           val savedEp = prefs.getString(socKey, null)
 
           val warmupPhonemes = normalizeAndPhonemize("Teraz w prawo.").first()
-          val chosen: Pair<String, OrtSession> = if (savedEp != null) {
+          val chosen: Pair<String, OrtSession> = if (savedEp != null && (savedEp == "xnnpack" || savedEp == "cpu")) {
             val session = runCatching {
               buildSessionOptions(savedEp).use { env.createSession(modelFile.absolutePath, it) }
             }.getOrNull()
@@ -526,8 +545,8 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
               "xnnpack" to buildSessionOptions("xnnpack").use { env.createSession(modelFile.absolutePath, it) }
             }
           } else {
-            // Jednorazowy mikro-benchmark (1x rozgrzewka + 1x pomiar): XNNPACK vs NNAPI FP16 vs CPU.
-            val candidates = listOf("xnnpack", "nnapi-tensor", "cpu")
+            // Jednorazowy mikro-benchmark (1x rozgrzewka + 1x pomiar): XNNPACK NEON vs CPU.
+            val candidates = listOf("xnnpack", "cpu")
             var bestName = "cpu"
             var bestSession: OrtSession? = null
             var bestMs = Long.MAX_VALUE
@@ -535,6 +554,8 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
             for (cand in candidates) {
               val sess = runCatching {
                 buildSessionOptions(cand).use { env.createSession(modelFile.absolutePath, it) }
+              }.onFailure { err ->
+                Log.w(TAG, "Nie udało się utworzyć sesji ORT ($cand): ${err.message}")
               }.getOrNull() ?: continue
 
               val warmed = runCatching { runUtterance(sess, env, warmupPhonemes, 1.0f).isNotEmpty() }.getOrDefault(false)
@@ -566,13 +587,16 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
             loadedWasmPath = frontendWasmPath
           }
 
+          val elapsedMs = SystemClock.elapsedRealtime() - t0
+          Log.i(TAG, "Wilga gotowa: ep=${chosen.first}, warmup=${elapsedMs}ms")
           WilgaInitResult(
             ready = true,
             provider = chosen.first,
-            warmupMs = (SystemClock.elapsedRealtime() - t0).toDouble(),
+            warmupMs = elapsedMs.toDouble(),
             error = null,
           )
         } catch (err: Throwable) {
+          Log.e(TAG, "Błąd inicjalizacji Wilga: ${err.javaClass.simpleName}: ${err.message}", err)
           WilgaInitResult(
             ready = false,
             provider = "error",

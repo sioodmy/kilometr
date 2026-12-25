@@ -166,6 +166,7 @@ final class HybridWilgaTts: HybridWilgaTtsSpec {
         while (view[end] !== 0) end++;
         const json = utf8Decode(view.subarray(0, end));
         ex.free_string(outPtr);
+        ex.dealloc(ptr, bytes.length);
         return json;
       };
     })

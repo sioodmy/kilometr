@@ -8,16 +8,21 @@
 
 import { shortDistanceMeters } from '../../gtfs/geo';
 import {
+  cleanStationNameForSpeech,
   cleanStreetName,
   evaluateLandmarkPoi,
   formatAlongStreet,
   formatAtRoundabout,
+  formatNearPark,
   formatOverRiver,
   formatRoundaboutExitOrdinal,
   formatSpokenDistance,
   formatStraightRunLength,
   formatStreetDisplay,
   formatTurnIntoStreet,
+  formatTurnIntoStreetNatural,
+  formatViaStreet,
+  sanitizeSpeechText,
 } from './polishGrammar';
 import type {
   BikeCoord,
@@ -325,6 +330,8 @@ function shortActionVerb(kind: BikeManeuverKind, seed: number, mode: NavMode = '
       return pickVariant(['na rozwidleniu trzymaj się lewej', 'na rozwidleniu odbij w lewo'], seed);
     case 'uturn':
       return isWalk ? 'zawróć' : 'zawróć w bezpiecznym miejscu';
+    case 'roundabout':
+      return isWalk ? 'dojdź do ronda' : 'wjedź na rondo';
     case 'enterCycleway':
       return 'wjedź na drogę rowerową';
     case 'leaveCycleway':
@@ -348,9 +355,61 @@ function capitalize(text: string): string {
 }
 
 function ensureSentenceEnd(text: string): string {
-  const trimmed = text.replace(/\s+/g, ' ').replace(/\s+([,.!?])/g, '$1').trim();
-  if (!trimmed) return '';
-  return /[.!?]$/.test(trimmed) ? trimmed : `${trimmed}.`;
+  const cleaned = text
+    .replace(/[\u2013\u2014]/g, ', ')
+    .replace(/\s+-\s+/g, ', ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([,.!?])/g, '$1')
+    .replace(/,\s*,+/g, ',')
+    .replace(/,\s*([.!?])/g, '$1')
+    .replace(/\.{2,}/g, '.')
+    .replace(/([.!?])\s*[,.]+/g, '$1')
+    .trim();
+  if (!cleaned) return '';
+  return /[.!?]$/.test(cleaned) ? cleaned : `${cleaned}.`;
+}
+
+function formatSummaryDistance(totalDistanceM: number): string {
+  if (totalDistanceM < 950) {
+    return `${Math.max(50, Math.round(totalDistanceM / 50) * 50)} metrów`;
+  }
+  const kmRounded = Math.round(totalDistanceM / 100) / 10;
+  const whole = Math.floor(kmRounded);
+  const tenths = Math.round((kmRounded - whole) * 10);
+  if (tenths === 0) {
+    return whole === 1 ? 'jeden kilometr' : whole <= 4 ? `${whole} kilometry` : `${whole} kilometrów`;
+  }
+  // Wilga czyta "1,2" jako "jeden przecinek dwa"; zapis słowny "przecinek 2" psuł przypadek.
+  return `${whole},${tenths} kilometra`;
+}
+
+function formatFreeRacksPhrase(freeRacks: number): string {
+  if (freeRacks === 1) return ' Jest tam jeden wolny stojak.';
+  const mod10 = freeRacks % 10;
+  const mod100 = freeRacks % 100;
+  if (mod10 >= 2 && mod10 <= 4 && !(mod100 >= 12 && mod100 <= 14)) {
+    return ` Są tam ${freeRacks} wolne stojaki.`;
+  }
+  return ` Jest tam ${freeRacks} wolnych stojaków.`;
+}
+
+function immediateNextActionText(
+  kind: BikeManeuverKind,
+  nextStreet: string | undefined,
+  seed: number,
+  mode: NavMode,
+): string {
+  const isWalk = mode === 'walk';
+  if (kind === 'bridge') {
+    const bridgeLabel =
+      nextStreet && /^na\s+(?:most|kładk)/i.test(nextStreet) ? nextStreet : 'na most';
+    return `${isWalk ? 'wejdź' : 'wjedź'} ${bridgeLabel}`;
+  }
+  if (kind === 'roundabout' || kind === 'tunnel' || kind === 'steps' || kind === 'enterCycleway' || kind === 'surfaceWarn') {
+    return shortActionVerb(kind, seed, mode);
+  }
+  const verb = shortActionVerb(kind, seed, mode);
+  return `${verb}${nextStreet ? ` ${nextStreet}` : ''}`;
 }
 
 function formatChainedSuffix(
@@ -461,6 +520,36 @@ function buildVisualLabels(
   };
 }
 
+function futureActionPhrase(kind: BikeManeuverKind, mode: NavMode): string | undefined {
+  const isWalk = mode === 'walk';
+  switch (kind) {
+    case 'right':
+      return 'skręcisz w prawo';
+    case 'left':
+      return 'skręcisz w lewo';
+    case 'slightRight':
+    case 'forkRight':
+      return 'odbijesz lekko w prawo';
+    case 'slightLeft':
+    case 'forkLeft':
+      return 'odbijesz lekko w lewo';
+    case 'sharpRight':
+      return 'skręcisz ostro w prawo';
+    case 'sharpLeft':
+      return 'skręcisz ostro w lewo';
+    case 'roundabout':
+      return isWalk ? 'dojdziesz do ronda' : 'wjedziesz na rondo';
+    case 'bridge':
+      return isWalk ? 'wejdziesz na most' : 'wjedziesz na most';
+    case 'tunnel':
+      return isWalk ? 'zejdziesz do przejścia podziemnego' : 'zjedziesz do tunelu';
+    case 'steps':
+      return isWalk ? 'dojdziesz do schodów' : 'będą schody';
+    default:
+      return undefined;
+  }
+}
+
 function buildStepCues(
   step: Omit<BikeNavStep, 'visualTitle' | 'visualSubtitle' | 'cues'>,
   mode: NavMode,
@@ -469,58 +558,94 @@ function buildStepCues(
   walkMeta?: WalkDestinationMeta,
   nextStepGapM?: number,
   prevStepGapM?: number,
+  nextStepKind?: BikeManeuverKind,
+  nextStepStreet?: string,
 ): StepVoiceCues {
   const isWalk = mode === 'walk';
   const seed = hashSeed(`${mode}:${step.kind}:${step.streetName ?? ''}:${step.landmark?.name ?? ''}`, step.index);
   const intoStreet = formatTurnIntoStreet(step.streetName);
+  const compactIntoStreet = formatTurnIntoStreetNatural(step.streetName, true);
   const alongStreet = formatAlongStreet(step.streetName);
-  const roadAcc = isWalk ? (step.roadKind === 'pedestrian' ? 'na deptak' : step.roadKind === 'path' ? 'na alejkę' : undefined) : roadKindSpokenAcc(step.roadKind);
+  const viaStreet = formatViaStreet(step.streetName);
+  const roadAcc = isWalk
+    ? step.roadKind === 'pedestrian'
+      ? 'na deptak'
+      : step.roadKind === 'path'
+        ? 'na alejkę'
+        : undefined
+    : roadKindSpokenAcc(step.roadKind);
   const lm = step.landmark;
   const allowAdvance = prevStepGapM == null || prevStepGapM >= (isWalk ? 85 : 145);
-  const advDist = isWalk ? 'Za około sto metrów' : 'Za około dwieście metrów';
-  const appDist = isWalk ? 'Za około trzydzieści metrów' : 'Za około pięćdziesiąt metrów';
+  const advDist = (() => {
+    if (isWalk) {
+      if (prevStepGapM != null && prevStepGapM < 120) return capitalize(formatSpokenDistance(Math.max(70, prevStepGapM - 15)));
+      return pickVariant(['Za sto metrów', 'Za jakieś sto metrów'], seed);
+    }
+    if (prevStepGapM != null && prevStepGapM < 210) {
+      return capitalize(formatSpokenDistance(Math.max(130, prevStepGapM - 25)));
+    }
+    return pickVariant(['Za dwieście metrów', 'Za jakieś dwieście metrów'], seed);
+  })();
+  const appDist = isWalk
+    ? pickVariant(['Za trzydzieści metrów', 'Za chwilę'], seed + 3)
+    : pickVariant(['Za pięćdziesiąt metrów', 'Za chwilę'], seed + 3);
   const reassureThresholdM = isWalk ? WALK_LONG_STRAIGHT_REASSURE_M : LONG_STRAIGHT_REASSURE_M;
 
   // 1. Start trasy (rower ze stacji albo orientacja początkowa dla pieszego).
   if (step.kind === 'depart') {
+    const nextAction = nextStepKind ? futureActionPhrase(nextStepKind, mode) : undefined;
+    const nextStreet = formatTurnIntoStreetNatural(nextStepStreet, true);
     if (isWalk) {
-      const streetClause = alongStreet ?? intoStreet ?? '';
+      const pathPhrase = viaStreet ?? alongStreet ?? '';
       const lmCue = lm ? `, ${lm.spokenPhrase}` : '';
-      const targetLine = walkMeta?.nextTransitLine
-        ? ` Kierujesz się na przystanek ${walkMeta.toName}, skąd odjeżdża linia ${walkMeta.nextTransitLine}.`
-        : '';
-      const firstTurnDist =
-        nextStepGapM != null && nextStepGapM > 38
-          ? ` Pierwszy manewr ${formatSpokenDistance(nextStepGapM)}.`
+      const walkToName = sanitizeSpeechText(walkMeta?.toName);
+      const targetLine = walkMeta?.nextTransitLine && walkToName
+        ? ` Idziesz na przystanek ${walkToName}, linia ${sanitizeSpeechText(walkMeta.nextTransitLine)}.`
+        : walkMeta?.isTransitStop && walkToName
+          ? ` Idziesz na przystanek ${walkToName}.`
           : '';
-      const departBase = streetClause
-        ? `Rusz prosto ${streetClause}${lmCue}.`
+      const closeTurn =
+        nextStepGapM != null && nextStepGapM <= 38 && nextStepKind && nextStepKind !== 'arrive'
+          ? ` Zaraz po starcie ${immediateNextActionText(nextStepKind, nextStreet, seed, mode)}.`
+          : nextStepGapM != null && nextStepGapM > 38 && nextAction
+            ? ` ${capitalize(formatSpokenDistance(nextStepGapM))} ${nextAction}.`
+            : '';
+      const departBase = pathPhrase
+        ? pickVariant(
+            [`Rusz prosto ${pathPhrase}${lmCue}.`, `Idź prosto ${pathPhrase}${lmCue}.`],
+            seed,
+          )
         : lm
           ? `Rusz pieszo, ${lm.spokenPhrase}.`
-          : 'Rusz prosto wyznaczoną trasą pieszą.';
+          : 'Rusz prosto chodnikiem.';
       return {
-        approach: ensureSentenceEnd(`${departBase}${targetLine}${firstTurnDist}`),
+        approach: ensureSentenceEnd(`${departBase}${targetLine}${closeTurn}`),
       };
     }
 
-    const startStation = pickup?.name ? `ze stacji ${pickup.name.replace(/#/g, 'numer ')}` : 'ze stacji';
-    const streetClause = alongStreet ?? intoStreet ?? '';
+    const cleanStart = cleanStationNameForSpeech(pickup?.name);
+    const startStation = cleanStart ? `Ruszamy ze stacji ${cleanStart}.` : 'Ruszamy.';
+    const pathPhrase = viaStreet ?? alongStreet ?? '';
     const infra =
-      step.roadKind === 'cycleway' && !streetClause
+      step.roadKind === 'cycleway' && !pathPhrase
         ? 'drogą rowerową'
-        : step.roadKind === 'living_street'
-          ? 'przez strefę zamieszkania'
+        : step.roadKind === 'living_street' && !pathPhrase
+          ? 'spokojną ulicą'
           : '';
-    const departurePath = [streetClause, infra].filter(Boolean).join(' ');
+    const departurePath = [pathPhrase, infra].filter(Boolean).join(' ');
+    const immediateStartTurn =
+      nextStepGapM != null && nextStepGapM <= 55 && nextStepKind && nextStepKind !== 'arrive';
     const departure = step.roadKind === 'pedestrian'
-      ? `Ruszaj prosto. To odcinek pieszy, uważaj na przechodniów.`
-      : `Jedź prosto${departurePath ? ` ${departurePath}` : ''}.`;
-    const firstTurnDist =
-      nextStepGapM != null && nextStepGapM > 65
-        ? ` Pierwszy manewr ${formatSpokenDistance(nextStepGapM)}.`
+      ? 'To odcinek pieszy, jedź spokojnie i uważaj na przechodniów.'
+      : immediateStartTurn
+        ? `Zaraz po starcie ${immediateNextActionText(nextStepKind, nextStreet, seed, mode)}.`
+        : `Jedź prosto${departurePath ? ` ${departurePath}` : ''}.`;
+    const firstTurnHint =
+      !immediateStartTurn && nextStepGapM != null && nextStepGapM > 55 && nextAction
+        ? ` ${capitalize(formatSpokenDistance(nextStepGapM))} ${nextAction}.`
         : '';
     return {
-      approach: ensureSentenceEnd(`Ruszamy ${startStation}. ${departure}${firstTurnDist}`),
+      approach: ensureSentenceEnd(`${startStation} ${departure}${firstTurnHint}`),
     };
   }
 
@@ -528,50 +653,49 @@ function buildStepCues(
   if (step.kind === 'arrive') {
     const lmClause = lm ? ` ${capitalize(lm.spokenPhrase)}.` : '';
     if (isWalk) {
-      const destName = (walkMeta?.toName || 'cel podróży').replace(/#/g, 'numer ');
-      const shortHint = walkMeta?.stopHint && walkMeta.stopHint.length <= 120
-        ? ` ${ensureSentenceEnd(walkMeta.stopHint)}`
+      const destName = sanitizeSpeechText(walkMeta?.toName) || 'cel podróży';
+      const cleanedHint = sanitizeSpeechText(walkMeta?.stopHint);
+      const shortHint = cleanedHint && cleanedHint.length <= 120
+        ? ` ${ensureSentenceEnd(cleanedHint)}`
         : '';
       if (walkMeta?.isTransitStop) {
+        const cleanDir = sanitizeSpeechText(walkMeta.nextTransitDirection);
         const lineInfo = walkMeta.nextTransitLine
-          ? ` Stąd odjeżdża linia ${walkMeta.nextTransitLine}${walkMeta.nextTransitDirection ? ` w stronę ${walkMeta.nextTransitDirection}` : ''}.`
+          ? ` Stąd odjeżdża linia ${sanitizeSpeechText(walkMeta.nextTransitLine)}${cleanDir ? `, kierunek ${cleanDir}` : ''}.`
           : '';
         return {
           advance: allowAdvance
-            ? ensureSentenceEnd(`Za około sto metrów dojdziesz na przystanek ${destName}.${lineInfo}`)
+            ? ensureSentenceEnd(`Za sto metrów będziesz na przystanku ${destName}.${lineInfo}`)
             : undefined,
-          approach: ensureSentenceEnd(`Za około trzydzieści metrów przystanek ${destName}.${lmClause}${shortHint}`),
+          approach: ensureSentenceEnd(`Za trzydzieści metrów przystanek ${destName}.${lmClause}${shortHint}`),
           now: ensureSentenceEnd(`Jesteś na przystanku ${destName}.${lineInfo}${shortHint}`),
         };
       }
       return {
         advance: allowAdvance
-          ? ensureSentenceEnd(`Za około sto metrów dojdziesz do celu: ${destName}.`)
+          ? ensureSentenceEnd(`Za sto metrów dojdziesz do celu, ${destName}.`)
           : undefined,
-        approach: ensureSentenceEnd(`Za około trzydzieści metrów jesteś u celu.${lmClause}`),
-        now: ensureSentenceEnd(`Jesteś na miejscu: ${destName}.`),
+        approach: ensureSentenceEnd(`Już prawie na miejscu, jeszcze trzydzieści metrów.${lmClause}`),
+        now: ensureSentenceEnd(`Jesteś na miejscu, to już ${destName}.`),
       };
     }
 
-    const stationClean = dropoff?.name ? dropoff.name.replace(/#/g, 'numer ') : 'stacja zwrotu';
+    const cleanDropoff = cleanStationNameForSpeech(dropoff?.name);
+    const stationClean = cleanDropoff ?? 'stacja zwrotu';
     const racksInfo =
       dropoff?.freeRacks != null && dropoff.freeRacks > 0
-        ? dropoff.freeRacks === 1
-          ? ' Jest tam jeden wolny stojak.'
-          : dropoff.freeRacks <= 4
-            ? ` Są tam ${dropoff.freeRacks} wolne stojaki.`
-            : ` Jest tam ${dropoff.freeRacks} wolnych stojaków.`
+        ? formatFreeRacksPhrase(dropoff.freeRacks)
         : dropoff?.rackLocks === false
-          ? ' Możesz przypiąć rower w strefie zwrotu.'
+          ? ' Rower możesz zostawić w strefie zwrotu.'
           : '';
     const transitInfo = dropoff?.nextTransitLine
-      ? ` Po oddaniu roweru przejdź na przystanek linii ${dropoff.nextTransitLine}.`
+      ? ` Po oddaniu roweru podejdź na przystanek linii ${sanitizeSpeechText(dropoff.nextTransitLine)}.`
       : '';
     return {
       advance: allowAdvance
-        ? ensureSentenceEnd(`Za około dwieście metrów dojeżdżasz do stacji zwrotu ${stationClean}.${racksInfo}`)
+        ? ensureSentenceEnd(`Za dwieście metrów dojeżdżasz do stacji zwrotu ${stationClean}.${racksInfo}`)
         : undefined,
-      approach: ensureSentenceEnd(`Za około pięćdziesiąt metrów stacja zwrotu ${stationClean}.${lmClause} Zwolnij i przygotuj się do oddania roweru.`),
+      approach: ensureSentenceEnd(`Za pięćdziesiąt metrów stacja zwrotu ${stationClean}.${lmClause} Możesz już zwalniać.`),
       now: ensureSentenceEnd(`Jesteś przy stacji ${stationClean}. Zablokuj rower i sprawdź w aplikacji, czy przejazd się zakończył.${transitInfo}`),
     };
   }
@@ -580,42 +704,69 @@ function buildStepCues(
   if (step.kind === 'roundabout') {
     const exitOrd = step.roundaboutExit == null ? '' : ` ${formatRoundaboutExitOrdinal(step.roundaboutExit)}`;
     const atRondo = formatAtRoundabout(step.fromStreetName) ?? 'na rondzie';
-    const dirHint =
+    const dirWord =
       step.roundaboutDirection === 'straight'
-        ? ', czyli prosto przez rondo'
+        ? 'prosto'
         : step.roundaboutDirection === 'left'
-          ? ', czyli w lewo'
+          ? 'w lewo'
           : step.roundaboutDirection === 'right'
-            ? ', czyli w prawo'
+            ? 'w prawo'
             : step.roundaboutDirection === 'uturn'
-              ? ', czyli zawracasz'
+              ? 'z powrotem'
               : '';
+    const dirHint = dirWord ? `, czyli ${dirWord}` : '';
     const streetTail = intoStreet && !/^na rondo\b/i.test(intoStreet) ? ` ${intoStreet}` : '';
     const ddrTail = !isWalk && step.roadKind === 'cycleway' ? ' na drogę rowerową' : '';
     const lmTail = lm ? `, ${lm.spokenPhrase}` : '';
     const tramWarn = step.tramCrossing ? ' Uważaj na tory tramwajowe.' : '';
+
+    if (isWalk) {
+      const walkDir = dirWord ? ` ${dirWord}` : '';
+      const walkContinue = walkDir || streetTail ? `idź${walkDir}${streetTail}` : 'idź dalej trasą';
+      return {
+        advance: allowAdvance
+          ? ensureSentenceEnd(`${advDist} dojdziesz do ronda. Obejdź je i ${walkContinue}.${tramWarn}`)
+          : undefined,
+        approach: ensureSentenceEnd(`Przed tobą rondo. Trzymaj się przejść dla pieszych i ${walkContinue}${lmTail}.${tramWarn}`),
+        now: ensureSentenceEnd(`Przy rondzie ${walkContinue}.`),
+        reassurance:
+          step.segmentLengthM >= reassureThresholdM && (viaStreet ?? alongStreet)
+            ? ensureSentenceEnd(`Dobrze idziesz. Teraz ${formatStraightRunLength(step.segmentLengthM)} prosto ${viaStreet ?? alongStreet}.`)
+            : undefined,
+      };
+    }
+
+    const hasExitDetail = Boolean(exitOrd || streetTail || dirHint);
+    const bikeExitPhrase = hasExitDetail
+      ? `zjedź${exitOrd}${dirHint}${streetTail}${ddrTail}`
+      : 'zjedź z ronda dalej trasą';
+    const bikeAdvancePhrase = hasExitDetail
+      ? `zjedź${exitOrd}${streetTail}${dirHint}`
+      : 'pojedziesz dalej wyznaczonym zjazdem';
+    const bikeNowPhrase = exitOrd || streetTail
+      ? `zjedź${exitOrd}${streetTail}`
+      : 'zjedź z ronda dalej trasą';
+
     const advance = allowAdvance
       ? ensureSentenceEnd(
           pickVariant(
             [
-              `${advDist} ${atRondo} ${isWalk ? 'kieruj się' : 'zjedź'}${exitOrd}${streetTail}${dirHint}.${tramWarn}`,
-              `Zbliżasz się do ronda. ${isWalk ? 'Wyjdź' : 'Zjedź'}${exitOrd}${streetTail}${dirHint}.${tramWarn}`,
+              `${advDist} ${atRondo} ${bikeAdvancePhrase}.${tramWarn}`,
+              `Zbliżasz się do ronda. ${capitalize(atRondo)} ${bikeAdvancePhrase}.${tramWarn}`,
             ],
             seed,
           ),
         )
       : undefined;
     const approach = ensureSentenceEnd(
-      `${appDist} ${atRondo} ${isWalk ? 'wyjdź' : 'zjedź'}${exitOrd}${streetTail}${ddrTail}${dirHint}${lmTail}.${tramWarn}`,
+      `${appDist} ${atRondo} ${bikeExitPhrase}${lmTail}.${tramWarn}`,
     );
     const now = ensureSentenceEnd(
-      isWalk
-        ? `Przy rondzie wyjdź${exitOrd}${streetTail}${dirHint}.`
-        : `Wjedź na rondo. Zjedź${exitOrd}${streetTail}${dirHint}.`,
+      `Wjedź na rondo i ${bikeNowPhrase}.`,
     );
     const reassurance =
-      step.segmentLengthM >= reassureThresholdM && alongStreet
-        ? ensureSentenceEnd(`Dobrze. Teraz ${formatStraightRunLength(step.segmentLengthM)} prosto ${alongStreet}.`)
+      step.segmentLengthM >= reassureThresholdM && (viaStreet ?? alongStreet)
+        ? ensureSentenceEnd(`Dobrze jedziesz. Teraz ${formatStraightRunLength(step.segmentLengthM)} prosto ${viaStreet ?? alongStreet}.`)
         : undefined;
     return { advance, approach, now, reassurance };
   }
@@ -623,15 +774,15 @@ function buildStepCues(
   // 4. Most / kładka nad rzeką.
   if (step.kind === 'bridge') {
     const overRiver = formatOverRiver(step.waterName);
-    const bridgeLabel = intoStreet && /most|kładk/i.test(intoStreet) ? intoStreet : 'na most';
+    const bridgeLabel = intoStreet && /^na\s+(?:most|kładk)/i.test(intoStreet) ? intoStreet : 'na most';
     const tail = overRiver ? ` ${overRiver}` : '';
     const ddr = !isWalk && step.roadKind === 'cycleway' ? ' drogą rowerową' : '';
     if (isWalk) {
       return {
         advance: allowAdvance
-          ? ensureSentenceEnd(`Za około sto metrów wejdziesz ${bridgeLabel}${tail}.`)
+          ? ensureSentenceEnd(`Za sto metrów wejdziesz ${bridgeLabel}${tail}.`)
           : undefined,
-        approach: ensureSentenceEnd(`Przed tobą wejście ${bridgeLabel}${tail}. Idź chodnikiem prosto.`),
+        approach: ensureSentenceEnd(`Przed tobą wejście ${bridgeLabel}${tail}. Idź prosto chodnikiem.`),
         now: ensureSentenceEnd(`Wejdź ${bridgeLabel}.`),
       };
     }
@@ -649,9 +800,9 @@ function buildStepCues(
     if (isWalk) {
       return {
         advance: allowAdvance
-          ? ensureSentenceEnd('Za około sto metrów zejście do przejścia podziemnego.')
+          ? ensureSentenceEnd('Za sto metrów zejście do przejścia podziemnego.')
           : undefined,
-        approach: ensureSentenceEnd('Za około trzydzieści metrów zejdź do przejścia podziemnego.'),
+        approach: ensureSentenceEnd('Za trzydzieści metrów zejdź do przejścia podziemnego.'),
         now: ensureSentenceEnd('Zejdź teraz do przejścia podziemnego.'),
       };
     }
@@ -659,7 +810,7 @@ function buildStepCues(
       advance: allowAdvance
         ? ensureSentenceEnd('Za sto pięćdziesiąt metrów zjazd do przejścia podziemnego. Zwolnij przed wjazdem.')
         : undefined,
-      approach: ensureSentenceEnd('Za około pięćdziesiąt metrów wjedź w tunel rowerowy. Uważaj na pieszych i zakręt w środku.'),
+      approach: ensureSentenceEnd('Za pięćdziesiąt metrów wjedź w tunel rowerowy. Uważaj na pieszych w środku.'),
       now: ensureSentenceEnd('Zjedź teraz do tunelu.'),
     };
   }
@@ -669,92 +820,115 @@ function buildStepCues(
     if (isWalk) {
       return {
         advance: allowAdvance
-          ? ensureSentenceEnd('Za około osiemdziesiąt metrów schody na trasie.')
+          ? ensureSentenceEnd('Za osiemdziesiąt metrów przed tobą schody.')
           : undefined,
-        approach: ensureSentenceEnd('Przed tobą schody. Przejdź nimi i trzymaj kierunek.'),
+        approach: ensureSentenceEnd('Przed tobą schody. Przejdź nimi prosto.'),
         now: ensureSentenceEnd('Tutaj przejdź schodami.'),
       };
     }
     return {
       advance: allowAdvance
-        ? ensureSentenceEnd('Uwaga, za sto pięćdziesiąt metrów schody albo ciasny przejazd. Przygotuj się do zejścia z roweru.')
+        ? ensureSentenceEnd('Uwaga, za sto pięćdziesiąt metrów schody. Trzeba będzie zejść z roweru.')
         : undefined,
-      approach: ensureSentenceEnd('Za około pięćdziesiąt metrów zejdź z roweru i przeprowadź go przez schody.'),
+      approach: ensureSentenceEnd('Za pięćdziesiąt metrów schody. Zejdź i przeprowadź rower.'),
       now: ensureSentenceEnd('Tutaj zejdź z roweru.'),
     };
   }
 
   // 7. Zmiana infrastruktury (tylko rower: wjazd/zjazd z DDR, gorsza nawierzchnia).
   if (step.kind === 'enterCycleway') {
-    const along = alongStreet ? ` ${alongStreet}` : '';
+    const along = viaStreet ?? alongStreet;
     return {
-      approach: ensureSentenceEnd(`Za około pięćdziesiąt metrów wjedź na drogę rowerową${along}.`),
+      approach: ensureSentenceEnd(`Za pięćdziesiąt metrów wjedź na drogę rowerową${along ? ` ${along}` : ''}.`),
       now: ensureSentenceEnd('Wjedź na ścieżkę rowerową.'),
     };
   }
 
   if (step.kind === 'leaveCycleway') {
     const into = intoStreet ? ` ${intoStreet}` : ' na jezdnię';
+    const approachTail = intoStreet ? `skieruj się ${intoStreet}` : 'zjedź na jezdnię';
     return {
       advance: allowAdvance
         ? ensureSentenceEnd(`Za sto pięćdziesiąt metrów kończy się droga rowerowa. Włączysz się ostrożnie${into}.`)
         : undefined,
-      approach: ensureSentenceEnd(`Koniec drogi rowerowej za pięćdziesiąt metrów. Spójrz za siebie i wjedź${into}.`),
+      approach: ensureSentenceEnd(`Koniec drogi rowerowej za pięćdziesiąt metrów. Spójrz za siebie i ${approachTail}.`),
     };
   }
 
   if (step.kind === 'surfaceWarn') {
     return {
-      approach: ensureSentenceEnd('Uwaga, przed tobą odcinek po kostce albo drodze nieutwardzonej. Zwolnij i trzymaj pewnie kierownicę.'),
+      approach: ensureSentenceEnd('Uwaga, przed tobą kostka albo gorsza nawierzchnia. Zwolnij i trzymaj pewnie kierownicę.'),
     };
   }
 
   // 8. Główne skręty (lewo, prawo, lekko, ostro, rozwidlenie Y, zawrót).
   const verb = shortActionVerb(step.kind, seed, mode);
   const tPrefix = step.isTJunction ? 'na końcu ulicy ' : '';
-  const targetStreet = intoStreet ?? '';
+  const targetStreetFull = intoStreet ?? '';
+  const targetStreetChoice = pickVariant([targetStreetFull, compactIntoStreet ?? targetStreetFull], seed + 5);
   const targetInfra =
     !isWalk && step.roadKind === 'cycleway' && step.prevRoadKind !== 'cycleway'
       ? 'na drogę rowerową'
-      : !targetStreet
+      : !targetStreetFull
         ? roadAcc ?? ''
         : '';
 
-  const streetAndInfra = [targetStreet, targetInfra].filter(Boolean).join(' ');
+  const streetAndInfra = [targetStreetChoice, targetInfra].filter(Boolean).join(' ');
   const tramWarn = step.tramCrossing
     ? isWalk
       ? ' Przejdź ostrożnie przez tory tramwajowe.'
       : ' Uważaj na tory tramwajowe.'
     : '';
+  const crossingHint = isWalk && step.majorCrossing && !step.tramCrossing
+    ? ' Przejdź przez jezdnię na pasach.'
+    : '';
   const chained = step.chainedNext ? `, ${formatChainedSuffix(step.chainedNext, step.streetName, seed, mode)}` : '';
   const reachVerb = isWalk ? 'dojdź' : 'dojedź';
 
+  const isStandardTurn =
+    step.kind === 'left' ||
+    step.kind === 'right' ||
+    step.kind === 'slightLeft' ||
+    step.kind === 'slightRight' ||
+    step.kind === 'sharpLeft' ||
+    step.kind === 'sharpRight';
   // Wczesna zapowiedź kontekstowa (advance).
   let advanceText: string | undefined;
   if (allowAdvance && (step.segmentLengthM >= (isWalk ? 25 : 40) || step.chainedNext || lm || step.tramCrossing)) {
     if (lm && lm.relation === 'before') {
       advanceText = pickVariant(
         [
-          `${advDist}, tuż ${lm.spokenPhrase}, ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`,
-          `${advDist} ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}, zaraz ${lm.spokenPhrase}${chained}.${tramWarn}`,
+          `${advDist}, zaraz ${lm.spokenPhrase}, ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}${crossingHint}`,
+          `${advDist} ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}, tuż ${lm.spokenPhrase}${chained}.${tramWarn}${crossingHint}`,
+          isStandardTurn
+            ? `Przed tobą skręt, ${advDist.toLowerCase()} ${lm.spokenPhrase} ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`
+            : `${advDist}, ${lm.spokenPhrase}, ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`,
         ],
         seed,
       );
     } else if (lm && lm.relation === 'ahead') {
-      advanceText = `${advDist} ${reachVerb} ${lm.spokenPhrase} i ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`;
+      advanceText = pickVariant(
+        [
+          `${advDist} ${reachVerb} ${lm.spokenPhrase} i tam ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}${crossingHint}`,
+          `${isWalk ? 'Idź' : 'Jedź'} prosto ${lm.spokenPhrase}, a na końcu ulicy ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`,
+        ],
+        seed,
+      );
     } else if (lm && lm.relation === 'at') {
       advanceText = pickVariant(
         [
-          `${advDist}, ${lm.spokenPhrase}, ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`,
-          `${advDist} ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}, ${lm.spokenPhrase}${chained}.${tramWarn}`,
+          `${advDist}, ${lm.spokenPhrase}, ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}${crossingHint}`,
+          `${advDist} ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}, ${lm.spokenPhrase}${chained}.${tramWarn}${crossingHint}`,
         ],
         seed,
       );
     } else {
       advanceText = pickVariant(
         [
-          `${advDist} ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`,
-          `Przygotuj się, ${advDist.toLowerCase()} ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`,
+          `${advDist} ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}${crossingHint}`,
+          isStandardTurn
+            ? `${advDist} przygotuj się do skrętu, ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`
+            : `${advDist} przygotuj się, ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`,
         ],
         seed,
       );
@@ -768,30 +942,31 @@ function buildStepCues(
       : prevStepGapM != null && prevStepGapM < (isWalk ? 28 : 38)
         ? 'Zaraz potem'
         : undefined;
+  const approachStreet = compactIntoStreet ?? targetStreetFull;
   let approachText: string;
   if (lm && lm.relation === 'before') {
     approachText = pickVariant(
       [
-        `${nearStartLead ?? appDist} ${verb}, tuż ${lm.spokenPhrase}${targetStreet ? `, ${targetStreet}` : ''}${chained}.${tramWarn}`,
-        `Zaraz ${lm.spokenPhrase} ${verb}${targetStreet ? ` ${targetStreet}` : ''}${chained}.${tramWarn}`,
+        `Zaraz ${lm.spokenPhrase} ${verb}${approachStreet ? ` ${approachStreet}` : ''}${chained}.${tramWarn}${crossingHint}`,
+        `${nearStartLead ?? appDist} ${verb}${approachStreet ? ` ${approachStreet}` : ''}, tuż ${lm.spokenPhrase}${chained}.${tramWarn}${crossingHint}`,
       ],
       seed + 1,
     );
   } else if (lm && lm.relation === 'ahead') {
-    approachText = `${capitalize(reachVerb)} ${lm.spokenPhrase} i ${verb}${targetStreet ? ` ${targetStreet}` : ''}${chained}.${tramWarn}`;
+    approachText = `${capitalize(reachVerb)} ${lm.spokenPhrase} i ${verb}${approachStreet ? ` ${approachStreet}` : ''}${chained}.${tramWarn}${crossingHint}`;
   } else if (lm && lm.relation === 'at') {
     approachText = pickVariant(
       [
-        `${nearStartLead ?? appDist}, ${lm.spokenPhrase}, ${verb}${targetStreet ? ` ${targetStreet}` : ''}${chained}.${tramWarn}`,
-        `${nearStartLead ?? 'Za chwilę'} ${verb}${targetStreet ? ` ${targetStreet}` : ''}, ${lm.spokenPhrase}${chained}.${tramWarn}`,
+        `${capitalize(lm.spokenPhrase)} ${verb}${approachStreet ? ` ${approachStreet}` : ''}${chained}.${tramWarn}${crossingHint}`,
+        `${nearStartLead ?? appDist} ${verb}${approachStreet ? ` ${approachStreet}` : ''}, ${lm.spokenPhrase}${chained}.${tramWarn}${crossingHint}`,
       ],
       seed + 1,
     );
   } else {
     approachText = pickVariant(
       [
-        `${nearStartLead ?? appDist} ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`,
-        `${nearStartLead ?? 'Za chwilę'} ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`,
+        `${nearStartLead ?? appDist} ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}${crossingHint}`,
+        `${nearStartLead ?? 'Za chwilę'} ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}${crossingHint}`,
       ],
       seed + 1,
     );
@@ -831,24 +1006,37 @@ function buildStepCues(
     const runLen = formatStraightRunLength(step.segmentLengthM);
     const infra = isWalk
       ? step.roadKind === 'pedestrian'
-        ? ' deptakiem'
+        ? 'deptakiem'
         : step.roadKind === 'path'
-          ? ' alejką'
+          ? 'alejką'
           : ''
       : step.roadKind === 'cycleway'
-        ? ' drogą rowerową'
+        ? 'drogą rowerową'
         : step.roadKind === 'living_street'
-          ? ' spokojną ulicą'
+          ? 'spokojną ulicą'
           : '';
-    const along = alongStreet ? ` ${alongStreet}` : '';
-    const parkHint = step.parkName ? `, mijając ${step.parkName}` : '';
+    // Unikamy zderzenia dwóch narzędników (np. "spokojną ulicą ulicą Szewską" albo "drogą rowerową ulicą Oławską").
+    let infraAndStreet = '';
+    if (infra && step.roadKind === 'living_street' && viaStreet?.startsWith('ulicą ')) {
+      infraAndStreet = ` spokojną ${viaStreet}`;
+    } else if (infra && alongStreet) {
+      infraAndStreet = ` ${infra} ${alongStreet}`;
+    } else {
+      const streetWay = pickVariant([viaStreet, alongStreet].filter(Boolean) as string[], seed + 4);
+      infraAndStreet = [infra, streetWay].filter(Boolean).length > 0
+        ? ` ${[infra, streetWay].filter(Boolean).join(' ')}`
+        : '';
+    }
+    const parkPhrase = formatNearPark(step.parkName);
+    const parkHint = parkPhrase ? `, ${parkPhrase}` : '';
     const moveVerb = isWalk ? 'Idź' : 'Jedź';
+    const goodPhrase = isWalk ? 'Dobrze idziesz.' : 'Dobrze jedziesz.';
     reassuranceText = ensureSentenceEnd(
       pickVariant(
         [
-          `Dobrze. Teraz ${runLen} prosto${infra}${along}${parkHint}.`,
-          `Jesteś na dobrej drodze. ${moveVerb} ${runLen} prosto${infra}${along}.`,
-          `Teraz prosty odcinek, ${runLen}${infra}${along}.`,
+          `${goodPhrase} Teraz ${runLen} prosto${infraAndStreet}${parkHint}.`,
+          `Świetnie, przed tobą prosty odcinek, ${runLen}${infraAndStreet}${parkHint}.`,
+          `${moveVerb} teraz prosto, ${runLen}${infraAndStreet}.`,
         ],
         seed + 2,
       ),
@@ -1253,6 +1441,8 @@ export function buildBikeNavigationPlan(
       options?.walkMeta,
       segmentLengthM,
       prevStepGapM,
+      nextEv?.kind,
+      nextEv?.streetName,
     );
 
     steps.push({
@@ -1268,28 +1458,27 @@ export function buildBikeNavigationPlan(
   const durMin = Math.max(1, Math.round(estimatedDurationSec / 60));
   const durPhrase = durMin === 1 ? 'około jednej minuty' : `około ${durMin} minut`;
   let routeSummaryCue: string;
+  const distPhrase = formatSummaryDistance(totalDistanceM);
   if (isWalk) {
-    const distPhrase =
-      totalDistanceM < 950
-        ? `${Math.max(50, Math.round(totalDistanceM / 50) * 50)} metrów`
-        : `${(totalDistanceM / 1000).toFixed(1).replace('.', ' przecinek ')} kilometra`;
-    const destTail = options?.walkMeta?.isTransitStop && options.walkMeta.nextTransitLine
-      ? ` Dojdziesz na przystanek ${options.walkMeta.toName} na linię ${options.walkMeta.nextTransitLine}.`
+    const walkToName = sanitizeSpeechText(options?.walkMeta?.toName);
+    const destTail = options?.walkMeta?.isTransitStop && options.walkMeta.nextTransitLine && walkToName
+      ? ` Dojdziesz na przystanek ${walkToName} na linię ${sanitizeSpeechText(options.walkMeta.nextTransitLine)}.`
       : '';
     routeSummaryCue = ensureSentenceEnd(
-      `Trasa piesza gotowa. Masz przed sobą ${distPhrase}, ${durPhrase} marszu.${destTail}`,
+      `Trasa piesza gotowa, ${distPhrase}, ${durPhrase} marszu.${destTail}`,
     );
   } else {
     const ddrPct = Math.round(cyclewayRatio * 100);
-    const distKm = (totalDistanceM / 1000).toFixed(1).replace('.', ' przecinek ');
     const ddrSummary =
-      ddrPct >= 45
-        ? ` Ponad ${Math.round(ddrPct / 10) * 10} procent pojedziesz drogami rowerowymi.`
-        : isCalmRoad(segments[0]?.roadKind ?? 'unknown')
-          ? ' Trasa prowadzi spokojniejszymi ulicami.'
-          : '';
+      ddrPct >= 95
+        ? ' Prawie cała trasa po drogach rowerowych.'
+        : ddrPct >= 45
+          ? ` Ponad ${Math.min(90, Math.round(ddrPct / 10) * 10)} procent po drogach rowerowych.`
+          : isCalmRoad(segments[0]?.roadKind ?? 'unknown')
+            ? ' Trasa prowadzi spokojniejszymi ulicami.'
+            : '';
     routeSummaryCue = ensureSentenceEnd(
-      `Trasa gotowa. Masz przed sobą ${distKm} kilometra, ${durPhrase} jazdy.${ddrSummary}`,
+      `Trasa gotowa, ${distPhrase}, ${durPhrase} jazdy.${ddrSummary}`,
     );
   }
 

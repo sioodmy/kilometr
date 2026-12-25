@@ -177,10 +177,12 @@ export async function ensureWilgaReady(): Promise<boolean> {
       emit({ phase: 'warming', progress: 1, error: undefined });
       const initRes = await native.initialize(model, frontend);
       if (!initRes.ready) {
+        const msg = initRes.error ?? 'Błąd inicjalizacji modelu Wilga.';
+        console.warn('[Wilga] Inicjalizacja nie powiodła się:', initRes.provider, msg);
         emit({
           phase: 'error',
           provider: initRes.provider,
-          error: initRes.error ?? 'Błąd inicjalizacji modelu Wilga.',
+          error: msg,
         });
         return false;
       }
@@ -210,9 +212,11 @@ export async function ensureWilgaReady(): Promise<boolean> {
 
       return true;
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn('[Wilga] Błąd przygotowania głosu:', msg);
       emit({
         phase: 'error',
-        error: err instanceof Error ? err.message : String(err),
+        error: msg,
       });
       return false;
     } finally {

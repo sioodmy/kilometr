@@ -8,6 +8,9 @@ description = "Range RAPTOR transit routing engine for Kilometr"
 name = "kilometr_raptor"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "ios")))'.dependencies]
+wasmi = { version = "0.45", default-features = false, features = ["std", "simd"] }
+
 [profile.release]
 opt-level = 3
 lto = true

@@ -505,34 +505,8 @@ function RouteMapSurface({
       <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
     </Pressable>
   ) : selectedNavParams ? (
-    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, minHeight: 56 }}
+    <View layout={{ gap: 10, paddingHorizontal: 12, paddingVertical: 12 }}
       style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
-      <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-        style={{ background: scheme.primaryContainer, cornerRadius: 12 }}>
-        <Icon
-          name={selectedNavParams.mode === 'bike' ? 'directions-bike' : 'directions-walk'}
-          size={20}
-          color={scheme.onPrimaryContainer}
-        />
-      </View>
-      <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-        <Text fontSize={14} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>
-          {formatStopTitle(selectedNavParams.leg.toStop)}
-        </Text>
-        <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>
-          {[
-            selectedNavParams.mode === 'bike'
-              ? (selectedNavParams.leg.bikeSystemName || s.bike.navMapBikeHint)
-              : s.bike.navMapWalkHint,
-            formatDistance(estimateLegWalkMeters(selectedNavParams.leg)),
-            selectedNavParams.mode === 'bike' && selectedNavParams.leg.bikeFreeRacks != null && selectedNavParams.leg.bikeFreeRacks > 0
-              ? s.bike.freeRacks(selectedNavParams.leg.bikeFreeRacks)
-              : selectedNavParams.mode === 'walk' && selectedNavParams.nextTransitLine && selectedNavParams.nextDepartureAt
-                ? s.bike.navNextDeparture(selectedNavParams.nextTransitLine, selectedNavParams.nextDepartureAt)
-                : undefined,
-          ].filter(Boolean).join(' · ')}
-        </Text>
-      </View>
       <Pressable
         label={
           selectedNavParams.mode === 'bike'
@@ -543,20 +517,47 @@ function RouteMapSurface({
         onPress={() => nav.push('BikeNav', selectedNavParams)}
         layout={{
           minHeight: 44,
-          paddingHorizontal: 14,
+          paddingHorizontal: 16,
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'center',
-          gap: 6,
-          flexShrink: 0,
+          gap: 7,
         }}
         style={{ background: scheme.primary, cornerRadius: shape.full }}
       >
         <Icon name="navigation" size={17} color={scheme.onPrimary} />
-        <Text fontSize={13.5} fontWeight="bold" color={scheme.onPrimary}>
+        <Text fontSize={14} fontWeight="bold" color={scheme.onPrimary}>
           {s.bike.navButton}
         </Text>
       </Pressable>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View layout={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          style={{ background: scheme.primaryContainer, cornerRadius: 11 }}>
+          <Icon
+            name={selectedNavParams.mode === 'bike' ? 'directions-bike' : 'directions-walk'}
+            size={18}
+            color={scheme.onPrimaryContainer}
+          />
+        </View>
+        <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text fontSize={14} fontWeight="bold" color={scheme.onSurface} numberOfLines={2}>
+            {formatStopTitle(selectedNavParams.leg.toStop)}
+          </Text>
+          <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={2}>
+            {[
+              selectedNavParams.mode === 'bike'
+                ? (selectedNavParams.leg.bikeSystemName || s.bike.navMapBikeHint)
+                : s.bike.navMapWalkHint,
+              formatDistance(estimateLegWalkMeters(selectedNavParams.leg)),
+              selectedNavParams.mode === 'bike' && selectedNavParams.leg.bikeFreeRacks != null && selectedNavParams.leg.bikeFreeRacks > 0
+                ? s.bike.freeRacks(selectedNavParams.leg.bikeFreeRacks)
+                : selectedNavParams.mode === 'walk' && selectedNavParams.nextTransitLine && selectedNavParams.nextDepartureAt
+                  ? s.bike.navNextDeparture(selectedNavParams.nextTransitLine, selectedNavParams.nextDepartureAt)
+                  : undefined,
+            ].filter(Boolean).join(' · ')}
+          </Text>
+        </View>
+      </View>
     </View>
   ) : showVehicleCtx && vehicle ? (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, minHeight: 52 }}

@@ -16,7 +16,6 @@ const runtime = () => `
   var routeCoords = [];
   var userMarker = null;
   var destMarker = null;
-  var landmarkMarkers = [];
   var activeStepMarker = null;
   var tileContent = false;
   var lastStatus = '';
@@ -117,18 +116,6 @@ const runtime = () => `
     }
     var src = map.getSource('bike-route');
     if (src) src.setData({ type: 'FeatureCollection', features: features });
-
-    landmarkMarkers.forEach(function (m) { m.remove(); });
-    landmarkMarkers = [];
-    (msg.landmarks || []).forEach(function (lm) {
-      var el = document.createElement('div');
-      el.className = 'lm-pin';
-      el.textContent = lm.name;
-      var mk = new maplibregl.Marker({ element: el, anchor: 'bottom' })
-        .setLngLat([lm.lon, lm.lat])
-        .addTo(map);
-      landmarkMarkers.push(mk);
-    });
 
     if (destMarker) destMarker.remove();
     if (routeCoords.length > 0) {
@@ -267,9 +254,7 @@ export function buildBikeNavMapDocument({
   mode = 'bike',
 }: BikeNavMapOptions): string {
   const payload = JSON.stringify({
-    style: offlineBase
-      ? buildMapStyle(offlineBase)
-      : { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': scheme.surface } }] },
+    style: buildMapStyle(offlineBase, { routes: false }),
     center: center ?? null,
     mode,
   }).replace(/</g, '\\u003c');
@@ -288,7 +273,6 @@ export function buildBikeNavMapDocument({
       .dest-pin{width:30px;height:30px;border-radius:50%;background:#F5C400;border:3px solid #101413;color:#101413;font:800 14px system-ui;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px #0008}
       .dest-pin.walk-dest{background:#10B981;color:#052e20}
       .step-halo{width:22px;height:22px;border-radius:50%;background:#ffffff30;border:3px solid #fff;box-shadow:0 0 0 6px ${scheme.primary}55}
-      .lm-pin{background:#18211ef0;color:#eef7f3;border:1.5px solid #22c55eaa;border-radius:999px;padding:3px 9px;font:700 11px system-ui;white-space:nowrap;box-shadow:0 2px 8px #0008;transform:translateY(-6px)}
     </style></head><body><div id="map"></div>`,
     `<script>window.__BIKE_NAV__=${payload};</script>`,
     `<script>${runtime()}</script></body></html>`,

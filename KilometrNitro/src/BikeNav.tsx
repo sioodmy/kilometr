@@ -298,13 +298,12 @@ export function BikeNav() {
     );
   }, [city, leg.fromLat, leg.fromLon, map, navMode, resources, theme]);
 
-  // Przekazanie planu trasy i pinów landmarków POI na mapę.
+  // Przekazanie planu trasy na mapę (bez pigułek POI zasłaniających podkład).
   useEffect(() => {
     if (!mapReady || !plan) return;
     map.evaluate(`window.__bikePlan(${JSON.stringify({
       coords: plan.coords,
       segments: plan.segments.map((seg) => ({ roadKind: seg.roadKind })),
-      landmarks: plan.poisUsed.map((p) => ({ name: p.name, lat: p.lat, lon: p.lon })),
     })});true;`);
   }, [map, mapReady, plan]);
 

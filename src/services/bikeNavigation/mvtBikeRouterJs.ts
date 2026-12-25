@@ -50,7 +50,7 @@ const USEFUL_POI_CLASSES = new Set([
 ]);
 
 const USEFUL_POI_SUBCLASSES = new Set([
-  'fuel', 'supermarket', 'convenience', 'mall', 'department_store', 'bakery', 'pharmacy',
+  'fuel', 'supermarket', 'convenience', 'mall', 'department_store', 'pharmacy',
   'chemist', 'station', 'subway', 'tram_stop', 'church', 'cathedral', 'park', 'university',
   'cinema', 'theatre', 'museum', 'hotel', 'fast_food', 'cafe', 'restaurant', 'hospital',
   'post_office', 'stadium', 'marketplace',

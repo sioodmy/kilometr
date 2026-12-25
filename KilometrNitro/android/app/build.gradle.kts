@@ -44,7 +44,10 @@ android {
     getByName("release") {
       isMinifyEnabled = true
       isShrinkResources = true
-      proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+      proguardFiles(
+        getDefaultProguardFile("proguard-android-optimize.txt"),
+        "proguard-rules.pro",
+      )
       when {
         hasUploadKey -> signingConfig = signingConfigs.getByName("upload")
         fdroidBuild -> signingConfig = null

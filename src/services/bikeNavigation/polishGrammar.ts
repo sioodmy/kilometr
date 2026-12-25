@@ -10,7 +10,16 @@ const GARBAGE_STREET_RE =
   /^(?:bez\s+nazwy|trasa\s+bez\s+nazwy|n\/a|droga\s+wewnętrzna|dojazd|parking|ścieżka|chodnik)$/i;
 
 const GARBAGE_POI_RE =
-  /(?:paczkomat|inpost|orlen\s+paczka|dpd\s+pickup|dhl\s+pop|allegro\s+one|atm\b|bankomat|wpłatomat|euronet|planet\s+cash|toaleta|wc\b|public\s+toilet|parking|stacja\s+ładowania|ev\s+charger|ładowarka|e\.on\s+drive|greenway|orlen\s+charge|elocity|ionity|powerdot|supercharger|charge\b|bike\s+rental|wypożyczalnia\s+rowerów|veturilo|metrorower|wrm\b|nextbike|mevo|rower\s+miejski|wejście|winda|schody|przystanek\s+rowerowy|ławeczk|fontanna\s+z\s+wodą|poidełko|biuro\s+rachunkowe|kancelaria|gabinet|notariusz|komornik|ubezpieczenia|kantor|lombard|punkt\s+ksero|dorabianie\s+kluczy|szewc|krawiec|fryzjer|barber|salon\s+urody|paznokcie|solarium|\s\d{2}$)/i;
+  /(?:paczkomat|inpost|orlen\s+paczka|dpd\s+pickup|dhl\s+pop|allegro\s+one|atm\b|bankomat|wpłatomat|euronet|planet\s+cash|toaleta|wc\b|public\s+toilet|parking|stacja\s+ładowania|ev\s+charger|ładowarka|e\.on\s+drive|greenway|orlen\s+charge|elocity|ionity|powerdot|supercharger|charge\b|bike\s+rental|wypożyczalnia\s+rowerów|veturilo|metrorower|wrm\b|nextbike|mevo|rower\s+miejski|wejście|winda|schody|przystanek\s+rowerowy|ławeczk|fontanna\s+z\s+wodą|poidełko|biuro\s+rachunkowe|kancelaria|gabinet|notariusz|komornik|ubezpieczenia|kantor|lombard|punkt\s+ksero|ksero|dorabianie\s+kluczy|szewc|krawiec|fryzjer|barber|salon\s+urody|paznokcie|solarium|pieczywo|piekarni|cukierni|wędlin|mięsn|warzyw|owoc|warzywniak|alkohol|monopolow|sklep\s+spożywcz|spożywcz|kiosk|lodziarni|kebab|pizzeri|lumpeks|second\s+hand|odzież|obuwie|kwiaciarni|kwiaty|weterynar|stomatolog|dentyst|optyk|komis|wulkanizac|myjni|warsztat|pralni|bukmacher|salon\s+gier|tatuaż|lotto\b|\bsts\b|\bfortuna\b|\s\d{2}$)/i;
+
+const GENERIC_EXACT_POI_RE =
+  /^(?:sklep|market|supermarket|delikatesy|bar|bistro|pub|kawiarnia|restauracja|pieczywo|piekarnia|cukiernia|apteka|poczta|bank|hotel|parking|szkoła|przedszkole|żłobek|kościół|park|skwer|plac|hala|centrum|galeria|dworzec|stacja|stacja\s+paliw|paliwo|kino|teatr|muzeum|przystanek|abc|groszek|odido|freshmarket)$/i;
+
+const GENERIC_CATEGORY_NOISE_RE =
+  /^(?:sklep|market|supermarket|delikatesy|hala|centrum|galeria|stacja|stacja\s+paliw|paliwo|kino|teatr|hotel|parking)$/i;
+
+const FEMININE_SAINT_NAMES_RE =
+  /^(?:jadwigi|anny|katarzyny|barbary|agnieszki|gertrudy|marii|elżbiety|zofii|heleny|doroty|teresy|klary|magdaleny|kingi|anieli|rozalii|małgorzaty|urszuli|moniki|ewy|weroniki|franciszki|celiny|łucji|ryty|joanny|pauliny|karoliny|marty|brygidy)\b/i;
 
 const MACHINE_CODE_RE = /\b[A-Z]{2,4}\d{2,5}[A-Z]?\b/;
 
@@ -64,7 +73,9 @@ function expandPolishAbbreviationsForSpeech(raw: string): string {
     .replace(/\b1\s+Maja\b/gi, 'Pierwszego Maja')
     .replace(/\b11\s+Listopada\b/gi, 'Jedenastego Listopada')
     .replace(/\b29\s+Listopada\b/gi, 'Dwudziestego Dziewiątego Listopada')
-    .replace(/\bśw\.\s+/gi, 'świętego ')
+    .replace(/(^|[\s,(])św\.\s+([A-ZĄĆĘŁŃÓŚŹŻa-ząćęłńóśźż]+)/gi, (_m, lead: string, next: string) =>
+      `${lead}${FEMININE_SAINT_NAMES_RE.test(next) ? 'świętej' : 'świętego'} ${next}`,
+    )
     .replace(/\bgen\.\s+/gi, 'generała ')
     .replace(/\bks\.\s+/gi, 'księdza ')
     .replace(/\bpłk\.\s+/gi, 'pułkownika ')
@@ -84,6 +95,27 @@ function expandPolishAbbreviationsForSpeech(raw: string): string {
     .replace(/\bul\.\s+/gi, 'ulica ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/** Czyści dowolny tekst zewnętrzny (np. nazwę przystanku lub stopHint) pod naturalny odczyt TTS. */
+export function sanitizeSpeechText(raw?: string | null): string {
+  if (!raw) return '';
+  const cleaned = raw
+    .replace(/#/g, 'numer ')
+    .replace(/[\u2013\u2014]/g, ', ')
+    .replace(/\s+-\s+/g, ', ')
+    .replace(/(^|[\s,(])(przy|obok|koło|do|z|ze|od|wzdłuż)\s+ul\.\s+/gi, '$1$2 ulicy ')
+    .replace(/(^|[\s,(])(przy|obok|koło|do|z|ze|od|wzdłuż)\s+al\.\s+/gi, '$1$2 alei ')
+    .replace(/(^|[\s,(])(przy|obok|koło|na)\s+pl\.\s+/gi, (_m, lead: string, prep: string) =>
+      `${lead}${prep} ${prep.toLowerCase() === 'na' ? 'plac' : 'placu'} `,
+    )
+    .replace(/(^|[\s,(])(w|na)\s+ul\.\s+/gi, '$1$2 ulicę ')
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[,.\s]+|,\s*$/g, '')
+    .trim();
+  if (!cleaned) return '';
+  return expandPolishAbbreviationsForSpeech(cleaned);
 }
 
 function isFeminineAdjectiveWord(word: string): boolean {
@@ -108,11 +140,23 @@ function declineFemAdj(word: string, target: 'acc' | 'gen'): string {
 function declineMascAdjLoc(word: string): string {
   const lower = word.toLowerCase();
   if (KEEP_UNCHANGED_STREET_WORDS.has(lower) || GENITIVE_ENDINGS_RE.test(lower)) return word;
-  if (/(?:ski|cki|zki|dzki|ński|wski|lski|rski|mski|cki|ecki|icki|ycki|acki)$/.test(lower)) {
+  if (/(?:ski|cki|zki|dzki|ński|wski|lski|rski|mski|ecki|icki|ycki|acki|ni)$/.test(lower)) {
     return `${word}m`;
   }
-  if (/(?:ny|wy|ly|ry|ty|dy|by|my|py|sy|zy|cy|czy|szy|ży|owy|ewy|iwy)$/.test(lower)) {
+  if (/(?:ny|wy|ly|ry|ty|dy|by|my|py|sy|zy|cy|czy|szy|ży|owy|ewy|iwy|ły)$/.test(lower)) {
     return `${word}m`;
+  }
+  return word;
+}
+
+function declineMascAdjGen(word: string): string {
+  const lower = word.toLowerCase();
+  if (KEEP_UNCHANGED_STREET_WORDS.has(lower) || GENITIVE_ENDINGS_RE.test(lower)) return word;
+  if (/(?:ski|cki|zki|dzki|ński|wski|lski|rski|mski|ecki|icki|ycki|acki|ni)$/.test(lower)) {
+    return `${word}ego`;
+  }
+  if (/(?:ny|wy|ly|ry|ty|dy|by|my|py|sy|zy|cy|czy|szy|ży|owy|ewy|iwy|ły)$/.test(lower)) {
+    return `${word.slice(0, -1)}ego`;
   }
   return word;
 }
@@ -124,6 +168,55 @@ function declinePluralAdjGen(word: string): string {
     return `${word.slice(0, -1)}ych`;
   }
   return word;
+}
+
+function declinePluralAdjInst(word: string): string {
+  const lower = word.toLowerCase();
+  if (/(?:skie|ckie|zkie|dzkie|ńskie|wskie)$/.test(lower)) return `${word.slice(0, -1)}mi`;
+  if (/(?:ne|we|le|re|te|de|be|me|pe|se|ze|ce|cze|sze|że)$/.test(lower)) {
+    return `${word.slice(0, -1)}ymi`;
+  }
+  return word;
+}
+
+/** Odmienia przymiotnik nazwy parku lub dworca (także przed skrótem typu PKP/PKS). */
+function declineMascNameTail(tail: string, target: 'inst' | 'gen'): string {
+  const words = tail.trim().split(/\s+/);
+  if (words.length === 1) {
+    return target === 'inst' ? declineMascAdjLoc(words[0]) : declineMascAdjGen(words[0]);
+  }
+  if (words.length === 2 && /^(?:pkp|pks|mpk|skm|wkd)$/i.test(words[1])) {
+    const first = target === 'inst' ? declineMascAdjLoc(words[0]) : declineMascAdjGen(words[0]);
+    return `${first} ${words[1]}`;
+  }
+  return tail;
+}
+
+/** Usuwa techniczne kody numeryczne stacji rowerów miejskich (np. "Metrorower #27458" -> "Metrorower"). */
+export function cleanStationNameForSpeech(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  let s = raw.replace(/\s+/g, ' ').trim();
+  if (!s) return undefined;
+  // Wytnij prefiks marki (z opcjonalnym kodem miasta) lub sam numer, jeśli dalej jest nazwa lokalizacji.
+  const separated = s.match(
+    /^(?:(?:wrm|veturilo|metrorower|mevo|nextbike|lrm|rowelo)(?:\s+[A-Z]{2,4})?\s*)?#?\d{2,6}\s*[-\u2013\u2014:,/]\s*(.+)$/i,
+  );
+  if (separated?.[1]) {
+    s = separated[1].trim();
+  }
+  s = s
+    .replace(/\s*\(\s*#?\d{2,6}\s*\)/g, '')
+    .replace(/\s*#\s*\d+\b/g, '')
+    .replace(/\b(?:nr|numer)\.?\s*\d{3,6}\b/gi, '')
+    .replace(/\b\d{4,6}\b/g, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s*[-\u2013\u2014]\s*/g, ', ')
+    .replace(/^[\s,/\u2013\u2014-]+|[\s,/\u2013\u2014-]+$/g, '')
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!s) return undefined;
+  return expandPolishAbbreviationsForSpeech(s);
 }
 
 export function cleanStreetName(raw?: string | null): string | undefined {
@@ -167,7 +260,13 @@ function parseStreetName(raw: string): ParsedStreet {
     }
     return { kind: 'aleja', core };
   }
-  if (/^ulica\s+/.test(lower)) return { kind: 'ulica', core: expanded.slice(6).trim() };
+  if (/^ulica\s+/.test(lower)) {
+    const core = expanded.slice(6).trim();
+    const coreLower = core.toLowerCase();
+    if (/^podwale(?:\s|$)/.test(coreLower)) return { kind: 'podwale', core };
+    if (/^rynek(?:\s|$)/.test(coreLower)) return { kind: 'rynek', core };
+    return { kind: 'ulica', core };
+  }
   if (/^plac\s+/.test(lower)) return { kind: 'plac', core: expanded.slice(5).trim() };
   if (/^most\s+/.test(lower)) return { kind: 'most', core: expanded.slice(5).trim() };
   if (/^kładka\s+/.test(lower)) return { kind: 'most', core: expanded.trim() };
@@ -218,6 +317,37 @@ function declineCoreWords(core: string, target: 'acc' | 'gen'): string {
   return core;
 }
 
+function declineKladkaAcc(name: string): string {
+  return name.replace(/^(kładk)a\b/i, '$1ę');
+}
+
+function declinePodwale(core: string, target: 'gen' | 'inst'): string {
+  const rest = core.replace(/^podwale\s*/i, '').trim();
+  if (!rest) return target === 'gen' ? 'Podwala' : 'Podwalem';
+  const words = rest.split(/\s+/);
+  let tail = rest;
+  if (words.length === 1) {
+    const w = words[0];
+    const lower = w.toLowerCase();
+    if (/(?:skie|ckie|zkie|dzkie|ńskie|wskie)$/.test(lower)) {
+      tail = target === 'gen' ? `${w.slice(0, -1)}ego` : `${w.slice(0, -1)}m`;
+    } else if (/(?:ne|we|le|re|te|de|be|me|pe|se|ze|ce|cze|sze|że)$/.test(lower)) {
+      tail = target === 'gen' ? `${w.slice(0, -1)}ego` : `${w.slice(0, -1)}ym`;
+    } else {
+      tail = declineMascNameTail(w, target);
+    }
+  }
+  return `${target === 'gen' ? 'Podwala' : 'Podwalem'} ${tail}`;
+}
+
+function declineBulwaryGen(name: string): string {
+  const rest = name.replace(/^bulwary\s*/i, '').trim();
+  if (!rest) return 'Bulwarów';
+  const words = rest.split(/\s+/);
+  const decl = words.length === 1 ? declinePluralAdjGen(words[0]) : rest;
+  return `Bulwarów ${decl}`;
+}
+
 /**
  * Zwraca frazę wjazdu w ulicę, np.:
  * "w ulicę Świdnicką", "w aleję Korfantego", "w Aleje Jerozolimskie", "na plac Grunwaldzki", "na most Grunwaldzki".
@@ -234,7 +364,7 @@ export function formatTurnIntoStreet(raw?: string | null): string | undefined {
     case 'plac':
       return `na plac ${parsed.core}`;
     case 'most':
-      return /^kładka/i.test(parsed.core) ? `na ${parsed.core}` : `na most ${parsed.core}`;
+      return /^kładka/i.test(parsed.core) ? `na ${declineKladkaAcc(parsed.core)}` : `na most ${parsed.core}`;
     case 'rondo':
       return `na rondo ${parsed.core}`;
     case 'skwer':
@@ -283,17 +413,17 @@ export function formatAlongStreet(raw?: string | null): string | undefined {
     case 'plac':
       return `przez plac ${parsed.core}`;
     case 'most':
-      return /^kładka/i.test(parsed.core) ? `przez ${parsed.core}` : `przez most ${parsed.core}`;
+      return /^kładka/i.test(parsed.core) ? `przez ${declineKladkaAcc(parsed.core)}` : `przez most ${parsed.core}`;
     case 'rondo':
       return `przez rondo ${parsed.core}`;
     case 'bulwar':
-      return /^bulwary/i.test(parsed.core) ? `wzdłuż ${parsed.core}` : `wzdłuż bulwaru ${parsed.core}`;
+      return /^bulwary/i.test(parsed.core) ? `wzdłuż ${declineBulwaryGen(parsed.core)}` : `wzdłuż bulwaru ${parsed.core}`;
     case 'wybrzeze':
       return `wzdłuż wybrzeża ${parsed.core}`;
     case 'rynek':
       return `przez ${parsed.core}`;
     case 'podwale':
-      return `wzdłuż Podwala`;
+      return `wzdłuż ${declinePodwale(parsed.core, 'gen')}`;
     case 'przejscie':
       return `przez ${parsed.core}`;
     case 'szosa':
@@ -312,29 +442,108 @@ export function formatAlongStreet(raw?: string | null): string | undefined {
   }
 }
 
-/** Zwraca frazę dla nazwy ronda, np. "na rondzie Dmowskiego". */
+/**
+ * Naturalna, krótsza forma wjazdu w ulicę przymiotnikową (np. "w Świdnicką", "w Marszałkowską"),
+ * a dla pozostałych pełna forma z "formatTurnIntoStreet" (np. "w aleję Korfantego", "w ulicę Królowej Jadwigi").
+ */
+export function formatTurnIntoStreetNatural(raw?: string | null, compact = false): string | undefined {
+  if (!compact) return formatTurnIntoStreet(raw);
+  const cleaned = cleanStreetName(raw);
+  if (!cleaned) return undefined;
+  const parsed = parseStreetName(cleaned);
+  if (parsed.kind === 'ulica' || parsed.kind === 'bare') {
+    const words = parsed.core.split(/\s+/);
+    if (words.length === 1 && isFeminineAdjectiveWord(words[0])) {
+      return `w ${declineFemAdj(words[0], 'acc')}`;
+    }
+  }
+  return formatTurnIntoStreet(raw);
+}
+
+/**
+ * Naturalna forma jazdy/marszu ulicą w narzędniku:
+ * "ulicą Świdnicką", "aleją Korfantego", "Alejami Jerozolimskimi", "Nowym Światem", "przez plac Grunwaldzki".
+ */
+export function formatViaStreet(raw?: string | null): string | undefined {
+  const cleaned = cleanStreetName(raw);
+  if (!cleaned) return undefined;
+  const parsed = parseStreetName(cleaned);
+  switch (parsed.kind) {
+    case 'aleje': {
+      const words = parsed.core.split(/\s+/);
+      const decl = words.length === 1 ? declinePluralAdjInst(words[0]) : parsed.core;
+      return `Alejami ${decl}`;
+    }
+    case 'aleja':
+      return `aleją ${declineCoreWords(parsed.core, 'acc')}`;
+    case 'plac':
+      return `przez plac ${parsed.core}`;
+    case 'most':
+      return /^kładka/i.test(parsed.core) ? `przez ${declineKladkaAcc(parsed.core)}` : `przez most ${parsed.core}`;
+    case 'rondo':
+      return `przez rondo ${parsed.core}`;
+    case 'bulwar':
+      return /^bulwary/i.test(parsed.core) ? `przez ${parsed.core}` : `bulwarem ${parsed.core}`;
+    case 'wybrzeze':
+      return `wybrzeżem ${parsed.core}`;
+    case 'rynek':
+      return `przez ${parsed.core}`;
+    case 'podwale':
+      return declinePodwale(parsed.core, 'inst');
+    case 'przejscie':
+      return `przez ${parsed.core}`;
+    case 'szosa':
+      return `szosą ${declineCoreWords(parsed.core, 'acc')}`;
+    case 'trakt':
+      return `traktem ${parsed.core}`;
+    case 'skwer':
+      return `obok skweru ${parsed.core}`;
+    case 'ulica':
+    case 'bare': {
+      const low = parsed.core.toLowerCase();
+      if (low === 'nowy świat') return 'Nowym Światem';
+      if (low === 'krakowskie przedmieście') return 'Krakowskim Przedmieściem';
+      return `ulicą ${declineCoreWords(parsed.core, 'acc')}`;
+    }
+  }
+}
+
+/** Zwraca frazę dla nazwy ronda, np. "na rondzie Dmowskiego" lub "na rondzie Grunwaldzkim". */
 export function formatAtRoundabout(raw?: string | null): string | undefined {
   const cleaned = cleanStreetName(raw);
   if (!cleaned) return undefined;
   const parsed = parseStreetName(cleaned);
   if (parsed.kind !== 'rondo' && parsed.kind !== 'plac') return undefined;
+  const coreNoIm = parsed.core.replace(/^imienia\s+/i, '').trim();
   if (parsed.kind === 'rondo') {
-    const words = parsed.core.split(/\s+/);
+    const words = coreNoIm.split(/\s+/);
     const decl =
       words.length === 1 && /ie$/i.test(words[0])
         ? `${words[0].slice(0, -1)}m`
-        : parsed.core;
+        : coreNoIm;
     return `na rondzie ${decl}`;
   }
-  const words = parsed.core.split(/\s+/);
-  const decl = words.length === 1 ? declineMascAdjLoc(words[0]) : parsed.core;
+  const words = coreNoIm.split(/\s+/);
+  const decl = words.length === 1 ? declineMascAdjLoc(words[0]) : coreNoIm;
   return `na placu ${decl}`;
+}
+
+/** Odmienia nazwę parku do formy "obok Parku ..." w dopełniaczu. */
+export function formatNearPark(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const expanded = expandPolishAbbreviationsForSpeech(raw.replace(/\s+/g, ' ').trim());
+  if (expanded.length < 4) return undefined;
+  if (/^park\s+/i.test(expanded)) {
+    const tail = expanded.slice(5).trim();
+    return `obok Parku ${declineMascNameTail(tail, 'gen')}`;
+  }
+  return `obok parku ${expanded}`;
 }
 
 /** Odmiana nazwy rzeki po "nad": Odra -> nad Odrą, Wisła -> nad Wisłą, Rawa -> nad Rawą. */
 export function formatOverRiver(raw?: string | null): string | undefined {
   if (!raw) return undefined;
-  const clean = raw.trim();
+  const clean = raw.trim().replace(/^rzeka\s+/i, '');
   if (clean.length < 3) return undefined;
   const exact: Record<string, string> = {
     odra: 'nad Odrą',
@@ -356,6 +565,10 @@ export function formatOverRiver(raw?: string | null): string | undefined {
     'kanał powodziowy': 'nad Kanałem Powodziowym',
     'kanał żeglugowy': 'nad Kanałem Żeglugowym',
     'stara odra': 'nad Starą Odrą',
+    'martwa wisła': 'nad Martwą Wisłą',
+    'czarna przemsza': 'nad Czarną Przemszą',
+    'stara rawa': 'nad Starą Rawą',
+    'mała panew': 'nad Małą Panwią',
   };
   const key = clean.toLowerCase();
   if (exact[key]) return exact[key];
@@ -386,6 +599,16 @@ export function formatRoundaboutExitOrdinal(exitNum: number): string {
       return 'czwartym zjazdem';
     case 5:
       return 'piątym zjazdem';
+    case 6:
+      return 'szóstym zjazdem';
+    case 7:
+      return 'siódmym zjazdem';
+    case 8:
+      return 'ósmym zjazdem';
+    case 9:
+      return 'dziewiątym zjazdem';
+    case 10:
+      return 'dziesiątym zjazdem';
     default:
       return `${exitNum}. zjazdem`;
   }
@@ -397,10 +620,12 @@ export function formatRoundaboutExitOrdinal(exitNum: number): string {
  */
 export function formatSpokenDistance(meters: number): string {
   const m = Math.max(10, Math.round(meters));
-  if (m < 35) return 'za dwadzieścia metrów';
-  if (m < 55) return 'za pięćdziesiąt metrów';
-  if (m < 70) return 'za sześćdziesiąt metrów';
-  if (m < 90) return 'za osiemdziesiąt metrów';
+  if (m < 26) return 'za dwadzieścia metrów';
+  if (m < 38) return 'za trzydzieści metrów';
+  if (m < 48) return 'za czterdzieści metrów';
+  if (m < 62) return 'za pięćdziesiąt metrów';
+  if (m < 75) return 'za siedemdziesiąt metrów';
+  if (m < 92) return 'za osiemdziesiąt metrów';
   if (m < 125) return 'za sto metrów';
   if (m < 175) return 'za sto pięćdziesiąt metrów';
   if (m < 225) return 'za dwieście metrów';
@@ -424,13 +649,16 @@ export function formatSpokenDistance(meters: number): string {
   if (tenths === 5) {
     return `za ${whole} i pół kilometra`;
   }
-  return `za ${whole} przecinek ${tenths} kilometra`;
+  // Wilga poprawnie czyta zapis z przecinkiem ("1,2" -> "jeden przecinek dwa"); forma słowna "przecinek 2" psuła przypadek.
+  return `za ${whole},${tenths} kilometra`;
 }
 
-/** Długość prostego odcinka bez "za", np. "około sześćset metrów" / "ponad kilometr". */
+/** Długość prostego odcinka bez "za", np. "około sześciuset metrów" / "ponad kilometr". */
 export function formatStraightRunLength(meters: number): string {
   const m = Math.round(meters);
-  if (m < 350) return 'około trzystu metrów';
+  if (m < 240) return 'około dwustu metrów';
+  if (m < 290) return 'około dwustu pięćdziesięciu metrów';
+  if (m < 360) return 'około trzystu metrów';
   if (m < 450) return 'około czterystu metrów';
   if (m < 580) return 'około pół kilometra';
   if (m < 720) return 'około sześciuset metrów';
@@ -440,12 +668,12 @@ export function formatStraightRunLength(meters: number): string {
   if (m < 1700) return 'około półtora kilometra';
   const km = Math.round(m / 500) / 2;
   if (km === Math.floor(km)) {
-    return km <= 4 ? `około ${km} kilometrów` : `około ${km} kilometrów`;
+    return `około ${km} kilometrów`;
   }
   return `około ${Math.floor(km)} i pół kilometra`;
 }
 
-// ─── Ocena jakości i odmiana punktów orientacyjnych (POI) ────────────────────
+// Ocena jakości i odmiana punktów orientacyjnych (POI)
 
 interface BrandVoiceSpec {
   pattern: RegExp;
@@ -487,6 +715,12 @@ const KNOWN_BRAND_SPECS: BrandVoiceSpec[] = [
   { pattern: /\bdecathlon\b/i, label: 'Decathlon', category: 'shop', salience: 90, before: 'za Decathlonem', at: 'przy Decathlonie', ahead: 'do Decathlonu' },
   { pattern: /\bcastorama\b/i, label: 'Castorama', category: 'shop', salience: 92, before: 'za Castoramą', at: 'przy Castoramie', ahead: 'do Castoramy' },
   { pattern: /\bleroy\s+merlin\b/i, label: 'Leroy Merlin', category: 'shop', salience: 90, before: 'za Leroy Merlin', at: 'przy Leroy Merlin', ahead: 'do Leroy Merlin' },
+  { pattern: /\bobi\b/i, label: 'OBI', category: 'shop', salience: 90, before: 'za sklepem Obi', at: 'przy sklepie Obi', ahead: 'do sklepu Obi' },
+  { pattern: /\bmedia\s*markt\b/i, label: 'Media Markt', category: 'shop', salience: 88, before: 'za Media Markt', at: 'przy Media Markt', ahead: 'do Media Markt' },
+  { pattern: /\bintermarch[eé]\b/i, label: 'Intermarché', category: 'supermarket', salience: 86, before: 'za Intermarche', at: 'przy Intermarche', ahead: 'do Intermarche' },
+  { pattern: /\bpolomarket\b/i, label: 'Polomarket', category: 'supermarket', salience: 84, before: 'za Polomarketem', at: 'przy Polomarkecie', ahead: 'do Polomarketu' },
+  { pattern: /\bhebe\b/i, label: 'Hebe', category: 'shop', salience: 78, before: 'za drogerią Hebe', at: 'przy drogerii Hebe', ahead: 'do drogerii Hebe' },
+  { pattern: /\bpepco\b/i, label: 'Pepco', category: 'shop', salience: 78, before: 'za Pepco', at: 'przy Pepco', ahead: 'do Pepco' },
   { pattern: /\bikea\b/i, label: 'IKEA', category: 'shop', salience: 96, before: 'za Ikeą', at: 'przy Ikei', ahead: 'do Ikei' },
 ];
 
@@ -509,7 +743,7 @@ function addSideSuffix(phrase: string, side: LandmarkSide, includeSide: boolean)
 export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | null {
   const name = poi.name.replace(/\s+/g, ' ').trim();
   if (name.length < 2 || name.length > 42) return null;
-  if (GARBAGE_POI_RE.test(name) || MACHINE_CODE_RE.test(name)) return null;
+  if (GARBAGE_POI_RE.test(name) || MACHINE_CODE_RE.test(name) || GENERIC_CATEGORY_NOISE_RE.test(name)) return null;
 
   const cls = poi.class.toLowerCase();
   const sub = poi.subclass.toLowerCase();
@@ -598,15 +832,17 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
     (cls === 'railway' && sub === 'station' && /(?:główny|centralna|śródmieście|wschodni|zachodni|powiśle|stadion|mikołajów|nadodrze|ligota|brynów|dworzec)/i.test(name)) ||
     /^dworzec\b/i.test(name)
   ) {
-    const shortDworzec = /^dworzec/i.test(expanded) ? expanded : `dworcem ${expanded}`;
+    const bareDworzec = expanded.replace(/^dworzec\s*/i, '').trim();
+    const instTail = bareDworzec ? ` ${declineMascNameTail(bareDworzec, 'inst')}` : '';
+    const genTail = bareDworzec ? ` ${declineMascNameTail(bareDworzec, 'gen')}` : '';
     return {
       displayName: name,
       category: 'station',
       salience: 92,
       phraseFor: (rel, side) => {
-        if (rel === 'before') return `za ${shortDworzec}`;
-        if (rel === 'ahead') return `w stronę dworca ${expanded.replace(/^dworzec\s+/i, '')}`;
-        return addSideSuffix(`przy dworcu ${expanded.replace(/^dworzec\s+/i, '')}`, side, true);
+        if (rel === 'before') return `za Dworcem${instTail}`;
+        if (rel === 'ahead') return `do Dworca${genTail}`;
+        return addSideSuffix(`przy Dworcu${instTail}`, side, true);
       },
     };
   }
@@ -632,15 +868,17 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
 
   if (cls === 'park' || sub === 'park' || sub === 'garden' || /^park\s+/i.test(name)) {
     const isShortPark = /^park\s+\S+$/i.test(expanded);
-    const label = isShortPark ? expanded : 'park';
+    const tail = isShortPark ? expanded.slice(5).trim() : '';
+    const instTail = tail ? ` ${declineMascNameTail(tail, 'inst')}` : '';
+    const genTail = tail ? ` ${declineMascNameTail(tail, 'gen')}` : '';
     return {
       displayName: name,
       category: 'park',
       salience: 86,
       phraseFor: (rel, side) => {
-        if (rel === 'before') return isShortPark ? `za parkiem ${expanded.slice(5)}` : 'za parkiem';
-        if (rel === 'ahead') return `do parku`;
-        return addSideSuffix(label === 'park' ? 'przy parku' : `przy ${label}`, side, true);
+        if (rel === 'before') return isShortPark ? `za Parkiem${instTail}` : 'za parkiem';
+        if (rel === 'ahead') return isShortPark ? `do Parku${genTail}` : 'do parku';
+        return addSideSuffix(isShortPark ? `przy Parku${instTail}` : 'przy parku', side, true);
       },
     };
   }
@@ -706,7 +944,7 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       phraseFor: (rel, side) => {
         if (isSpodek) {
           if (rel === 'before') return 'za Spodkiem';
-          if (rel === 'ahead') return 'pod Spodkiem';
+          if (rel === 'ahead') return 'pod Spodek';
           return addSideSuffix('przy Spodku', side, true);
         }
         if (rel === 'before') return `za obiektem ${expanded}`;
@@ -720,7 +958,7 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
     return {
       displayName: 'Apteka',
       category: 'pharmacy',
-      salience: 76,
+      salience: 64,
       phraseFor: (rel, side) => {
         if (rel === 'before') return 'za apteką';
         if (rel === 'ahead') return 'do apteki';
@@ -733,7 +971,7 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
     return {
       displayName: 'Poczta',
       category: 'post',
-      salience: 78,
+      salience: 68,
       phraseFor: (rel, side) => {
         if (rel === 'before') return 'za pocztą';
         if (rel === 'ahead') return 'do poczty';
@@ -770,11 +1008,11 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
 
   if (cls === 'lodging' || sub === 'hotel' || /^hotel\b/i.test(name)) {
     const cleanHotel = expanded.replace(/^hotel\s+/i, '');
-    if (cleanHotel.length <= 20) {
+    if (cleanHotel.length >= 3 && cleanHotel.length <= 20) {
       return {
         displayName: name,
         category: 'hotel',
-        salience: 76,
+        salience: 72,
         phraseFor: (rel, side) => {
           if (rel === 'before') return `za hotelem ${cleanHotel}`;
           if (rel === 'ahead') return `do hotelu ${cleanHotel}`;
@@ -784,11 +1022,11 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
     }
   }
 
-  if (sub === 'supermarket' && name.length <= 22) {
+  if (sub === 'supermarket' && poi.rank <= 25 && name.length >= 4 && name.length <= 20 && !GENERIC_EXACT_POI_RE.test(name)) {
     return {
       displayName: name,
       category: 'supermarket',
-      salience: 74,
+      salience: 70,
       phraseFor: (rel, side) => {
         if (rel === 'before') return `za sklepem ${expanded}`;
         if (rel === 'ahead') return `do sklepu ${expanded}`;
@@ -797,22 +1035,8 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
     };
   }
 
-  if (sub === 'bakery' && name.length <= 22) {
-    return {
-      displayName: name,
-      category: 'bakery',
-      salience: 70,
-      phraseFor: (rel, side) => {
-        if (rel === 'before') return 'za piekarnią';
-        if (rel === 'ahead') return 'do piekarni';
-        return addSideSuffix('przy piekarni', side, true);
-      },
-    };
-  }
-
-  // Tylko znane, duże budynki albo zamki/ratusze o czytelnej odmianie (bez drobnych pomników i ławeczek).
+  // Tylko znane, duże budynki albo zamki/ratusze o czytelnej odmianie (bez drobnych sklepików i piekarni).
   if (poi.rank <= 20 && (cls === 'castle' || cls === 'town_hall')) {
-    const label = cls === 'town_hall' ? 'ratusz' : 'zamek';
     return {
       displayName: name,
       category: cls,
@@ -820,7 +1044,7 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       phraseFor: (rel, side) => {
         if (rel === 'before') return cls === 'town_hall' ? 'za ratuszem' : 'za zamkiem';
         if (rel === 'ahead') return cls === 'town_hall' ? 'do ratusza' : 'do zamku';
-        return addSideSuffix(cls === 'town_hall' ? 'przy ratuszu' : `przy ${label}u`, side, true);
+        return addSideSuffix(cls === 'town_hall' ? 'przy ratuszu' : 'przy zamku', side, true);
       },
     };
   }
