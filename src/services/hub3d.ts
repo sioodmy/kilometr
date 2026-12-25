@@ -154,13 +154,13 @@ function expandStopIdCandidates(raw: string | null | undefined): string[] {
     cur = cur.slice(5);
     out.add(cur);
   }
-  const krk = cur.match(/^KRK:[ATM]:(.+)$/i);
-  if (krk) {
-    out.add(krk[1]);
-    cur = krk[1];
+  const prefixed = cur.match(/^(?:KRK:[ATM]|GDA|GDY):(.+)$/i);
+  if (prefixed) {
+    out.add(prefixed[1]);
+    cur = prefixed[1];
   }
-  const poznan = cur.match(/^([a-z0-9-]+\d{2})-[a-z0-9]{4,6}$/i);
-  if (poznan) out.add(poznan[1]);
+  const geohash = cur.match(/^([a-z0-9-]+\d{2,4}[a-z]?)-[a-z0-9]{4,6}$/i);
+  if (geohash) out.add(geohash[1]);
 
   if (/^\d{4,5}$/.test(cur)) {
     const pad5 = cur.padStart(5, '0');
@@ -175,7 +175,7 @@ function expandStopIdCandidates(raw: string | null | undefined): string[] {
 function buildCompositeKeys(stopName?: string | null, stopCode?: string | null): string[] {
   if (!stopName) return [];
   const clean = stopName.replace(/\s*\([^)]*\)/g, '').trim();
-  const trailing = clean.match(/^(.*?)\s+(\d{2})$/);
+  const trailing = clean.match(/^(.*?)\s+(\d{2,4}[a-z]?)$/i);
   const baseName = trailing ? trailing[1] : clean;
   const code = (
     stopCode ||

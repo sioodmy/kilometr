@@ -100,6 +100,26 @@ test('hub3d: dopasowuje przystanki offline we wszystkich 7 regionach i pomija ko
     findHub3DForStop('gzm', { stopCode: '2469011-01131', stopName: 'Katowice Plac Wolności', mode: 'bus' })?.k,
     'katowice_dworzec',
   );
+  assert.equal(
+    findHub3DForStop('trojmiasto', { stopId: 'GDA:202', stopName: 'Oliwa 03', mode: 'tram' })?.k,
+    'gdansk_oliwa',
+  );
+  assert.equal(
+    findHub3DForStop('lodz', { stopId: 'piotrkowska-centrum2094-gb3hl', stopName: 'Piotrkowska Centrum 2094', mode: 'tram' })?.k,
+    'lodz_piotrkowska_centrum',
+  );
+  assert.equal(
+    findHub3DForStop('warszawa', { stopId: '213101', stopName: 'Rondo Waszyngtona', mode: 'bus' })?.k,
+    'warszawa_rondo_waszyngtona',
+  );
+  assert.equal(
+    findHub3DForStop('krakow', { stopId: 'KRK:T:558-01', stopName: 'Rondo Matecznego', mode: 'tram' })?.k,
+    'krakow_rondo_matecznego',
+  );
+  assert.equal(
+    findHub3DForStop('gzm', { stopCode: '2477011-04801', stopName: 'Tychy Dworzec PKP', mode: 'bus' })?.k,
+    'gzm_tychy_dworzec_pkp',
+  );
   // Pociągi i przystanki kolejowe pl: nie dostają miejskiego modelu 3D.
   assert.equal(
     findHub3DForStop('wroclaw', { stopId: 'stop-pl:5100069', stopName: 'Wrocław Główny', mode: 'train' }),
@@ -242,8 +262,8 @@ test('hub3dDocument: buduje samowystarczalny HTML bez zewnętrznych CDN i bez pa
   assert.equal(/https?:\/\/cdn|unpkg\.com|jsdelivr/i.test(html), false);
 });
 
-test('hub3dIndex: pokrywa 100% słupków stop-hints i wszystkie 38 stacji metra w Warszawie', () => {
-  for (const city of ['warszawa', 'wroclaw', 'krakow', 'poznan', 'gzm'] as const) {
+test('hub3dIndex: pokrywa 100% słupków stop-hints we wszystkich 7 regionach i 38 stacji metra w Warszawie', () => {
+  for (const city of ['warszawa', 'wroclaw', 'krakow', 'poznan', 'gzm', 'trojmiasto', 'lodz'] as const) {
     const raw = JSON.parse(fs.readFileSync(`cloudflare/data/stop-hints-${city}.json`, 'utf8')) as {
       stops: Record<string, unknown>;
       metroEntrances?: Array<{ stationId: string; lat: number; lon: number }>;

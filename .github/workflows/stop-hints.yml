@@ -20,7 +20,7 @@ on:
         required: false
         default: 'all'
         type: choice
-        options: ['all', 'wroclaw', 'warszawa', 'gzm', 'krakow', 'poznan']
+        options: ['all', 'wroclaw', 'warszawa', 'gzm', 'krakow', 'poznan', 'trojmiasto', 'lodz']
 
 permissions:
   contents: read
@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        city: ${{ (github.event_name == 'workflow_dispatch' && inputs.city != '' && inputs.city != 'all') && fromJSON(format('["{0}"]', inputs.city)) || fromJSON('["wroclaw", "warszawa", "gzm", "krakow", "poznan"]') }}
+        city: ${{ (github.event_name == 'workflow_dispatch' && inputs.city != '' && inputs.city != 'all') && fromJSON(format('["{0}"]', inputs.city)) || fromJSON('["wroclaw", "warszawa", "gzm", "krakow", "poznan", "trojmiasto", "lodz"]') }}
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
