@@ -1,5 +1,7 @@
 export type BikeCoord = [number, number];
 
+export type NavMode = 'bike' | 'walk';
+
 export type BikeRoadKind =
   | 'cycleway'
   | 'living_street'
@@ -61,6 +63,17 @@ export interface BikeStationMeta {
   freeRacks?: number;
   rackLocks?: boolean;
   nextTransitLine?: string;
+}
+
+export interface WalkDestinationMeta {
+  fromName?: string;
+  toName: string;
+  isTransitStop?: boolean;
+  stopHint?: string;
+  nextTransitLine?: string;
+  nextTransitDirection?: string;
+  nextDepartureAt?: string;
+  targetDepartureMs?: number;
 }
 
 export type BikeManeuverKind =
@@ -148,6 +161,7 @@ export interface BikeNavStep {
 }
 
 export interface BikeNavigationPlan {
+  mode: NavMode;
   coords: BikeCoord[];
   segments: BikeRouteSegment[];
   steps: BikeNavStep[];
@@ -156,6 +170,7 @@ export interface BikeNavigationPlan {
   cyclewayRatio: number;
   pickupStation?: BikeStationMeta;
   dropoffStation?: BikeStationMeta;
+  walkMeta?: WalkDestinationMeta;
   poisUsed: LandmarkAnchor[];
   routeSummaryCue: string;
 }

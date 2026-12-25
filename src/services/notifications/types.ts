@@ -108,6 +108,35 @@ export interface TripProgress {
   toTitle: string;
 }
 
+/** Bieżąca wskazówka nawigacyjna zakręt po zakręcie dla Live Update (Android) i Dynamic Island (iOS). */
+export interface LiveNavGuidance {
+  mode: 'walk' | 'bike';
+  maneuver: string;
+  distanceText: string;
+  shortChip: string;
+  instruction: string;
+  hint?: string;
+  nextManeuver?: string;
+  nextText?: string;
+  subText?: string;
+  accentColor: string;
+  progress?: number;
+  activePhases?: TripPhase[];
+}
+
+export interface LivePlanNav {
+  mode: 'walk' | 'bike';
+  maneuver: string;
+  distanceText: string;
+  shortChip: string;
+  title: string;
+  text: string;
+  subText: string;
+  accentColor: string;
+  progressPermille?: number;
+  activePhases?: TripPhase[];
+}
+
 /**
  * Stan, na którym budujemy natywne powiadomienie śledzące.
  *
@@ -140,8 +169,12 @@ export interface LivePlan {
   alightAlertsEnabled: boolean;
   /** GPS pasażera w trasie: serwis raportuje pomiary do JS (opóźnienie z przejazdów stacji). */
   gpsOnboardEnabled?: boolean;
+  /** GPS dla automatycznych wskazówek pieszych lub aktywnej nawigacji. */
+  gpsWalkNavEnabled?: boolean;
   transferProtectionEnabled?: boolean;
   transferAlertsEnabled?: boolean;
+  /** Nakładka nawigacyjna zakręt po zakręcie (pieszo/rower) na żywo. */
+  nav?: LivePlanNav;
   copy: Record<TripPhase, LivePlanPhaseCopy>;
   actions: { id: 'stop' | 'route' | 'ticket'; title: string }[];
 }

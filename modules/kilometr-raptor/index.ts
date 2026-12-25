@@ -6,6 +6,7 @@ const SUBW_QUERY_MAGIC = 0x53554257; // "SUBW"
 const BUS_QUERY_MAGIC = 0x42555320; // "BUS "
 const BIKE_QUERY_MAGIC = 0x42494b45; // "BIKE"
 const BIKE_DETAILED_MAGIC = 0x424b4e56; // "BKNV"
+const WALK_DETAILED_MAGIC = 0x574b4e56; // "WKNV"
 
 export type LocalRouteMode = "foot" | "rail" | "tram" | "subway" | "bus" | "bike";
 
@@ -564,13 +565,14 @@ export const CMD_MATCH_ZB_KD = 22;
 export const CMD_PLAN_MATCH = 31;
 const CMD_BIKE_ROUTE_DETAILED = 34;
 
-export async function routeBikeDetailedRawAsync(
+async function routeDetailedRawAsync(
   waypoints: ReadonlyArray<readonly [number, number]>,
+  magic: number,
 ): Promise<string | null> {
   if (waypoints.length < 2) return null;
   const buf = new ArrayBuffer(8 + waypoints.length * 16);
   const view = new DataView(buf);
-  view.setUint32(0, BIKE_DETAILED_MAGIC, true);
+  view.setUint32(0, magic, true);
   view.setUint32(4, waypoints.length, true);
   let offset = 8;
   for (const [lat, lon] of waypoints) {
@@ -581,6 +583,18 @@ export async function routeBikeDetailedRawAsync(
   const bytes = await invokeRustAsync(CMD_BIKE_ROUTE_DETAILED, new Uint8Array(buf));
   if (!bytes || bytes.byteLength === 0) return null;
   return decodeUtf8(bytes);
+}
+
+export async function routeBikeDetailedRawAsync(
+  waypoints: ReadonlyArray<readonly [number, number]>,
+): Promise<string | null> {
+  return routeDetailedRawAsync(waypoints, BIKE_DETAILED_MAGIC);
+}
+
+export async function routeWalkDetailedRawAsync(
+  waypoints: ReadonlyArray<readonly [number, number]>,
+): Promise<string | null> {
+  return routeDetailedRawAsync(waypoints, WALK_DETAILED_MAGIC);
 }
 
 function invokeWasmSync(cmd: number, payload: Uint8Array): Uint8Array | null {

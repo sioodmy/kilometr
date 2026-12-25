@@ -8,14 +8,26 @@ import {
   formatSpokenDistance,
   formatTurnIntoStreet,
 } from '../src/services/bikeNavigation/polishGrammar';
-import { buildBikeNavigationPlan } from '../src/services/bikeNavigation/maneuverBuilder';
+import { buildBikeNavigationPlan, buildWalkNavigationPlan } from '../src/services/bikeNavigation/maneuverBuilder';
+import {
+  findActiveWalkLegForProgress,
+  isBikeNavEligible,
+  isWalkNavEligible,
+} from '../src/services/bikeNavigation/eligibility';
 import { BikeNavigationTracker, STATIC_BIKE_PHRASE_BANK, cueCacheKey } from '../src/services/bikeNavigation/tracker';
 import {
   ensureWilgaReady,
   getWilgaState,
   installNativeWilgaTts,
 } from '../src/services/bikeNavigation/wilgaVoiceEngine';
+import { buildLivePlan } from '../src/services/notifications/content';
+import { buildIOSLiveActivity } from '../src/services/notifications/iosLiveActivity';
+import { buildLiveNavGuidance } from '../src/services/notifications/liveNavGuidance';
+import { computeTripProgress } from '../src/services/notifications/tripProgress';
+import { pl } from '../src/i18n/pl';
 import type { BikeDetailedRoute, BikeRouteSegment } from '../src/services/bikeNavigation/types';
+import type { Connection, Leg } from '../src/types/models';
+import type { TrackedTrip } from '../src/services/notifications/types';
 
 function seg(partial: Partial<BikeRouteSegment> = {}): BikeRouteSegment {
   return {
@@ -225,4 +237,207 @@ it('weryfikuje głos z R2 przed instalacją i współdzieli pobieranie przy pono
   assert.equal(initialized, 1);
   assert.equal(files.size, 2);
   assert.deepEqual(downloads, [base + frontend, base + frontend, base + 'model.onnx']);
+});
+
+describe('nawigacja piesza: kwalifikacja, wskazówki i powiadomienia live', () => {
+  function makeWalkLeg(overrides: Partial<Leg> = {}): Leg {
+    return {
+      id: 'walk-1',
+      mode: 'walk',
+      fromStop: 'Dom',
+      toStop: 'Galeria Dominikańska',
+      fromLat: 51.107,
+      fromLon: 17.032,
+      toLat: 51.1095,
+      toLon: 17.038,
+      departAt: '10:00',
+      arriveAt: '10:07',
+      stopsCount: 0,
+      live: false,
+      walkM: 520,
+      ...overrides,
+    };
+  }
+
+  it('odrzuca krótkie 50 m przejścia między słupkami, a dopuszcza sensowne trasy piesze', () => {
+    const shortTransfer = makeWalkLeg({
+      fromStop: 'Rynek 01',
+      toStop: 'Rynek 02',
+      fromLat: 51.1095,
+      fromLon: 17.032,
+      toLat: 51.1099,
+      toLon: 17.0322,
+      walkM: 50,
+    });
+    assert.equal(isWalkNavEligible(shortTransfer), false);
+
+    const sameHubMid = makeWalkLeg({
+      fromStop: 'Plac Grunwaldzki 01',
+      toStop: 'Plac Grunwaldzki 04',
+      fromLat: 51.111,
+      fromLon: 17.06,
+      toLat: 51.1122,
+      toLon: 17.0605,
+      walkM: 185,
+    });
+    assert.equal(isWalkNavEligible(sameHubMid), false);
+
+    const realApproach = makeWalkLeg({ walkM: 420 });
+    assert.equal(isWalkNavEligible(realApproach), true);
+
+    const bikeLeg: Leg = {
+      ...realApproach,
+      id: 'bike-1',
+      mode: 'bike',
+      line: 'WRM',
+    };
+    assert.equal(isBikeNavEligible(bikeLeg), true);
+  });
+
+  it('generuje piesze wskazówki kontekstowe (schody, przejście podziemne, przystanek i stopHint)', () => {
+    const route: BikeDetailedRoute = {
+      coords: [
+        [51.107, 17.032],
+        [51.1082, 17.032],
+        [51.1086, 17.032],
+        [51.1086, 17.0355],
+      ],
+      segments: [
+        seg({ roadKind: 'pedestrian', streetName: 'ul. Świdnicka', branchCount: 1, branchAngles: [0] }),
+        seg({ roadKind: 'steps', brunnel: 'tunnel', streetName: 'ul. Świdnicka', branchCount: 2, branchAngles: [0, 90] }),
+        seg({ roadKind: 'path', streetName: 'ul. Oławska', tramCrossing: true, branchCount: 1, branchAngles: [0] }),
+      ],
+      pois: [
+        { name: 'Rossmann', class: 'shop', subclass: 'chemist', rank: 10, lat: 51.10845, lon: 17.0322 },
+      ],
+      waters: [],
+      parks: [],
+    };
+
+    const plan = buildWalkNavigationPlan(route, {
+      walkMeta: {
+        fromName: 'Start',
+        toName: 'Galeria Dominikańska',
+        isTransitStop: true,
+        nextTransitLine: '4',
+        nextTransitDirection: 'Biskupin',
+        stopHint: 'Słupek tramwajowy przy wyjściu z przejścia podziemnego.',
+      },
+    });
+
+    assert.equal(plan.mode, 'walk');
+    assert.match(plan.steps[0].cues.approach, /Rusz|Idź/);
+    assert.doesNotMatch(plan.steps.map((st) => st.cues.approach).join(' '), /zejdź z roweru|drogę rowerową/i);
+    const arriveStep = plan.steps[plan.steps.length - 1];
+    assert.match(arriveStep.cues.now ?? '', /Galeria Dominikańska/);
+    assert.match(arriveStep.cues.now ?? '', /linia 4/);
+    assert.match(arriveStep.cues.now ?? '', /wyjściu z przejścia podziemnego/);
+
+    const tracker = new BikeNavigationTracker(plan);
+    const off1 = tracker.update({ lat: 51.1075, lon: 17.0345, speedMps: 1.3, accuracyM: 8, timestampMs: 1000 });
+    assert.equal(off1.offRoute, false);
+    const off2 = tracker.update({ lat: 51.1075, lon: 17.0345, speedMps: 1.3, accuracyM: 8, timestampMs: 4200 });
+    assert.equal(off2.offRoute, true);
+    assert.ok(off2.triggeredCues.some((c) => c.text.includes('Zszedłeś z trasy')));
+  });
+
+  it('wbudowuje wskazówki piesze w Android Live Update i iOS Dynamic Island podczas śledzenia podróży', () => {
+    const walkLeg = makeWalkLeg({ departAt: '10:00', arriveAt: '10:07', walkM: 520 });
+    const tramLeg: Leg = {
+      id: 'tram-1',
+      mode: 'tram',
+      line: '4',
+      fromStop: 'Galeria Dominikańska',
+      toStop: 'Plac Grunwaldzki',
+      fromLat: 51.1095,
+      fromLon: 17.038,
+      toLat: 51.1112,
+      toLon: 17.0603,
+      departAt: '10:08',
+      arriveAt: '10:15',
+      stopsCount: 4,
+      live: false,
+      direction: 'Biskupin',
+    };
+    const conn: Connection = {
+      id: 'conn-walk-tram',
+      departAt: '10:00',
+      arriveAt: '10:15',
+      departInMin: 0,
+      durationMin: 15,
+      transfers: 0,
+      departureSec: 10 * 3600,
+      fromTitle: 'Dom',
+      toTitle: 'Plac Grunwaldzki',
+      live: false,
+      delayMin: 0,
+      legs: [walkLeg, tramLeg],
+    };
+
+    const now = new Date();
+    now.setHours(10, 2, 0, 0);
+    const progress = computeTripProgress(conn, { now });
+    const activeWalk = findActiveWalkLegForProgress(conn, progress);
+    assert.ok(activeWalk);
+    assert.equal(activeWalk.leg.id, 'walk-1');
+    assert.equal(activeWalk.nextTransitLeg?.line, '4');
+
+    const route: BikeDetailedRoute = {
+      coords: [
+        [51.107, 17.032],
+        [51.1088, 17.032],
+        [51.1088, 17.0365],
+      ],
+      segments: [
+        seg({ roadKind: 'pedestrian', streetName: 'ul. Świdnicka' }),
+        seg({ roadKind: 'path', streetName: 'ul. Oławska' }),
+      ],
+      pois: [{ name: 'Orlen', class: 'fuel', subclass: 'fuel', rank: 5, lat: 51.1087, lon: 17.0322 }],
+      waters: [],
+      parks: [],
+    };
+    const plan = buildWalkNavigationPlan(route, {
+      walkMeta: { toName: 'Galeria Dominikańska', isTransitStop: true, nextTransitLine: '4' },
+    });
+    const tracker = new BikeNavigationTracker(plan);
+    const snap = tracker.update({ lat: 51.1076, lon: 17.032, speedMps: 1.35, accuracyM: 6, timestampMs: 1000 });
+    const guidance = buildLiveNavGuidance({
+      plan,
+      snap,
+      strings: pl,
+      destinationLabel: 'Galeria Dominikańska',
+      contextTail: 'Linia 4 · odjazd 10:08',
+      activePhases: ['walking', 'transfer'],
+    });
+
+    const trip: TrackedTrip = {
+      id: conn.id,
+      fromTitle: conn.fromTitle,
+      fromLat: 51.107,
+      fromLon: 17.032,
+      toId: 'stop-2',
+      toTitle: conn.toTitle,
+      toLat: 51.1112,
+      toLon: 17.0603,
+      connection: conn,
+      startedAt: now.getTime() - 120_000,
+    };
+
+    const androidPlan = buildLivePlan(progress, conn, trip, pl, {
+      navGuidance: guidance,
+      gpsWalkNavEnabled: true,
+    });
+    assert.equal(androidPlan.gpsWalkNavEnabled, true);
+    assert.ok(androidPlan.nav);
+    assert.equal(androidPlan.nav.mode, 'walk');
+    assert.equal(androidPlan.nav.maneuver, 'right');
+    assert.ok(androidPlan.nav.shortChip.length > 0 && androidPlan.nav.shortChip.length <= 7);
+    assert.match(androidPlan.nav.title, /Oławska/);
+
+    const iosPayload = JSON.parse(buildIOSLiveActivity(progress, trip, pl, false, guidance));
+    assert.equal(iosPayload.navMode, 'walk');
+    assert.equal(iosPayload.navManeuver, 'right');
+    assert.match(iosPayload.navInstruction, /Oławska/);
+    assert.ok(typeof iosPayload.navProgress === 'number');
+  });
 });

@@ -13,6 +13,7 @@ import android.media.AudioTrack
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
+import android.speech.tts.TextToSpeech
 import com.dylibso.chicory.runtime.Instance
 import com.dylibso.chicory.wasm.Parser
 import com.margelo.nitro.core.Promise
@@ -26,9 +27,12 @@ import java.nio.FloatBuffer
 import java.nio.LongBuffer
 import java.security.MessageDigest
 import java.util.EnumSet
+import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -98,6 +102,8 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
     @Volatile private var wasmInstance: Instance? = null
     @Volatile private var activeTrack: AudioTrack? = null
     @Volatile private var activeFocus: AudioFocusRequest? = null
+    @Volatile private var fallbackTts: TextToSpeech? = null
+    @Volatile private var fallbackReady = false
 
     private val ramCache = ConcurrentHashMap<String, ByteArray>()
     private val ramOrder = ArrayDeque<String>()
@@ -228,9 +234,10 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
       opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
       opts.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
       val threads = max(2, min(4, Runtime.getRuntime().availableProcessors() / 2))
-      opts.setIntraOpNumThreads(threads)
+      // Przy XNNPACK pula wątków ORT powinna mieć 1 wątek, żeby nie konkurować z pulą XNNPACK na ARM64.
+      opts.setIntraOpNumThreads(if (provider == "xnnpack") 1 else threads)
       opts.setInterOpNumThreads(1)
-      // Zapobiega ciągłemu kręceniu wątków między komunikatami (oszczędność baterii na rowerze).
+      // Zapobiega ciągłemu kręceniu wątków między komunikatami (oszczędność baterii).
       opts.addConfigEntry("session.intra_op.allow_spinning", "0")
 
       when (provider) {
@@ -243,6 +250,46 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
         }
       }
       return opts
+    }
+
+    private fun ensureFallbackTts(): TextToSpeech? {
+      fallbackTts?.let { if (fallbackReady) return it }
+      val latch = CountDownLatch(1)
+      var created: TextToSpeech? = null
+      created = TextToSpeech(WilgaTtsInitializer.context) { status ->
+        if (status == TextToSpeech.SUCCESS) {
+          runCatching {
+            created?.language = Locale("pl", "PL")
+            created?.setAudioAttributes(
+              AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build(),
+            )
+            fallbackReady = true
+          }
+        }
+        latch.countDown()
+      }
+      fallbackTts = created
+      runCatching { latch.await(1500L, TimeUnit.MILLISECONDS) }
+      return if (fallbackReady) fallbackTts else null
+    }
+
+    private fun speakSystemFallback(text: String, speed: Float, interrupt: Boolean) {
+      val tts = ensureFallbackTts() ?: return
+      synchronized(playbackLock) {
+        stopPlaybackLocked()
+        runCatching {
+          tts.setSpeechRate(speed.coerceIn(0.8f, 1.3f))
+          tts.speak(
+            text,
+            if (interrupt) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
+            null,
+            "kilometr-nav-${SystemClock.elapsedRealtime()}",
+          )
+        }
+      }
     }
 
     private fun runUtterance(session: OrtSession, env: OrtEnvironment, ph: Phonemes, speed: Float): FloatArray {
@@ -403,6 +450,7 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
           track.release()
         }
       }
+      runCatching { fallbackTts?.stop() }
       releaseFocusLocked()
     }
 
@@ -464,7 +512,7 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
           val env = OrtEnvironment.getEnvironment()
           val prefs = WilgaTtsInitializer.context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
           val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else Build.MODEL
-          val socKey = "best_ep_${soc}_${Build.VERSION.SDK_INT}"
+          val socKey = "best_ep_v2_${soc}_${Build.VERSION.SDK_INT}"
           val savedEp = prefs.getString(socKey, null)
 
           val warmupPhonemes = normalizeAndPhonemize("Teraz w prawo.").first()
@@ -475,11 +523,11 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
             if (session != null) {
               savedEp to session
             } else {
-              "cpu" to buildSessionOptions("cpu").use { env.createSession(modelFile.absolutePath, it) }
+              "xnnpack" to buildSessionOptions("xnnpack").use { env.createSession(modelFile.absolutePath, it) }
             }
           } else {
-            // Jednorazowy mikro-benchmark NNAPI i XNNPACK.
-            val candidates = listOf("nnapi-tensor", "xnnpack")
+            // Jednorazowy mikro-benchmark (1x rozgrzewka + 1x pomiar): XNNPACK vs NNAPI FP16 vs CPU.
+            val candidates = listOf("xnnpack", "nnapi-tensor", "cpu")
             var bestName = "cpu"
             var bestSession: OrtSession? = null
             var bestMs = Long.MAX_VALUE
@@ -489,8 +537,9 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
                 buildSessionOptions(cand).use { env.createSession(modelFile.absolutePath, it) }
               }.getOrNull() ?: continue
 
+              val warmed = runCatching { runUtterance(sess, env, warmupPhonemes, 1.0f).isNotEmpty() }.getOrDefault(false)
               val s0 = SystemClock.elapsedRealtimeNanos()
-              val ok = runCatching { runUtterance(sess, env, warmupPhonemes, 1.0f).isNotEmpty() }.getOrDefault(false)
+              val ok = warmed && runCatching { runUtterance(sess, env, warmupPhonemes, 1.0f).isNotEmpty() }.getOrDefault(false)
               val dt = if (ok) SystemClock.elapsedRealtimeNanos() - s0 else Long.MAX_VALUE
 
               if (dt < bestMs) {
@@ -550,17 +599,32 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
       val generation = synchronized(playbackLock) {
         if (interrupt) ++speechGeneration else speechGeneration
       }
+      val clampedSpeed = speed.toFloat().coerceIn(0.75f, 1.35f)
       return Promise.parallel {
-        val clip = synthesizeSync(key, text, speed.toFloat().coerceIn(0.75f, 1.35f))
-        speakExecutor.execute {
-          playPcm16(clip.pcm16, generation)
+        val clip = runCatching { synthesizeSync(key, text, clampedSpeed) }.getOrNull()
+        if (clip != null && clip.pcm16.isNotEmpty()) {
+          speakExecutor.execute {
+            playPcm16(clip.pcm16, generation)
+          }
+          WilgaSynthResult(
+            cached = clip.cached,
+            synthMs = clip.synthMs,
+            audioMs = clip.audioMs,
+            provider = activeProvider,
+          )
+        } else {
+          speakExecutor.execute {
+            if (generation == speechGeneration) {
+              speakSystemFallback(text, clampedSpeed, interrupt)
+            }
+          }
+          WilgaSynthResult(
+            cached = false,
+            synthMs = 0.0,
+            audioMs = 0.0,
+            provider = "system-tts",
+          )
         }
-        WilgaSynthResult(
-          cached = clip.cached,
-          synthMs = clip.synthMs,
-          audioMs = clip.audioMs,
-          provider = activeProvider,
-        )
       }
     }
 

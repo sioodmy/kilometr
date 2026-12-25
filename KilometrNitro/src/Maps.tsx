@@ -41,7 +41,9 @@ import { Action, IconButton, Pressable } from './layout';
 import { Icon } from './icons';
 import { Button } from './Controls';
 import { useStrings } from './locale';
-import { useKilometrNavigation, useKilometrRoute } from './navigation';
+import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
+import { estimateLegWalkMeters } from '../../src/services/bikeNavigation/eligibility';
+import { formatDistance } from '../../src/services/settings';
 import { useFocusEffect } from './platform/focus';
 import { Linking } from './platform/runtime';
 import { useRouteLive } from '../../src/map/useRouteLive';
@@ -456,6 +458,18 @@ function RouteMapSurface({
       </View>
     );
   }
+  const selectedNavParams = useMemo(() => {
+    if (preview) return null;
+    if (stage) {
+      const idx = connection.legs.findIndex((item) => item.id === stage.legId);
+      if (idx >= 0) return buildLegNavParams(connection, idx);
+    }
+    if (connection.legs.length === 1) {
+      return buildLegNavParams(connection, 0);
+    }
+    return null;
+  }, [connection, preview, stage]);
+
   const hasApproach = Boolean(vehicle?.approach && vehicle.approach.length > 1);
   const headerContext = (failed || resourceError) ? (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 }}
@@ -490,6 +504,60 @@ function RouteMapSurface({
       </View>
       <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
     </Pressable>
+  ) : selectedNavParams ? (
+    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, minHeight: 56 }}
+      style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
+      <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+        style={{ background: scheme.primaryContainer, cornerRadius: 12 }}>
+        <Icon
+          name={selectedNavParams.mode === 'bike' ? 'directions-bike' : 'directions-walk'}
+          size={20}
+          color={scheme.onPrimaryContainer}
+        />
+      </View>
+      <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text fontSize={14} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>
+          {formatStopTitle(selectedNavParams.leg.toStop)}
+        </Text>
+        <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>
+          {[
+            selectedNavParams.mode === 'bike'
+              ? (selectedNavParams.leg.bikeSystemName || s.bike.navMapBikeHint)
+              : s.bike.navMapWalkHint,
+            formatDistance(estimateLegWalkMeters(selectedNavParams.leg)),
+            selectedNavParams.mode === 'bike' && selectedNavParams.leg.bikeFreeRacks != null && selectedNavParams.leg.bikeFreeRacks > 0
+              ? s.bike.freeRacks(selectedNavParams.leg.bikeFreeRacks)
+              : selectedNavParams.mode === 'walk' && selectedNavParams.nextTransitLine && selectedNavParams.nextDepartureAt
+                ? s.bike.navNextDeparture(selectedNavParams.nextTransitLine, selectedNavParams.nextDepartureAt)
+                : undefined,
+          ].filter(Boolean).join(' · ')}
+        </Text>
+      </View>
+      <Pressable
+        label={
+          selectedNavParams.mode === 'bike'
+            ? s.bike.navButtonA11y(formatStopTitle(selectedNavParams.leg.toStop))
+            : s.bike.navWalkButtonA11y(formatStopTitle(selectedNavParams.leg.toStop))
+        }
+        haptic="medium"
+        onPress={() => nav.push('BikeNav', selectedNavParams)}
+        layout={{
+          minHeight: 44,
+          paddingHorizontal: 14,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 6,
+          flexShrink: 0,
+        }}
+        style={{ background: scheme.primary, cornerRadius: shape.full }}
+      >
+        <Icon name="navigation" size={17} color={scheme.onPrimary} />
+        <Text fontSize={13.5} fontWeight="bold" color={scheme.onPrimary}>
+          {s.bike.navButton}
+        </Text>
+      </Pressable>
+    </View>
   ) : showVehicleCtx && vehicle ? (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, minHeight: 52 }}
       style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>

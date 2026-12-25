@@ -13,6 +13,13 @@ use crate::foot_router::{
 };
 
 pub const BIKE_DETAILED_MAGIC: u32 = 0x424B_4E56; // "BKNV"
+pub const WALK_DETAILED_MAGIC: u32 = 0x574B_4E56; // "WKNV"
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DetailedProfile {
+    Bike,
+    Walk,
+}
 
 #[derive(Clone, Copy)]
 struct BikeNode {
@@ -139,20 +146,38 @@ fn brunnel_str(code: u8) -> &'static str {
     }
 }
 
-fn turn_penalty_bike(e1: &BikeEdge, e2: &BikeEdge) -> f64 {
+fn turn_penalty(profile: DetailedProfile, e1: &BikeEdge, e2: &BikeEdge) -> f64 {
     if e2.from == e1.to && e2.to == e1.from {
-        return 320.0;
+        return match profile {
+            DetailedProfile::Bike => 320.0,
+            DetailedProfile::Walk => 180.0,
+        };
     }
     let cos_a = (e1.ux * e2.ux + e1.uy * e2.uy).clamp(-1.0, 1.0);
     let long_pair = e1.len > 4.5 && e2.len > 4.5;
-    if cos_a < -0.5 {
-        65.0
-    } else if cos_a < 0.35 && long_pair {
-        14.0
-    } else if cos_a < 0.75 {
-        (0.75 - cos_a) * 6.0
-    } else {
-        0.0
+    match profile {
+        DetailedProfile::Bike => {
+            if cos_a < -0.5 {
+                65.0
+            } else if cos_a < 0.35 && long_pair {
+                14.0
+            } else if cos_a < 0.75 {
+                (0.75 - cos_a) * 6.0
+            } else {
+                0.0
+            }
+        }
+        DetailedProfile::Walk => {
+            if cos_a < -0.5 {
+                24.0
+            } else if cos_a < 0.35 && long_pair {
+                4.5
+            } else if cos_a < 0.75 {
+                (0.75 - cos_a) * 2.0
+            } else {
+                0.0
+            }
+        }
     }
 }
 
@@ -266,10 +291,11 @@ fn has_nearby_tram(mx: f64, my: f64, tiles: &[CachedFootTile]) -> bool {
     false
 }
 
-fn try_route_bike_detailed(
+fn try_route_detailed(
     tiles: &[CachedFootTile],
     g_waypoints: &[(i32, i32)],
     margin: i32,
+    profile: DetailedProfile,
 ) -> Option<BikeDetailedRoute> {
     let mut min_x = i32::MAX;
     let mut max_x = i32::MIN;
@@ -354,7 +380,11 @@ fn try_route_bike_detailed(
         {
             continue;
         }
-        for s in &tile.bikes {
+        let source_segs = match profile {
+            DetailedProfile::Bike => &tile.bikes,
+            DetailedProfile::Walk => &tile.segs,
+        };
+        for s in source_segs {
             if s.x1.max(s.x2) < min_x
                 || s.x1.min(s.x2) > max_x
                 || s.y1.max(s.y2) < min_y
@@ -447,8 +477,8 @@ fn try_route_bike_detailed(
                 seen_pair.insert((from, to), eid);
             };
 
-            let rev_uv = s.oneway < 0;
-            let rev_vu = s.oneway > 0;
+            let rev_uv = profile == DetailedProfile::Bike && s.oneway < 0;
+            let rev_vu = profile == DetailedProfile::Bike && s.oneway > 0;
             push_dir(u, v, ux, uy, rev_uv, &mut edges, &mut out_edges, &mut seen_pair);
             push_dir(v, u, -ux, -uy, rev_vu, &mut edges, &mut out_edges, &mut seen_pair);
         }
@@ -488,12 +518,28 @@ fn try_route_bike_detailed(
             if d > 420.0 {
                 continue;
             }
-            let mut bias = if (e.flags & SEG_FLAG_BIKE_DESIGNATED) != 0 {
-                0.0
-            } else if (e.flags & SEG_FLAG_STEPS) != 0 {
-                80.0
-            } else {
-                4.0
+            let mut bias = match profile {
+                DetailedProfile::Bike => {
+                    if (e.flags & SEG_FLAG_BIKE_DESIGNATED) != 0 {
+                        0.0
+                    } else if (e.flags & SEG_FLAG_STEPS) != 0 {
+                        80.0
+                    } else {
+                        4.0
+                    }
+                }
+                DetailedProfile::Walk => {
+                    if e.road_kind == ROAD_KIND_PEDESTRIAN
+                        || e.road_kind == ROAD_KIND_PATH
+                        || e.road_kind == ROAD_KIND_CROSSING
+                    {
+                        0.0
+                    } else if (e.flags & SEG_FLAG_MAJOR) != 0 {
+                        12.0
+                    } else {
+                        3.0
+                    }
+                }
             };
             if e.is_reverse_oneway {
                 bias += 28.0;
@@ -614,7 +660,7 @@ fn try_route_bike_detailed(
             let u = e1.to;
             for &next_eid in &out_edges[u] {
                 let e2 = edges[next_eid];
-                let tpen = turn_penalty_bike(&e1, &e2);
+                let tpen = turn_penalty(profile, &e1, &e2);
                 if let Some(bis) = target_map.get(&next_eid) {
                     for &bi in bis {
                         let bc = &to_cands[bi];
@@ -782,13 +828,13 @@ fn try_route_bike_detailed(
             brunnel: e.brunnel,
             unpaved: (e.flags & SEG_FLAG_UNPAVED) != 0,
             oneway: e.oneway,
-            dismount: (e.flags & SEG_FLAG_STEPS) != 0,
+            dismount: profile == DetailedProfile::Bike && (e.flags & SEG_FLAG_STEPS) != 0,
             tram_crossing,
             major_crossing,
             street_name,
             branch_count,
             branch_angles,
-            is_roundabout_arc,
+            is_roundabout_arc: profile == DetailedProfile::Bike && is_roundabout_arc,
         });
     }
 
@@ -899,7 +945,10 @@ fn try_route_bike_detailed(
     })
 }
 
-pub fn route_bike_detailed(waypoints: &[(f64, f64)]) -> Option<BikeDetailedRoute> {
+fn route_detailed_with_profile(
+    waypoints: &[(f64, f64)],
+    profile: DetailedProfile,
+) -> Option<BikeDetailedRoute> {
     if waypoints.len() < 2 {
         return None;
     }
@@ -913,10 +962,18 @@ pub fn route_bike_detailed(waypoints: &[(f64, f64)]) -> Option<BikeDetailedRoute
     if guard.is_empty() {
         return None;
     }
-    if let Some(res) = try_route_bike_detailed(&guard, &g_waypoints, 1600) {
+    if let Some(res) = try_route_detailed(&guard, &g_waypoints, 1600, profile) {
         return Some(res);
     }
-    try_route_bike_detailed(&guard, &g_waypoints, 3800)
+    try_route_detailed(&guard, &g_waypoints, 3800, profile)
+}
+
+pub fn route_bike_detailed(waypoints: &[(f64, f64)]) -> Option<BikeDetailedRoute> {
+    route_detailed_with_profile(waypoints, DetailedProfile::Bike)
+}
+
+pub fn route_walk_detailed(waypoints: &[(f64, f64)]) -> Option<BikeDetailedRoute> {
+    route_detailed_with_profile(waypoints, DetailedProfile::Walk)
 }
 
 fn push_json_str(out: &mut String, s: &str) {
@@ -935,16 +992,19 @@ fn push_json_str(out: &mut String, s: &str) {
     out.push('"');
 }
 
-/// Komenda 34: przyjmuje [magic:u32][count:u32][lat:f64, lon:f64]*count,
+/// Komenda 34: przyjmuje [magic:u32][count:u32][lat:f64, lon:f64]*count
+/// (BIKE_DETAILED_MAGIC dla roweru, WALK_DETAILED_MAGIC dla pieszego),
 /// zwraca JSON z geometrią, metadanymi segmentów, topologią skrzyżowań i POI.
 pub fn handle_bike_route_detailed_cmd(payload: &[u8]) -> Vec<u8> {
     if payload.len() < 8 {
         return Vec::new();
     }
     let magic = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
-    if magic != BIKE_DETAILED_MAGIC {
-        return Vec::new();
-    }
+    let profile = match magic {
+        BIKE_DETAILED_MAGIC => DetailedProfile::Bike,
+        WALK_DETAILED_MAGIC => DetailedProfile::Walk,
+        _ => return Vec::new(),
+    };
     let count = u32::from_le_bytes([payload[4], payload[5], payload[6], payload[7]]) as usize;
     if count < 2 || payload.len() < 8 + count * 16 {
         return Vec::new();
@@ -962,7 +1022,7 @@ pub fn handle_bike_route_detailed_cmd(payload: &[u8]) -> Vec<u8> {
         waypoints.push((lat, lon));
     }
 
-    let Some(res) = route_bike_detailed(&waypoints) else {
+    let Some(res) = route_detailed_with_profile(&waypoints, profile) else {
         return Vec::new();
     };
 
@@ -1216,5 +1276,13 @@ mod tests {
             .iter()
             .any(|s| s.street_name.as_deref() == Some("ul. Zachodnia")));
         assert!(detailed.pois.iter().any(|p| p.name == "Orlen"));
+
+        let walk = route_walk_detailed(&[start, end]).expect("walk detailed route");
+        assert!(walk
+            .segments
+            .iter()
+            .any(|s| s.street_name.as_deref() == Some("ul. Zachodnia")));
+        assert!(walk.segments.iter().all(|s| !s.dismount));
+        assert!(walk.pois.iter().any(|p| p.name == "Orlen"));
     }
 }

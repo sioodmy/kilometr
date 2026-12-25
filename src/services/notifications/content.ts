@@ -4,7 +4,9 @@ import type { Connection } from '../../types/models';
 import { clockFromMs, formatDistance, parseClock } from './format';
 import { computeLegTimeline, computeTripProgress } from './tripProgress';
 import type {
+  LiveNavGuidance,
   LivePlan,
+  LivePlanNav,
   LivePlanPhaseCopy,
   LivePlanSegment,
   LivePlanState,
@@ -12,6 +14,26 @@ import type {
   TripProgress,
   TrackedTrip,
 } from './types';
+
+function toAndroidLivePlanNav(g: LiveNavGuidance): LivePlanNav {
+  const title = g.distanceText ? `${g.distanceText} · ${g.instruction}` : g.instruction;
+  const text = [g.hint, g.nextText].filter(Boolean).join(' · ') || g.subText || '';
+  return {
+    mode: g.mode,
+    maneuver: g.maneuver,
+    distanceText: g.distanceText,
+    shortChip: g.shortChip,
+    title: title.slice(0, 140),
+    text: text.slice(0, 180),
+    subText: (g.subText ?? '').slice(0, 140),
+    accentColor: g.accentColor,
+    progressPermille:
+      g.progress != null && Number.isFinite(g.progress)
+        ? Math.max(0, Math.min(1000, Math.round(g.progress * 1000)))
+        : undefined,
+    activePhases: g.activePhases,
+  };
+}
 
 // Tekst powiadomienia - warstwa czysta.
 //
@@ -313,8 +335,12 @@ export interface BuildPlanOptions {
   transferAlertsEnabled?: boolean;
   /** GPS pasażera w trasie: serwis raportuje pomiary do JS (opóźnienie z przejazdów stacji). */
   gpsOnboardEnabled?: boolean;
+  /** GPS dla automatycznych wskazówek na odcinku pieszym lub rowerowym. */
+  gpsWalkNavEnabled?: boolean;
   /** Dołączony bilet kolejowy: przycisk „Bilet" pod powiadomieniem. */
   hasTicket?: boolean;
+  /** Aktywna wskazówka zakręt po zakręcie (pieszo/rower) dla Live Update. */
+  navGuidance?: LiveNavGuidance | null;
 }
 
 export const ARRIVED_LINGER_MS = 3 * 60 * 1000;
@@ -408,8 +434,10 @@ export function buildLivePlan(
     states: buildStates(p, conn, s, shared),
     alightAlertsEnabled: !shared && (options.alightAlertsEnabled ?? true),
     gpsOnboardEnabled: !shared && (options.gpsOnboardEnabled ?? true),
+    gpsWalkNavEnabled: !shared && (options.gpsWalkNavEnabled ?? false),
     transferProtectionEnabled: trip.protectionEnabled ?? false,
     transferAlertsEnabled: !shared && (options.transferAlertsEnabled ?? true),
+    ...(options.navGuidance && !shared ? { nav: toAndroidLivePlanNav(options.navGuidance) } : {}),
     copy: buildPhaseCopy(p, conn, s, shared),
     // Po przyjeździe „Zakończ" nie ma już czego kończyć - przycisk zmienia się
     // na potwierdzenie. Plan i tak przychodzi na każdą zmianę fazy, więc etykieta

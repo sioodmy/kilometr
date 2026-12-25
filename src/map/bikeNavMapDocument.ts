@@ -5,6 +5,7 @@ export interface BikeNavMapOptions {
   offlineBase: string | null;
   center?: [number, number] | null;
   mapLibreHead?: string;
+  mode?: 'bike' | 'walk';
 }
 
 const runtime = () => `
@@ -78,6 +79,12 @@ const runtime = () => `
   }
 
   function colorForRoad(roadKind) {
+    if (window.__BIKE_NAV__.mode === 'walk') {
+      if (roadKind === 'steps') return '#F59E0B';
+      if (roadKind === 'primary' || roadKind === 'secondary' || roadKind === 'tertiary') return '#F97316';
+      if (roadKind === 'pedestrian' || roadKind === 'path' || roadKind === 'crossing') return '#10B981';
+      return '#38BDF8';
+    }
     if (roadKind === 'cycleway') return '#22C55E';
     if (roadKind === 'steps') return '#F97316';
     if (roadKind === 'primary' || roadKind === 'secondary' || roadKind === 'tertiary') return '#F59E0B';
@@ -127,8 +134,8 @@ const runtime = () => `
     if (routeCoords.length > 0) {
       var last = routeCoords[routeCoords.length - 1];
       var del = document.createElement('div');
-      del.className = 'dest-pin';
-      del.innerHTML = '<span>P</span>';
+      del.className = window.__BIKE_NAV__.mode === 'walk' ? 'dest-pin walk-dest' : 'dest-pin';
+      del.innerHTML = window.__BIKE_NAV__.mode === 'walk' ? '<span>M</span>' : '<span>P</span>';
       destMarker = new maplibregl.Marker({ element: del, anchor: 'center' })
         .setLngLat([last[1], last[0]])
         .addTo(map);
@@ -145,7 +152,7 @@ const runtime = () => `
       if (!userMarker) {
         var el = document.createElement('div');
         el.className = 'bike-puck';
-        el.innerHTML = '<div class="bike-arrow"></div>';
+        el.innerHTML = '<div class="heading-cone"></div><div class="bike-arrow"></div>';
         userMarker = new maplibregl.Marker({ element: el, rotationAlignment: 'map', pitchAlignment: 'map' })
           .setLngLat([msg.user[1], msg.user[0]])
           .addTo(map);
@@ -257,12 +264,14 @@ export function buildBikeNavMapDocument({
   offlineBase,
   center,
   mapLibreHead = '',
+  mode = 'bike',
 }: BikeNavMapOptions): string {
   const payload = JSON.stringify({
     style: offlineBase
       ? buildMapStyle(offlineBase)
       : { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': scheme.surface } }] },
     center: center ?? null,
+    mode,
   }).replace(/</g, '\\u003c');
 
   return [
@@ -272,10 +281,12 @@ export function buildBikeNavMapDocument({
     `<style>
       html,body,#map{position:absolute;inset:0;width:100%;height:100%;margin:0;overflow:hidden;background:#0f1412}
       *{box-sizing:border-box}.maplibregl-ctrl-attrib{display:none!important}
-      .bike-puck{width:46px;height:46px;display:flex;align-items:center;justify-content:center;pointer-events:none}
+      .bike-puck{width:76px;height:76px;display:flex;align-items:center;justify-content:center;pointer-events:none;position:relative}
+      .heading-cone{position:absolute;top:-10px;left:50%;width:54px;height:44px;transform:translateX(-50%);background:radial-gradient(ellipse at 50% 100%, ${scheme.primary}99 0%, ${scheme.primary}28 55%, transparent 80%);clip-path:polygon(50% 100%, 4% 0%, 96% 0%)}
       .bike-arrow{width:34px;height:34px;border-radius:50%;background:${scheme.primary};border:3px solid #fff;box-shadow:0 4px 14px #000a;position:relative}
       .bike-arrow:after{content:'';position:absolute;left:50%;top:-12px;transform:translateX(-50%);border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:13px solid ${scheme.primary}}
       .dest-pin{width:30px;height:30px;border-radius:50%;background:#F5C400;border:3px solid #101413;color:#101413;font:800 14px system-ui;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 10px #0008}
+      .dest-pin.walk-dest{background:#10B981;color:#052e20}
       .step-halo{width:22px;height:22px;border-radius:50%;background:#ffffff30;border:3px solid #fff;box-shadow:0 0 0 6px ${scheme.primary}55}
       .lm-pin{background:#18211ef0;color:#eef7f3;border:1.5px solid #22c55eaa;border-radius:999px;padding:3px 9px;font:700 11px system-ui;white-space:nowrap;box-shadow:0 2px 8px #0008;transform:translateY(-6px)}
     </style></head><body><div id="map"></div>`,
