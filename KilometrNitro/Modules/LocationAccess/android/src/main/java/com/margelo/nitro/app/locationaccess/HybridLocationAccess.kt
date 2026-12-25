@@ -4,10 +4,18 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.GeomagneticField
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Looper
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.sqrt
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -128,6 +136,142 @@ class HybridLocationAccess : HybridLocationAccessSpec() {
         throw error
       }
       return Callback.native { locationManager.removeUpdates(updates) }
+    }
+
+    override fun watchHeading(listener: Callback<(HeadingSample) -> Unit>): Callback<() -> Unit> {
+      val sensorManager = context.getSystemService(SensorManager::class.java)
+        ?: return Callback.native { }
+      val rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+      val magSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+      val accelSensor = if (rotationSensor == null) sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) else null
+      if (rotationSensor == null && (magSensor == null || accelSensor == null)) {
+        return Callback.native { }
+      }
+
+      val rotMatrix = FloatArray(9)
+      val accelValues = FloatArray(3)
+      val magValues = FloatArray(3)
+      var hasAccel = false
+      var hasMag = false
+      var magAccuracyStatus = SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM
+      var fieldStrengthUt = 49.0
+      var lastEmitMs = 0L
+      var lastHeading = Double.NaN
+      var lastAccDeg = Double.NaN
+      var cachedDeclination = 0.0
+      var hasDeclination = false
+      var declinationCheckedMs = 0L
+
+      fun currentDeclination(nowMs: Long): Pair<Double, Boolean> {
+        if (declinationCheckedMs == 0L || nowMs - declinationCheckedMs > 600_000L) {
+          declinationCheckedMs = nowMs
+          val known = runCatching { lastKnown() }.getOrNull()
+          if (known != null) {
+            val geo = GeomagneticField(
+              known.latitude.toFloat(),
+              known.longitude.toFloat(),
+              120f,
+              nowMs,
+            )
+            cachedDeclination = geo.declination.toDouble()
+            hasDeclination = true
+          }
+        }
+        return cachedDeclination to hasDeclination
+      }
+
+      fun computeAccuracyDeg(): Double {
+        // Pole magnetyczne Ziemi w Polsce to ok. 48-50 uT; silne odchylenie oznacza stal lub tramwaj obok telefonu.
+        if (fieldStrengthUt < 12.0 || fieldStrengthUt > 110.0) return -1.0
+        var base = when (magAccuracyStatus) {
+          SensorManager.SENSOR_STATUS_ACCURACY_HIGH -> 12.0
+          SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM -> 24.0
+          SensorManager.SENSOR_STATUS_ACCURACY_LOW -> 48.0
+          else -> -1.0
+        }
+        if (base >= 0.0 && (fieldStrengthUt < 22.0 || fieldStrengthUt > 78.0)) {
+          base = maxOf(base, 55.0)
+        }
+        return base
+      }
+
+      fun emitFromMatrix() {
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastEmitMs < 60L) return
+        // Płynne łączenie osi +Y (telefon płasko) i -Z (telefon pionowo) eliminuje przeskoki o 180 stopni.
+        val wy = maxOf(0f, rotMatrix[8])
+        val wNegZ = maxOf(0f, rotMatrix[7])
+        var east = wy * rotMatrix[1] - wNegZ * rotMatrix[2]
+        var north = wy * rotMatrix[4] - wNegZ * rotMatrix[5]
+        if (east * east + north * north < 1e-4f) {
+          east = rotMatrix[1]
+          north = rotMatrix[4]
+        }
+        var heading = Math.toDegrees(atan2(east.toDouble(), north.toDouble()))
+        val (decl, trueNorth) = currentDeclination(nowMs)
+        if (trueNorth) heading += decl
+        heading = ((heading % 360.0) + 360.0) % 360.0
+        val accDeg = computeAccuracyDeg()
+
+        val delta = if (lastHeading.isNaN()) 999.0 else abs(((heading - lastHeading + 540.0) % 360.0) - 180.0)
+        if (delta < 0.6 && accDeg == lastAccDeg) return
+        lastEmitMs = nowMs
+        lastHeading = heading
+        lastAccDeg = accDeg
+        listener.callAndForget(HeadingSample(heading, accDeg, trueNorth, nowMs.toDouble()))
+      }
+
+      val sensorListener = object : SensorEventListener {
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+          if (sensor?.type == Sensor.TYPE_MAGNETIC_FIELD) {
+            magAccuracyStatus = accuracy
+          } else if (sensor?.type == Sensor.TYPE_ROTATION_VECTOR && magSensor == null) {
+            magAccuracyStatus = accuracy
+          }
+        }
+
+        override fun onSensorChanged(event: SensorEvent) {
+          when (event.sensor.type) {
+            Sensor.TYPE_MAGNETIC_FIELD -> {
+              System.arraycopy(event.values, 0, magValues, 0, 3)
+              hasMag = true
+              fieldStrengthUt = sqrt(
+                (magValues[0] * magValues[0] + magValues[1] * magValues[1] + magValues[2] * magValues[2]).toDouble()
+              )
+              if (rotationSensor == null && hasAccel) {
+                if (SensorManager.getRotationMatrix(rotMatrix, null, accelValues, magValues)) {
+                  emitFromMatrix()
+                }
+              }
+            }
+            Sensor.TYPE_ACCELEROMETER -> {
+              System.arraycopy(event.values, 0, accelValues, 0, 3)
+              hasAccel = true
+              if (hasMag && SensorManager.getRotationMatrix(rotMatrix, null, accelValues, magValues)) {
+                emitFromMatrix()
+              }
+            }
+            Sensor.TYPE_ROTATION_VECTOR -> {
+              SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
+              emitFromMatrix()
+            }
+          }
+        }
+      }
+
+      if (rotationSensor != null) {
+        sensorManager.registerListener(sensorListener, rotationSensor, SensorManager.SENSOR_DELAY_UI)
+        if (magSensor != null) {
+          sensorManager.registerListener(sensorListener, magSensor, SensorManager.SENSOR_DELAY_NORMAL)
+        }
+      } else {
+        sensorManager.registerListener(sensorListener, accelSensor, SensorManager.SENSOR_DELAY_UI)
+        sensorManager.registerListener(sensorListener, magSensor, SensorManager.SENSOR_DELAY_UI)
+      }
+
+      return Callback.native {
+        runCatching { sensorManager.unregisterListener(sensorListener) }
+      }
     }
   }
 }

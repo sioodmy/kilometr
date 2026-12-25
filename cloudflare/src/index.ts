@@ -5,6 +5,8 @@
  * - GET /{miasto}/manifest.json           → manifest buildu z R2
  * - GET /{miasto}/disruptions.json        → ustrukturyzowane alerty i utrudnienia z R2 (cache 120s)
  * - GET /{miasto}/stop-hints.json         → mikrowskazówki lokalizacyjne przystanków z R2
+ * - GET /{miasto}/hubs3d/manifest.json    → indeks modeli 3D węzłów przesiadkowych z R2
+ * - GET /{miasto}/hubs3d/{hub}.glb.gz     → skompresowany model 3D GLB węzła z R2
  * - GET /{miasto}/pois.json.gz            → snapshot POI OSM z R2 (cache buildu i fallback)
  * - GET /{miasto}/pois-manifest.json      → manifest osobnej bazy POI z R2
  * - GET /{miasto}/db/kilometr-pois.db.gz    → skompresowana baza POI SQLite z R2 (Range, ETag)
@@ -188,6 +190,8 @@ const dbPathFor = (city: string): string =>
 const manifestKeyFor = (city: string): string => `${city}/manifest.json`;
 const disruptionsKeyFor = (city: string): string => `${city}/disruptions.json`;
 const stopHintsKeyFor = (city: string): string => `${city}/stop-hints.json`;
+const hub3dManifestKeyFor = (city: string): string => `${city}/hubs3d/manifest.json`;
+const hub3dModelKeyFor = (city: string, hub: string): string => `${city}/hubs3d/${hub}.glb.gz`;
 /**
  * Snapshot adresów OSM (cache buildu timetable.yml): świeży zasila build bez
  * Overpassa, stary jest awaryjnym zapasem. Nigdy nie trafia do telefonu.
@@ -245,6 +249,7 @@ async function serveObject(
   key: string,
   contentType: string,
   workflowName: string,
+  cacheControl = 'public, max-age=300',
 ): Promise<Response> {
   const obj = await env.TIMETABLE_BUCKET.get(key);
   if (!obj) {
@@ -261,7 +266,7 @@ async function serveObject(
   headers.set('Accept-Ranges', 'bytes');
   headers.set('Content-Length', String(obj.size));
   if (obj.etag) headers.set('ETag', obj.etag);
-  headers.set('Cache-Control', 'public, max-age=300');
+  headers.set('Cache-Control', cacheControl);
   return new Response(obj.body, { headers });
 }
 
@@ -318,6 +323,25 @@ async function handleRequest(req: Request, env: Env, ctx: ExecutionContext): Pro
           stopHintsKeyFor(city),
           'application/json; charset=utf-8',
           'stop-hints',
+        );
+      }
+      if (rest === '/hubs3d/manifest.json') {
+        return serveObject(
+          env,
+          hub3dManifestKeyFor(city),
+          'application/json; charset=utf-8',
+          'hubs3d',
+          'public, max-age=3600',
+        );
+      }
+      const hub3dMatch = /^\/hubs3d\/([a-z0-9_]+)\.glb\.gz$/.exec(rest);
+      if (hub3dMatch) {
+        return serveObject(
+          env,
+          hub3dModelKeyFor(city, hub3dMatch[1]),
+          'application/gzip',
+          'hubs3d',
+          'public, max-age=86400',
         );
       }
       if (rest === dbPathFor(city)) {
