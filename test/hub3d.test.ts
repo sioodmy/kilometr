@@ -1,5 +1,7 @@
+import fs from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { HUB3D_INDEX } from '../src/data/hub3dIndex';
 import {
   findHub3DForStop,
   isPointInHub3DBounds,
@@ -74,6 +76,30 @@ test('hub3d: dopasowuje przystanki offline we wszystkich 7 regionach i pomija ko
     'lodz_fabryczna',
   );
 
+  assert.equal(
+    findHub3DForStop('wroclaw', { stopCode: '10023', stopName: 'Hala Targowa', mode: 'tram' })?.k,
+    'wroclaw_hala_targowa',
+  );
+  assert.equal(
+    findHub3DForStop('wroclaw', { stopCode: '20925', stopName: 'PL. GRUNWALDZKI', mode: 'bus' })?.k,
+    'wroclaw_grunwaldzki',
+  );
+  assert.equal(
+    findHub3DForStop('warszawa', { stopId: '621201', stopName: 'Dw. Gdański', mode: 'bus' })?.k,
+    'warszawa_dw_gdanski',
+  );
+  assert.equal(
+    findHub3DForStop('warszawa', { stopName: 'Metro Plac Wilsona 01', lat: 52.26937, lon: 20.98412, mode: 'tram' })?.k,
+    'warszawa_metro_plac_wilsona',
+  );
+  assert.equal(
+    findHub3DForStop('gzm', { stopCode: '2469011-01203', stopName: 'Katowice Sądowa', mode: 'bus' })?.k,
+    'katowice_dworzec',
+  );
+  assert.equal(
+    findHub3DForStop('gzm', { stopCode: '2469011-01131', stopName: 'Katowice Plac Wolności', mode: 'bus' })?.k,
+    'katowice_dworzec',
+  );
   // Pociągi i przystanki kolejowe pl: nie dostają miejskiego modelu 3D.
   assert.equal(
     findHub3DForStop('wroclaw', { stopId: 'stop-pl:5100069', stopName: 'Wrocław Główny', mode: 'train' }),
@@ -214,4 +240,35 @@ test('hub3dDocument: buduje samowystarczalny HTML bez zewnętrznych CDN i bez pa
   assert.ok(html.includes('__hub3dControl'));
   assert.equal(html.includes('\u2014'), false);
   assert.equal(/https?:\/\/cdn|unpkg\.com|jsdelivr/i.test(html), false);
+});
+
+test('hub3dIndex: pokrywa 100% słupków stop-hints i wszystkie 38 stacji metra w Warszawie', () => {
+  for (const city of ['warszawa', 'wroclaw', 'krakow', 'poznan', 'gzm'] as const) {
+    const raw = JSON.parse(fs.readFileSync(`cloudflare/data/stop-hints-${city}.json`, 'utf8')) as {
+      stops: Record<string, unknown>;
+      metroEntrances?: Array<{ stationId: string; lat: number; lon: number }>;
+    };
+    const hubs = HUB3D_INDEX[city] || [];
+    const coveredKeys = new Set<string>();
+    for (const h of hubs) {
+      for (const s of h.s) coveredKeys.add(s);
+    }
+    const missingStops = Object.keys(raw.stops).filter((k) => !coveredKeys.has(k));
+    assert.deepEqual(missingStops, [], `Brakujące słupki w ${city}: ${missingStops.join(', ')}`);
+
+    if (raw.metroEntrances?.length) {
+      const byStation = new Map<string, Array<{ lat: number; lon: number }>>();
+      for (const e of raw.metroEntrances) {
+        const list = byStation.get(e.stationId) || [];
+        list.push(e);
+        byStation.set(e.stationId, list);
+      }
+      for (const [sid, list] of byStation.entries()) {
+        const lat = list.reduce((a, b) => a + b.lat, 0) / list.length;
+        const lon = list.reduce((a, b) => a + b.lon, 0) / list.length;
+        const hit = hubs.find((h) => lat >= h.b[0] && lat <= h.b[2] && lon >= h.b[1] && lon <= h.b[3]);
+        assert.ok(hit, `Stacja metra ${sid} nie ma modelu 3D w ${city}`);
+      }
+    }
+  }
 });
