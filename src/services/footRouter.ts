@@ -3,6 +3,7 @@ import {
   hasFootTileSync,
   loadFootTileAsync,
   routeBikeDetailedRawAsync,
+  routeWalkDetailedRawAsync,
   routeFootWaypointsAsync,
   type LocalRouteMode,
 } from '../../modules/kilometr-raptor';
@@ -238,30 +239,47 @@ export async function routeBikeLocal(
   return routeFootWaypointsAsync(waypoints, 'foot');
 }
 
+async function ensureDetailedCorridorTiles(
+  waypoints: ReadonlyArray<FootCoord>,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const tiles = new Map<string, [number, number]>();
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    if (!addCorridorTilesForHop(waypoints[i], waypoints[i + 1], 'bus', tiles)) {
+      return false;
+    }
+  }
+  const needed = Array.from(tiles.values());
+  if (needed.length === 0) return false;
+  let loaded = false;
+  for (let offset = 0; offset < needed.length; offset += TILE_LOAD_CONCURRENCY) {
+    if (signal?.aborted) return false;
+    const batch = await Promise.all(needed.slice(offset, offset + TILE_LOAD_CONCURRENCY).map(
+      ([x, y]) => hasFootTileSync(x, y) || ensureFootTileFromPackAsync(x, y),
+    ));
+    loaded ||= batch.some(Boolean);
+  }
+  return loaded && !signal?.aborted;
+}
+
 /** Zwraca surowy JSON trasy rowerowej z metadanymi ulic, skrzyżowań i POI z silnika Rust. */
 export async function routeBikeDetailedJsonLocal(
   waypoints: ReadonlyArray<FootCoord>,
   signal?: AbortSignal,
 ): Promise<string | null> {
   if (waypoints.length < 2 || signal?.aborted) return null;
-  const tiles = new Map<string, [number, number]>();
-  for (let i = 0; i < waypoints.length - 1; i++) {
-    if (!addCorridorTilesForHop(waypoints[i], waypoints[i + 1], 'bus', tiles)) {
-      return null;
-    }
-  }
-  const needed = Array.from(tiles.values());
-  if (needed.length === 0) return null;
-  let loaded = false;
-  for (let offset = 0; offset < needed.length; offset += TILE_LOAD_CONCURRENCY) {
-    if (signal?.aborted) return null;
-    const batch = await Promise.all(needed.slice(offset, offset + TILE_LOAD_CONCURRENCY).map(
-      ([x, y]) => hasFootTileSync(x, y) || ensureFootTileFromPackAsync(x, y),
-    ));
-    loaded ||= batch.some(Boolean);
-  }
-  if (!loaded || signal?.aborted) return null;
+  if (!(await ensureDetailedCorridorTiles(waypoints, signal))) return null;
   return routeBikeDetailedRawAsync(waypoints);
+}
+
+/** Zwraca surowy JSON trasy pieszej z metadanymi ulic, przejść, schodów i POI z silnika Rust. */
+export async function routeWalkDetailedJsonLocal(
+  waypoints: ReadonlyArray<FootCoord>,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  if (waypoints.length < 2 || signal?.aborted) return null;
+  if (!(await ensureDetailedCorridorTiles(waypoints, signal))) return null;
+  return routeWalkDetailedRawAsync(waypoints);
 }
 
 /** Wyznacza przebieg linii (tramwaj, metro, kolej, autobus) po kafelkach wektorowych z14. */

@@ -1,6 +1,6 @@
 import type { Strings } from '../../i18n/pl';
 import { buildLivePlan, buildTripCopy } from './content';
-import type { TrackedTrip, TripProgress } from './types';
+import type { LiveNavGuidance, TrackedTrip, TripProgress } from './types';
 import { getLocaleSync } from '../../i18n/locale';
 import { getLineColors } from '../lineIdentity';
 
@@ -9,6 +9,7 @@ export function buildIOSLiveActivity(
   trip: TrackedTrip,
   s: Strings,
   hasTicket = false,
+  navGuidance?: LiveNavGuidance | null,
 ): string {
   const plan = buildLivePlan(p, trip.connection, trip, s, { hasTicket });
   const copy = buildTripCopy(p, trip.connection, s, !!trip.sharedJourney);
@@ -77,5 +78,17 @@ export function buildIOSLiveActivity(
     staleLabel: s.ios.stale,
     staleTitle: s.notification.rideTitle(trip.toTitle, p.arriveAt).slice(0, 160),
     arrived: p.phase === 'arrived',
+    ...(navGuidance && !trip.sharedJourney && p.phase !== 'arrived'
+      ? {
+          navMode: navGuidance.mode,
+          navManeuver: navGuidance.maneuver,
+          navDistance: navGuidance.distanceText,
+          navInstruction: navGuidance.instruction.slice(0, 140),
+          navHint: navGuidance.hint?.slice(0, 140),
+          navNextManeuver: navGuidance.nextManeuver,
+          navNextText: navGuidance.nextText?.slice(0, 140),
+          navProgress: navGuidance.progress,
+        }
+      : {}),
   });
 }

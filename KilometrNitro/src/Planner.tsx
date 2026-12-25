@@ -43,7 +43,7 @@ import { Action, IconButton, Page, Pressable } from './layout';
 import { Card, IconWell } from './Controls';
 import { Toggle } from './Controls';
 import { useStrings } from './locale';
-import { useKilometrNavigation, useKilometrRoute } from './navigation';
+import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
 import { getForegroundPermissionsAsync, requestForegroundPermissionsAsync } from './platform/location';
 import { useFocusEffect } from './platform/focus';
 import { AppState } from './platform/runtime';
@@ -1604,15 +1604,16 @@ export function ConnectionDetails() {
           )}
           <Reveal index={revealSlot++} y={12} delay={sectionDelay}>
             {connection.legs.map((leg, index) => {
-              const afterBike = leg.mode === 'bike'
-                ? connection.legs.slice(index + 1).find((next) => next.mode !== 'walk' && next.mode !== 'bike')
-                : undefined;
+              const navParams = buildLegNavParams(connection, index);
               return (
                 <LegCard key={leg.id + (leg.tripId ?? '')} leg={leg} legs={connection.legs} index={index}
                   onHeaderPress={leg.mode !== 'bike' && leg.line && leg.routeId
                     ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}
-                  onStartBikeNav={leg.mode === 'bike' && leg.fromLat != null && leg.fromLon != null && leg.toLat != null && leg.toLon != null
-                    ? () => nav.push('BikeNav', { leg, nextTransitLine: afterBike?.line })
+                  onStartBikeNav={navParams?.mode === 'bike'
+                    ? () => nav.push('BikeNav', navParams)
+                    : undefined}
+                  onStartWalkNav={navParams?.mode === 'walk'
+                    ? () => nav.push('BikeNav', navParams)
                     : undefined}>
                   <LegAlternatives slot={isSwappableUrbanLeg(connection, index) ? swapStates.get(leg.id) : undefined}
                     onSwap={(direction) => swapLeg(leg.id, direction)}

@@ -23,6 +23,14 @@ struct TripAttributes: ActivityAttributes {
     let countdownAt: Double
     let staleLabel: String
     let staleTitle: String
+    let navMode: String?
+    let navManeuver: String?
+    let navDistance: String?
+    let navInstruction: String?
+    let navHint: String?
+    let navNextManeuver: String?
+    let navNextText: String?
+    let navProgress: Double?
   }
 
   let tripId: String

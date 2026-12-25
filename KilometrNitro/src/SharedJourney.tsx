@@ -8,7 +8,7 @@ import { sharedJourneySeconds } from '../../src/sharing/progress';
 import { useSharedJourney } from '../../src/sharing/useSharedJourney';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import { useKilometrNavigation, useKilometrRoute } from './navigation';
+import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
 import { Action, IconButton, Page, Pressable } from './layout';
 import { Button, Card } from './Controls';
 import { useStrings } from './locale';
@@ -145,9 +145,19 @@ export function SharedJourney() {
             <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}
               layout={{ paddingHorizontal: 4 }}>{s.share.itinerary}</Text>
             <View>
-              {connection.legs.map((leg, index) => (
-                <LegCard key={leg.id} leg={leg} legs={connection.legs} index={index} />
-              ))}
+              {connection.legs.map((leg, index) => {
+                const navParams = buildLegNavParams(connection, index);
+                return (
+                  <LegCard
+                    key={leg.id}
+                    leg={leg}
+                    legs={connection.legs}
+                    index={index}
+                    onStartBikeNav={navParams?.mode === 'bike' ? () => nav.push('BikeNav', navParams) : undefined}
+                    onStartWalkNav={navParams?.mode === 'walk' ? () => nav.push('BikeNav', navParams) : undefined}
+                  />
+                );
+              })}
             </View>
           </View>
         </Page>
@@ -172,9 +182,19 @@ export function SharedJourney() {
             </Card>
             {progressCard}
             <View>
-              {connection.legs.map((leg, index) => (
-                <LegCard key={leg.id} leg={leg} legs={connection.legs} index={index} />
-              ))}
+              {connection.legs.map((leg, index) => {
+                const navParams = buildLegNavParams(connection, index);
+                return (
+                  <LegCard
+                    key={leg.id}
+                    leg={leg}
+                    legs={connection.legs}
+                    index={index}
+                    onStartBikeNav={navParams?.mode === 'bike' ? () => nav.push('BikeNav', navParams) : undefined}
+                    onStartWalkNav={navParams?.mode === 'walk' ? () => nav.push('BikeNav', navParams) : undefined}
+                  />
+                );
+              })}
             </View>
           </Page>
         </>

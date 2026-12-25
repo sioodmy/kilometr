@@ -32,7 +32,14 @@ import {
 } from './preferences';
 import { computeTripProgress } from './tripProgress';
 import { resolveTrackedConnection } from './planMatch';
+import { tr } from '../../i18n';
 import { ARRIVED_LINGER_MS, presentTrip, dismissTracking } from './presenter';
+import {
+  getActiveNavOverride,
+  PassiveWalkNavController,
+  registerActiveNavOverrideListener,
+} from './liveNavGuidance';
+import type { BikeGpsFix } from '../bikeNavigation/tracker';
 import {
   cancelScheduledAlerts,
   sendArrivedNotification,
@@ -158,6 +165,45 @@ function vehicleForTrip(p: TripProgress): VehiclePosition | null {
 // ─── GPS pasażera ──────────────────────────────────────────────────────────
 
 const onboard = new OnboardEstimator();
+const passiveWalkNav = new PassiveWalkNavController();
+let lastPassivePublishAt = 0;
+
+function toBikeGpsFix(fix: OnboardFix | null): BikeGpsFix | null {
+  if (!fix) return null;
+  return {
+    lat: fix.lat,
+    lon: fix.lon,
+    speedMps: fix.speed,
+    headingDeg: fix.heading,
+    accuracyM: fix.accuracy,
+    timestampMs: fix.timestamp,
+  };
+}
+
+function presentWithNav(trip: TrackedTrip, p: TripProgress, prefs: NotificationPreferences): Promise<void> {
+  if (trip.sharedJourney) return presentTrip(trip, p, prefs);
+  const override = getActiveNavOverride();
+  const passive = override ? null : passiveWalkNav.sync(trip.connection, p, toBikeGpsFix(latestOnboardFix()), tr());
+  const navGuidance = override ?? passive;
+  const gpsWalkNavEnabled = Boolean(navGuidance || passiveWalkNav.isWalkLegActive());
+  return presentTrip(trip, p, prefs, { navGuidance, gpsWalkNavEnabled });
+}
+
+function republishTrackedNavNow(): void {
+  if (!tracked || !progress || tracked.sharedJourney) return;
+  const now = Date.now();
+  if (now - lastPassivePublishAt < 1800) return;
+  lastPassivePublishAt = now;
+  void presentWithNav(tracked, progress, getNotificationPreferencesSync()).catch(() => undefined);
+}
+
+passiveWalkNav.setListener(republishTrackedNavNow);
+registerActiveNavOverrideListener(() => {
+  if (!tracked || !progress || tracked.sharedJourney) return;
+  lastPassivePublishAt = Date.now();
+  void presentWithNav(tracked, progress, getNotificationPreferencesSync()).catch(() => undefined);
+});
+
 /** Miejscowe na pomiarach z natywnego serwisu (Android, także w tle). */
 let nativeFix: OnboardFix | null = null;
 let nativeFixSub: (() => void) | null = null;
@@ -171,6 +217,11 @@ function subscribeOnboardFixes(): void {
     nativeFixSub =
       native.subscribeTripLocation((fix) => {
         nativeFix = fix;
+        if (tracked && progress && !tracked.sharedJourney && !getActiveNavOverride()) {
+          if (passiveWalkNav.observeFix(toBikeGpsFix(fix)!, tr())) {
+            republishTrackedNavNow();
+          }
+        }
       }) ?? null;
   }
   // Bez natywnych eventów (iOS, Expo Go) watch expo-location to jedyne
@@ -504,7 +555,7 @@ async function refresh(): Promise<void> {
       void sendDisruptionAlert(p, trip, prefs);
     }
 
-    await presentTrip(trip, p, prefs);
+    await presentWithNav(trip, p, prefs);
     // Jak wyżej: stop w trakcie publikacji nie może pozwolić na dalsze alerty.
     if (run !== generation) {
       if (!tracked) await dismissTracking();
@@ -564,6 +615,7 @@ const CLOSE_DEPARTURE_SEC = 45 * 60;
 
 function tickIntervalMs(p: TripProgress | null): number {
   if (tracked?.protectionEnabled && AppState.currentState === 'active') return 5000;
+  if (passiveWalkNav.isWalkLegActive()) return 8000;
   if (!p) return TICK_IDLE_MS;
   if (p.phase === 'riding' || p.phase === 'transfer') return TICK_RIDING_MS;
   if (p.departInSec > CLOSE_DEPARTURE_SEC) return TICK_FAR_MS;
@@ -629,7 +681,7 @@ async function startTrackingNow(trip: TrackedTrip): Promise<void> {
   // GPS pasażera w trasie (opóźnienie z przejazdu stacji): patrz observeOnboard.
   subscribeOnboardFixes();
   if (run !== generation || !tracked || !progress) return;
-  await presentTrip(tracked, progress, getNotificationPreferencesSync());
+  await presentWithNav(tracked, progress, getNotificationPreferencesSync());
   if (run !== generation) {
     if (!tracked) await dismissTracking();
     return;
@@ -694,7 +746,7 @@ async function configureTransferProtection(
       await cleanupSnapshot(previousContextPath);
     }
     await persist(true);
-    if (progress) await presentTrip(tracked, progress, getNotificationPreferencesSync());
+    if (progress) await presentWithNav(tracked, progress, getNotificationPreferencesSync());
   } catch (error) {
     console.warn('[TransferProtection] setup:', error);
     await cleanupSnapshot(path);
@@ -899,7 +951,7 @@ async function updateTrackedConnectionNow(
   }
 
   if (run !== generation || !tracked || !progress) return false;
-  await presentTrip(tracked, progress, getNotificationPreferencesSync());
+  await presentWithNav(tracked, progress, getNotificationPreferencesSync());
   void pushWidgetPinned(tracked);
 
   if (protectionEnabled) {
@@ -944,7 +996,7 @@ async function setTransferProtectionEnabledNow(enabled: boolean): Promise<boolea
       /* Serwis natywny nieaktywny. */
     }
     if (run === generation && tracked && progress) {
-      await presentTrip(tracked, progress, getNotificationPreferencesSync());
+      await presentWithNav(tracked, progress, getNotificationPreferencesSync());
     }
     return false;
   }
@@ -966,7 +1018,7 @@ async function setTransferProtectionEnabledNow(enabled: boolean): Promise<boolea
   rescheduleTicker();
   await persist(true);
   if (run === generation && tracked && progress) {
-    await presentTrip(tracked, progress, getNotificationPreferencesSync());
+    await presentWithNav(tracked, progress, getNotificationPreferencesSync());
   }
   void configureTransferProtection(run, previousContextPath);
   return true;
@@ -1042,6 +1094,8 @@ async function stopTrackingNow(): Promise<void> {
     ticker = null;
   }
   liveTracker.pin(false);
+  passiveWalkNav.reset();
+  lastPassivePublishAt = 0;
   releaseOnboardFixes();
   notify();
   // Zapis KV kasujemy od razu, przed długim sprzątaniem: restart w jego

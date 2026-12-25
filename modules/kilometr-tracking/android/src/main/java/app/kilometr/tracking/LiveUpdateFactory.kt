@@ -6,10 +6,16 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.DrawableCompat
 import androidx.core.graphics.drawable.IconCompat
 
 /**
@@ -62,16 +68,26 @@ internal object LiveUpdateFactory {
   fun build(context: Context, plan: LiveTripPlan, nowMs: Long): Notification {
     val phase = plan.phaseAt(nowMs)
     val state = plan.stateAt(nowMs)
+    val nav = plan.activeNavAt(nowMs)
     val copy = state?.copy ?: plan.copyFor(phase)
     val delayed = plan.delayMin >= 2
+    val title = nav?.title ?: copy.title
+    val text = nav?.text ?: copy.text
+    val subText = nav?.subText ?: copy.subText
+    val accent = when {
+      nav != null -> nav.accentColor
+      delayed -> DELAY_COLOR
+      else -> state?.accentColor ?: plan.accentColor
+    }
+    val smallIconRes = if (nav != null) maneuverDrawable(nav.maneuver, nav.mode) else R.drawable.ic_kilometr_tram
 
     val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-      .setSmallIcon(R.drawable.ic_kilometr_tram)
-      .setColor(if (delayed) DELAY_COLOR else state?.accentColor ?: plan.accentColor)
+      .setSmallIcon(smallIconRes)
+      .setColor(accent)
       .setColorized(false)
-      .setContentTitle(copy.title)
-      .setContentText(copy.text)
-      .setSubText(copy.subText)
+      .setContentTitle(title)
+      .setContentText(text)
+      .setSubText(subText)
       .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
       .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -83,23 +99,29 @@ internal object LiveUpdateFactory {
       .setSilent(true)
       .setContentIntent(openApp(context, plan.deepLink, REQUEST_CONTENT))
 
-    val big = listOf(copy.text, copy.subText).filter { it.isNotBlank() }.joinToString("\n")
+    if (nav != null) {
+      renderManeuverBadgeBitmap(context, smallIconRes, nav.accentColor)?.let { badge ->
+        builder.setLargeIcon(badge)
+      }
+    }
+
+    val big = listOf(text, subText).filter { it.isNotBlank() }.joinToString("\n")
 
     applyChronometer(builder, plan, phase, nowMs)
 
     // Android 16 rysuje pasek z segmentami i sam definiuje wygląd całego
-    // powiadomienia. Na starszych zostaje klasyczny pasek postępu - i tam
-    // potrzebujemy BigText, bo bez niego rozwinięcie powiadomienia dawałoby
-    // pustkę (system pokazałby tylko dwie linijki, które i tak są widoczne).
-    val progress = plan.progressPermille(nowMs)
+    // powiadomienia. Na starszych zostaje klasyczny pasek postępu.
+    val progress = nav?.progressPermille ?: plan.progressPermille(nowMs)
     if (Build.VERSION.SDK_INT >= ANDROID_16) {
       builder.setStyle(progressStyle(context, plan, progress, nowMs))
+      if (nav != null && nav.shortChip.isNotBlank()) {
+        builder.setShortCriticalText(nav.shortChip)
+      }
     } else {
       if (big.isNotBlank()) builder.setStyle(NotificationCompat.BigTextStyle().bigText(big))
       builder.setProgress(LiveTripPlan.PROGRESS_MAX, progress, false)
     }
 
-    // Pusty `shortCriticalText` pozwala chipowi pokazać aktualny licznik.
     builder.setRequestPromotedOngoing(true)
 
     for (action in plan.actions) {
@@ -113,6 +135,40 @@ internal object LiveUpdateFactory {
     }
 
     return builder.build()
+  }
+
+  private fun maneuverDrawable(maneuver: String, mode: String): Int = when (maneuver) {
+    "right" -> R.drawable.ic_kilometr_turn_right
+    "left" -> R.drawable.ic_kilometr_turn_left
+    "slightRight", "forkRight" -> R.drawable.ic_kilometr_turn_slight_right
+    "slightLeft", "forkLeft" -> R.drawable.ic_kilometr_turn_slight_left
+    "sharpRight" -> R.drawable.ic_kilometr_turn_sharp_right
+    "sharpLeft" -> R.drawable.ic_kilometr_turn_sharp_left
+    "uturn" -> R.drawable.ic_kilometr_turn_uturn
+    "roundabout" -> R.drawable.ic_kilometr_roundabout
+    "steps" -> R.drawable.ic_kilometr_walk
+    "arrive" -> R.drawable.ic_kilometr_flag2
+    "depart", "enterCycleway" -> if (mode == LiveTripPlan.MODE_BIKE) R.drawable.ic_kilometr_bike else R.drawable.ic_kilometr_walk
+    else -> R.drawable.ic_kilometr_turn_straight
+  }
+
+  private fun renderManeuverBadgeBitmap(context: Context, drawableRes: Int, bgColor: Int): Bitmap? = try {
+    val size = 128
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = bgColor }
+    val radius = 32f
+    canvas.drawRoundRect(RectF(0f, 0f, size.toFloat(), size.toFloat()), radius, radius, paint)
+    val icon = ContextCompat.getDrawable(context, drawableRes)?.mutate()
+    if (icon != null) {
+      val pad = 22
+      DrawableCompat.setTint(icon, Color.WHITE)
+      icon.setBounds(pad, pad, size - pad, size - pad)
+      icon.draw(canvas)
+    }
+    bitmap
+  } catch (_: Throwable) {
+    null
   }
 
   /**

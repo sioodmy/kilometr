@@ -1,17 +1,18 @@
 /**
- * Ładowanie szczegółowego planu nawigacji rowerowej 100% lokalnie na urządzeniu.
+ * Ładowanie szczegółowego planu nawigacji rowerowej i pieszej 100% lokalnie na urządzeniu.
  * Łączy routing po kafelkach z pakietu offline z lokalną bazą POI miasta.
  */
 
-import { routeBikeDetailedJsonLocal } from '../footRouter';
+import { routeBikeDetailedJsonLocal, routeWalkDetailedJsonLocal } from '../footRouter';
 import { queryPoisInViewport } from '../poiDatabase';
-import { buildBikeNavigationPlan } from './maneuverBuilder';
+import { buildBikeNavigationPlan, buildWalkNavigationPlan } from './maneuverBuilder';
 import type {
   BikeCoord,
   BikeDetailedRoute,
   BikeLandmarkPoi,
   BikeNavigationPlan,
   BikeStationMeta,
+  WalkDestinationMeta,
 } from './types';
 
 function routeBbox(coords: readonly BikeCoord[]): [number, number, number, number] {
@@ -50,6 +51,19 @@ async function loadLocalSqlitePoisAlongRoute(
   }
 }
 
+function parseDetailedRouteJson(raw: string | null): BikeDetailedRoute | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as BikeDetailedRoute;
+    if (Array.isArray(parsed.coords) && parsed.coords.length >= 2) {
+      return parsed;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export async function loadBikeNavigationPlan(params: {
   from: BikeCoord;
   to: BikeCoord;
@@ -61,18 +75,7 @@ export async function loadBikeNavigationPlan(params: {
   const raw = await routeBikeDetailedJsonLocal([params.from, params.to], params.signal);
   if (params.signal?.aborted) return null;
 
-  let detailed: BikeDetailedRoute | null = null;
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as BikeDetailedRoute;
-      if (Array.isArray(parsed.coords) && parsed.coords.length >= 2) {
-        detailed = parsed;
-      }
-    } catch {
-      detailed = null;
-    }
-  }
-
+  const detailed = parseDetailedRouteJson(raw);
   if (!detailed) return null;
 
   const extraPois = await loadLocalSqlitePoisAlongRoute(detailed.coords, params.cityId);
@@ -81,6 +84,28 @@ export async function loadBikeNavigationPlan(params: {
   return buildBikeNavigationPlan(detailed, {
     pickupStation: params.pickupStation,
     dropoffStation: params.dropoffStation,
+    extraPois,
+  });
+}
+
+export async function loadWalkNavigationPlan(params: {
+  from: BikeCoord;
+  to: BikeCoord;
+  cityId?: string;
+  walkMeta: WalkDestinationMeta;
+  signal?: AbortSignal;
+}): Promise<BikeNavigationPlan | null> {
+  const raw = await routeWalkDetailedJsonLocal([params.from, params.to], params.signal);
+  if (params.signal?.aborted) return null;
+
+  const detailed = parseDetailedRouteJson(raw);
+  if (!detailed) return null;
+
+  const extraPois = await loadLocalSqlitePoisAlongRoute(detailed.coords, params.cityId);
+  if (params.signal?.aborted) return null;
+
+  return buildWalkNavigationPlan(detailed, {
+    walkMeta: params.walkMeta,
     extraPois,
   });
 }

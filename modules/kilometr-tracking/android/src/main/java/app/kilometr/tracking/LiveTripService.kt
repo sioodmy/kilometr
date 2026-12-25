@@ -47,10 +47,13 @@ class LiveTripService : Service() {
         protection?.observe(location)
       }
       maybeVibrateAlight(TransferPresentation.decorate(current, protectionState, now), location)
-      // GPS pasażera w trasie: JS nie dostanie lokalizacji z expo-location,
-      // gdy apka jest w tle, więc pomiary bierze z serwisu. Throttle 5 s,
-      // żeby JS nie budził się 3600 razy na godzinę.
-      if (current.gpsOnboardEnabled && now - lastLocationEmitAt >= 5000L) {
+      // GPS pasażera w trasie i przy nawigacji pieszej/rowerowej: JS nie dostanie
+      // lokalizacji z expo-location w tle, więc pomiary bierze z serwisu.
+      val phaseNow = current.phaseAt(now)
+      val walkNavEmit = current.gpsWalkNavEnabled &&
+        (phaseNow == LiveTripPlan.PHASE_WALKING || phaseNow == LiveTripPlan.PHASE_TRANSFER || current.activeNavAt(now) != null)
+      val emitIntervalMs = if (walkNavEmit) 2000L else 5000L
+      if ((current.gpsOnboardEnabled || walkNavEmit) && now - lastLocationEmitAt >= emitIntervalMs) {
         lastLocationEmitAt = now
         TrackingCore.emitLocation(location)
       }
@@ -77,8 +80,9 @@ class LiveTripService : Service() {
       }
 
       val phase = current.phaseAt(now)
-      // Renderujemy tylko po zmianie fazy, treści albo postępu.
-      val signature = "$phase:${current.stateAt(now)?.atMs}:${current.progressPermille(now)}"
+      val activeNav = current.activeNavAt(now)
+      // Renderujemy tylko po zmianie fazy, treści, wskazówki albo postępu.
+      val signature = "$phase:${current.stateAt(now)?.atMs}:${activeNav?.title}:${activeNav?.distanceText}:${activeNav?.progressPermille ?: current.progressPermille(now)}"
       if (signature != lastSignature) {
         lastSignature = signature
         if (!publish(current, now)) return
@@ -197,13 +201,18 @@ class LiveTripService : Service() {
       PackageManager.PERMISSION_GRANTED
 
   private fun updateLocationSubscription() {
-    val active = plan?.alightSegmentAt(System.currentTimeMillis())
-    val onboard = plan?.gpsOnboardEnabled == true && plan?.phaseAt(System.currentTimeMillis()) == LiveTripPlan.PHASE_RIDING
+    val now = System.currentTimeMillis()
+    val current = plan
+    val phase = current?.phaseAt(now)
+    val active = current?.alightSegmentAt(now)
+    val onboard = current?.gpsOnboardEnabled == true && phase == LiveTripPlan.PHASE_RIDING
+    val walkNav = current?.gpsWalkNavEnabled == true &&
+      (phase == LiveTripPlan.PHASE_WALKING || phase == LiveTripPlan.PHASE_TRANSFER || current.activeNavAt(now) != null)
     if (protection != null && locationForeground && hasPreciseLocation()) {
       subscribeLocation()
       return
     }
-    if (onboard && locationForeground && hasPreciseLocation()) {
+    if ((onboard || walkNav) && locationForeground && hasPreciseLocation()) {
       subscribeLocation()
       return
     }
@@ -255,7 +264,7 @@ class LiveTripService : Service() {
       current.segments.any {
         it.mode != LiveTripPlan.MODE_WALK && it.alightLat != null && it.alightLon != null
       }
-    val wantsLocation = hasPreciseLocation() && (alightWants || current.gpsOnboardEnabled)
+    val wantsLocation = hasPreciseLocation() && (alightWants || current.gpsOnboardEnabled || current.gpsWalkNavEnabled)
     var useLocation = wantsLocation && (locationForeground || tryLocation)
     val baseType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE

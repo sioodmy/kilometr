@@ -8,7 +8,13 @@ import { buildBikeNavMapDocument } from '../../src/map/bikeNavMapDocument';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { useCurrentLocation } from '../../src/services/currentLocation';
 import { acquireMapServerForRoute, type MapServerLease } from '../../src/services/mapServerLease';
-import { loadBikeNavigationPlan } from '../../src/services/bikeNavigation/routeLoader';
+import { loadBikeNavigationPlan, loadWalkNavigationPlan } from '../../src/services/bikeNavigation/routeLoader';
+import {
+  buildLiveNavGuidance,
+  clearActiveNavGuidance,
+  publishActiveNavGuidance,
+} from '../../src/services/notifications/liveNavGuidance';
+import { useStopHint } from '../../src/services/stopHints';
 import { BikeNavigationTracker, type BikeNavSnapshot } from '../../src/services/bikeNavigation/tracker';
 import {
   enqueueWilgaPrefetch,
@@ -19,7 +25,13 @@ import {
   subscribeWilgaState,
   type WilgaEngineState,
 } from '../../src/services/bikeNavigation/wilgaVoiceEngine';
-import type { BikeManeuverKind, BikeNavStep, BikeNavigationPlan } from '../../src/services/bikeNavigation/types';
+import type {
+  BikeManeuverKind,
+  BikeNavStep,
+  BikeNavigationPlan,
+  NavMode,
+  WalkDestinationMeta,
+} from '../../src/services/bikeNavigation/types';
 import { scheme } from '../../src/theme/scheme';
 import { shape } from '../../src/theme/material';
 import { useThemeSetting } from '../../src/theme/personalization';
@@ -32,7 +44,7 @@ import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { useFocusEffect } from './platform/focus';
 import { formatStopTitle } from './textFormat';
 
-function maneuverIcon(kind: BikeManeuverKind): IconName {
+function maneuverIcon(kind: BikeManeuverKind, mode: NavMode = 'bike'): IconName {
   switch (kind) {
     case 'right': return 'turn-right';
     case 'left': return 'turn-left';
@@ -47,8 +59,9 @@ function maneuverIcon(kind: BikeManeuverKind): IconName {
     case 'steps': return 'directions-walk';
     case 'arrive': return 'flag';
     case 'enterCycleway':
-    case 'depart':
       return 'directions-bike';
+    case 'depart':
+      return mode === 'walk' ? 'directions-walk' : 'directions-bike';
     default:
       return 'straight';
   }
@@ -69,7 +82,31 @@ export function BikeNav() {
   const { params } = useKilometrRoute<'BikeNav'>();
   const city = useActiveCityId();
   const insets = useSafeAreaInsets();
-  const { leg, nextTransitLine } = params;
+  const {
+    leg,
+    nextTransitLine,
+    nextTransitDirection,
+    nextDepartureAt,
+    nextStopId,
+    nextStopName,
+    nextStopMode,
+    nextPlatformCode,
+    targetDepartureMs,
+    isTransitStop,
+    connectionId,
+  } = params;
+  const navMode: NavMode = params.mode ?? (leg.mode === 'walk' ? 'walk' : 'bike');
+  const isWalk = navMode === 'walk';
+  const hintCity = isWalk && isTransitStop ? (leg.cityId ?? city) : '';
+  const targetStopHint = useStopHint(
+    hintCity,
+    nextPlatformCode,
+    nextStopId ?? leg.toStopId,
+    nextStopName ?? leg.toStop,
+    nextStopMode,
+  );
+  const targetStopHintRef = useRef<string | undefined>(undefined);
+  targetStopHintRef.current = targetStopHint ?? undefined;
 
   const [map] = useState(() => new TransitMap());
   const [mapReady, setMapReady] = useState(false);
@@ -100,6 +137,7 @@ export function BikeNav() {
       setFocused(false);
       trackerRef.current = null;
       stopWilgaSpeech();
+      clearActiveNavGuidance();
     };
   }, []));
 
@@ -128,7 +166,7 @@ export function BikeNav() {
     };
   }, [city]);
 
-  // Budowa szczegółowej trasy rowerowej 100% on-device.
+  // Budowa szczegółowej trasy rowerowej lub pieszej 100% on-device.
   const pickupMeta = useMemo(() => ({
     name: formatStopTitle(leg.fromStop),
     systemName: leg.bikeSystemName,
@@ -142,6 +180,17 @@ export function BikeNav() {
     rackLocks: leg.bikeRackLocks,
     nextTransitLine,
   }), [leg.bikeFreeRacks, leg.bikeRackLocks, leg.bikeSystemName, leg.toStop, nextTransitLine]);
+
+  const walkMeta = useMemo<WalkDestinationMeta>(() => ({
+    fromName: formatStopTitle(leg.fromStop),
+    toName: formatStopTitle(nextStopName ?? leg.toStop),
+    isTransitStop: Boolean(isTransitStop),
+    stopHint: targetStopHintRef.current,
+    nextTransitLine,
+    nextTransitDirection: nextTransitDirection ? formatStopTitle(nextTransitDirection) : undefined,
+    nextDepartureAt,
+    targetDepartureMs,
+  }), [isTransitStop, leg.fromStop, leg.toStop, nextDepartureAt, nextStopName, nextTransitDirection, nextTransitLine, targetDepartureMs]);
 
   useEffect(() => {
     if (!focused) return;
@@ -157,14 +206,23 @@ export function BikeNav() {
     setSnap(null);
     liveSnapRef.current = null;
     lastSpokenRef.current = null;
-    void loadBikeNavigationPlan({
-      from: [leg.fromLat, leg.fromLon],
-      to: [leg.toLat, leg.toLon],
-      cityId: leg.cityId ?? city,
-      pickupStation: pickupMeta,
-      dropoffStation: dropoffMeta,
-      signal: ctrl.signal,
-    }).then((built) => {
+    const loader = isWalk
+      ? loadWalkNavigationPlan({
+          from: [leg.fromLat, leg.fromLon],
+          to: [leg.toLat, leg.toLon],
+          cityId: leg.cityId ?? city,
+          walkMeta: { ...walkMeta, stopHint: targetStopHintRef.current },
+          signal: ctrl.signal,
+        })
+      : loadBikeNavigationPlan({
+          from: [leg.fromLat, leg.fromLon],
+          to: [leg.toLat, leg.toLon],
+          cityId: leg.cityId ?? city,
+          pickupStation: pickupMeta,
+          dropoffStation: dropoffMeta,
+          signal: ctrl.signal,
+        });
+    void loader.then((built) => {
       if (ctrl.signal.aborted) return;
       if (!built) {
         setFailed(true);
@@ -220,7 +278,7 @@ export function BikeNav() {
       }
     });
     return () => ctrl.abort();
-  }, [city, dropoffMeta, focused, leg.cityId, leg.fromLat, leg.fromLon, leg.toLat, leg.toLon, pickupMeta, revision]);
+  }, [city, dropoffMeta, focused, isWalk, leg.cityId, leg.fromLat, leg.fromLon, leg.toLat, leg.toLon, pickupMeta, revision, walkMeta]);
 
   // Ładowanie dokumentu mapy MapLibre 3D heading-up.
   useEffect(() => {
@@ -234,10 +292,11 @@ export function BikeNav() {
         offlineBase: resources.base,
         mapLibreHead: resources.head,
         center: [centerLon, centerLat],
+        mode: navMode,
       }),
       resources.base ?? undefined,
     );
-  }, [city, leg.fromLat, leg.fromLon, map, resources, theme]);
+  }, [city, leg.fromLat, leg.fromLon, map, navMode, resources, theme]);
 
   // Przekazanie planu trasy i pinów landmarków POI na mapę.
   useEffect(() => {
@@ -277,13 +336,21 @@ export function BikeNav() {
 
     if (nextSnap.needsReroute && !reroutingRef.current && leg.toLat != null && leg.toLon != null) {
       reroutingRef.current = true;
-      void loadBikeNavigationPlan({
-        from: [location.lat, location.lon],
-        to: [leg.toLat, leg.toLon],
-        cityId: leg.cityId ?? city,
-        pickupStation: pickupMeta,
-        dropoffStation: dropoffMeta,
-      }).then((rebuilt) => {
+      const rerouteLoader = isWalk
+        ? loadWalkNavigationPlan({
+            from: [location.lat, location.lon],
+            to: [leg.toLat, leg.toLon],
+            cityId: leg.cityId ?? city,
+            walkMeta: { ...walkMeta, stopHint: targetStopHintRef.current },
+          })
+        : loadBikeNavigationPlan({
+            from: [location.lat, location.lon],
+            to: [leg.toLat, leg.toLon],
+            cityId: leg.cityId ?? city,
+            pickupStation: pickupMeta,
+            dropoffStation: dropoffMeta,
+          });
+      void rerouteLoader.then((rebuilt) => {
         if (!rebuilt || trackerRef.current !== tracker) return;
         stopWilgaSpeech();
         tracker.replacePlan(rebuilt, true);
@@ -302,7 +369,7 @@ export function BikeNav() {
         reroutingRef.current = false;
       });
     }
-  }, [city, dropoffMeta, focused, leg.cityId, leg.toLat, leg.toLon, location, pickupMeta, plan, voiceEnabled, wilga.phase]);
+  }, [city, dropoffMeta, focused, isWalk, leg.cityId, leg.toLat, leg.toLon, location, pickupMeta, plan, voiceEnabled, walkMeta, wilga.phase]);
 
   // Płynna aktualizacja pozycji i kamery heading-up na mapie.
   useEffect(() => {
@@ -313,6 +380,27 @@ export function BikeNav() {
       nextStepAt: snap.nextStep.at,
     })});true;`);
   }, [location, map, mapReady, snap]);
+
+  // Synchronizacja bieżącego manewru z Android Live Update i iOS Dynamic Island.
+  useEffect(() => {
+    if (!focused || !plan || !snap) return;
+    const destLabel = formatStopTitle(nextStopName ?? leg.toStop);
+    const contextTail = isWalk && nextTransitLine && nextDepartureAt
+      ? s.bike.navNextDeparture(nextTransitLine, nextDepartureAt)
+      : destLabel;
+    const guidance = buildLiveNavGuidance({
+      plan,
+      snap,
+      strings: s,
+      destinationLabel: destLabel,
+      contextTail,
+    });
+    publishActiveNavGuidance(guidance, {
+      destination: destLabel,
+      remainingSec: snap.remainingSec,
+      connectionId,
+    });
+  }, [connectionId, focused, isWalk, leg.toStop, nextDepartureAt, nextStopName, nextTransitLine, plan, s, snap]);
 
   const handleMapMessage = useCallback((raw: string) => {
     try {
@@ -337,8 +425,14 @@ export function BikeNav() {
     void speakWilgaCue(activeCue, true);
   }, [snap]);
 
+  const maneuverLabel = (kind: BikeManeuverKind) => {
+    if (isWalk && kind in s.bike.navWalkManeuver) {
+      return s.bike.navWalkManeuver[kind as keyof typeof s.bike.navWalkManeuver];
+    }
+    return s.bike.navManeuver[kind];
+  };
   const maneuverTitle = (step: BikeNavStep) => [
-    s.bike.navManeuver[step.kind],
+    maneuverLabel(step.kind),
     step.roundaboutExit == null ? null : s.bike.navRoundaboutExit(step.roundaboutExit),
     step.streetName,
   ].filter(Boolean).join(' · ');
@@ -360,15 +454,37 @@ export function BikeNav() {
             ? s.bike.navVoiceError
             : s.bike.navVoiceOn;
 
-  const remainingMin = Math.max(1, Math.round((snap?.remainingSec ?? plan?.estimatedDurationSec ?? 60) / 60));
-  const remainingDist = formatDistance(snap?.remainingM ?? plan?.totalDistanceM ?? (leg.walkM ?? 0));
+  const remainingSec = snap?.remainingSec ?? plan?.estimatedDurationSec ?? 60;
+  const remainingMin = Math.max(1, Math.round(remainingSec / 60));
+  const remainingM = snap?.remainingM ?? plan?.totalDistanceM ?? (leg.walkM ?? 0);
+  const remainingDist = formatDistance(remainingM);
   const ddrPct = plan ? Math.round(plan.cyclewayRatio * 100) : 0;
+
+  // Żywa ocena tempa dojścia na najbliższy pojazd komunikacji miejskiej.
+  const paceInfo = useMemo(() => {
+    if (!isWalk || !targetDepartureMs || snap?.arrived) return null;
+    const nowMs = Date.now();
+    const depInMin = Math.ceil((targetDepartureMs - nowMs) / 60_000);
+    if (targetDepartureMs < nowMs - 30_000) {
+      return { text: s.bike.navPaceMissed, urgent: true };
+    }
+    const slackMin = Math.floor((targetDepartureMs - (nowMs + remainingSec * 1000)) / 60_000);
+    if (slackMin >= 1) {
+      return { text: s.bike.navPaceOk(slackMin), urgent: false };
+    }
+    return { text: s.bike.navPaceTight(Math.max(0, depInMin)), urgent: true };
+  }, [isWalk, remainingSec, s.bike, snap?.arrived, targetDepartureMs]);
+
+  const arrivedText = isWalk
+    ? (isTransitStop ? s.bike.navWalkArrivedStop(formatStopTitle(nextStopName ?? leg.toStop)) : s.bike.navWalkArrived)
+    : s.bike.navArrived;
+  const showTargetStopHint = Boolean(isWalk && targetStopHint && remainingM <= 160);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={handleMapMessage} />
 
-      {/* Górna, wysoko-kontrastowa karta manewru czytelna z kierownicy. */}
+      {/* Górna, wysoko-kontrastowa karta manewru. */}
       <View
         layout={{
           position: 'absolute',
@@ -389,14 +505,16 @@ export function BikeNav() {
         >
           {loading ? (
             <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <Icon name="directions-bike" size={28} color={scheme.onPrimaryContainer} />
+              <Icon name={isWalk ? 'directions-walk' : 'directions-bike'} size={28} color={scheme.onPrimaryContainer} />
               <Text fontSize={16} fontWeight="bold" color={scheme.onPrimaryContainer} layout={{ flex: 1 }}>
-                {s.bike.navLoading}
+                {isWalk ? s.bike.navWalkLoading : s.bike.navLoading}
               </Text>
             </View>
           ) : failed || !activeStep ? (
             <View layout={{ gap: 8 }}>
-              <Text fontSize={15} fontWeight="bold" color={scheme.onPrimaryContainer}>{s.bike.navError}</Text>
+              <Text fontSize={15} fontWeight="bold" color={scheme.onPrimaryContainer}>
+                {isWalk ? s.bike.navWalkError : s.bike.navError}
+              </Text>
               <Button variant="filled" icon="refresh" title={s.bike.navRetry} onPress={() => setRevision((v) => v + 1)} />
             </View>
           ) : (
@@ -406,7 +524,7 @@ export function BikeNav() {
                 style={{ background: scheme.primary, cornerRadius: 18, cornerCurve: 'continuous' }}
               >
                 <Icon
-                  name={snap?.offRoute ? 'warning' : maneuverIcon(activeStep.kind)}
+                  name={snap?.offRoute ? 'warning' : maneuverIcon(activeStep.kind, navMode)}
                   size={32}
                   color={scheme.onPrimary}
                 />
@@ -419,7 +537,7 @@ export function BikeNav() {
                   color={snap?.offRoute ? scheme.onErrorContainer : scheme.onPrimaryContainer}
                 >
                   {snap?.arrived
-                    ? s.bike.navArrived
+                    ? arrivedText
                     : snap?.offRoute
                       ? s.bike.navOffRoute
                       : formatDistance(snap?.distanceToNextStepM ?? activeStep.alongM)}
@@ -459,7 +577,7 @@ export function BikeNav() {
               boxShadow: [{ offsetX: 0, offsetY: 3, blurRadius: 12, color: '#00000044' }],
             }}
           >
-            <Icon name={maneuverIcon(snap.afterNextStep.kind)} size={18} color={scheme.primary} />
+            <Icon name={maneuverIcon(snap.afterNextStep.kind, navMode)} size={18} color={scheme.primary} />
             <Text fontSize={13} fontWeight="semibold" color={scheme.onSurface} numberOfLines={1} layout={{ flex: 1 }}>
               {s.bike.navThen(maneuverTitle(snap.afterNextStep))}
             </Text>
@@ -553,7 +671,7 @@ export function BikeNav() {
                       cornerRadius: 16,
                     }}
                   >
-                    <Icon name={maneuverIcon(step.kind)} size={20} color={isActive ? scheme.onPrimaryContainer : scheme.primary} />
+                    <Icon name={maneuverIcon(step.kind, navMode)} size={20} color={isActive ? scheme.onPrimaryContainer : scheme.primary} />
                     <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
                       <Text fontSize={14} fontWeight="bold" color={isActive ? scheme.onPrimaryContainer : scheme.onSurface}>
                         {`${formatDistance(step.alongM)} · ${maneuverTitle(step)}`}
@@ -570,7 +688,7 @@ export function BikeNav() {
         </View>
       )}
 
-      {/* Dolna karta statusu trasy, stacji zwrotu i głosu Marta. */}
+      {/* Dolna karta statusu trasy, kontekstu celu (przystanek/stacja) i głosu Marta. */}
       <View
         layout={{
           position: 'absolute',
@@ -588,19 +706,56 @@ export function BikeNav() {
           boxShadow: [{ offsetX: 0, offsetY: -4, blurRadius: 22, color: '#00000066' }],
         }}
       >
+        {showTargetStopHint && targetStopHint && (
+          <View
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 7 }}
+            style={{ background: scheme.surfaceContainer, cornerRadius: 14 }}
+          >
+            <Icon name="location-on" size={16} color={scheme.primary} />
+            <Text fontSize={12.5} lineHeight={17} color={scheme.onSurface} numberOfLines={2} layout={{ flex: 1 }}>
+              {targetStopHint}
+            </Text>
+          </View>
+        )}
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
           <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text fontSize={18} fontWeight="bold" color={scheme.onSurface}>
-              {s.bike.navRemaining(remainingDist, remainingMin)}
-            </Text>
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Text fontSize={18} fontWeight="bold" color={scheme.onSurface}>
+                {s.bike.navRemaining(remainingDist, remainingMin)}
+              </Text>
+              {paceInfo && (
+                <View
+                  layout={{ paddingHorizontal: 8, paddingVertical: 2 }}
+                  style={{
+                    background: paceInfo.urgent ? scheme.warningContainer : scheme.secondaryContainer,
+                    cornerRadius: shape.full,
+                  }}
+                >
+                  <Text
+                    fontSize={11.5}
+                    fontWeight="bold"
+                    color={paceInfo.urgent ? scheme.onWarningContainer : scheme.onSecondaryContainer}
+                  >
+                    {paceInfo.text}
+                  </Text>
+                </View>
+              )}
+            </View>
             <Text fontSize={12.5} color={scheme.onSurfaceVariant} numberOfLines={1}>
-              {[
-                formatStopTitle(leg.toStop),
-                leg.bikeFreeRacks != null && leg.bikeFreeRacks > 0
-                  ? s.bike.freeRacks(leg.bikeFreeRacks)
-                  : s.bike.returnZone,
-                ddrPct > 0 ? s.bike.navCyclewayShare(ddrPct) : undefined,
-              ].filter(Boolean).join(' · ')}
+              {isWalk
+                ? [
+                    formatStopTitle(nextStopName ?? leg.toStop),
+                    nextTransitLine && nextDepartureAt
+                      ? s.bike.navNextDeparture(nextTransitLine, nextDepartureAt)
+                      : undefined,
+                  ].filter(Boolean).join(' · ')
+                : [
+                    formatStopTitle(leg.toStop),
+                    leg.bikeFreeRacks != null && leg.bikeFreeRacks > 0
+                      ? s.bike.freeRacks(leg.bikeFreeRacks)
+                      : s.bike.returnZone,
+                    ddrPct > 0 ? s.bike.navCyclewayShare(ddrPct) : undefined,
+                  ].filter(Boolean).join(' · ')}
             </Text>
             <Text fontSize={11.5} color={wilga.phase === 'error' ? scheme.error : scheme.primary} numberOfLines={1}>
               {voiceStatusText}
@@ -610,6 +765,7 @@ export function BikeNav() {
             label={s.bike.navEnd}
             onPress={() => {
               stopWilgaSpeech();
+              clearActiveNavGuidance();
               nav.goBack();
             }}
             layout={{

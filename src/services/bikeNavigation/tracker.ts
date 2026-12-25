@@ -22,10 +22,14 @@ export const STATIC_BIKE_PHRASE_BANK: readonly { key: string; text: string }[] =
   { key: 'now:sharp_left', text: 'Teraz ostro w lewo.' },
   { key: 'now:uturn', text: 'Teraz zawróć.' },
   { key: 'now:straight', text: 'Jedź prosto.' },
+  { key: 'now:walk_straight', text: 'Idź prosto.' },
   { key: 'now:steps', text: 'Tutaj zejdź z roweru.' },
+  { key: 'now:walk_steps', text: 'Tutaj przejdź schodami.' },
   { key: 'now:tunnel', text: 'Zjedź teraz do tunelu.' },
+  { key: 'now:walk_tunnel', text: 'Zejdź teraz do przejścia podziemnego.' },
   { key: 'now:cycleway', text: 'Wjedź na ścieżkę rowerową.' },
   { key: 'alert:off_route', text: 'Zjechałeś z trasy. Przeliczam nową drogę.' },
+  { key: 'alert:walk_off_route', text: 'Zszedłeś z trasy. Przeliczam nową drogę.' },
   { key: 'alert:rerouted', text: 'Mam nową trasę.' },
   { key: 'alert:back_on_route', text: 'Wróciłeś na trasę.' },
 ];
@@ -165,15 +169,22 @@ export class BikeNavigationTracker {
     const totalM = Math.max(1, this.plan.totalDistanceM);
     const remainingM = Math.max(0, totalM - alongM);
 
-    // Szacowanie prędkości (klamp 2.4..8.5 m/s) do adaptacyjnych progów głosowych.
-    const speedMps =
-      fix.speedMps != null && Number.isFinite(fix.speedMps) && fix.speedMps >= 1.2
+    const isWalk = this.plan.mode === 'walk';
+
+    // Szacowanie prędkości do adaptacyjnych progów głosowych i ETA.
+    const speedMps = isWalk
+      ? fix.speedMps != null && Number.isFinite(fix.speedMps) && fix.speedMps >= 0.45
+        ? Math.min(2.4, Math.max(0.75, fix.speedMps))
+        : 1.35
+      : fix.speedMps != null && Number.isFinite(fix.speedMps) && fix.speedMps >= 1.2
         ? Math.min(8.5, Math.max(2.4, fix.speedMps))
         : 4.1;
     const remainingSec = Math.round(remainingM / speedMps);
 
-    // Histereza zjazdu z trasy: > 38 m przez >= 2 odczyty i >= 3 s.
-    const offThresholdM = Math.max(38, Math.min(58, (fix.accuracyM ?? 10) * 1.8));
+    // Histereza zejścia/zjazdu z trasy.
+    const offThresholdM = isWalk
+      ? Math.max(28, Math.min(46, (fix.accuracyM ?? 10) * 1.7))
+      : Math.max(38, Math.min(58, (fix.accuracyM ?? 10) * 1.8));
     let needsReroute = false;
     const triggeredCues: BikeVoiceQueueItem[] = [];
 
@@ -185,8 +196,10 @@ export class BikeNavigationTracker {
         if (!this.wasOffRoute) {
           this.wasOffRoute = true;
           triggeredCues.push({
-            key: 'alert:off_route',
-            text: 'Zjechałeś z trasy. Przeliczam nową drogę.',
+            key: isWalk ? 'alert:walk_off_route' : 'alert:off_route',
+            text: isWalk
+              ? 'Zszedłeś z trasy. Przeliczam nową drogę.'
+              : 'Zjechałeś z trasy. Przeliczam nową drogę.',
             stage: 'alert',
             stepIndex: -1,
             priority: -10,
@@ -198,7 +211,7 @@ export class BikeNavigationTracker {
         }
       }
     } else {
-      if (this.wasOffRoute && offsetM < 22) {
+      if (this.wasOffRoute && offsetM < (isWalk ? 18 : 22)) {
         this.wasOffRoute = false;
         triggeredCues.push({
           key: 'alert:back_on_route',
@@ -214,10 +227,11 @@ export class BikeNavigationTracker {
     }
 
     // Wyznaczamy bieżący nadchodzący krok (pomijając już minięte wierzchołki).
+    const passBufferM = isWalk ? 7 : 10;
     let nextIdx = steps.length - 1;
     for (let i = 0; i < steps.length; i++) {
       if (steps[i].kind === 'depart') continue;
-      if (steps[i].alongM + 10 >= alongM) {
+      if (steps[i].alongM + passBufferM >= alongM) {
         nextIdx = i;
         break;
       }
@@ -226,12 +240,19 @@ export class BikeNavigationTracker {
     const nextStep = steps[nextIdx] ?? lastStep;
     const afterNextStep = steps[nextIdx + 1];
     const distToNext = Math.max(0, nextStep.alongM - alongM);
-    const arrived = remainingM <= 18 && offsetM <= 22 && !this.wasOffRoute;
+    const arrived =
+      remainingM <= (isWalk ? 16 : 18) && offsetM <= (isWalk ? 20 : 22) && !this.wasOffRoute;
 
-    // Adaptacyjne progi wyzwalania komunikatów (zależne od prędkości roweru).
-    const advanceThresholdM = Math.max(150, Math.min(240, Math.round(speedMps * 36)));
-    const approachThresholdM = Math.max(45, Math.min(82, Math.round(speedMps * 12)));
-    const nowThresholdM = Math.max(14, Math.min(28, Math.round(speedMps * 3.6)));
+    // Adaptacyjne progi wyzwalania komunikatów (osobne dla tempa pieszego i rowerowego).
+    const advanceThresholdM = isWalk
+      ? Math.max(75, Math.min(115, Math.round(speedMps * 62)))
+      : Math.max(150, Math.min(240, Math.round(speedMps * 36)));
+    const approachThresholdM = isWalk
+      ? Math.max(25, Math.min(44, Math.round(speedMps * 22)))
+      : Math.max(45, Math.min(82, Math.round(speedMps * 12)));
+    const nowThresholdM = isWalk
+      ? Math.max(9, Math.min(15, Math.round(speedMps * 7.5)))
+      : Math.max(14, Math.min(28, Math.round(speedMps * 3.6)));
 
     const tryTrigger = (
       step: BikeNavStep,
@@ -246,19 +267,22 @@ export class BikeNavigationTracker {
     };
 
     if (!this.wasOffRoute) {
-      // Krok startowy na samym początku jazdy.
-      if (steps[0]?.kind === 'depart' && alongM <= 25) {
+      // Krok startowy na samym początku trasy.
+      if (steps[0]?.kind === 'depart' && alongM <= (isWalk ? 18 : 25)) {
         tryTrigger(steps[0], 'approach', steps[0].cues.approach);
       }
 
       // Potwierdzenie na długim prostym odcinku po minięciu poprzedniego skrętu.
       const prevStep = steps[nextIdx - 1];
+      const reassureMinAfter = isWalk ? 16 : 25;
+      const reassureMaxAfter = isWalk ? 60 : 95;
+      const reassureBufferBeforeNext = isWalk ? 35 : 60;
       if (
         prevStep &&
         prevStep.cues.reassurance &&
-        alongM - prevStep.alongM >= 25 &&
-        alongM - prevStep.alongM <= 95 &&
-        distToNext > approachThresholdM + 60
+        alongM - prevStep.alongM >= reassureMinAfter &&
+        alongM - prevStep.alongM <= reassureMaxAfter &&
+        distToNext > approachThresholdM + reassureBufferBeforeNext
       ) {
         tryTrigger(prevStep, 'reassurance', prevStep.cues.reassurance);
       }
@@ -271,7 +295,7 @@ export class BikeNavigationTracker {
         } else if (
           distToNext <= advanceThresholdM &&
           nextStep.cues.advance &&
-          distToNext > approachThresholdM + 30
+          distToNext > approachThresholdM + (isWalk ? 18 : 30)
         ) {
           tryTrigger(nextStep, 'advance', nextStep.cues.advance);
         }

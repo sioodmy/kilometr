@@ -746,8 +746,8 @@ const LEG_STEM_WIDTH = 4;
 const LEG_STEM_LEFT = (LEG_AXIS_WIDTH - LEG_STEM_WIDTH) / 2;
 const LEG_STEM_OVERLAP = 1;
 
-export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBikeNav }: {
-  leg: Leg; legs: Leg[]; index: number; children?: ReactNode; onHeaderPress?: () => void; onStartBikeNav?: () => void;
+export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBikeNav, onStartWalkNav }: {
+  leg: Leg; legs: Leg[]; index: number; children?: ReactNode; onHeaderPress?: () => void; onStartBikeNav?: () => void; onStartWalkNav?: () => void;
 }) {
   const s = useStrings();
   const city = useActiveCityId();
@@ -880,9 +880,33 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
               <Icon name="directions-walk" size={14} color={scheme.onSurfaceVariant} />
             </View>
           </View>
-          <View layout={{ flex: 1, minWidth: 0, justifyContent: 'center', paddingVertical: 8, gap: 1 }}>
-            <Text fontSize={13} fontWeight="semibold" color={scheme.onSurface}>{headline}</Text>
-            <Text fontSize={12} numberOfLines={1} color={scheme.onSurfaceVariant}>{targetStop}</Text>
+          <View layout={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8 }}>
+            <View layout={{ flex: 1, minWidth: 0, justifyContent: 'center', gap: 1 }}>
+              <Text fontSize={13} fontWeight="semibold" color={scheme.onSurface}>{headline}</Text>
+              <Text fontSize={12} numberOfLines={1} color={scheme.onSurfaceVariant}>{targetStop}</Text>
+            </View>
+            {onStartWalkNav && (
+              <Pressable
+                label={s.bike.navWalkButtonA11y(targetStop)}
+                haptic="medium"
+                onPress={onStartWalkNav}
+                layout={{
+                  minHeight: 44,
+                  paddingHorizontal: 14,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  flexShrink: 0,
+                }}
+                style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}
+              >
+                <Icon name="navigation" size={16} color={scheme.onPrimaryContainer} />
+                <Text fontSize={13} fontWeight="bold" color={scheme.onPrimaryContainer}>
+                  {s.bike.navButton}
+                </Text>
+              </Pressable>
+            )}
           </View>
         </View>
       </View>
