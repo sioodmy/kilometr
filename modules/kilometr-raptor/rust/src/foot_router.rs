@@ -797,7 +797,6 @@ fn is_useful_landmark_poi(class: &[u8], subclass: &[u8]) -> bool {
             | b"convenience"
             | b"mall"
             | b"department_store"
-            | b"bakery"
             | b"pharmacy"
             | b"chemist"
             | b"station"

@@ -6,6 +6,8 @@ pub mod live;
 pub mod raptor;
 pub mod search;
 pub mod trip_engine;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod wilga_wasm;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 mod ios_bridge;
 

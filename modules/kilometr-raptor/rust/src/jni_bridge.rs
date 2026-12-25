@@ -193,3 +193,60 @@ pub unsafe extern "C" fn Java_app_kilometr_raptor_KilometrRaptorBridge_nativeInv
     };
     unsafe { write_jbyte_array(env, &out) }
 }
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_margelo_nitro_app_wilgatts_WilgaNativeBridge_nativeLoadFrontend(
+    env: JniEnv,
+    _class: JClass,
+    wasm_bytes: JByteArray,
+) -> JByteArray {
+    let Some(bytes) = (unsafe { read_jbyte_array(env, wasm_bytes) }) else {
+        return unsafe { write_jbyte_array(env, b"Pusty bufor WASM") };
+    };
+    let res = match catch_unwind(|| crate::wilga_wasm::load_frontend(&bytes)) {
+        Ok(Ok(())) => Vec::new(),
+        Ok(Err(err)) => err.into_bytes(),
+        Err(_) => b"Panika podczas inicjalizacji fonemizera Wilga".to_vec(),
+    };
+    unsafe { write_jbyte_array(env, &res) }
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+#[no_mangle]
+pub unsafe extern "C" fn Java_com_margelo_nitro_app_wilgatts_WilgaNativeBridge_nativeCallFrontend(
+    env: JniEnv,
+    _class: JClass,
+    fn_name: JByteArray,
+    input: JByteArray,
+) -> JByteArray {
+    let Some(fn_bytes) = (unsafe { read_jbyte_array(env, fn_name) }) else {
+        return unsafe { write_jbyte_array(env, b"\x01Brak nazwy funkcji") };
+    };
+    let Some(in_bytes) = (unsafe { read_jbyte_array(env, input) }) else {
+        return unsafe { write_jbyte_array(env, b"\x01Brak tekstu wejsciowego") };
+    };
+    let Ok(fn_str) = std::str::from_utf8(&fn_bytes) else {
+        return unsafe { write_jbyte_array(env, b"\x01Nieprawidlowa nazwa funkcji") };
+    };
+    let Ok(in_str) = std::str::from_utf8(&in_bytes) else {
+        return unsafe { write_jbyte_array(env, b"\x01Nieprawidlowy UTF-8") };
+    };
+
+    let mut out = Vec::new();
+    match catch_unwind(|| crate::wilga_wasm::call_frontend(fn_str, in_str)) {
+        Ok(Ok(json)) => {
+            out.push(0);
+            out.extend_from_slice(json.as_bytes());
+        }
+        Ok(Err(err)) => {
+            out.push(1);
+            out.extend_from_slice(err.as_bytes());
+        }
+        Err(_) => {
+            out.push(1);
+            out.extend_from_slice(b"Panika fonemizera Wilga");
+        }
+    }
+    unsafe { write_jbyte_array(env, &out) }
+}
