@@ -22,6 +22,7 @@
       "entry": ["src/index.tsx", "src/platform/*.ts", "scripts/*.ts"],
       "project": ["src/**/*.{ts,tsx}", "scripts/*.ts"],
       "ignoreDependencies": ["nitro-ui-layout-yoga"],
+      "ignoreBinaries": ["nitro-ui"],
       "expo": false
     },
     "server": {
