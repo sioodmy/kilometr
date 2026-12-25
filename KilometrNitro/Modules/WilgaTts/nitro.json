@@ -1,0 +1,23 @@
+{
+  "environment": "bare",
+  "cxxNamespace": [
+    "app",
+    "wilgatts"
+  ],
+  "apple": {
+    "moduleName": "WilgaTts"
+  },
+  "android": {
+    "namespace": [
+      "app",
+      "wilgatts"
+    ],
+    "cxxLibName": "WilgaTts"
+  },
+  "ignorePaths": [
+    "**/node_modules",
+    "**/.build",
+    "**/.swiftpm",
+    "**/Artifacts"
+  ]
+}

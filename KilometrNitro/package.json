@@ -16,7 +16,8 @@
     "app-locationaccess": "workspace:*",
     "app-transitmap": "workspace:*",
     "app-journeylinks": "workspace:*",
-    "app-tripruntime": "workspace:*"
+    "app-tripruntime": "workspace:*",
+    "app-wilgatts": "workspace:*"
   },
   "workspaces": [
     "Modules/*"

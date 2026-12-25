@@ -30,6 +30,7 @@ export type Routes = {
   Article: { item: MpkNewsItem; fromMap?: boolean };
   TripMap: { connection: Connection; stageId?: string; sharedId?: string };
   Guide: { connection: Connection };
+  BikeNav: { leg: Leg; nextTransitLine?: string };
   StopHub3D: {
     cityId: string;
     hubKey: string;

@@ -1,0 +1,576 @@
+package com.margelo.nitro.app.wilgatts
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import ai.onnxruntime.providers.NNAPIFlags
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTrack
+import android.os.Build
+import android.os.Process
+import android.os.SystemClock
+import com.dylibso.chicory.runtime.Instance
+import com.dylibso.chicory.wasm.Parser
+import com.margelo.nitro.core.Promise
+import com.margelo.nitroui.runtime.NitroActivity
+import com.margelo.nitroui.runtime.NitroActivityInitializer
+import org.json.JSONObject
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import java.nio.LongBuffer
+import java.security.MessageDigest
+import java.util.EnumSet
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Inicjalizator modułu Wilga TTS (polski, wyłącznie głos Marta, voiceId = 1).
+ * Dostarcza kontekst aplikacji do AudioManager, dyskowego cache i preferencji benchmarku SoC.
+ */
+object WilgaTtsInitializer : NitroActivityInitializer {
+  internal lateinit var context: Context
+    private set
+
+  override fun onCreate(activity: NitroActivity) {
+    context = activity.applicationContext
+  }
+}
+
+/**
+ * Natywny, w pełni lokalny silnik syntezy mowy Wilga dla Androida.
+ *
+ * Optymalizacje pod Google Tensor (Pixel 7a/7/8/9) i pozostałe układy ARM64:
+ * 1. Automatyczny dobór najszybszego backendu przy pierwszym rozruchu: NNAPI FP16
+ *    kontra wielowątkowy XNNPACK NEON na dużych rdzeniach CPU. Zwycięski backend zostaje zapisany
+ *    per układ SoC, więc unikamy powolnego podziału grafu.
+ * 2. Front-end fonemizujący `wilga_pl.wasm` w lekkim, natywnym runtime JVM (Chicory) utrzymywany
+ *    w pamięci bez narzutu ponownego ładowania słowników (~1 do 2 ms na zdanie po rozgrzaniu).
+ * 3. Dwupoziomowy cache (RAM + dysk PCM16 24 kHz) oraz dedykowany wątek pre-generowania w tle
+ *    z deduplikacją zleceń w locie.
+ * 4. Odtwarzanie przez AudioTrack (USAGE_ASSISTANCE_NAVIGATION_GUIDANCE) z duckingiem muzyki.
+ */
+class HybridWilgaTts : HybridWilgaTtsSpec() {
+
+  companion object : HybridWilgaTtsSpec.Companion {
+    private const val SAMPLE_RATE = 24_000
+    private const val VOICE_MARTA_ID = 1L
+    private const val MAX_TOKENS = 500
+    private const val MAX_RAM_BYTES = 24 * 1024 * 1024 // ~8 min mowy 24 kHz PCM16
+    private const val PREFS_NAME = "kilometr-wilga-tts"
+
+    private val engineLock = Any()
+    private val frontendLock = Any()
+    private val playbackLock = Any()
+    private var speechGeneration = 0
+
+    private val prewarmExecutor = Executors.newSingleThreadExecutor { runnable ->
+      Thread({
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+        runnable.run()
+      }, "wilga-prewarm").apply { isDaemon = true }
+    }
+
+    private val speakExecutor = Executors.newSingleThreadExecutor { runnable ->
+      Thread({
+        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
+        runnable.run()
+      }, "wilga-speak").apply { isDaemon = true }
+    }
+
+    @Volatile private var ortEnv: OrtEnvironment? = null
+    @Volatile private var ortSession: OrtSession? = null
+    @Volatile private var activeProvider: String = "uninitialized"
+    @Volatile private var loadedModelPath: String? = null
+    @Volatile private var loadedWasmPath: String? = null
+    @Volatile private var wasmInstance: Instance? = null
+    @Volatile private var activeTrack: AudioTrack? = null
+    @Volatile private var activeFocus: AudioFocusRequest? = null
+
+    private val ramCache = ConcurrentHashMap<String, ByteArray>()
+    private val ramOrder = ArrayDeque<String>()
+    private val ramBytes = AtomicLong(0L)
+    private val inflight = ConcurrentHashMap<String, CompletableFuture<SynthClip>>()
+
+    private val synthCount = AtomicInteger(0)
+    private val synthTotalMs = AtomicLong(0L)
+
+    private data class SynthClip(
+      val pcm16: ByteArray,
+      val synthMs: Double,
+      val audioMs: Double,
+      val cached: Boolean,
+    )
+
+    private data class Phonemes(
+      val ids: LongArray,
+      val stress: LongArray,
+    )
+
+    private fun cacheDir(): File {
+      val dir = File(WilgaTtsInitializer.context.cacheDir, "wilga-marta-pcm")
+      if (!dir.exists()) dir.mkdirs()
+      return dir
+    }
+
+    private fun safeDiskFile(key: String): File {
+      val digest = MessageDigest.getInstance("SHA-256").digest(key.toByteArray(Charsets.UTF_8))
+      val hex = digest.take(12).joinToString("") { "%02x".format(it) }
+      return File(cacheDir(), "$hex.pcm")
+    }
+
+    private fun readFromCache(key: String): ByteArray? {
+      ramCache[key]?.let { return it }
+      val file = safeDiskFile(key)
+      if (!file.exists() || file.length() < 128L) return null
+      val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+      putInRam(key, bytes)
+      return bytes
+    }
+
+    private fun putInRam(key: String, pcm: ByteArray) {
+      synchronized(ramOrder) {
+        if (ramCache.containsKey(key)) return
+        while (ramBytes.get() + pcm.size > MAX_RAM_BYTES && ramOrder.isNotEmpty()) {
+          val evictedKey = ramOrder.removeFirst()
+          val evicted = ramCache.remove(evictedKey)
+          if (evicted != null) ramBytes.addAndGet(-evicted.size.toLong())
+        }
+        ramCache[key] = pcm
+        ramOrder.addLast(key)
+        ramBytes.addAndGet(pcm.size.toLong())
+      }
+    }
+
+    private fun persistCache(key: String, pcm: ByteArray) {
+      putInRam(key, pcm)
+      runCatching {
+        val file = safeDiskFile(key)
+        val tmp = File(file.parentFile, "${file.name}.tmp")
+        tmp.writeBytes(pcm)
+        tmp.renameTo(file)
+      }
+    }
+
+    private fun callWasmStringFn(fnName: String, input: String): String {
+      synchronized(frontendLock) {
+        val inst = wasmInstance ?: error("Front-end fonemizujący Wilga nie został załadowany")
+        val mem = inst.memory()
+        val allocFn = inst.export("alloc")
+        val freeFn = inst.export("free_string")
+        val targetFn = inst.export(fnName)
+
+        val utf8 = input.toByteArray(Charsets.UTF_8)
+        val inPtr = allocFn.apply(utf8.size.toLong())[0].toInt()
+        mem.write(inPtr, utf8)
+        val outPtr = targetFn.apply(inPtr.toLong(), utf8.size.toLong())[0].toInt()
+        val raw = mem.readCString(outPtr)
+        freeFn.apply(outPtr.toLong())
+        return raw
+      }
+    }
+
+    private fun normalizeAndPhonemize(text: String): List<Phonemes> {
+      val normalizedJson = JSONObject(callWasmStringFn("normalize", text))
+      val normalized = normalizedJson.optString("text", text).trim()
+      if (normalized.isEmpty()) return emptyList()
+
+      val sentences = splitPolishSentences(normalized)
+      val out = ArrayList<Phonemes>(sentences.size)
+      for (sentence in sentences) {
+        appendPhonemizedPiece(sentence, out)
+      }
+      return out
+    }
+
+    private fun appendPhonemizedPiece(piece: String, out: MutableList<Phonemes>) {
+      val json = JSONObject(callWasmStringFn("phonemize", piece))
+      if (json.has("error")) return
+      val idsArr = json.getJSONArray("ids")
+      val stressArr = json.getJSONArray("stress")
+      if (idsArr.length() <= MAX_TOKENS) {
+        val ids = LongArray(idsArr.length()) { idsArr.getLong(it) }
+        val stress = LongArray(stressArr.length()) { stressArr.getLong(it) }
+        out.add(Phonemes(ids, stress))
+        return
+      }
+      val words = piece.split(' ').filter { it.isNotBlank() }
+      if (words.size < 2) return
+      val mid = words.size / 2
+      appendPhonemizedPiece(words.subList(0, mid).joinToString(" "), out)
+      appendPhonemizedPiece(words.subList(mid, words.size).joinToString(" "), out)
+    }
+
+    private fun splitPolishSentences(text: String): List<String> {
+      val clean = text.replace(Regex("\\s+"), " ").trim()
+      if (clean.isEmpty()) return emptyList()
+      val finished = if (clean.last() in ".!?…") clean else "$clean."
+      return finished
+        .split(Regex("(?<=[.!?…])\\s+(?=[A-ZĄĆĘŁŃÓŚŹŻ0-9])"))
+        .map { it.trim() }
+        .filter { it.any(Char::isLetterOrDigit) }
+    }
+
+    private fun buildSessionOptions(provider: String): OrtSession.SessionOptions {
+      val opts = OrtSession.SessionOptions()
+      opts.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+      opts.setExecutionMode(OrtSession.SessionOptions.ExecutionMode.SEQUENTIAL)
+      val threads = max(2, min(4, Runtime.getRuntime().availableProcessors() / 2))
+      opts.setIntraOpNumThreads(threads)
+      opts.setInterOpNumThreads(1)
+      // Zapobiega ciągłemu kręceniu wątków między komunikatami (oszczędność baterii na rowerze).
+      opts.addConfigEntry("session.intra_op.allow_spinning", "0")
+
+      when (provider) {
+        "nnapi-tensor" -> {
+          val flags = EnumSet.of(NNAPIFlags.USE_FP16, NNAPIFlags.CPU_DISABLED)
+          opts.addNnapi(flags)
+        }
+        "xnnpack" -> {
+          opts.addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
+        }
+      }
+      return opts
+    }
+
+    private fun runUtterance(session: OrtSession, env: OrtEnvironment, ph: Phonemes, speed: Float): FloatArray {
+      val n = ph.ids.size.toLong()
+      val inputs = HashMap<String, OnnxTensor>(7)
+      try {
+        inputs["tokens"] = OnnxTensor.createTensor(env, LongBuffer.wrap(ph.ids), longArrayOf(1L, n))
+        inputs["stress"] = OnnxTensor.createTensor(env, LongBuffer.wrap(ph.stress), longArrayOf(1L, n))
+        inputs["voice"] = OnnxTensor.createTensor(env, LongBuffer.wrap(longArrayOf(VOICE_MARTA_ID)), longArrayOf(1L))
+        inputs["speed"] = OnnxTensor.createTensor(env, FloatBuffer.wrap(floatArrayOf(speed)), longArrayOf(1L))
+        inputs["pitch_shift"] = OnnxTensor.createTensor(env, FloatBuffer.wrap(floatArrayOf(0f)), longArrayOf(1L))
+        inputs["pitch_range"] = OnnxTensor.createTensor(env, FloatBuffer.wrap(floatArrayOf(1f)), longArrayOf(1L))
+        if (session.inputNames.contains("express")) {
+          inputs["express"] = OnnxTensor.createTensor(env, FloatBuffer.wrap(floatArrayOf(0f, 0f)), longArrayOf(1L, 2L))
+        }
+        session.run(inputs).use { result ->
+          val audioVal = result.get("audio").orElse(null) as? OnnxTensor ?: return FloatArray(0)
+          val fb = audioVal.floatBuffer
+          val samples = FloatArray(fb.remaining())
+          fb.get(samples)
+          return samples
+        }
+      } finally {
+        for (tensor in inputs.values) runCatching { tensor.close() }
+      }
+    }
+
+    private fun floatToPcm16(chunks: List<FloatArray>): ByteArray {
+      var totalSamples = 0
+      var peak = 0.0001f
+      for (c in chunks) {
+        totalSamples += c.size
+        for (v in c) {
+          val a = abs(v)
+          if (a > peak) peak = a
+        }
+      }
+      val scale = if (peak > 0.99f) 0.99f / peak else 1.0f
+      val out = ByteBuffer.allocate(totalSamples * 2).order(ByteOrder.LITTLE_ENDIAN)
+      for (c in chunks) {
+        for (v in c) {
+          val s = max(-1f, min(1f, v * scale))
+          out.putShort((s * 32767f).roundToInt().toShort())
+        }
+      }
+      return out.array()
+    }
+
+    private fun synthesizeSync(key: String, text: String, speed: Float): SynthClip {
+      readFromCache(key)?.let { cachedPcm ->
+        val audioMs = (cachedPcm.size / 2.0) * 1000.0 / SAMPLE_RATE
+        return SynthClip(cachedPcm, 0.0, audioMs, cached = true)
+      }
+
+      val future = inflight.computeIfAbsent(key) {
+        CompletableFuture.supplyAsync({
+          try {
+            val t0 = SystemClock.elapsedRealtime()
+            val env = ortEnv ?: error("Wilga ONNX Runtime nie jest zainicjalizowany")
+            val session = ortSession ?: error("Sesja modelu Wilga nie jest załadowana")
+            val pieces = normalizeAndPhonemize(text)
+            val waves = ArrayList<FloatArray>(pieces.size)
+            for (ph in pieces) {
+              val w = synchronized(engineLock) { runUtterance(session, env, ph, speed) }
+              if (w.isNotEmpty()) waves.add(w)
+            }
+            val pcm = floatToPcm16(waves)
+            val elapsed = (SystemClock.elapsedRealtime() - t0).toDouble()
+            if (pcm.isNotEmpty()) {
+              persistCache(key, pcm)
+              synthCount.incrementAndGet()
+              synthTotalMs.addAndGet(elapsed.toLong())
+            }
+            val audioMs = (pcm.size / 2.0) * 1000.0 / SAMPLE_RATE
+            SynthClip(pcm, elapsed, audioMs, cached = false)
+          } finally {
+            inflight.remove(key)
+          }
+        }, prewarmExecutor)
+      }
+      return future.get()
+    }
+
+    private fun playPcm16(pcm: ByteArray, generation: Int) {
+      if (pcm.isEmpty()) return
+      synchronized(playbackLock) {
+        if (generation != speechGeneration) return
+        stopPlaybackLocked()
+        val ctx = WilgaTtsInitializer.context
+        val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val attrs = AudioAttributes.Builder()
+          .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+          .build()
+
+        var focusReq: AudioFocusRequest? = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioManager != null) {
+          focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(attrs)
+            .setWillPauseWhenDucked(false)
+            .build()
+          audioManager.requestAudioFocus(focusReq)
+          activeFocus = focusReq
+        }
+
+        val format = AudioFormat.Builder()
+          .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+          .setSampleRate(SAMPLE_RATE)
+          .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+          .build()
+
+        val minBuf = AudioTrack.getMinBufferSize(
+          SAMPLE_RATE,
+          AudioFormat.CHANNEL_OUT_MONO,
+          AudioFormat.ENCODING_PCM_16BIT,
+        )
+        val track = AudioTrack.Builder()
+          .setAudioAttributes(attrs)
+          .setAudioFormat(format)
+          .setBufferSizeInBytes(max(minBuf, pcm.size))
+          .setTransferMode(AudioTrack.MODE_STATIC)
+          .build()
+
+        activeTrack = track
+        track.write(pcm, 0, pcm.size)
+        track.setNotificationMarkerPosition(pcm.size / 2)
+        track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
+          override fun onMarkerReached(t: AudioTrack?) {
+            synchronized(playbackLock) {
+              if (activeTrack === t) {
+                releaseFocusLocked()
+                runCatching { t?.release() }
+                activeTrack = null
+              }
+            }
+          }
+          override fun onPeriodicNotification(t: AudioTrack?) = Unit
+        })
+        track.play()
+      }
+    }
+
+    private fun releaseFocusLocked() {
+      val req = activeFocus ?: return
+      activeFocus = null
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val am = WilgaTtsInitializer.context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        runCatching { am?.abandonAudioFocusRequest(req) }
+      }
+    }
+
+    private fun stopPlaybackLocked() {
+      val track = activeTrack
+      activeTrack = null
+      if (track != null) {
+        runCatching {
+          if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
+          track.release()
+        }
+      }
+      releaseFocusLocked()
+    }
+
+    override fun getStatus(): WilgaStatus {
+      val count = synthCount.get()
+      val avg = if (count > 0) synthTotalMs.get().toDouble() / count else 0.0
+      return WilgaStatus(
+        ready = ortSession != null && wasmInstance != null,
+        provider = activeProvider,
+        cachedItems = ramCache.size.toDouble(),
+        avgSynthMs = avg,
+      )
+    }
+
+    override fun initialize(modelPath: String, frontendWasmPath: String): Promise<WilgaInitResult> {
+      return Promise.parallel {
+        val t0 = SystemClock.elapsedRealtime()
+        synchronized(engineLock) {
+          if (ortSession != null && wasmInstance != null && loadedModelPath == modelPath && loadedWasmPath == frontendWasmPath) {
+            return@parallel WilgaInitResult(
+              ready = true,
+              provider = activeProvider,
+              warmupMs = (SystemClock.elapsedRealtime() - t0).toDouble(),
+              error = null,
+            )
+          }
+        }
+
+        val modelFile = File(modelPath.removePrefix("file://"))
+        val wasmFile = File(frontendWasmPath.removePrefix("file://"))
+        if (!modelFile.exists() || !wasmFile.exists()) {
+          return@parallel WilgaInitResult(
+            ready = false,
+            provider = "missing",
+            warmupMs = 0.0,
+            error = "Brak lokalnych plików modelu Wilga.",
+          )
+        }
+
+        try {
+          synchronized(frontendLock) {
+            val module = Parser.parse(wasmFile)
+            wasmInstance = Instance.builder(module).build()
+          }
+
+          val env = OrtEnvironment.getEnvironment()
+          val prefs = WilgaTtsInitializer.context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+          val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Build.SOC_MODEL else Build.MODEL
+          val socKey = "best_ep_${soc}_${Build.VERSION.SDK_INT}"
+          val savedEp = prefs.getString(socKey, null)
+
+          val warmupPhonemes = normalizeAndPhonemize("Teraz w prawo.").first()
+          val chosen: Pair<String, OrtSession> = if (savedEp != null) {
+            val session = runCatching {
+              buildSessionOptions(savedEp).use { env.createSession(modelFile.absolutePath, it) }
+            }.getOrNull()
+            if (session != null) {
+              savedEp to session
+            } else {
+              "cpu" to buildSessionOptions("cpu").use { env.createSession(modelFile.absolutePath, it) }
+            }
+          } else {
+            // Jednorazowy mikro-benchmark NNAPI i XNNPACK.
+            val candidates = listOf("nnapi-tensor", "xnnpack")
+            var bestName = "cpu"
+            var bestSession: OrtSession? = null
+            var bestMs = Long.MAX_VALUE
+
+            for (cand in candidates) {
+              val sess = runCatching {
+                buildSessionOptions(cand).use { env.createSession(modelFile.absolutePath, it) }
+              }.getOrNull() ?: continue
+
+              val s0 = SystemClock.elapsedRealtimeNanos()
+              val ok = runCatching { runUtterance(sess, env, warmupPhonemes, 1.0f).isNotEmpty() }.getOrDefault(false)
+              val dt = if (ok) SystemClock.elapsedRealtimeNanos() - s0 else Long.MAX_VALUE
+
+              if (dt < bestMs) {
+                bestSession?.close()
+                bestSession = sess
+                bestName = cand
+                bestMs = dt
+              } else {
+                sess.close()
+              }
+            }
+
+            val finalSession = bestSession ?: buildSessionOptions("cpu").use { env.createSession(modelFile.absolutePath, it) }
+            prefs.edit().putString(socKey, bestName).apply()
+            bestName to finalSession
+          }
+
+          synchronized(engineLock) {
+            ortSession?.close()
+            ortEnv = env
+            ortSession = chosen.second
+            activeProvider = chosen.first
+            loadedModelPath = modelPath
+            loadedWasmPath = frontendWasmPath
+          }
+
+          WilgaInitResult(
+            ready = true,
+            provider = chosen.first,
+            warmupMs = (SystemClock.elapsedRealtime() - t0).toDouble(),
+            error = null,
+          )
+        } catch (err: Throwable) {
+          WilgaInitResult(
+            ready = false,
+            provider = "error",
+            warmupMs = (SystemClock.elapsedRealtime() - t0).toDouble(),
+            error = err.message ?: err.javaClass.simpleName,
+          )
+        }
+      }
+    }
+
+    override fun prewarm(key: String, text: String, speed: Double): Promise<WilgaSynthResult> {
+      return Promise.parallel {
+        val clip = synthesizeSync(key, text, speed.toFloat().coerceIn(0.75f, 1.35f))
+        WilgaSynthResult(
+          cached = clip.cached,
+          synthMs = clip.synthMs,
+          audioMs = clip.audioMs,
+          provider = activeProvider,
+        )
+      }
+    }
+
+    override fun speak(key: String, text: String, speed: Double, interrupt: Boolean): Promise<WilgaSynthResult> {
+      val generation = synchronized(playbackLock) {
+        if (interrupt) ++speechGeneration else speechGeneration
+      }
+      return Promise.parallel {
+        val clip = synthesizeSync(key, text, speed.toFloat().coerceIn(0.75f, 1.35f))
+        speakExecutor.execute {
+          playPcm16(clip.pcm16, generation)
+        }
+        WilgaSynthResult(
+          cached = clip.cached,
+          synthMs = clip.synthMs,
+          audioMs = clip.audioMs,
+          provider = activeProvider,
+        )
+      }
+    }
+
+    override fun isCached(key: String): Boolean {
+      return ramCache.containsKey(key) || safeDiskFile(key).exists()
+    }
+
+    override fun stop() {
+      synchronized(playbackLock) {
+        ++speechGeneration
+        stopPlaybackLocked()
+      }
+    }
+
+    override fun clearCache() {
+      synchronized(ramOrder) {
+        ramCache.clear()
+        ramOrder.clear()
+        ramBytes.set(0L)
+      }
+      runCatching {
+        cacheDir().listFiles()?.forEach { it.delete() }
+      }
+    }
+  }
+}

@@ -1,0 +1,4 @@
+nitrogen/
+Artifacts/
+.build/
+.swiftpm/
