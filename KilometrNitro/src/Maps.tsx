@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TransitMap } from 'app-transitmap';
 import { SharedElement } from 'nitro-ui-navigation';
-import { registerView, Text, View, viewPropsSetters, useRootContext, useSafeAreaInsets, type SharedViewProps } from 'nitro-ui-renderer';
+import { Text, View, useRootContext, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getCity, type CityId } from '../../src/cities';
 import { distanceMeters, warsawNow } from '../../src/gtfs/geo';
 import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
@@ -45,25 +45,13 @@ import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { useFocusEffect } from './platform/focus';
 import { Linking } from './platform/runtime';
 import { useRouteLive } from '../../src/map/useRouteLive';
+import { MapHost } from './MapHost';
 import { MapButtons, RouteStagePicker } from './MapTools';
 import { LiveStopBoard, LiveVehicleBoard, liveBoardListHeight } from './LiveMapBoards';
 import { LiveMapControls, type LiveModeFilter, normalizeMapSearch, matchesLiveMode } from './LiveMapControls';
 import { formatStopTitle } from './textFormat';
 import { PLANNER_GUTTER, PLANNER_TOP } from './plannerLayout';
 import { useEntrance } from './Motion';
-
-type MapHostProps = SharedViewProps & { map: TransitMap; onMessage: (message: string) => void };
-
-declare module 'nitro-ui-renderer' {
-  interface ViewDefinitionMap {
-    KilometrMap: { view: TransitMap; props: MapHostProps };
-  }
-}
-
-const MapHost = registerView('KilometrMap', ({ map }) => map, {
-  ...viewPropsSetters,
-  onMessage: (map, listener) => { map.onMessage = listener; },
-});
 
 function useMapResources(route: MapRoute | null, revision: number, preloaded = false) {
   const [resources, setResources] = useState<{ head: string; base: string | null }>();

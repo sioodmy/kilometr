@@ -30,6 +30,19 @@ export type Routes = {
   Article: { item: MpkNewsItem; fromMap?: boolean };
   TripMap: { connection: Connection; stageId?: string; sharedId?: string };
   Guide: { connection: Connection };
+  StopHub3D: {
+    cityId: string;
+    hubKey: string;
+    stopCode?: string;
+    stopId?: string;
+    stopName: string;
+    stopLat?: number;
+    stopLon?: number;
+    stopHint?: string;
+    platformLabel?: string;
+    line?: string;
+    mode?: LegMode;
+  };
   LiveMap: { returnTo?: 'routes'; notice?: LiveMapDisruptionMarker; sharedId?: string } | undefined;
   Shared: { token: string };
   NativeRoute: { url: string };

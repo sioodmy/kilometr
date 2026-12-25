@@ -53,6 +53,7 @@ import { DepartureAlarm } from './DepartureAlarm';
 import { Article, News } from './News';
 import { EditPlace, Places } from './Places';
 import { TripMap, LiveMap, Guide } from './Maps';
+import { StopHub3D } from './StopHub3D';
 import { SharedJourney } from './SharedJourney';
 import { RoutingPreferences } from './RoutingSettings';
 import { registerTrackedTripCleanup } from './platform/tracking';
@@ -515,6 +516,7 @@ export function App() {
           headerShown: false, sharedElementId: route.params.sharedId,
         })} />
         <Stack.Screen name="Guide" component={Guide} options={{ headerShown: false }} />
+        <Stack.Screen name="StopHub3D" component={StopHub3D} options={{ headerShown: false }} />
         <Stack.Screen name="LiveMap" component={LiveMap} options={({ route }) => ({
           headerShown: false, sharedElementId: route.params?.sharedId,
         })} />

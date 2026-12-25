@@ -317,6 +317,6 @@ test('resolveStopHint: Wroclaw 5/6-digit pole code mapping and GZM case-insensit
   assert.match(domFrom6, /Dominikańskiej/i);
 
   // GZM: wielka litera T w kodzie słupka dopasowana do klucza z małym t
-  const gzmUpper = resolveStopHint(STOP_HINTS_GZM, '2401011-02901T', '9999', 'Przystanek', 'tram');
+  const gzmUpper = resolveStopHint(STOP_HINTS_GZM, '2469011-00301T', '9999', 'Katowice Rynek Teatr Śląski', 'tram');
   assert.ok(gzmUpper);
 });

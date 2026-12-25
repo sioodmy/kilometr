@@ -30,6 +30,7 @@ import { getOnboardEstimate } from '../../src/services/onboardGps';
 import { ensureTrainTrack, type TrainTrack } from '../../src/services/trainTrack';
 import { classifyVehicleModel } from '../../src/services/vehicleInfo';
 import { useStopHint } from '../../src/services/stopHints';
+import { findHub3DForStop } from '../../src/services/hub3d';
 import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
 import { normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { boardingDepartureMs, boardingDepartureSec, legDurationMin, scheduledLegTimes } from '../../src/services/routing/connectionTimes';
@@ -45,6 +46,7 @@ import type { Connection, Leg, LegStop, RouteQuery, VehiclePosition } from '../.
 import { Icon, modeIcons, type IconName } from './icons';
 import { IconButton, Pressable, RequestStopBadge } from './layout';
 import { useStrings } from './locale';
+import { useKilometrNavigation } from './navigation';
 import {
   PLANNER_CARD_PADDING, PLANNER_FIELD_GAP,
   PLANNER_TOOLBAR_GAP, PLANNER_TOOLBAR_HEIGHT, plannerCardLayout, plannerCardShape, plannerFieldLayout,
@@ -792,8 +794,24 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
       else setFailed(true);
     }, () => setFailed(true)).finally(() => setLoading(false));
   }
+  const navigation = useKilometrNavigation();
   const [liveDetail, setLiveDetail] = useState<{ text: string; minutes?: number }>();
-  const stopHint = useStopHint(walking || bike ? '' : leg.cityId ?? city, leg.platformCode, leg.fromStopId, leg.fromStop, leg.mode);
+  const hintCity = walking || bike ? '' : leg.cityId ?? city;
+  const stopHint = useStopHint(hintCity, leg.platformCode, leg.fromStopId, leg.fromStop, leg.mode);
+  const hub3d = useMemo(
+    () =>
+      walking || bike
+        ? null
+        : findHub3DForStop(hintCity, {
+            stopCode: leg.platformCode,
+            stopId: leg.fromStopId,
+            stopName: leg.fromStop,
+            lat: leg.fromLat,
+            lon: leg.fromLon,
+            mode: leg.mode,
+          }),
+    [bike, hintCity, leg.fromLat, leg.fromLon, leg.fromStop, leg.fromStopId, leg.mode, leg.platformCode, walking],
+  );
   useEffect(() => {
     if (walking || bike) return;
     const refresh = () => {
@@ -950,22 +968,61 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
               track={railDepartureSign.track}
             />
           )}
-          {stopHint && (
-            <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 12, paddingVertical: 9 }}
+          {(stopHint || hub3d) && (
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, paddingRight: hub3d ? 8 : 12, paddingVertical: 8 }}
               style={{ background: scheme.surfaceContainer, cornerRadius: 14, cornerCurve: 'continuous' }}>
-              <View layout={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="location-on" size={14} color={scheme.primary} />
-              </View>
-              <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-                {combinePlatformAndHint && platform && (
-                  <Text fontSize={12.5} lineHeight={17} fontWeight="bold" color={scheme.onSurface}>
-                    {platform}
+              <View layout={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                <View layout={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}>
+                  <Icon name="location-on" size={14} color={scheme.primary} />
+                </View>
+                <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  {combinePlatformAndHint && platform && (
+                    <Text fontSize={12.5} lineHeight={17} fontWeight="bold" color={scheme.onSurface}>
+                      {platform}
+                    </Text>
+                  )}
+                  <Text fontSize={12.5} lineHeight={17} color={scheme.onSurfaceVariant}>
+                    {stopHint || hub3d?.t}
                   </Text>
-                )}
-                <Text fontSize={12.5} lineHeight={17} color={scheme.onSurfaceVariant}>
-                  {stopHint}
-                </Text>
+                </View>
               </View>
+              {hub3d && (
+                <Pressable
+                  label={s.hub3d.openA11y(formatStopTitle(departureStop.name))}
+                  haptic="light"
+                  onPress={() =>
+                    navigation.push('StopHub3D', {
+                      cityId: hintCity,
+                      hubKey: hub3d.k,
+                      stopCode: leg.platformCode,
+                      stopId: leg.fromStopId,
+                      stopName: leg.fromStop,
+                      stopLat: leg.fromLat,
+                      stopLon: leg.fromLon,
+                      stopHint: stopHint ?? undefined,
+                      platformLabel: platform,
+                      line: leg.line,
+                      mode: leg.mode,
+                    })
+                  }
+                  layout={{
+                    minWidth: 54,
+                    minHeight: 44,
+                    paddingHorizontal: 10,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 4,
+                    flexShrink: 0,
+                  }}
+                  style={{ background: scheme.primaryContainer, cornerRadius: 11, cornerCurve: 'continuous' }}
+                >
+                  <Icon name="view-in-ar" size={16} color={scheme.onPrimaryContainer} />
+                  <Text fontSize={12.5} fontWeight="bold" color={scheme.onPrimaryContainer}>
+                    {s.hub3d.button}
+                  </Text>
+                </Pressable>
+              )}
             </View>
           )}
           {firstTrain && <StationAmenities leg={leg} boarding />}

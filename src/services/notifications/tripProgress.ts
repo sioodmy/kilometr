@@ -16,7 +16,7 @@ const MAX_ARRIVAL_FIX_AGE_MS = 120_000;
 const MAX_ARRIVAL_FIX_ACCURACY_M = 150;
 const TRAIN_FALLBACK_SPEED_MPS = 22;
 
-export interface TripProgressLocation {
+interface TripProgressLocation {
   lat: number;
   lon: number;
   accuracy: number | null;
