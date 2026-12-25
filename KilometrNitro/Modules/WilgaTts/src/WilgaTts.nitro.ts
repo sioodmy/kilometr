@@ -27,6 +27,7 @@ export interface WilgaStatus {
 @Android({ language: 'kotlin', implementation: { className: 'HybridWilgaTts' } })
 export declare class WilgaTts extends HybridObject {
   static getStatus(): WilgaStatus
+  static sha256(path: string): Promise<string>
   static initialize(modelPath: string, frontendWasmPath: string): Promise<WilgaInitResult>
   static prewarm(key: string, text: string, speed: number): Promise<WilgaSynthResult>
   static speak(key: string, text: string, speed: number, interrupt: boolean): Promise<WilgaSynthResult>

@@ -4,6 +4,7 @@ import { installNativeWilgaTts } from '../../../src/services/bikeNavigation/wilg
 export function registerWilgaTts(): void {
   installNativeWilgaTts({
     getStatus: () => WilgaTts.getStatus(),
+    sha256: (path) => WilgaTts.sha256(path),
     initialize: (modelPath, frontendWasmPath) => WilgaTts.initialize(modelPath, frontendWasmPath),
     prewarm: (key, text, speed) => WilgaTts.prewarm(key, text, speed),
     speak: (key, text, speed, interrupt) => WilgaTts.speak(key, text, speed, interrupt),

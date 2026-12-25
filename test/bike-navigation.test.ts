@@ -10,6 +10,11 @@ import {
 } from '../src/services/bikeNavigation/polishGrammar';
 import { buildBikeNavigationPlan } from '../src/services/bikeNavigation/maneuverBuilder';
 import { BikeNavigationTracker, STATIC_BIKE_PHRASE_BANK, cueCacheKey } from '../src/services/bikeNavigation/tracker';
+import {
+  ensureWilgaReady,
+  getWilgaState,
+  installNativeWilgaTts,
+} from '../src/services/bikeNavigation/wilgaVoiceEngine';
 import type { BikeDetailedRoute, BikeRouteSegment } from '../src/services/bikeNavigation/types';
 
 function seg(partial: Partial<BikeRouteSegment> = {}): BikeRouteSegment {
@@ -160,4 +165,64 @@ describe('Generator wskazówek kontekstowych i tracker GPS', () => {
     assert.equal(off2.needsReroute, true);
     assert.ok(off2.triggeredCues.some((c) => c.key === 'alert:off_route'));
   });
+});
+
+
+it('weryfikuje głos z R2 przed instalacją i współdzieli pobieranie przy ponowieniu', async (t) => {
+  const files = new Map<string, number>();
+  const downloads: string[] = [];
+  let corrupted = true;
+  let initialized = 0;
+  const fsLegacy = require('expo-file-system/legacy');
+  const frontend = 'wilga_pl.wasm';
+  const base = 'https://data.kilometr.app/voices/wilga-pl/0.3.0/';
+
+  t.mock.method(fsLegacy, 'getInfoAsync', async (path: string) => ({
+    exists: files.has(path), isDirectory: false, size: files.get(path),
+  }));
+  t.mock.method(fsLegacy, 'createDownloadResumable', (url: string, destination: string) => ({
+    downloadAsync: async () => {
+      downloads.push(url);
+      files.set(destination, url.endsWith(frontend) ? 4_290_410 : 24_195_735);
+      return { status: 200 };
+    },
+  }));
+  t.mock.method(fsLegacy, 'deleteAsync', async (path: string) => { files.delete(path); });
+  t.mock.method(fsLegacy, 'moveAsync', async ({ from, to }: { from: string; to: string }) => {
+    files.set(to, files.get(from)!);
+    files.delete(from);
+  });
+
+  const synth = { cached: true, synthMs: 0, audioMs: 100, provider: 'cpu' };
+  installNativeWilgaTts({
+    getStatus: () => ({ ready: initialized > 0, provider: 'cpu', cachedItems: 0, avgSynthMs: 0 }),
+    sha256: async (path) => {
+      if (corrupted) return 'zly-skrot';
+      return path.includes(frontend)
+        ? '101fb9ab5bb42ac4dbfce16becba28d214108bce22a2f3eb81fa657abf30dfd7'
+        : '8302b4e8cef3c98b63e65d339495c73caf459a03b5291ba168db78106773f601';
+    },
+    initialize: async (model, wasm) => {
+      assert.ok(files.has(model));
+      assert.ok(files.has(wasm));
+      initialized++;
+      return { ready: true, provider: 'cpu', warmupMs: 50 };
+    },
+    prewarm: async () => synth,
+    speak: async () => synth,
+    isCached: () => true,
+    stop: () => undefined,
+    clearCache: () => undefined,
+  });
+
+  assert.equal(await ensureWilgaReady(), false);
+  assert.match(getWilgaState().error ?? '', /SHA-256/);
+  assert.equal(files.size, 0);
+  assert.equal(initialized, 0);
+
+  corrupted = false;
+  assert.deepEqual(await Promise.all([ensureWilgaReady(), ensureWilgaReady()]), [true, true]);
+  assert.equal(initialized, 1);
+  assert.equal(files.size, 2);
+  assert.deepEqual(downloads, [base + frontend, base + frontend, base + 'model.onnx']);
 });

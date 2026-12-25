@@ -1,24 +1,23 @@
-/**
- * Orkiestrator lokalnego silnika głosowego Wilga (`lion-ai/wilga`, język polski, głos Marta).
- *
- * Zapewnia zerowe opóźnienie podczas jazdy rowerem dzięki:
- * 1. Jednorazowemu pobraniu wyłącznie polskiego modelu ONNX (24 MB) oraz front-endu WASM (4.1 MB),
- * 2. Delegacji inferencji do natywnego modułu `WilgaTts` (Android: NNAPI Tensor FP16 / XNNPACK NEON;
- *    iOS: CoreML Apple Neural Engine / Accelerate + JavaScriptCore WASM),
- * 3. Pre-generowaniu z wyprzedzeniem (Phrase Bank + kolejka 4 do 5 nadchodzących manewrów w tle).
- */
-
 import * as FileSystem from 'expo-file-system/legacy';
 import { STATIC_BIKE_PHRASE_BANK } from './tracker';
 import type { BikeVoiceQueueItem } from './types';
 
-const WILGA_PL_MODEL_URL =
-  'https://huggingface.co/lion-ai/wilga/resolve/21dc156d4550354d88b2d47da02da6f18b86a87c/pl/model.onnx';
-const WILGA_PL_WASM_URL =
-  'https://huggingface.co/lion-ai/wilga/resolve/21dc156d4550354d88b2d47da02da6f18b86a87c/web/wilga_pl.wasm';
+const WILGA_ASSET_URL = 'https://data.kilometr.app/voices/wilga-pl/0.3.0/';
 
-const MIN_MODEL_BYTES = 20_000_000;
-const MIN_WASM_BYTES = 2_000_000;
+const WILGA_ASSETS = {
+  frontend: {
+    file: 'wilga_pl.wasm',
+    size: 4_290_410,
+    sha256: '101fb9ab5bb42ac4dbfce16becba28d214108bce22a2f3eb81fa657abf30dfd7',
+  },
+  model: {
+    file: 'model.onnx',
+    size: 24_195_735,
+    sha256: '8302b4e8cef3c98b63e65d339495c73caf459a03b5291ba168db78106773f601',
+  },
+};
+
+const totalBytes = WILGA_ASSETS.frontend.size + WILGA_ASSETS.model.size;
 
 interface NativeWilgaInitResult {
   ready: boolean;
@@ -43,6 +42,7 @@ interface NativeWilgaStatus {
 
 export interface NativeWilgaModule {
   getStatus(): NativeWilgaStatus;
+  sha256(path: string): Promise<string>;
   initialize(modelPath: string, frontendWasmPath: string): Promise<NativeWilgaInitResult>;
   prewarm(key: string, text: string, speed: number): Promise<NativeWilgaSynthResult>;
   speak(key: string, text: string, speed: number, interrupt: boolean): Promise<NativeWilgaSynthResult>;
@@ -109,44 +109,49 @@ function wilgaDirUri(): string {
   return `${base.endsWith('/') ? base : `${base}/`}wilga-pl-v030/`;
 }
 
-function wilgaPaths(): { dir: string; model: string; wasm: string } {
+async function hasExpectedSize(uri: string, size: number): Promise<boolean> {
+  const info = await FileSystem.getInfoAsync(uri);
+  return info.exists && !info.isDirectory && info.size === size;
+}
+
+export async function hasDownloadedWilga(): Promise<boolean> {
   const dir = wilgaDirUri();
-  return {
-    dir,
-    model: `${dir}model.onnx`,
-    wasm: `${dir}wilga_pl.wasm`,
-  };
+  const lengths = await Promise.all(Object.values(WILGA_ASSETS).map(
+    (asset) => hasExpectedSize(dir + asset.file, asset.size).catch(() => false),
+  ));
+  return lengths.every(Boolean);
 }
 
-async function fileValid(uri: string, minBytes: number): Promise<boolean> {
+async function ensureAsset(
+  native: NativeWilgaModule,
+  dir: string,
+  asset: (typeof WILGA_ASSETS)[keyof typeof WILGA_ASSETS],
+  previousBytes: number,
+): Promise<string> {
+  const dest = dir + asset.file;
+  if (await hasExpectedSize(dest, asset.size) && await native.sha256(dest) === asset.sha256) {
+    return dest;
+  }
+
+  const temporary = dest + '.pending';
+  emit({ phase: 'downloading', progress: previousBytes / totalBytes, error: undefined });
   try {
-    const info = await FileSystem.getInfoAsync(uri);
-    return info.exists && typeof info.size === 'number' && info.size >= minBytes;
-  } catch {
-    return false;
-  }
-}
-
-async function downloadAsset(
-  url: string,
-  destUri: string,
-  minBytes: number,
-  onProgress: (frac: number) => void,
-): Promise<boolean> {
-  if (await fileValid(destUri, minBytes)) {
-    onProgress(1);
-    return true;
-  }
-  const dl = FileSystem.createDownloadResumable(url, destUri, undefined, (p) => {
-    if (p.totalBytesExpectedToWrite > 0) {
-      onProgress(Math.min(1, p.totalBytesWritten / p.totalBytesExpectedToWrite));
+    const dl = FileSystem.createDownloadResumable(WILGA_ASSET_URL + asset.file, temporary, undefined, (event) => {
+      const completed = previousBytes + Math.min(event.totalBytesWritten, asset.size);
+      emit({ progress: completed / totalBytes });
+    });
+    const res = await dl.downloadAsync();
+    if (res?.status !== 200 || !await hasExpectedSize(temporary, asset.size)) {
+      throw new Error(`Wilga: ${asset.file}, HTTP ${res?.status ?? '?'} lub nieprawidłowy rozmiar.`);
     }
-  });
-  const res = await dl.downloadAsync();
-  if (!res || res.status < 200 || res.status >= 300) {
-    return false;
+    if (await native.sha256(temporary) !== asset.sha256) {
+      throw new Error(`Wilga: niezgodna suma SHA-256 pliku ${asset.file}.`);
+    }
+    await FileSystem.moveAsync({ from: temporary, to: dest });
+    return dest;
+  } finally {
+    await FileSystem.deleteAsync(temporary, { idempotent: true }).catch(() => undefined);
   }
-  return fileValid(destUri, minBytes);
 }
 
 /**
@@ -154,7 +159,8 @@ async function downloadAsset(
  * natywnego akceleratora (Tensor NNAPI / XNNPACK / CoreML ANE).
  */
 export async function ensureWilgaReady(): Promise<boolean> {
-  if (!nativeMod) {
+  const native = nativeMod;
+  if (!native) {
     emit({ phase: 'unavailable', provider: 'unavailable' });
     return false;
   }
@@ -163,32 +169,13 @@ export async function ensureWilgaReady(): Promise<boolean> {
 
   initInFlight = (async () => {
     try {
-      const paths = wilgaPaths();
-      await FileSystem.makeDirectoryAsync(paths.dir, { intermediates: true });
+      const dir = wilgaDirUri();
+      await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+      const frontend = await ensureAsset(native, dir, WILGA_ASSETS.frontend, 0);
+      const model = await ensureAsset(native, dir, WILGA_ASSETS.model, WILGA_ASSETS.frontend.size);
 
-      const hasModel = await fileValid(paths.model, MIN_MODEL_BYTES);
-      const hasWasm = await fileValid(paths.wasm, MIN_WASM_BYTES);
-
-      if (!hasModel || !hasWasm) {
-        emit({ phase: 'downloading', progress: 0.02, error: undefined });
-        const wasmOk = await downloadAsset(WILGA_PL_WASM_URL, paths.wasm, MIN_WASM_BYTES, (f) => {
-          emit({ phase: 'downloading', progress: 0.02 + f * 0.14 });
-        });
-        if (!wasmOk) {
-          emit({ phase: 'error', error: 'Nie udało się pobrać polskiego front-endu Wilga.' });
-          return false;
-        }
-        const modelOk = await downloadAsset(WILGA_PL_MODEL_URL, paths.model, MIN_MODEL_BYTES, (f) => {
-          emit({ phase: 'downloading', progress: 0.16 + f * 0.74 });
-        });
-        if (!modelOk) {
-          emit({ phase: 'error', error: 'Nie udało się pobrać modelu głosu Marta.' });
-          return false;
-        }
-      }
-
-      emit({ phase: 'warming', progress: 0.92, error: undefined });
-      const initRes = await nativeMod.initialize(paths.model, paths.wasm);
+      emit({ phase: 'warming', progress: 1, error: undefined });
+      const initRes = await native.initialize(model, frontend);
       if (!initRes.ready) {
         emit({
           phase: 'error',
@@ -198,7 +185,7 @@ export async function ensureWilgaReady(): Promise<boolean> {
         return false;
       }
 
-      const st = nativeMod.getStatus();
+      const st = native.getStatus();
       emit({
         phase: 'ready',
         progress: 1,

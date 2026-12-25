@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Text, View } from 'nitro-ui-renderer';
+import {
+  ensureWilgaReady, getWilgaState, hasDownloadedWilga, subscribeWilgaState,
+} from '../../src/services/bikeNavigation/wilgaVoiceEngine';
 import { hasPoiDatabase } from '../../src/cities';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { getDataStatus, importGtfsFromNetwork, refreshDataStatus, subscribeDataStatus, type DataStatus } from '../../src/services/dataManager';
@@ -467,6 +470,38 @@ function StorageOverviewCard() {
   );
 }
 
+function BikeVoiceCard() {
+  const { bike: s } = useStrings();
+  const voice = useSyncExternalStore(subscribeWilgaState, getWilgaState);
+  const [downloaded, setDownloaded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void hasDownloadedWilga().then((cached) => { if (active) setDownloaded(cached); });
+    return () => { active = false; };
+  }, []);
+
+  const busy = voice.phase === 'downloading' || voice.phase === 'warming';
+  const ready = voice.phase === 'ready' || (downloaded && voice.phase === 'idle');
+  const message = voice.phase === 'downloading' ? s.navVoiceDownloading(Math.round(voice.progress * 100))
+    : voice.phase === 'warming' ? s.navVoiceWarming
+    : voice.phase === 'error' || voice.phase === 'unavailable' ? s.navVoiceError
+    : ready ? s.navVoiceDownloaded
+    : s.navVoiceOfflineHint;
+
+  return (
+    <Card gap={10} padding={16}>
+      <CardTitle>{s.navVoiceOfflineTitle}</CardTitle>
+      <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurfaceVariant}>{message}</Text>
+      {voice.phase === 'downloading' && <ProgressBar progress={voice.progress} />}
+      {!ready && !busy && (
+        <Button variant="tonal" icon="download" title={s.navVoiceDownload} onPress={() => { void ensureWilgaReady(); }} />
+      )}
+      <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.navVoiceCredit}</Text>
+    </Card>
+  );
+}
+
 export function Timetable() {
   const strings = useStrings();
   const s = strings.settings;
@@ -481,6 +516,7 @@ export function Timetable() {
         <NationalRailCard />
         <PoiDatabaseCard />
         <OfflineMapCard />
+        <BikeVoiceCard />
         <DiagnosticsCard />
       </Page>
     </View>

@@ -475,6 +475,18 @@ final class HybridWilgaTts: HybridWilgaTtsSpec {
     )
   }
 
+  static func sha256(path: String) throws -> any Promise<String> {
+    .parallel {
+      let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: cleanPath(path)))
+      defer { try? handle.close() }
+      var hash = SHA256()
+      while let chunk = try handle.read(upToCount: 256 * 1024), !chunk.isEmpty {
+        hash.update(data: chunk)
+      }
+      return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+  }
+
   static func initialize(modelPath: String, frontendWasmPath: String) throws -> any Promise<WilgaInitResult> {
     .parallel {
       let t0 = CFAbsoluteTimeGetCurrent()

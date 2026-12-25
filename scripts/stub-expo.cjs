@@ -19,6 +19,7 @@ const fsStub = {
   cacheDirectory: '/tmp/kilometr-check/cache/',
   EncodingType: { Base64: 'base64', UTF8: 'utf8' },
   makeDirectoryAsync: async () => undefined,
+  createDownloadResumable: () => { throw new Error('Brak konfiguracji pobierania w teście'); },
   copyAsync: async () => undefined,
   getInfoAsync: async () => ({ exists: false }),
   readAsStringAsync: async () => '',

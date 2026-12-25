@@ -417,6 +417,19 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
       )
     }
 
+    override fun sha256(path: String): Promise<String> = Promise.parallel {
+      val digest = MessageDigest.getInstance("SHA-256")
+      File(path.removePrefix("file://")).inputStream().use { input ->
+        val buffer = ByteArray(256 * 1024)
+        var size = input.read(buffer)
+        while (size != -1) {
+          digest.update(buffer, 0, size)
+          size = input.read(buffer)
+        }
+      }
+      digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     override fun initialize(modelPath: String, frontendWasmPath: String): Promise<WilgaInitResult> {
       return Promise.parallel {
         val t0 = SystemClock.elapsedRealtime()
