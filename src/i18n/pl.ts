@@ -3087,6 +3087,7 @@ export const pl = {
     accessArriveStation: (time: string) => `Na dworcu o ${time}`,
     accessLeaveAt: (time: string) => `Wyjdź o ${time}`,
     accessWalkOnly: (min: number) => `Pieszo (${min} min)`,
+    accessBikeOnly: (min: number) => `Rower miejski (${min} min)`,
     accessOpenFullRoute: 'Otwórz pełną trasę',
     accessOpenTrainOnly: 'Otwórz samo połączenie',
     accessAtStationTitle: 'Jesteś już przy dworcu',

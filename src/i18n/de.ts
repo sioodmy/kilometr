@@ -2595,6 +2595,7 @@ export const de: Strings = {
     accessArriveStation: (time: string) => `Am Bahnhof um ${time}`,
     accessLeaveAt: (time: string) => `Start um ${time}`,
     accessWalkOnly: (min: number) => `Zu Fuß (${min} Min.)`,
+    accessBikeOnly: (min: number) => `Leihrad (${min} Min.)`,
     accessOpenFullRoute: 'Komplette Route öffnen',
     accessOpenTrainOnly: 'Nur Zugverbindung öffnen',
     accessAtStationTitle: 'Du bist bereits am Bahnhof',
