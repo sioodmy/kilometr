@@ -48,14 +48,14 @@ function useTravel(x: number, y: number, seconds: number, reverse = false) {
   return ref;
 }
 
-function Scenery({ image, width, height, seconds }: {
-  image: typeof skyline; width: number; height: number; seconds: number;
+function Scenery({ image, width, height, seconds, drop = 0 }: {
+  image: typeof skyline; width: number; height: number; seconds: number; drop?: number;
 }) {
-  const ref = useTravel(-width, 0, seconds);
+  const ref = useTravel(-width, -drop, seconds);
   return (
-    <View ref={ref} layout={{ position: 'absolute', left: 0, top: 0, width: width * 2, height, flexDirection: 'row' }}>
+    <View ref={ref} layout={{ position: 'absolute', left: 0, top: 0, width: width * 2, height: height + drop }}>
       <Image image={image} layout={{ width, height }} />
-      <Image image={image} layout={{ width, height }} />
+      <Image image={image} layout={{ position: 'absolute', left: width, top: drop, width, height }} />
     </View>
   );
 }
@@ -67,22 +67,29 @@ export function WelcomeTrain({ height }: { height: number }) {
   const k = Math.min(width / 400, height / 354);
   const frame = { position: 'absolute', left: 0, top: 0, width: 400 * k, height: 354 * k } as const;
   const enter = useEntrance(0, 0, 0.985, 0.02, true, true);
-  // Przęsło powtarza się co 100 jednostek, a tor wznosi się o 10 na tej długości.
-  const viaduct = useTravel(-100 * k, 10 * k, 0.65);
-  const carriage = useTravel(-7 * k, 0.7 * k, 4, true);
+  // Przesunięcie w pionie wynika z nachylenia szyn w SVG.
+  const railSlope = 0.14;
+  const span = 100 * k;
+  const spanSeconds = 0.74;
+  const viaduct = useTravel(-span, -span * railSlope, spanSeconds);
+  const carriage = useTravel(6 * k, 6 * k * railSlope, 4, true);
+  const trainFrame = { ...frame, left: -12 * k, width: 424 * k };
   return (
     <View ref={enter} layout={{ height, alignItems: 'center', justifyContent: 'center' }}>
       <View layout={{ width: frame.width, height: frame.height, overflow: 'hidden' }}>
         <Image image={sun} layout={frame} />
         <Scenery image={skyline} width={600 * k} height={frame.height} seconds={57} />
         <Scenery image={blocks} width={frame.width} height={frame.height} seconds={15} />
-        <Scenery image={mast} width={frame.width} height={230 * k} seconds={4.2} />
-        <Image image={track} layout={frame} />
-        <View ref={viaduct} layout={{ ...frame, top: 252 * k, width: 500 * k, height: 105 * k }}>
-          <Image image={bridge} layout={{ width: 500 * k, height: 105 * k }} />
+        <Scenery image={mast} width={frame.width} height={270 * k} seconds={4 * spanSeconds}
+          drop={frame.width * railSlope} />
+        <View ref={viaduct} layout={{ ...frame, top: 195 * k, width: 500 * k, height: 186 * k }}>
+          <Image image={bridge} layout={{ width: 500 * k, height: 186 * k }} />
         </View>
-        <View ref={carriage} layout={frame}><Image image={train} layout={frame} /></View>
-        <View layout={{ ...frame, top: 268 * k, height: 86 * k }} style={{
+        <Image image={track} layout={frame} />
+        <View ref={carriage} layout={trainFrame}>
+          <Image image={train} layout={{ width: trainFrame.width, height: trainFrame.height }} />
+        </View>
+        <View layout={{ ...frame, top: 298 * k, height: 56 * k }} style={{
           background: { type: 'linear-gradient', colors: ['#00000000', scheme.surface],
             start: { x: 0.5, y: 0 }, end: { x: 0.5, y: 1 } },
         }} />
