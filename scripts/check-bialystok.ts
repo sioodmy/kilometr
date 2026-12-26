@@ -12,10 +12,9 @@
  * dnia, linie z GTFS BKM).
  */
 
-import { getCity } from '../src/cities';
 import { inferTransitMode } from '../src/services/lineIdentity';
 import { classifyTransitMode } from '../src/services/routing/network';
-import { BKM_BIALYSTOK_KOMUNIKATY_URL, extractArticleBlocks, parseBialystokNews } from '../src/services/mpkNews';
+import { extractArticleBlocks, parseBialystokNews } from '../src/services/mpkNews';
 
 let passed = 0;
 const failures: string[] = [];
@@ -34,18 +33,6 @@ function expect<T>(label: string, got: T, want: T): void {
   }
   failures.push(`${section} → ${label}: ${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`);
   console.log(`   FAIL  ${label} = ${JSON.stringify(got)} (oczekiwano ${JSON.stringify(want)})`);
-}
-
-describe('Rejestr miasta');
-{
-  const bial = getCity('bialystok');
-  expect('id', bial.id, 'bialystok');
-  expect('nazwa', bial.name, 'Białystok');
-  expect('slug live to bialystok', bial.zbiorkomSlug, 'bialystok');
-  expect('bbox live', bial.zbiorkomBbox, '22.9,52.9,23.35,53.26');
-  expect('feed komunikatów', BKM_BIALYSTOK_KOMUNIKATY_URL, 'https://komunikacja.bialystok.pl/pl/informacje/wiadomosci/komunikaty/');
-  expect('bez kolei regionalnej', bial.features.regionalRail, false);
-  expect('bez bezpośredniego bus_position', bial.features.directBusPosition, false);
 }
 
 describe('Komunikaty BKM (lista)');

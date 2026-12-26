@@ -42,9 +42,19 @@ internal data class LiveTripPlan(
   val transferProtectionEnabled: Boolean = false,
   /** GPS pasażera w trasie: serwis trzyma subskrypcję lokalizacji i raportuje pomiary do JS. */
   val gpsOnboardEnabled: Boolean = false,
+  /** GPS dla wskazówek nawigacji pieszej lub rowerowej na odcinku dojścia. */
+  val gpsWalkNavEnabled: Boolean = false,
   val protectedLegIndex: Int? = null,
   val transferAlertsEnabled: Boolean = true,
+  /** Aktywna wskazówka zakręt po zakręcie (Google Maps style) dla pieszego lub roweru. */
+  val nav: LiveNavCue? = null,
 ) {
+
+  fun activeNavAt(nowMs: Long): LiveNavCue? {
+    val cue = nav ?: return null
+    if (cue.activePhases.isEmpty()) return cue
+    return if (phaseAt(nowMs) in cue.activePhases) cue else null
+  }
 
   fun stateAt(nowMs: Long): LiveState? = states.lastOrNull { it.atMs <= nowMs }
 
@@ -155,10 +165,14 @@ internal data class LiveTripPlan(
 
   /** Ikona „pojazdu" na pasku postępu - pokazuje, czym właśnie jedziemy. */
   fun trackerIconFor(nowMs: Long): Int {
+    activeNavAt(nowMs)?.let { cue ->
+      return if (cue.mode == MODE_BIKE) R.drawable.ic_kilometr_bike else R.drawable.ic_kilometr_walk
+    }
     val active = protectedLegIndex?.let { segments.getOrNull(it) }
       ?: segments.lastOrNull { nowMs >= it.startAtMs } ?: segments.firstOrNull()
     return when (active?.mode) {
       MODE_WALK -> R.drawable.ic_kilometr_walk
+      MODE_BIKE -> R.drawable.ic_kilometr_bike
       MODE_BUS, MODE_TROLLEYBUS -> R.drawable.ic_kilometr_bus
       MODE_TRAIN, MODE_SUBWAY -> R.drawable.ic_kilometr_train
       else -> R.drawable.ic_kilometr_tram
@@ -167,6 +181,7 @@ internal data class LiveTripPlan(
 
   companion object {
     const val MODE_WALK = "walk"
+    const val MODE_BIKE = "bike"
     const val MODE_TRAM = "tram"
     const val MODE_BUS = "bus"
     const val MODE_TROLLEYBUS = "trolleybus"
@@ -266,6 +281,39 @@ internal data class LiveTripPlan(
       }
       states.sortBy { it.atMs }
 
+      val nav = root.optJSONObject("nav")?.let { n ->
+        val title = n.optString("title", "")
+        if (title.isBlank()) {
+          null
+        } else {
+          val phases = HashSet<String>()
+          val rawPhases = n.optJSONArray("activePhases")
+          if (rawPhases != null) {
+            for (i in 0 until rawPhases.length()) {
+              val p = rawPhases.optString(i, "")
+              if (p.isNotBlank()) phases.add(p)
+            }
+          }
+          val permille = if (n.has("progressPermille") && !n.isNull("progressPermille")) {
+            n.optInt("progressPermille", -1).takeIf { it in 0..PROGRESS_MAX }
+          } else {
+            null
+          }
+          LiveNavCue(
+            mode = n.optString("mode", MODE_WALK),
+            maneuver = n.optString("maneuver", "straight"),
+            distanceText = n.optString("distanceText", ""),
+            shortChip = n.optString("shortChip", ""),
+            title = title,
+            text = n.optString("text", ""),
+            subText = n.optString("subText", ""),
+            accentColor = parseColor(n.optString("accentColor", ""), FALLBACK_COLOR),
+            progressPermille = permille,
+            activePhases = phases,
+          )
+        }
+      }
+
       return LiveTripPlan(
         tripId = root.optString("tripId", ""),
         deepLink = root.optString("deepLink", ""),
@@ -285,7 +333,9 @@ internal data class LiveTripPlan(
         alightAlertsEnabled = root.optBoolean("alightAlertsEnabled", true),
         transferProtectionEnabled = root.optBoolean("transferProtectionEnabled", false),
         gpsOnboardEnabled = root.optBoolean("gpsOnboardEnabled", false),
+        gpsWalkNavEnabled = root.optBoolean("gpsWalkNavEnabled", false),
         transferAlertsEnabled = root.optBoolean("transferAlertsEnabled", true),
+        nav = nav,
       )
     }
 
@@ -318,6 +368,20 @@ internal data class PhaseCopy(
 
 /** Przycisk pod powiadomieniem. */
 internal data class TripAction(val id: String, val title: String)
+
+/** Wskazówka nawigacji zakręt po zakręcie wyświetlana na żywo w powiadomieniu. */
+internal data class LiveNavCue(
+  val mode: String,
+  val maneuver: String,
+  val distanceText: String,
+  val shortChip: String,
+  val title: String,
+  val text: String,
+  val subText: String,
+  val accentColor: Int,
+  val progressPermille: Int? = null,
+  val activePhases: Set<String> = emptySet(),
+)
 
 internal data class LiveState(
   val atMs: Long,

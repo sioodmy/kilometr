@@ -24,7 +24,6 @@ export interface WebLayoutInfo {
   contentWidth: number;
 }
 
-/** Zwraca breakpointy i wymiary obszaru roboczego dla responsywnego layoutu Web PWA. */
 export function useWebLayout(): WebLayoutInfo {
   const { width, height } = useWindowDimensions();
   const isWeb = Platform.OS === 'web';

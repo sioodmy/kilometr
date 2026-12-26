@@ -66,6 +66,44 @@ private final class LocationWatch: NSObject, CLLocationManagerDelegate {
   func stop() { manager.stopUpdatingLocation() }
 }
 
+private final class HeadingWatch: NSObject, CLLocationManagerDelegate {
+  let manager = CLLocationManager()
+  let listener: any Callback<HeadingSample, Void>
+
+  init(listener: any Callback<HeadingSample, Void>) {
+    self.listener = listener
+    super.init()
+    guard CLLocationManager.headingAvailable() else { return }
+    manager.delegate = self
+    manager.headingFilter = 1.5
+    manager.headingOrientation = .portrait
+    manager.startUpdatingHeading()
+  }
+
+  func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
+    let hasTrue = newHeading.trueHeading >= 0
+    let heading = hasTrue ? newHeading.trueHeading : newHeading.magneticHeading
+    guard heading >= 0 else { return }
+    let sample = HeadingSample(
+      heading: heading,
+      accuracyDeg: newHeading.headingAccuracy,
+      trueNorth: hasTrue,
+      timestamp: newHeading.timestamp.timeIntervalSince1970 * 1000
+    )
+    listener(sample)
+  }
+
+  func locationManagerShouldDisplayHeadingCalibration(_ manager: CLLocationManager) -> Bool {
+    // Nie pokazujemy blokującego systemowego okna ósemki; interfejs 3D sam reaguje na niską dokładność.
+    false
+  }
+
+  func stop() {
+    manager.stopUpdatingHeading()
+    manager.delegate = nil
+  }
+}
+
 final class HybridLocationAccess: HybridLocationAccessSpec {
   private static let permission = LocationPermission()
   fileprivate static var latest: CLLocation?
@@ -101,6 +139,11 @@ final class HybridLocationAccess: HybridLocationAccessSpec {
     listener: any Callback<LocationFix, Void>) throws -> any Callback<(), Void> {
     guard permission.status == "granted" else { throw CLError(.denied) }
     let watcher = LocationWatch(highAccuracy: highAccuracy, distanceM: distanceM, listener: listener)
+    return .native { watcher.stop() }
+  }
+
+  static func watchHeading(listener: any Callback<HeadingSample, Void>) throws -> any Callback<(), Void> {
+    let watcher = HeadingWatch(listener: listener)
     return .native { watcher.stop() }
   }
 }

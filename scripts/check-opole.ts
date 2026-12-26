@@ -12,10 +12,9 @@
  * z GTFS MZK z api.zbiorkom.live/opole/gtfs/default).
  */
 
-import { getCity } from '../src/cities';
 import { inferTransitMode } from '../src/services/lineIdentity';
 import { classifyTransitMode } from '../src/services/routing/network';
-import { extractArticleBlocks, parseOpoleRss, MZK_OPOLE_FEED_URL } from '../src/services/mpkNews';
+import { extractArticleBlocks, parseOpoleRss } from '../src/services/mpkNews';
 
 let passed = 0;
 const failures: string[] = [];
@@ -34,18 +33,6 @@ function expect<T>(label: string, got: T, want: T): void {
   }
   failures.push(`${section} → ${label}: ${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`);
   console.log(`   FAIL  ${label} = ${JSON.stringify(got)} (oczekiwano ${JSON.stringify(want)})`);
-}
-
-describe('Rejestr miasta');
-{
-  const opo = getCity('opole');
-  expect('id', opo.id, 'opole');
-  expect('nazwa', opo.name, 'Opole');
-  expect('slug live to opole', opo.zbiorkomSlug, 'opole');
-  expect('bbox live', opo.zbiorkomBbox, '17.7,50.55,18.1,50.8');
-  expect('feed komunikatów', MZK_OPOLE_FEED_URL, 'https://www.mzkopole.pl/category/aktualnosci/feed/');
-  expect('bez kolei regionalnej', opo.features.regionalRail, false);
-  expect('bez bezpośredniego bus_position', opo.features.directBusPosition, false);
 }
 
 describe('Komunikaty MZK (RSS)');

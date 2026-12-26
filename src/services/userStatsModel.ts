@@ -53,7 +53,7 @@ export interface UserStatsInput {
   fallbackCityId?: CityId;
 }
 
-export interface TopLineItem {
+interface TopLineItem {
   key: string;
   line: string;
   mode: LegMode;
@@ -104,7 +104,7 @@ type TravelerArchetype =
  * Zestaw pol dopuszczonych na karcie do udostepniania w social media.
  * Celowo nie zawiera zadnych celow podrozy, przystankow, nazw miast ani numerow linii.
  */
-export interface WrappedSafeSummary {
+interface WrappedSafeSummary {
   year: number;
   totalTrips: number;
   totalDistanceKm: number;

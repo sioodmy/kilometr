@@ -11,6 +11,13 @@ export interface LocationFix {
   timestamp: number
 }
 
+export interface HeadingSample {
+  heading: number
+  accuracyDeg: number
+  trueNorth: boolean
+  timestamp: number
+}
+
 @iOS({ language: 'swift', implementation: { className: 'HybridLocationAccess' } })
 @Android({ language: 'kotlin', implementation: { className: 'HybridLocationAccess' } })
 export declare class LocationAccess extends HybridObject {
@@ -20,4 +27,5 @@ export declare class LocationAccess extends HybridObject {
   static isEnabled(): Promise<boolean>
   static lastKnown(): LocationFix | undefined
   static watch(highAccuracy: boolean, intervalMs: number, distanceM: number, listener: (fix: LocationFix) => void): () => void
+  static watchHeading(listener: (sample: HeadingSample) => void): () => void
 }

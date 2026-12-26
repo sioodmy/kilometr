@@ -1,5 +1,17 @@
 import { DayIndex, gtfsStore, polskaStore, LocalGtfsStore } from './store';
-import { classifyTransitMode, DEFAULT_COST, isPointlessShortRide, journeyCost, mergeDayIndexes, runRaptorAsync, selectJourneys, warmupRaptorNet, type CostParams } from './raptor';
+import {
+  classifyTransitMode,
+  DEFAULT_COST,
+  isPointlessShortRide,
+  journeyCost,
+  mergeDayIndexes,
+  runRaptorAsync,
+  selectJourneys,
+  transferComfortPenaltySec,
+  walkPenaltySec,
+  warmupRaptorNet,
+  type CostParams,
+} from './raptor';
 import { AllowedTransferModes, Connection, JourneySegment, Leg, LegMode, LegStop, RawJourney, TransitModePreference } from './types';
 import type { BoardedTripOrigin, DelayConfidence } from '../../types/models';
 import { distanceMeters, secondsToTimeString, shiftWarsawDate, warsawNow } from '../../gtfs/geo';
@@ -428,7 +440,7 @@ export interface MapCtx {
   serviceDate?: string;
 }
 
-/** Stosuje wagi RAPTOR-a także na liście: czas, marsz i przesiadki.
+/** Stosuje pełne wagi kosztu (czas, progresywny marsz, komfort przesiadek) także na liście wyników.
  * Dla przyjazdu premiuje późniejsze wyjście przed terminem. */
 export function sortConnectionsByCost(
   connections: Connection[],
@@ -436,15 +448,94 @@ export function sortConnectionsByCost(
   arriveBySec?: number,
   cost: CostParams = DEFAULT_COST,
 ): Connection[] {
-  const extraWalk = Math.max(0, cost.walkReluctance - 1);
+  const speed = Math.max(0.8, walkSpeedMps);
   const costOf = (c: Connection) => {
-    let walkM = 0;
-    for (const l of c.legs) if (l.mode === 'walk') walkM += l.walkM ?? 0;
+    const arrSec = c.arrivalSec ?? c.departureSec + c.durationMin * 60;
+    const base = arriveBySec !== undefined ? arriveBySec - c.departureSec : arrSec;
+    let walkPen = 0;
+    let comfortPen = 0;
+    let sameLinePen = 0;
+    let microLegPen = 0;
+    let uncertainty = 0;
+
+    let transitTotal = 0;
+    for (let i = 0; i < c.legs.length; i++) {
+      const m = c.legs[i].mode;
+      if (m !== 'walk' && m !== 'bike') transitTotal++;
+    }
+    let transitSeen = 0;
+    let prevTransit: Leg | null = null;
+    let transferWalkSec = 0;
+
+    for (let i = 0; i < c.legs.length; i++) {
+      const leg = c.legs[i];
+      if (leg.delayConfidence === 'estimated' || leg.delayConfidence === 'untracked') {
+        uncertainty += 120;
+      }
+      if (leg.mode === 'walk') {
+        const wSec =
+          leg.walkM != null && leg.walkM > 0
+            ? (leg.walkM * WALK_DETOUR_FACTOR) / speed
+            : Math.max(0, (leg.scheduledArrivalSec ?? 0) - (leg.scheduledDepartureSec ?? 0));
+        const isTransferWalk = prevTransit !== null && transitSeen < transitTotal;
+        if (isTransferWalk) {
+          transferWalkSec += wSec;
+        } else {
+          walkPen += walkPenaltySec(wSec, cost.walkReluctance, false);
+        }
+        continue;
+      }
+      if (leg.mode === 'bike') {
+        prevTransit = null;
+        transferWalkSec = 0;
+        continue;
+      }
+      transitSeen++;
+      if (prevTransit !== null) {
+        walkPen += walkPenaltySec(transferWalkSec, cost.walkReluctance, true);
+        const prevArr =
+          prevTransit.scheduledArrivalSec != null
+            ? prevTransit.scheduledArrivalSec + (prevTransit.arrivalDelaySec ?? prevTransit.delaySec ?? 0)
+            : null;
+        const nextDep =
+          leg.scheduledDepartureSec != null
+            ? leg.scheduledDepartureSec + (leg.delaySec ?? 0)
+            : null;
+        const slack = prevArr != null && nextDep != null ? nextDep - prevArr - transferWalkSec : 180;
+        comfortPen += transferComfortPenaltySec(slack, transferWalkSec, prevTransit.mode, leg.mode);
+        if (
+          prevTransit.mode === leg.mode &&
+          prevTransit.line &&
+          leg.line &&
+          prevTransit.line === leg.line
+        ) {
+          sameLinePen += 540;
+        }
+        if (
+          transitSeen === transitTotal &&
+          leg.stopsCount <= 1 &&
+          leg.mode !== 'train' &&
+          leg.mode !== 'subway' &&
+          leg.mode !== 'cable' &&
+          (transferWalkSec >= 60 || slack >= 180)
+        ) {
+          microLegPen += 240;
+        }
+      }
+      prevTransit = leg;
+      transferWalkSec = 0;
+    }
+
+    const travelDur = Math.max(0, arrSec - c.departureSec);
     return (
-      (arriveBySec !== undefined ? arriveBySec - c.departureSec : (c.arrivalSec ?? c.departureSec + c.durationMin * 60)) +
-      (extraWalk * walkM * WALK_DETOUR_FACTOR) / walkSpeedMps +
+      base +
+      walkPen +
       c.transfers * cost.transferPenaltySec +
-      c.legs.reduce((sum, leg) => sum + (leg.delayConfidence === 'estimated' || leg.delayConfidence === 'untracked' ? 120 : 0), 0)
+      comfortPen +
+      sameLinePen +
+      microLegPen +
+      0.1 * travelDur +
+      uncertainty
     );
   };
   const costs = new Map(connections.map((c) => [c, costOf(c)]));
@@ -456,13 +547,6 @@ export function sortConnectionsByCost(
   });
   return connections;
 }
-
-/**
- * Mapowanie RawJourney → Connection (legi, flagi live, czasy finalne).
- * Bez opcji "na piechotę" - tę dokłada wywołujący na samym końcu.
- * Używane i dla emisji progresywnych (po każdym oknie), i dla wyniku finalnego.
- */
-/** Łączy bezpośrednio sąsiadujące odcinki piesze w jeden. */
 
 /**
  * Dla odcinków pieszych dochodzących do stacji metra warszawskiego lub z niej wychodzących
@@ -615,6 +699,7 @@ export function mapJourneysToConnections(
   ctx: MapCtx,
   store: LocalGtfsStore = gtfsStore,
   skipPointlessCheck = false,
+  finalize = true,
 ): Connection[] {
   const connections: Connection[] = [];
 
@@ -763,6 +848,7 @@ export function mapJourneysToConnections(
     });
   }
 
+  if (!finalize) return connections;
   for (const connection of connections) {
     connection.id = stableConnectionId(connection);
   }
@@ -1069,7 +1155,7 @@ async function planFromBoardedTrip(
 
   await liveTracker.ensureFresh();
   const snapshot =
-    dayOffsetSec === 0
+    dayOffsetSec === 0 && !store.cityId
       ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets)
       : emptyRoutingSnapshot();
 
@@ -1506,16 +1592,21 @@ export async function planConnections(
   // Horyzont wypychania: tramwaje jeżdżą często (3 h), kolej rzadko (6 h,
   // pierwszy pociąg do celu bywa poza standardowym zapasem).
   const horizonSec = options.searchAheadSec ?? 10800;
-  // Jeśli pełny horyzont nie leży w cache, ale 1-godzinny wycinek z rozgrzewki już jest,
-  // liczymy najpierw pierwszą godzinę bez czekania na SQLite i kompilację 3h wycinka.
+  // Jeśli pełny horyzont nie leży w cache, ale 1-godzinny wycinek z rozgrzewki już jest
+  // (albo mamy onProgress w mieście), liczymy najpierw pierwszą godzinę bez czekania na
+  // pełny 3h odczyt SQLite i kompilację.
   const fullCached = !arrivalMode ? tryBuildCachedSearchSlices(rawTarget, store, horizonSec) : null;
   const warmOneHour =
     !arrivalMode && !fullCached && horizonSec > 3600
       ? tryBuildCachedSearchSlices(rawTarget, store, 3600)
       : null;
-  let loadedHorizonSec = fullCached || !warmOneHour ? horizonSec : 3600;
+  const splitFirstHour =
+    !arrivalMode && !fullCached && horizonSec > 3600 && (Boolean(warmOneHour) || (Boolean(options.onProgress) && store !== polskaStore));
+  let loadedHorizonSec = splitFirstHour ? 3600 : horizonSec;
   const slices =
-    fullCached ?? warmOneHour ?? (await buildSearchSlices(rawTarget, arrivalMode, store, horizonSec));
+    fullCached ??
+    warmOneHour ??
+    (await buildSearchSlices(rawTarget, arrivalMode, store, loadedHorizonSec));
   let { departureSec, dayOffsetSec, searchStartSec, searchIndex, patternOffsets } = slices;
   const dayShift = Math.round(dayOffsetSec / 86400);
   const targetWarsaw = dayShift === 0 ? nowWarsaw : shiftWarsawDate(nowWarsaw, dayShift);
@@ -1585,29 +1676,22 @@ export async function planConnections(
   let tripDelays = snapshot.delays;
   let uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map(id => [id, 120]));
   const rawJourneys: RawJourney[] = [];
-  // Bez callbacka postępu łączymy cały horyzont w jeden przebieg Range RAPTOR,
-  // zachowując monotoniczne przycinanie etykiet i jednorazową budowę DelayOverlay.
-  // Z onProgress lub ciepłym wycinkiem 1h dzielimy na 0..15 min, 15..60 min i resztę.
+  // Jedno okno 1h daje w Ruście ~8 ms (szybciej niż podwójny split [0,900]+[900,2700]
+  // i re-render), a przy pełnym cache bez onProgress liczymy cały horyzont jednym przebiegiem.
   const timeWindows: [number, number][] = arrivalMode
     ? [[0, 3600]]
     : (() => {
-        if (!options.onProgress && loadedHorizonSec >= horizonSec) {
-          return [[0, Math.max(0, horizonSec)]];
+        const total = Math.max(0, horizonSec);
+        if (total <= 3600) {
+          return [[0, total]];
         }
-        const windows: [number, number][] = [];
-        if (options.onProgress) {
-          const first = Math.min(900, Math.max(0, horizonSec));
-          windows.push([0, first]);
-          if (horizonSec > 900) {
-            windows.push([900, Math.min(2700, horizonSec - 900)]);
-          }
-        } else {
-          windows.push([0, Math.min(3600, Math.max(0, horizonSec))]);
+        if (fullCached && !options.onProgress) {
+          return [[0, total]];
         }
-        if (horizonSec > 3600) {
-          windows.push([3600, horizonSec - 3600]);
-        }
-        return windows;
+        return [
+          [0, 3600],
+          [3600, total - 3600],
+        ];
       })();
 
   // Siatka bezpieczeństwa: gdyby klasyfikacja na poziomie segmentu rozjechała
@@ -1667,19 +1751,48 @@ export async function planConnections(
 
   for (let wi = 0; wi < timeWindows.length; wi++) {
     const [offsetSec, windowSec] = timeWindows[wi];
-    // Dociągamy pełny wycinek dopiero wtedy, gdy pierwsze 60 min nie wystarczyło.
+    // Dociągamy tylko brakujący ogon horyzontu (bez ponownego czytania i kompilacji
+    // pierwszej godziny z SQLite). Przy przekroczeniu północy wracamy do pełnego wycinka.
     if (!arrivalMode && offsetSec + windowSec > loadedHorizonSec) {
-      const fullSlices = await buildSearchSlices(rawTarget, false, store, horizonSec);
-      departureSec = fullSlices.departureSec;
-      dayOffsetSec = fullSlices.dayOffsetSec;
-      searchStartSec = fullSlices.searchStartSec;
-      searchIndex = fullSlices.searchIndex;
-      patternOffsets = fullSlices.patternOffsets;
+      const tailHorizon = Math.max(0, horizonSec - loadedHorizonSec);
+      const tailSlices =
+        tailHorizon > 0
+          ? await buildSearchSlices(rawTarget + loadedHorizonSec, false, store, tailHorizon)
+          : null;
+      const usedTail = Boolean(tailSlices && tailSlices.dayOffsetSec === dayOffsetSec);
+      if (usedTail && tailSlices) {
+        searchIndex = tailSlices.searchIndex;
+        patternOffsets = tailSlices.patternOffsets;
+      } else {
+        const fullSlices = await buildSearchSlices(rawTarget, false, store, horizonSec);
+        departureSec = fullSlices.departureSec;
+        dayOffsetSec = fullSlices.dayOffsetSec;
+        searchStartSec = fullSlices.searchStartSec;
+        searchIndex = fullSlices.searchIndex;
+        patternOffsets = fullSlices.patternOffsets;
+      }
       loadedHorizonSec = horizonSec;
       if (dayOffsetSec === 0 && !store.cityId) {
-        snapshot = liveTracker.getRoutingSnapshot(searchIndex, patternOffsets);
-        tripDelays = snapshot.delays;
-        uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map((id) => [id, 120]));
+        const nextSnap = liveTracker.getRoutingSnapshot(searchIndex, patternOffsets);
+        if (usedTail) {
+          // Zachowujemy opóźnienia i pewność z pierwszego okna (10:00..11:00), żeby
+          // końcowe mapowanie podróży sprzed granicy ogona nie traciło flag live.
+          const mergedDelays = new Map(tripDelays);
+          for (const [k, v] of nextSnap.delays) mergedDelays.set(k, v);
+          const mergedConfidence = new Map(mapCtx.confidence);
+          for (const [k, v] of nextSnap.confidence) mergedConfidence.set(k, v);
+          const mergedBuffers = new Map(snapshot.transferBuffers);
+          for (const [k, v] of nextSnap.transferBuffers) mergedBuffers.set(k, v);
+          const mergedPenalty = new Map(uncertaintyPenalty);
+          for (const id of nextSnap.transferBuffers.keys()) mergedPenalty.set(id, 120);
+          snapshot = { delays: mergedDelays, confidence: mergedConfidence, transferBuffers: mergedBuffers };
+          tripDelays = mergedDelays;
+          uncertaintyPenalty = mergedPenalty;
+        } else {
+          snapshot = nextSnap;
+          tripDelays = snapshot.delays;
+          uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map((id) => [id, 120]));
+        }
         mapCtx.tripDelays = tripDelays;
         mapCtx.confidence = snapshot.confidence;
         costOpts.uncertaintyPenalty = uncertaintyPenalty;
@@ -1757,8 +1870,8 @@ export async function planConnections(
   // (osobno na okno dublowałyby się te same kursy).
   const filtered = finalSelected ?? select(rawJourneys);
 
-  // 4. Map into Connection model
-  const connections = mapJourneysToConnections(filtered, options, mapCtx, store);
+  // 4. Map into Connection model (bez duplikowania stableConnectionId/deduplicateConnections przed końcowym sortowaniem)
+  const connections = mapJourneysToConnections(filtered, options, mapCtx, store, false, false);
 
   // Opcja "na piechotę" dla bliskich celów (jak w Jakdojade) - jeśli prosto
   // jest w zasięgu spaceru z ustawień, dokładamy ją do listy.

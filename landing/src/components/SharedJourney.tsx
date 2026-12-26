@@ -8,7 +8,6 @@ import {
   ChevronLeft,
   Clock3,
   Copy,
-  ExternalLink,
   Footprints,
   Link,
   MessageCircle,
@@ -731,9 +730,6 @@ export default function SharedJourney({ hash }: { hash: string }) {
     canonicalUrl = tripToken ? `https://kilometr.app/t#${tripToken}` : window.location.href;
   }
   const canonicalToken = canonicalUrl.includes('#') ? canonicalUrl.split('#')[1] : (tripToken ?? '');
-  const pwaUrl = canonicalToken
-    ? `https://web.kilometr.app/shared?trip=${canonicalToken}`
-    : 'https://web.kilometr.app';
   const appDeepLink = canonicalToken
     ? `kilometr://shared?trip=${canonicalToken}`
     : 'kilometr://shared';
@@ -796,7 +792,6 @@ export default function SharedJourney({ hash }: { hash: string }) {
 
   return (
     <main id="main" className="km-app-surface km-shared-shell" tabIndex={-1}>
-      {/* Górny pasek aplikacji 1:1 z app/shared.tsx */}
       <header className="km-app-header">
         <a className="km-back-btn" href="#top" aria-label={s.home}>
           <ChevronLeft size={22} aria-hidden="true" />
@@ -850,7 +845,6 @@ export default function SharedJourney({ hash }: { hash: string }) {
 
       <div className="km-split-layout">
         <div className="km-left-col">
-          {/* Karta Hero 1:1 z SharedJourneyHero.tsx */}
           <section
             className="km-card km-hero-card"
             aria-label={s.cardLabel(journey.from, journey.to, formatShareTime(effectiveArrival))}
@@ -1104,7 +1098,6 @@ export default function SharedJourney({ hash }: { hash: string }) {
             )}
           </section>
 
-          {/* Dolny pasek notki + akcji otwarcia w pełnym PWA */}
           <div className="km-bottom-panel">
             <p className="km-status-footnote">
               {hasAnyLive ? (
@@ -1124,11 +1117,6 @@ export default function SharedJourney({ hash }: { hash: string }) {
             )}
 
             <div className="km-bottom-links">
-              <a className="km-pwa-link" href={pwaUrl}>
-                <ExternalLink size={15} aria-hidden="true" />
-                <span>{s.openInPwa}</span>
-              </a>
-
               <div className="km-mini-footer">
                 <a className="km-mini-brand" href="#top">
                   <img src="./icon.png" alt="" width={18} height={18} />
@@ -1152,7 +1140,6 @@ export default function SharedJourney({ hash }: { hash: string }) {
           </div>
         </div>
 
-        {/* Prawa kolumna na desktopie (1024px+): pełnowymiarowa sticky mapa 1:1 z PWA */}
         <aside className="km-right-col" aria-label={s.map}>
           {mapNode}
         </aside>

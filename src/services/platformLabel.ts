@@ -1,5 +1,5 @@
 import type { Strings } from '../i18n';
-import type { Leg } from '../types/models';
+import type { Leg, MetroEntranceRef } from '../types/models';
 
 const POZNAN_PST_STATIONS_RE =
   /^(?:os\.\s*sobieskiego|szymanowskiego|kurpi[nń]skiego|lechicka|al(?:eje|\.)\s*solidarno[sś]ci|s[łl]owia[nń]ska|most\s+teatralny|rondo\s+kaponiera|dworzec\s+zachodni|pozna[nń]\s+g[łl][oó]wny)\b/i;
@@ -132,4 +132,20 @@ export function formatPlatformLabel(
   }
 
   return t.leg.platformPeron(trimmed);
+}
+
+/** Etykieta wejścia lub wyjścia ze stacji metra (z oznaczeniem windy). */
+export function formatMetroEntranceLabel(
+  t: Strings,
+  kind: 'entrance' | 'exit',
+  entrance: MetroEntranceRef,
+): string {
+  const base =
+    kind === 'entrance'
+      ? t.leg.metroEntrance(entrance.num)
+      : t.leg.metroExit(entrance.num);
+  if (entrance.wheelchair && !/winda|lift|aufzug|ліфт/i.test(entrance.num)) {
+    return `${base} (${t.leg.metroElevatorTag})`;
+  }
+  return base;
 }

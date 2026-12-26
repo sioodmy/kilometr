@@ -34,6 +34,7 @@ import {
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
 import { setupNotifications } from '../../src/services/notifications/setup';
 import { restoreTrackedTrip, startTrackedTripListener, stopTracking } from '../../src/services/notifications/tripMonitor';
+import { ensureWilgaDownloaded, hasDownloadedWilga } from '../../src/services/bikeNavigation/wilgaVoiceEngine';
 import { initTheme, useThemeSetting } from '../../src/theme/personalization';
 import { sharedTripPath } from '../../src/sharing/links';
 import { scheme } from '../../src/theme/scheme';
@@ -45,7 +46,7 @@ import { Action, Page, Pressable } from './layout';
 import { initializeLocale, useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute, type Routes } from './navigation';
 import { CityPicker, OnboardingPermissions, Welcome } from './Onboarding';
-import { ConnectionDetails, Connections, Planner, PlannerSearch, SavedTrips } from './Planner';
+import { ConnectionDetails, Connections, Planner } from './Planner';
 import { Timetable } from './Offline';
 import { TransferAlert, TransferProtection } from './TransferProtection';
 import { Departures, Lines, LineTimetable } from './Timetables';
@@ -53,12 +54,15 @@ import { DepartureAlarm } from './DepartureAlarm';
 import { Article, News } from './News';
 import { EditPlace, Places } from './Places';
 import { TripMap, LiveMap, Guide } from './Maps';
+import { BikeNav } from './BikeNav';
+import { StopHub3D } from './StopHub3D';
 import { SharedJourney } from './SharedJourney';
 import { RoutingPreferences } from './RoutingSettings';
 import { registerTrackedTripCleanup } from './platform/tracking';
 import { NativeRoute } from './NativeRoute';
 import { Backup } from './Backup';
 import { RailTicket } from './RailTicket';
+import { RailTicketJourney } from './RailTicketJourney';
 import { TravelStats } from './TravelStats';
 import { LanguagePillStrip, SettingsGroup, SupportCard, ThemeSwatchStrip } from './SettingsVisuals';
 import { AnimatedSegment } from './Motion';
@@ -441,6 +445,16 @@ export function App() {
     startTrackedTripListener();
     void setupNotifications().catch(console.error);
     void restoreTrackedTrip().catch(console.error);
+    // Automatyczne pobranie głosu nawigacji Marta w tle po ustabilizowaniu startu aplikacji.
+    if (initialRoute === 'Planner') {
+      const timer = setTimeout(() => {
+        void hasDownloadedWilga()
+          .then((cached) => { if (!cached) return ensureWilgaDownloaded(); return null; })
+          .catch(() => undefined);
+      }, 2500);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
   }, [initialRoute]);
 
   useEffect(() => {
@@ -478,7 +492,6 @@ export function App() {
         })} />
         <Stack.Screen name="OnboardingPermissions" component={OnboardingPermissions} options={{ headerShown: false }} />
         <Stack.Screen name="Planner" component={Planner} options={{ headerShown: false }} />
-        <Stack.Screen name="PlannerSearch" component={PlannerSearch} options={{ headerShown: false, presentation: 'modal' }} />
         <Stack.Screen name="Connections" component={Connections} options={({ route }) => ({
           headerShown: false, sharedElementId: route.params.sharedHeaderId,
         })} />
@@ -489,8 +502,8 @@ export function App() {
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.9], sheetGrabberVisible: true, sheetCornerRadius: 28,
         }} />
         <Stack.Screen name="RailTicket" component={RailTicket} options={{ headerShown: false }} />
+        <Stack.Screen name="TicketJourney" component={RailTicketJourney} options={{ headerShown: false }} />
         <Stack.Screen name="Timetable" component={Timetable} options={{ headerShown: false }} />
-        <Stack.Screen name="SavedTrips" component={SavedTrips} options={{ headerShown: false }} />
         <Stack.Screen name="Places" component={Places} options={{
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.9], sheetGrabberVisible: true, sheetCornerRadius: 28,
         }} />
@@ -515,6 +528,8 @@ export function App() {
           headerShown: false, sharedElementId: route.params.sharedId,
         })} />
         <Stack.Screen name="Guide" component={Guide} options={{ headerShown: false }} />
+        <Stack.Screen name="BikeNav" component={BikeNav} options={{ headerShown: false }} />
+        <Stack.Screen name="StopHub3D" component={StopHub3D} options={{ headerShown: false }} />
         <Stack.Screen name="LiveMap" component={LiveMap} options={({ route }) => ({
           headerShown: false, sharedElementId: route.params?.sharedId,
         })} />

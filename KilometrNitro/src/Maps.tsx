@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TransitMap } from 'app-transitmap';
 import { SharedElement } from 'nitro-ui-navigation';
-import { registerView, Text, View, viewPropsSetters, useRootContext, useSafeAreaInsets, type SharedViewProps } from 'nitro-ui-renderer';
+import { Text, View, useRootContext, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getCity, type CityId } from '../../src/cities';
 import { distanceMeters, warsawNow } from '../../src/gtfs/geo';
 import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
@@ -13,6 +13,7 @@ import type { MapInMessage, MapOutMessage, MapRoute, MapStop } from '../../src/m
 import { useActiveCityId } from '../../src/services/cityStore';
 import { setPendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
 import { getCurrentLocationSnapshot, useCurrentLocation } from '../../src/services/currentLocation';
+import { matchDisruptionsToStop } from '../../src/services/disruptionMatching';
 import { routeFootLocal } from '../../src/services/footRouter';
 import { fetchBackendDelayHubs } from '../../src/services/kilometrApi';
 import { getLineColors } from '../../src/services/lineIdentity';
@@ -41,29 +42,19 @@ import { Action, IconButton, Pressable } from './layout';
 import { Icon } from './icons';
 import { Button } from './Controls';
 import { useStrings } from './locale';
-import { useKilometrNavigation, useKilometrRoute } from './navigation';
+import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
+import { estimateLegWalkMeters, isLegNearUserForNav } from '../../src/services/bikeNavigation/eligibility';
+import { formatDistance } from '../../src/services/settings';
 import { useFocusEffect } from './platform/focus';
 import { Linking } from './platform/runtime';
 import { useRouteLive } from '../../src/map/useRouteLive';
+import { MapHost } from './MapHost';
 import { MapButtons, RouteStagePicker } from './MapTools';
 import { LiveStopBoard, LiveVehicleBoard, liveBoardListHeight } from './LiveMapBoards';
 import { LiveMapControls, type LiveModeFilter, normalizeMapSearch, matchesLiveMode } from './LiveMapControls';
 import { formatStopTitle } from './textFormat';
 import { PLANNER_GUTTER, PLANNER_TOP } from './plannerLayout';
 import { useEntrance } from './Motion';
-
-type MapHostProps = SharedViewProps & { map: TransitMap; onMessage: (message: string) => void };
-
-declare module 'nitro-ui-renderer' {
-  interface ViewDefinitionMap {
-    KilometrMap: { view: TransitMap; props: MapHostProps };
-  }
-}
-
-const MapHost = registerView('KilometrMap', ({ map }) => map, {
-  ...viewPropsSetters,
-  onMessage: (map, listener) => { map.onMessage = listener; },
-});
 
 function useMapResources(route: MapRoute | null, revision: number, preloaded = false) {
   const [resources, setResources] = useState<{ head: string; base: string | null }>();
@@ -258,7 +249,12 @@ export function preloadLiveMap(city: CityId, width: number, height: number) {
     const map = new TransitMap();
     entry.map = map;
     map.onMessage = (raw) => {
-      const message = JSON.parse(raw) as LiveMapOutMessage;
+      let message: LiveMapOutMessage;
+      try {
+        message = JSON.parse(raw) as LiveMapOutMessage;
+      } catch {
+        return;
+      }
       if (message.t === 'ready') entry.ready = true;
       if (message.t === 'rendered') entry.rendered = true;
       if (message.t === 'tiles') entry.tilesAvailable = message.ok;
@@ -312,7 +308,7 @@ export function TripMap() {
   return <RouteMapSurface connection={connection ?? params.connection} selectedLegId={params.stageId} sharedId={params.sharedId} />;
 }
 
-export function RouteMapSurface({
+function RouteMapSurface({
   connection, preview = false, selectedLegId = null, previewHeight = 256, sharedId, onPreviewReady,
 }: {
   connection: Connection;
@@ -349,7 +345,7 @@ export function RouteMapSurface({
     setFocused(true);
     return () => setFocused(false);
   }, []));
-  const { location } = useCurrentLocation(focused && !preview);
+  const { location, state: gpsState } = useCurrentLocation(focused && !preview);
   const { vehicle, incidents } = useRouteLive(route, connection, geometry, city, ready && focused, isTracked, preview);
   const [viewport, setViewport] = useState<Viewport>();
   const places = useViewportPois(city, !preview && focused && pois, viewport);
@@ -455,6 +451,18 @@ export function RouteMapSurface({
     }
   }, [route, choose, preview, places]);
 
+  const selectedNavParams = useMemo(() => {
+    if (preview) return null;
+    if (stage) {
+      const idx = connection.legs.findIndex((item) => item.id === stage.legId);
+      if (idx >= 0) return buildLegNavParams(connection, idx);
+    }
+    if (connection.legs.length === 1) {
+      return buildLegNavParams(connection, 0);
+    }
+    return null;
+  }, [connection, preview, stage]);
+
   if (preview) {
     return (
       <View layout={{ height: previewHeight, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
@@ -468,6 +476,7 @@ export function RouteMapSurface({
       </View>
     );
   }
+  const canNavigate = selectedNavParams && gpsState === 'ok' && isLegNearUserForNav(selectedNavParams.leg, location);
   const hasApproach = Boolean(vehicle?.approach && vehicle.approach.length > 1);
   const headerContext = (failed || resourceError) ? (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 }}
@@ -502,6 +511,63 @@ export function RouteMapSurface({
       </View>
       <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
     </Pressable>
+  ) : selectedNavParams ? (
+    <View layout={{ gap: 10, paddingHorizontal: 12, paddingVertical: 12 }}
+      style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View layout={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          style={{ background: scheme.primaryContainer, cornerRadius: 11 }}>
+          <Icon
+            name={selectedNavParams.mode === 'bike' ? 'directions-bike' : 'directions-walk'}
+            size={18}
+            color={scheme.onPrimaryContainer}
+          />
+        </View>
+        <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text fontSize={14} fontWeight="bold" color={scheme.onSurface} numberOfLines={2}>
+            {formatStopTitle(selectedNavParams.leg.toStop)}
+          </Text>
+          <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={2}>
+            {[
+              selectedNavParams.mode === 'bike'
+                ? (selectedNavParams.leg.bikeSystemName || s.bike.navMapBikeHint)
+                : s.bike.navMapWalkHint,
+              formatDistance(estimateLegWalkMeters(selectedNavParams.leg)),
+              selectedNavParams.mode === 'bike' && selectedNavParams.leg.bikeFreeRacks != null && selectedNavParams.leg.bikeFreeRacks > 0
+                ? s.bike.freeRacks(selectedNavParams.leg.bikeFreeRacks)
+                : selectedNavParams.mode === 'walk' && selectedNavParams.nextTransitLine && selectedNavParams.nextDepartureAt
+                  ? s.bike.navNextDeparture(selectedNavParams.nextTransitLine, selectedNavParams.nextDepartureAt)
+                  : undefined,
+            ].filter(Boolean).join(' · ')}
+          </Text>
+        </View>
+      </View>
+      {canNavigate && (
+        <Pressable
+          label={
+            selectedNavParams.mode === 'bike'
+              ? s.bike.navButtonA11y(formatStopTitle(selectedNavParams.leg.toStop))
+              : s.bike.navWalkButtonA11y(formatStopTitle(selectedNavParams.leg.toStop))
+          }
+          haptic="medium"
+          onPress={() => nav.push('BikeNav', selectedNavParams)}
+          layout={{
+            minHeight: 44,
+            paddingHorizontal: 16,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 7,
+          }}
+          style={{ background: scheme.primary, cornerRadius: shape.full }}
+        >
+          <Icon name="navigation" size={17} color={scheme.onPrimary} />
+          <Text fontSize={14} fontWeight="bold" color={scheme.onPrimary}>
+            {s.bike.navButton}
+          </Text>
+        </Pressable>
+      )}
+    </View>
   ) : showVehicleCtx && vehicle ? (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, minHeight: 52 }}
       style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
@@ -544,9 +610,19 @@ export function RouteMapSurface({
             <Text fontSize={15} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>
               {formatStopTitle(connection.toTitle)}
             </Text>
-            <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>
-              {ready ? `${connection.departAt} → ${connection.arriveAt} · ${s.common.durMin(connection.durationMin)}` : s.map.assembling}
-            </Text>
+            {ready ? (
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>{connection.departAt}</Text>
+                <Icon name="arrow-forward" size={12} color={scheme.onSurfaceVariant} />
+                <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }}>
+                  {`${connection.arriveAt} · ${s.common.durMin(connection.durationMin)}`}
+                </Text>
+              </View>
+            ) : (
+              <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>
+                {s.map.assembling}
+              </Text>
+            )}
           </View>
         </View>
         {ready && (
@@ -884,6 +960,13 @@ export function LiveMap() {
   const departures = useMemo(() => selectedStop && schedule ? getStopDepartureBoard(
     selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles, liveTracker.getTripDelays(), now, city,
   ) : [], [city, now, schedule, selectedStop, vehicles]);
+  const stopDisruptions = useMemo(() => selectedStop && news.length
+    ? matchDisruptionsToStop(news, {
+        stop_id: selectedStop.id,
+        stop_name: selectedStop.name,
+        stop_code: selectedStop.code,
+      })
+    : [], [news, selectedStop]);
   const boarded = useMemo(() => selected && schedule ? buildBoardedOriginFromVehicle(selected, gtfsStore) : null,
     [selected, schedule]);
   const matchedTrip = selected?.matchedTripId ? gtfsStore.trips.get(selected.matchedTripId) : undefined;
@@ -900,8 +983,9 @@ export function LiveMap() {
   const rowCount = selected ? upcoming.length : selectedStop ? departures.length : 0;
   const bodyHeight = rowCount ? liveBoardListHeight(rowCount, !!selected, boardExpanded, boardSize.windowHeight)
     : selected ? 36 : 44;
+  const noticeHeight = selectedStop ? Math.min(stopDisruptions.length, 2) * 58 : 0;
   const boardHeight = departureBoardOpen
-    ? 104 + bodyHeight + (selected ? 84 : 60) + Math.max(insets.bottom, 16) : 0;
+    ? 104 + bodyHeight + noticeHeight + (selected ? 84 : 60) + Math.max(insets.bottom, 16) : 0;
 
   function planToPlace(place: Suggestion) {
     nav.popTo('Planner', { selection: { field: 'to', place } });
@@ -1120,24 +1204,24 @@ export function LiveMap() {
         {selectedStop && (
           <LiveStopBoard key={selectedStop.id} stop={selectedStop} departures={departures} scheduleAvailable={!!schedule}
             now={now} onVehicle={selectVehicle} onClose={clearSelection} size={boardSize} cityId={city}
+            stopDisruptions={stopDisruptions}
+            onOpenDisruption={(item) => nav.push('Article', { item, fromMap: true })}
             onPlan={() => planToPlace({
               id: `stop-${selectedStop.id}`, title: selectedStop.name, address: '', kind: 'stop',
               lat: selectedStop.lat, lon: selectedStop.lon,
             })} />
         )}
         {selected && (
-          <>
-            <LiveVehicleBoard key={selected.vehicleId} vehicle={selected} direction={boarded?.direction ?? matchedTrip?.trip_headsign}
-              nextStops={upcoming} now={now} onStop={selectStop} onClose={clearSelection}
-              size={boardSize} distance={vehicleDistance} cityId={city}
-              onTimetable={() => nav.push('Line', { routeId: matchedTrip?.route_id ?? '', line: selected.line,
-                vehicle: { mode: selected.type, tripId: national?.route.tripId ?? selected.matchedTripId,
-                  direction: boarded?.direction ?? matchedTrip?.trip_headsign } })}
-              onBoard={boarded ? () => {
-                setPendingBoardedOrigin({ origin: boarded, target: params?.returnTo ?? 'home', openDestination: !params?.returnTo });
-                nav.goBack();
-              } : undefined} />
-          </>
+          <LiveVehicleBoard key={selected.vehicleId} vehicle={selected} direction={boarded?.direction ?? matchedTrip?.trip_headsign}
+            nextStops={upcoming} now={now} onStop={selectStop} onClose={clearSelection}
+            size={boardSize} distance={vehicleDistance} cityId={city}
+            onTimetable={() => nav.push('Line', { routeId: matchedTrip?.route_id ?? '', line: selected.line,
+              vehicle: { mode: selected.type, tripId: national?.route.tripId ?? selected.matchedTripId,
+                direction: boarded?.direction ?? matchedTrip?.trip_headsign } })}
+            onBoard={boarded ? () => {
+              setPendingBoardedOrigin({ origin: boarded, target: params?.returnTo ?? 'home', openDestination: !params?.returnTo });
+              nav.goBack();
+            } : undefined} />
         )}
       </View>}
     </View>
@@ -1171,7 +1255,8 @@ export function Guide() {
   const [walkPath, setWalkPath] = useState<{ to: string; coords: Coord[] }>();
   const insets = useSafeAreaInsets();
   const { location, state } = useCurrentLocation(focused, true);
-  const route = useMemo(() => buildMapRoute(params.connection), [params.connection]);
+  const city = useActiveCityId();
+  const route = useMemo(() => buildMapRoute(connection), [connection]);
   const startingStop = route.legs[0]?.stops[0];
   const centerLat = startingStop?.lat;
   const centerLon = startingStop?.lon;
@@ -1238,7 +1323,7 @@ export function Guide() {
   const ride = target && riding ? rideNavigation(target, now, vehicles, location) : null;
   useEffect(() => {
     if (!ready || !target) return;
-    const colors = getLineColors(target.leg.line ?? '', target.leg.mode);
+    const colors = getLineColors(target.leg.line ?? '', target.leg.mode, city);
     map.evaluate(`window.__navRoute(${JSON.stringify({
       id: `${target.leg.id}:${target.phase}`, stop, riding,
       path: ride?.remainingPath ?? (walkPath?.to === stopKey ? walkPath.coords : []),
@@ -1255,7 +1340,7 @@ export function Guide() {
       vehicle: ride?.position,
       heading: ride?.heading ?? location?.heading,
     })});`);
-  }, [location, map, ready, ride, riding, stop, stopKey, target, walkPath]);
+  }, [city, location, map, ready, ride, riding, stop, stopKey, target, walkPath]);
 
   const stopName = formatStopTitle((target?.end ? target.leg.toStop : target?.leg.fromStop) ?? '');
   const title = arrived ? s.notification.arrivedTitle

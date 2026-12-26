@@ -62,7 +62,7 @@ export interface SuggestionIconMeta {
 }
 
 /** Ta sama ikonka co w wierszu wyszukiwarki: po zapisanym miejscu, kategorii, inaczej po rodzaju. */
-export function getSuggestionIconMeta(
+function getSuggestionIconMeta(
   item: Pick<Suggestion, 'id' | 'kind'> & { category?: string; savedIcon?: SavedPlaceIcon },
 ): SuggestionIconMeta {
   if (item.id === '__gps') {

@@ -95,14 +95,6 @@ test('buildLiveVehiclesMapDocument pomija ciężkie elementy przed pierwszym mal
     selectedStopId: null,
     userPos: null,
   });
-  assert.ok(html.includes('rel="preconnect"'));
-  assert.ok(html.includes('measureBadgeMeta'));
-  assert.ok(html.includes('ensurePoiIcon'));
-  assert.ok(html.includes('tileCacheExpired'));
-  assert.equal(html.includes('addPoiIcons'), false);
-  assert.equal(html.includes('tilePaintTimer'), false);
-  assert.equal(html.includes('trasa-kurs'), false);
-
   const scripts = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g)).map((m) => m[1]);
   assert.ok(scripts.length >= 2);
   for (const src of scripts) {

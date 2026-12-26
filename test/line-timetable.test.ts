@@ -52,8 +52,6 @@ const SAMPLE_PATTERNS: LinePattern[] = [
 
 test('formatTimetableDate zwraca poprawny sformatowany string dla poprawnej daty', () => {
   const result = formatTimetableDate('20261023', 'pl');
-  assert.equal(typeof result, 'string');
-  assert.ok(result.length > 0);
   assert.match(result, /23/);
   assert.match(result, /2026/);
 });
@@ -81,21 +79,15 @@ test('formatTimetableDate nie rzuca wyjątku dla niepoprawnych danych i zwraca s
   ];
 
   for (const invalidDate of invalidDates) {
-    assert.doesNotThrow(() => {
-      const output = formatTimetableDate(invalidDate, 'pl');
-      assert.equal(typeof output, 'string');
-      assert.ok(output.length > 0);
-      assert.equal(output, todayFormatted);
-    });
+    assert.equal(formatTimetableDate(invalidDate, 'pl'), todayFormatted);
   }
 });
 
-test('formatTimetableDate radzi sobie z nietypowym locale bez rzucania błędu', () => {
-  assert.doesNotThrow(() => {
-    const output = formatTimetableDate('20261023', 'invalid-locale-xyz');
-    assert.equal(typeof output, 'string');
-    assert.ok(output.length > 0);
-  });
+test('formatTimetableDate radzi sobie z nietypowym locale', () => {
+  assert.equal(
+    formatTimetableDate('20261023', 'invalid-locale-xyz'),
+    formatTimetableDate('20261023', 'pl'),
+  );
 });
 
 test('shiftTimetableDate bezpiecznie obsługuje niepoprawny format daty', () => {

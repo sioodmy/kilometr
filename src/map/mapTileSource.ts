@@ -2,7 +2,7 @@
 // Oszczędza pełny roundtrip sieciowy po `https://tiles.openfreemap.org/planet` przy każdym
 // otwarciu mapy online: MapLibre zaczyna pobierać kafelki .pbf od razu przy inicjalizacji.
 
-export const MAP_TILE_SOURCE_STORAGE_KEY = 'kilometr.cache.map_tile_source.v1';
+const MAP_TILE_SOURCE_STORAGE_KEY = 'kilometr.cache.map_tile_source.v1';
 
 const SOFT_TTL_MS = 12 * 60 * 60 * 1000;
 const HARD_TTL_MS = 7 * 24 * 60 * 60 * 1000;

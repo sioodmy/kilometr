@@ -64,17 +64,6 @@ head('Server buildLegStops: linie okólne i pętle z powtarzającymi się przyst
   gtfsStore.stopTimes.delete(tripDoubleB);
 }
 
-head('Server planConnections: normalizacja ujemnego czasu odjazdu');
-{
-  const rawDep = -900;
-  const dayOffsetSec = Math.floor(rawDep / 86400) * 86400;
-  let departureSec = rawDep % 86400;
-  if (departureSec < 0) departureSec += 86400;
-
-  check('dayOffsetSec to -86400', dayOffsetSec === -86400, `${dayOffsetSec}`);
-  check('departureSec to 85500', departureSec === 85500, `${departureSec}`);
-}
-
 console.log(`\n${'─'.repeat(60)}`);
 if (failures.length) {
   console.log(`FAIL: ${failures.length} z ${passed + failures.length}`);

@@ -4,14 +4,18 @@ const RAIL_QUERY_MAGIC = 0x5241494c; // "RAIL"
 const TRAM_QUERY_MAGIC = 0x5452414d; // "TRAM"
 const SUBW_QUERY_MAGIC = 0x53554257; // "SUBW"
 const BUS_QUERY_MAGIC = 0x42555320; // "BUS "
+const BIKE_QUERY_MAGIC = 0x42494b45; // "BIKE"
+const BIKE_DETAILED_MAGIC = 0x424b4e56; // "BKNV"
+const WALK_DETAILED_MAGIC = 0x574b4e56; // "WKNV"
 
-export type LocalRouteMode = "foot" | "rail" | "tram" | "subway" | "bus";
+export type LocalRouteMode = "foot" | "rail" | "tram" | "subway" | "bus" | "bike";
 
 function magicForRouteMode(mode: boolean | LocalRouteMode): number {
   if (mode === true || mode === "rail") return RAIL_QUERY_MAGIC;
   if (mode === "tram") return TRAM_QUERY_MAGIC;
   if (mode === "subway") return SUBW_QUERY_MAGIC;
   if (mode === "bus") return BUS_QUERY_MAGIC;
+  if (mode === "bike") return BIKE_QUERY_MAGIC;
   return FOOT_QUERY_MAGIC;
 }
 
@@ -133,7 +137,7 @@ function decodeBase64(b64: string): Uint8Array {
  * Asynchroniczna inicjalizacja modułu WASM (wymagana w przeglądarce, gdzie
  * synchroniczny `new WebAssembly.Module` ma limit 4 KB na głównym wątku).
  */
-export async function initRaptorWasmAsync(): Promise<boolean> {
+async function initRaptorWasmAsync(): Promise<boolean> {
   if (getNativeModule()) return true;
   if (cachedWasm) return true;
   if (typeof WebAssembly === 'undefined') return false;
@@ -181,6 +185,10 @@ function readStatus(bytes: Uint8Array | null): number {
   return view.getInt32(0, true);
 }
 
+export function isRaptorNetworkLoaded(netId: number): boolean {
+  return nativeLoadedNetIds.has(netId) || wasmLoadedNetIds.has(netId);
+}
+
 async function ensureNativeNetworkAsync(
   nativeMod: NativeKilometrRaptorModule,
   netId: number,
@@ -195,10 +203,9 @@ async function ensureNativeNetworkAsync(
 
   const task = (async () => {
     try {
-      if (!forceReload && (await nativeMod.hasNetwork(netId))) {
-        nativeLoadedNetIds.add(netId);
-        return true;
-      }
+      // ID sieci jest przydzielane monotonicznie w JS; pierwszy load nie wymaga
+      // dodatkowego round-tripu hasNetwork przez mostek (retry na STATUS_NET_MISSING
+      // pokrywa ewentualny restart natywnego modułu).
       const packed = getPackedNet();
       const ok = await nativeMod.loadNetwork(netId, packed);
       if (ok) {
@@ -559,6 +566,39 @@ export const CMD_LIVE_LOAD_SCHEDULE = 25;
 export const CMD_LIVE_MATCH_BATCH = 26;
 export const CMD_MATCH_ZB_KD = 22;
 export const CMD_PLAN_MATCH = 31;
+const CMD_BIKE_ROUTE_DETAILED = 34;
+
+async function routeDetailedRawAsync(
+  waypoints: ReadonlyArray<readonly [number, number]>,
+  magic: number,
+): Promise<string | null> {
+  if (waypoints.length < 2) return null;
+  const buf = new ArrayBuffer(8 + waypoints.length * 16);
+  const view = new DataView(buf);
+  view.setUint32(0, magic, true);
+  view.setUint32(4, waypoints.length, true);
+  let offset = 8;
+  for (const [lat, lon] of waypoints) {
+    view.setFloat64(offset, lat, true);
+    view.setFloat64(offset + 8, lon, true);
+    offset += 16;
+  }
+  const bytes = await invokeRustAsync(CMD_BIKE_ROUTE_DETAILED, new Uint8Array(buf));
+  if (!bytes || bytes.byteLength === 0) return null;
+  return decodeUtf8(bytes);
+}
+
+export async function routeBikeDetailedRawAsync(
+  waypoints: ReadonlyArray<readonly [number, number]>,
+): Promise<string | null> {
+  return routeDetailedRawAsync(waypoints, BIKE_DETAILED_MAGIC);
+}
+
+export async function routeWalkDetailedRawAsync(
+  waypoints: ReadonlyArray<readonly [number, number]>,
+): Promise<string | null> {
+  return routeDetailedRawAsync(waypoints, WALK_DETAILED_MAGIC);
+}
 
 function invokeWasmSync(cmd: number, payload: Uint8Array): Uint8Array | null {
   const wasm = getWasmExports();

@@ -99,22 +99,25 @@ export async function fetchZbWroclawRows(): Promise<RawVehicleRow[] | null> {
   return toRawRows(positions);
 }
 
-/** Pozycje KMK Kraków (ZTP) jako wiersze dla matchera. Podstawowy feed live. */
-export async function fetchZbKrakowRows(): Promise<RawVehicleRow[] | null> {
+async function fetchZbCityRows(
+  cityId: string,
+  agencies?: string,
+): Promise<RawVehicleRow[] | null> {
   const { getCity } = await import('../cities');
-  const krk = getCity('krakow');
-  const positions = await fetchPositions(krk.zbiorkomSlug, undefined, krk.zbiorkomBbox);
+  const city = getCity(cityId);
+  const positions = await fetchPositions(city.zbiorkomSlug, agencies, city.zbiorkomBbox);
   if (positions === null) return null;
   return toRawRows(positions);
 }
 
+/** Pozycje KMK Kraków (ZTP) jako wiersze dla matchera. Podstawowy feed live. */
+export function fetchZbKrakowRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('krakow');
+}
+
 /** Pozycje ZTM GZM jako wiersze dla matchera. Podstawowy feed live. */
-export async function fetchZbGzmRows(): Promise<RawVehicleRow[] | null> {
-  const { getCity } = await import('../cities');
-  const gzm = getCity('gzm');
-  const positions = await fetchPositions(gzm.zbiorkomSlug, undefined, gzm.zbiorkomBbox);
-  if (positions === null) return null;
-  return toRawRows(positions);
+export function fetchZbGzmRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('gzm');
 }
 
 /**
@@ -125,12 +128,8 @@ export async function fetchZbGzmRows(): Promise<RawVehicleRow[] | null> {
  * `agencies=default` zostawia wyłącznie Warszawski Transport Publiczny.
  * SKA nie pojawia się w tym feedzie, więc zostaje bez live.
  */
-export async function fetchZbWarsawRows(): Promise<RawVehicleRow[] | null> {
-  const { getCity } = await import('../cities');
-  const waw = getCity('warszawa');
-  const positions = await fetchPositions(waw.zbiorkomSlug, 'default', waw.zbiorkomBbox);
-  if (positions === null) return null;
-  return toRawRows(positions);
+export function fetchZbWarsawRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('warszawa', 'default');
 }
 
 /**
@@ -144,12 +143,8 @@ export async function fetchZbWarsawRows(): Promise<RawVehicleRow[] | null> {
  * widma tramwajów. `KOMBUS` jeździ liniami 580–599, których nie ma
  * w GTFS ZTM, więc też byłyby samymi kropkami bez rozkładu.
  */
-export async function fetchZbPoznanRows(): Promise<RawVehicleRow[] | null> {
-  const { getCity } = await import('../cities');
-  const pozn = getCity('poznan');
-  const positions = await fetchPositions(pozn.zbiorkomSlug, 'default,PKSPOZNAN', pozn.zbiorkomBbox);
-  if (positions === null) return null;
-  return toRawRows(positions);
+export function fetchZbPoznanRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('poznan', 'default,PKSPOZNAN');
 }
 
 /**
@@ -158,12 +153,8 @@ export async function fetchZbPoznanRows(): Promise<RawVehicleRow[] | null> {
  * pod agencją `default`, Gdynia pod `GDYNIA`. Bez filtra agencji, obie
  * sieci są chciane (trolejbusy 21-33 jadą jako bus, jak Tychy w GZM).
  */
-export async function fetchZbTricityRows(): Promise<RawVehicleRow[] | null> {
-  const { getCity } = await import('../cities');
-  const tri = getCity('trojmiasto');
-  const positions = await fetchPositions(tri.zbiorkomSlug, undefined, tri.zbiorkomBbox);
-  if (positions === null) return null;
-  return toRawRows(positions);
+export function fetchZbTricityRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('trojmiasto');
 }
 
 /**
@@ -175,12 +166,8 @@ export async function fetchZbTricityRows(): Promise<RawVehicleRow[] | null> {
  * jako widma. Dojazd do Pabianic i Zgierza kryją tramwaje 41/43 z agencji
  * `default`, więc aglomeracja nie traci live.
  */
-export async function fetchZbLodzRows(): Promise<RawVehicleRow[] | null> {
-  const { getCity } = await import('../cities');
-  const lodz = getCity('lodz');
-  const positions = await fetchPositions(lodz.zbiorkomSlug, 'default', lodz.zbiorkomBbox);
-  if (positions === null) return null;
-  return toRawRows(positions);
+export function fetchZbLodzRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('lodz', 'default');
 }
 
 /**
@@ -188,12 +175,8 @@ export async function fetchZbLodzRows(): Promise<RawVehicleRow[] | null> {
  * Bez filtra agencji: całe miasto jedzie pod jedną agencją `default`
  * (tramwaje 1–12 z route_type 0 w GTFS, autobusy 51+ i pospieszne A–C).
  */
-export async function fetchZbSzczecinRows(): Promise<RawVehicleRow[] | null> {
-  const { getCity } = await import('../cities');
-  const szcz = getCity('szczecin');
-  const positions = await fetchPositions(szcz.zbiorkomSlug, undefined, szcz.zbiorkomBbox);
-  if (positions === null) return null;
-  return toRawRows(positions);
+export function fetchZbSzczecinRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('szczecin');
 }
 
 /**
@@ -201,12 +184,8 @@ export async function fetchZbSzczecinRows(): Promise<RawVehicleRow[] | null> {
  * Bez filtra agencji: całe miasto jedzie pod jedną agencją `default`
  * (same autobusy, route_type 3 w GTFS: 0W/0Z, 1-54, 102-114, E/F, N1/N2, T/Z).
  */
-export async function fetchZbKielceRows(): Promise<RawVehicleRow[] | null> {
-  const { getCity } = await import('../cities');
-  const kiel = getCity('kielce');
-  const positions = await fetchPositions(kiel.zbiorkomSlug, undefined, kiel.zbiorkomBbox);
-  if (positions === null) return null;
-  return toRawRows(positions);
+export function fetchZbKielceRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('kielce');
 }
 
 /**
@@ -215,12 +194,8 @@ export async function fetchZbKielceRows(): Promise<RawVehicleRow[] | null> {
  * wozi podmiejskie S7, którego nie ma w GTFS ZDZiT. Bez filtra autobus
  * wisiałby na mapie i w widoku linii jako kropka bez rozkładu.
  */
-export async function fetchZbOlsztynRows(): Promise<RawVehicleRow[] | null> {
-  const { getCity } = await import('../cities');
-  const ols = getCity('olsztyn');
-  const positions = await fetchPositions(ols.zbiorkomSlug, 'default', ols.zbiorkomBbox);
-  if (positions === null) return null;
-  return toRawRows(positions);
+export function fetchZbOlsztynRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('olsztyn', 'default');
 }
 
 /**
@@ -229,12 +204,8 @@ export async function fetchZbOlsztynRows(): Promise<RawVehicleRow[] | null> {
  * wozi linie podmiejskie 406 i 416, których nie ma w GTFS BKM, więc jej
  * pojazdy wisiałyby na mapie i w widoku linii jako kropki bez rozkładu.
  */
-export async function fetchZbBialystokRows(): Promise<RawVehicleRow[] | null> {
-  const { getCity } = await import('../cities');
-  const bial = getCity('bialystok');
-  const positions = await fetchPositions(bial.zbiorkomSlug, 'default', bial.zbiorkomBbox);
-  if (positions === null) return null;
-  return toRawRows(positions);
+export function fetchZbBialystokRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('bialystok', 'default');
 }
 
 /**
@@ -243,12 +214,8 @@ export async function fetchZbBialystokRows(): Promise<RawVehicleRow[] | null> {
  * (same autobusy, route_type 3 w GTFS: dzienne 1–80, nocne N1–N2,
  * szkolne SZ1–SZ20 i specjalne S1–S2).
  */
-export async function fetchZbOpoleRows(): Promise<RawVehicleRow[] | null> {
-  const { getCity } = await import('../cities');
-  const opo = getCity('opole');
-  const positions = await fetchPositions(opo.zbiorkomSlug, undefined, opo.zbiorkomBbox);
-  if (positions === null) return null;
-  return toRawRows(positions);
+export function fetchZbOpoleRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('opole');
 }
 
 /**
@@ -258,12 +225,8 @@ export async function fetchZbOpoleRows(): Promise<RawVehicleRow[] | null> {
  * ZTM, więc jej pojazdy byłyby samymi kropkami bez rozkładu. Cała sieć
  * miejska (0A/0B, 1–62, N1–N3, PT) jedzie pod agencją `default`.
  */
-export async function fetchZbRzeszowRows(): Promise<RawVehicleRow[] | null> {
-  const { getCity } = await import('../cities');
-  const rze = getCity('rzeszow');
-  const positions = await fetchPositions(rze.zbiorkomSlug, 'default', rze.zbiorkomBbox);
-  if (positions === null) return null;
-  return toRawRows(positions);
+export function fetchZbRzeszowRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('rzeszow', 'default');
 }
 
 /**
@@ -272,12 +235,8 @@ export async function fetchZbRzeszowRows(): Promise<RawVehicleRow[] | null> {
  * (autobusy 2–85 z route_type 3 w GTFS, trolejbusy 150–162 z route_type
  * 11; typ z live koryguje matcher po meczu z bazą, jak Tychy w GZM).
  */
-export async function fetchZbLublinRows(): Promise<RawVehicleRow[] | null> {
-  const { getCity } = await import('../cities');
-  const lub = getCity('lublin');
-  const positions = await fetchPositions(lub.zbiorkomSlug, undefined, lub.zbiorkomBbox);
-  if (positions === null) return null;
-  return toRawRows(positions);
+export function fetchZbLublinRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('lublin');
 }
 
 /**
@@ -285,12 +244,8 @@ export async function fetchZbLublinRows(): Promise<RawVehicleRow[] | null> {
  * Bez filtra agencji: całe miasto jedzie pod jedną agencją `default`
  * (same autobusy 1-27 i nocne N1-N3, route_type 3 w GTFS).
  */
-export async function fetchZbRadomRows(): Promise<RawVehicleRow[] | null> {
-  const { getCity } = await import('../cities');
-  const rad = getCity('radom');
-  const positions = await fetchPositions(rad.zbiorkomSlug, undefined, rad.zbiorkomBbox);
-  if (positions === null) return null;
-  return toRawRows(positions);
+export function fetchZbRadomRows(): Promise<RawVehicleRow[] | null> {
+  return fetchZbCityRows('radom');
 }
 
 /**
@@ -359,15 +314,7 @@ export function isNewLiveCity(id: string): boolean {
 
 export async function fetchZbNewCityRows(id: string): Promise<RawVehicleRow[] | null> {
   if (!isNewLiveCity(id)) return null;
-  const { getCity } = await import('../cities');
-  const city = getCity(id);
-  const positions = await fetchPositions(
-    city.zbiorkomSlug,
-    NEW_LIVE_AGENCIES[id],
-    city.zbiorkomBbox,
-  );
-  if (positions === null) return null;
-  return toRawRows(positions);
+  return fetchZbCityRows(id, NEW_LIVE_AGENCIES[id]);
 }
 
 function parseBearingDeg(raw: unknown): number | undefined {

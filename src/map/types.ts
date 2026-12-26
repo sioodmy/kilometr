@@ -26,6 +26,11 @@ export interface MapLeg {
   direction?: string;
   /** kolor linii z palety TRANSIT_PALETTE, rozjaśniony pod ciemną mapę (mapLineColor) */
   color: string;
+  /** kolory i przewoźnik dokładnego pigułkowego LineBadge */
+  badgeBg?: string;
+  badgeFg?: string;
+  badgeLine?: string;
+  railAgency?: string;
   fromStop: string;
   toStop: string;
   departAt: string;
@@ -66,6 +71,9 @@ export interface MapVehicle extends LatLon {
   line: string;
   mode: 'bus' | 'tram' | 'train' | 'cable' | 'trolleybus' | 'subway';
   color: string;
+  badgeBg?: string;
+  badgeFg?: string;
+  railAgency?: string;
   /** kurs pojazdu w stopniach (0 = północ) */
   heading: number;
   delaySec: number | null;

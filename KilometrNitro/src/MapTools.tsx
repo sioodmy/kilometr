@@ -130,10 +130,24 @@ export function RouteStagePicker({ stages, selected, onSelect, action }: {
           <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text fontSize={14} numberOfLines={1} fontWeight="bold"
               color={expanded ? scheme.onSecondaryContainer : scheme.onSurface}>{currentTitle}</Text>
-            <Text fontSize={11.5} numberOfLines={1}
-              color={expanded ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>
-              {selected ? `${s.map.stageCounter(selected.stageNumber, stages.length)} · ${selected.departAt} → ${selected.arriveAt}` : s.map.stagesTitle}
-            </Text>
+            {selected ? (
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                <Text fontSize={11.5} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }}
+                  color={expanded ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>
+                  {`${s.map.stageCounter(selected.stageNumber, stages.length)} · ${selected.departAt}`}
+                </Text>
+                <Icon name="arrow-forward" size={11} color={expanded ? scheme.onSecondaryContainer : scheme.onSurfaceVariant} />
+                <Text fontSize={11.5} numberOfLines={1}
+                  color={expanded ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>
+                  {selected.arriveAt}
+                </Text>
+              </View>
+            ) : (
+              <Text fontSize={11.5} numberOfLines={1}
+                color={expanded ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>
+                {s.map.stagesTitle}
+              </Text>
+            )}
           </View>
           {stages.length > 0 && <DisclosureIcon expanded={expanded} size={19} />}
         </Pressable>
@@ -146,9 +160,11 @@ export function RouteStagePicker({ stages, selected, onSelect, action }: {
             {options.map((stage) => {
               const active = selected === stage;
               const title = stage ? formatStopTitle(stage.toStop) : s.map.showWholeRoute;
-              const detail = stage?.leg.mode === 'walk' && stage.walkM != null
+              const walkDetail = stage?.leg.mode === 'walk' && stage.walkM != null
                 ? formatWalkDistance(stage.walkM)
-                : stage && `${stage.departAt} → ${stage.arriveAt}`;
+                : undefined;
+              const timeDetail = stage && !walkDetail ? { from: stage.departAt, to: stage.arriveAt } : undefined;
+              const detail = walkDetail ?? (timeDetail ? `${timeDetail.from} ${timeDetail.to}` : undefined);
               const ink = active ? scheme.onPrimaryContainer : scheme.onSurface;
               return (
                 <Pressable key={stage?.id ?? 'whole'} label={[title, detail].filter(Boolean).join(', ')}
@@ -159,7 +175,14 @@ export function RouteStagePicker({ stages, selected, onSelect, action }: {
                   <StageMode stage={stage} />
                   <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
                     <Text fontSize={13.5} fontWeight="semibold" numberOfLines={1} color={ink}>{title}</Text>
-                    {detail && <Text fontSize={11.5} color={active ? ink : scheme.onSurfaceVariant}>{detail}</Text>}
+                    {walkDetail && <Text fontSize={11.5} color={active ? ink : scheme.onSurfaceVariant}>{walkDetail}</Text>}
+                    {timeDetail && (
+                      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                        <Text fontSize={11.5} color={active ? ink : scheme.onSurfaceVariant}>{timeDetail.from}</Text>
+                        <Icon name="arrow-forward" size={11} color={active ? ink : scheme.onSurfaceVariant} />
+                        <Text fontSize={11.5} color={active ? ink : scheme.onSurfaceVariant}>{timeDetail.to}</Text>
+                      </View>
+                    )}
                   </View>
                   {active && <Icon name="check" size={17} color={ink} />}
                 </Pressable>

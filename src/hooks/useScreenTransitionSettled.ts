@@ -26,7 +26,7 @@ type TransitionCapableNavigation = {
  * `InteractionManager.runAfterInteractions` nie czeka na przejścia `react-native-screens`,
  * więc ciężkie sekcje poniżej zgięcia i zapytania w tle muszą korzystać z tego sygnału.
  */
-export function useScreenTransitionSettled(fallbackMs = DEFAULT_FALLBACK_MS): boolean {
+export function useScreenTransitionSettled(): boolean {
   const navigation = useNavigation() as unknown as TransitionCapableNavigation;
   const reduceMotion = useReducedMotion();
   const [settled, setSettled] = useState(false);
@@ -85,7 +85,7 @@ export function useScreenTransitionSettled(fallbackMs = DEFAULT_FALLBACK_MS): bo
       } catch {
         // Fallback poniżej domknie stan, gdyby nawigator nie emitował transitionEnd.
       }
-      timer = setTimeout(scheduleAfterFrame, fallbackMs);
+      timer = setTimeout(scheduleAfterFrame, DEFAULT_FALLBACK_MS);
     }
 
     return () => {
@@ -95,7 +95,7 @@ export function useScreenTransitionSettled(fallbackMs = DEFAULT_FALLBACK_MS): bo
       unsubscribe?.();
       unsubscribeParent?.();
     };
-  }, [navigation, reduceMotion, fallbackMs]);
+  }, [navigation, reduceMotion]);
 
   return settled;
 }

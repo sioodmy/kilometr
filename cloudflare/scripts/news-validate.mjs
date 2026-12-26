@@ -40,30 +40,65 @@ function proseNames(text) {
   return names;
 }
 
+const IGNORED_COMMON_WORDS = new Set([
+  // Miesiące
+  'styczen', 'stycznia', 'styczniu', 'luty', 'lutego', 'lutym', 'marzec', 'marca', 'marcu',
+  'kwiecien', 'kwietnia', 'kwietniu', 'maj', 'maja', 'maju', 'czerwiec', 'czerwca', 'czerwcu',
+  'lipiec', 'lipca', 'lipcu', 'sierpien', 'sierpnia', 'sierpniu', 'wrzesien', 'wrzesnia', 'wrzesniu',
+  'pazdziernik', 'pazdziernika', 'pazdzierniku', 'listopad', 'listopada', 'listopadzie',
+  'grudzien', 'grudnia', 'grudniu',
+  // Święta i okresy
+  'sylwester', 'sylwestra', 'sylwestrowa', 'sylwestrowy', 'sylwestrowym', 'sylwestrowego',
+  'boze', 'bozego', 'narodzenie', 'narodzenia', 'nowy', 'nowego', 'rok', 'roku',
+  'wigilia', 'wigilii', 'trzech', 'kroli', 'wszystkich', 'swietych', 'swieto', 'swieta',
+  'wielkanoc', 'wielkanocy', 'majowka',
+  // Skróty organizatorów i przewoźników
+  'mpk', 'ztm', 'ztp', 'wtp', 'gzm', 'pkp', 'skm', 'kd', 'kmk', 'wkd', 'km', 'zkm', 'mzk',
+  'zditm', 'mzdik', 'bkm', 'zdzit', 'kzk', 'pr', 'plk', 'imgw',
+  // Ogólne rzeczowniki z wielkiej litery w tytułach i przystankach
+  'dworzec', 'dworca', 'rondo', 'ronda', 'plac', 'placu', 'osiedle', 'osiedla',
+  'metro', 'metra', 'galeria', 'galerii', 'aleja', 'alei', 'ulica', 'ulicy',
+  'most', 'mostu', 'petla', 'petli', 'przystanek', 'przystanku', 'slupek', 'slupka',
+  'linia', 'linii', 'linie', 'etap', 'kierunek', 'kierunku', 'komunikacja', 'komunikacji',
+  'tramwaj', 'tramwaje', 'autobus', 'autobusy', 'bezplatne', 'przejazdy',
+]);
+
+function isIgnoredName(name) {
+  const raw = String(name ?? '').trim();
+  if (!raw || raw.toUpperCase() === 'P+R') return true;
+  const words = normalizeName(raw).split(' ').filter(Boolean);
+  if (words.length === 0) return true;
+  return words.every((w) => w.length <= 2 || IGNORED_COMMON_WORDS.has(w));
+}
+
 // Nazwa może być odmieniona, ale jej rdzeń musi być w treści.
 function nameMatchesSource(name, source) {
-  const words = normalizeName(name).split(' ').filter((word) => word.length > 2);
+  const words = normalizeName(name)
+    .split(' ')
+    .filter((word) => word.length > 2 && !IGNORED_COMMON_WORDS.has(word));
   if (words.length === 0) return true;
   return words.every((word) => source.includes(word.slice(0, 4)));
 }
 
 /**
  * Zwraca nazwy własne, których nie ma w treści źródłowej ani w dozwolonym
- * zestawie przystanków GTFS linii z komunikatu.
+ * zestawie przystanków GTFS linii z komunikatu lub całego miasta.
  * Prozę sprawdza po rdzeniu, żeby dopuścić poprawną odmianę, ale wyłapać
  * nazwy spoza treści. Przystanki sprawdza tak samo, bo w JSON mają być
  * w mianowniku.
  */
-export function findUnknownNames(analysis, sourceText, allowedGtfsStops = null) {
+export function findUnknownNames(analysis, sourceText, allowedGtfsStops = null, allCityStops = null) {
   if (!analysis || analysis.is_transit_alert === false) return [];
   const source = normalizeName(sourceText);
   if (!source) return [];
 
   const unknown = new Set();
   const hasAllowedStop = (value) => {
-    if (!allowedGtfsStops || allowedGtfsStops.size === 0) return false;
     const norm = normalizeName(value);
-    return Boolean(norm && allowedGtfsStops.has(norm));
+    if (!norm) return false;
+    if (allowedGtfsStops && allowedGtfsStops.size > 0 && allowedGtfsStops.has(norm)) return true;
+    if (allCityStops && allCityStops.size > 0 && allCityStops.has(norm)) return true;
+    return false;
   };
 
   for (const text of [
@@ -71,8 +106,10 @@ export function findUnknownNames(analysis, sourceText, allowedGtfsStops = null) 
     analysis.glance?.problem,
     analysis.glance?.solution,
     analysis.ticket_honoring?.summary,
+    analysis.free_transit?.summary,
   ]) {
     for (const name of proseNames(text)) {
+      if (isIgnoredName(name)) continue;
       if (!nameMatchesSource(name, source) && !hasAllowedStop(name)) unknown.add(name);
     }
   }
@@ -80,6 +117,7 @@ export function findUnknownNames(analysis, sourceText, allowedGtfsStops = null) 
   const checkStop = (value) => {
     const normalized = normalizeName(value);
     if (!normalized || normalized === 'both') return;
+    if (isIgnoredName(value)) return;
     if (hasAllowedStop(value)) return;
     if (!source.includes(stem(value))) unknown.add(value);
   };
@@ -120,6 +158,7 @@ function cleanProseField(text) {
   if (typeof text !== 'string') return text;
   const cleaned = text
     .replace(/\u2014/g, ': ')
+    .replace(/\s+\u2013\s+/g, ', ')
     .replace(/\s+--\s+/g, ', ')
     .replace(/\s+-\s+/g, ', ')
     .replace(SLOP_PHRASES_RE, '')
@@ -174,6 +213,9 @@ export function sanitizeAnalysisText(analysis) {
   }
   if (analysis.ticket_honoring && typeof analysis.ticket_honoring.summary === 'string') {
     analysis.ticket_honoring.summary = cleanProseField(analysis.ticket_honoring.summary) || null;
+  }
+  if (analysis.free_transit && typeof analysis.free_transit.summary === 'string') {
+    analysis.free_transit.summary = cleanProseField(analysis.free_transit.summary) || '';
   }
   for (const lc of analysis.line_changes || []) {
     if (typeof lc.details === 'string') lc.details = cleanProseField(lc.details);

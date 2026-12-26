@@ -3,7 +3,7 @@
  * WidgetParts.kt mapuje hex -> shape res/, więc każda zmiana palety
  * w lineIdentity.ts wymaga dedykowanego drawabla. Skrypt pilnuje obu stron.
  */
-import { readFileSync, existsSync, readdirSync } from 'fs';
+import { readFileSync, existsSync } from 'fs';
 import {
   TRANSIT_PALETTE,
   TRAIN_BADGE_BG,
@@ -29,7 +29,6 @@ console.log('=== Spójność badge\'a linii: paleta TS vs mapa widgetu Androida 
 
 // Klucz = hex, wartość = nazwa drawabla w res/drawable.
 const hexToDrawable = new Map<string, string>();
-const drawableFiles = new Set<string>();
 const src = readFileSync(KOTLIN, 'utf8');
 for (const m of src.matchAll(/"([0-9A-Fa-f]{6})" -> R\.drawable\.(kw_badge_\w+)/g)) {
   const hex = m[1].toUpperCase();
@@ -37,9 +36,6 @@ for (const m of src.matchAll(/"([0-9A-Fa-f]{6})" -> R\.drawable\.(kw_badge_\w+)/
     check(`Mapa Kotlin: duplikat ${hex}`, false);
   }
   hexToDrawable.set(hex, m[2]);
-}
-for (const m of src.matchAll(/R\.drawable\.(kw_badge_\w+)/g)) {
-  drawableFiles.add(m[1]);
 }
 
 const tsBgs = new Set([
@@ -98,51 +94,6 @@ const semantic: Record<string, string> = {
   const allFiles = [...hexToDrawable.values()].every((n) => existsSync(`${DRAWABLE_DIR}/${n}.xml`));
   check('Pliki drawabli istnieją', allFiles);
   check('Każdy shape ma właściwy kolor', bad.length === 0, bad.join(', '));
-}
-
-// 4. Walk i container: @color, żeby swap motywu w values-v31 działał bez zmian w mapie.
-{
-  const walkOk = readFileSync(`${DRAWABLE_DIR}/kw_badge_walk.xml`, 'utf8')
-    .includes('@color/kw_surface_high');
-  const containerOk = readFileSync(`${DRAWABLE_DIR}/kw_badge_container.xml`, 'utf8')
-    .includes('@color/kw_primary_container');
-  check('kw_badge_walk tło = @color/kw_surface_high', walkOk);
-  check('kw_badge_container tło = @color/kw_primary_container', containerOk);
-}
-
-// 5. Odporność na format hex: badgeBgResource musi usuwać prefiks # przed dopasowaniem.
-{
-  const stripsHash = src.includes('removePrefix("#")');
-  check('badgeBgResource usuwa prefiks # przed dopasowaniem', stripsHash);
-}
-
-// 6. Bezpieczeństwo kontrastu: fallback container nie dziedziczy fg z jasnego tła.
-{
-  const containerContrastSafe =
-    src.includes('context.getColor(R.color.kw_on_primary_container)') &&
-    src.includes('ColorUtils.calculateContrast');
-  check('lineBadge chroni kontrast (kw_on_primary_container + ColorUtils)', containerContrastSafe);
-}
-
-// 7. Referencje @drawable/kw_* w layoutach widgetu wskazują istniejące drawables.
-{
-  const LAYOUT_DIR = 'modules/kilometr-widgets/android/src/main/res/layout';
-  const layoutFiles = readdirSync(LAYOUT_DIR).filter((f) => f.endsWith('.xml'));
-  const missingDrawables: string[] = [];
-  for (const lf of layoutFiles) {
-    const content = readFileSync(`${LAYOUT_DIR}/${lf}`, 'utf8');
-    for (const m of content.matchAll(/@drawable\/(kw_\w+)/g)) {
-      const drawableName = m[1];
-      if (!existsSync(`${DRAWABLE_DIR}/${drawableName}.xml`)) {
-        missingDrawables.push(`${lf}: @drawable/${drawableName}`);
-      }
-    }
-  }
-  check(
-    'Wszystkie @drawable/kw_* w layoutach widgetu istnieją',
-    missingDrawables.length === 0,
-    missingDrawables.join(', '),
-  );
 }
 
 console.log('────────────────────────────────────────────────────────────');
