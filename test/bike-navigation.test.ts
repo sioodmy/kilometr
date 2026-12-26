@@ -368,6 +368,7 @@ describe('nawigacja piesza: kwalifikacja, wskazówki i powiadomienia live', () =
     };
     const conn: Connection = {
       id: 'conn-walk-tram',
+      serviceDate: '2026-12-26',
       departAt: '10:00',
       arriveAt: '10:15',
       departInMin: 0,
@@ -381,8 +382,7 @@ describe('nawigacja piesza: kwalifikacja, wskazówki i powiadomienia live', () =
       legs: [walkLeg, tramLeg],
     };
 
-    const now = new Date();
-    now.setHours(10, 2, 0, 0);
+    const now = new Date('2026-12-26T10:02:00+01:00');
     const progress = computeTripProgress(conn, { now });
     const activeWalk = findActiveWalkLegForProgress(conn, progress);
     assert.ok(activeWalk);

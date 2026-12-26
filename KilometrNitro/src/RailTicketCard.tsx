@@ -54,11 +54,9 @@ export function AddRailTicketButton({
           paddingHorizontal: 14,
           paddingVertical: 13,
           minHeight: 68,
-          borderWidth: prominent ? 0 : 0.5,
         }}
         style={{
           background: prominent ? scheme.primaryContainer : scheme.surfaceContainer,
-          borderColor: scheme.outlineVariant,
           cornerRadius: 22,
           cornerCurve: 'continuous',
           opacity: busy ? 0.72 : 1,
@@ -157,14 +155,11 @@ export function RailTicketCard({
       onPress={onPress}
       haptic="light"
       layout={{
-        borderWidth: departed ? 0.5 : 1,
         overflow: 'hidden',
       }}
       style={{
         background: departed ? scheme.surfaceContainer : scheme.surfaceContainerHigh,
-        borderColor: departed ? scheme.outlineVariant : scheme.primary,
         cornerRadius: 24,
-        cornerCurve: 'continuous',
         opacity: departed ? 0.78 : 1,
       }}
     >

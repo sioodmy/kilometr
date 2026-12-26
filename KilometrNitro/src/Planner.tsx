@@ -1169,15 +1169,16 @@ export function Connections() {
   }, [query.arriveBySec, query.departureTimeSec]);
   const citywideNotices = useMemo(() => extractCitywideNotices(news, queryTimeMs), [news, queryTimeMs]);
   const topCitywideNotice = citywideNotices[0];
-  const bikeEligible = !isIntercityRouteQuery(query) && !query.boardedTrip;
+  const bikeEligible = !query.boardedTrip;
   const bikeBaselineKey = result.connections.length > 0 ? `${result.connections.length}:${result.connections[0].id}` : '0';
   const transitConnectionsRef = useRef(result.connections);
   transitConnectionsRef.current = result.connections;
 
+  const waitingForRailBaseline = isIntercityRouteQuery(query) && result.loading && result.connections.length === 0;
   useEffect(() => {
-    if (!bikeMode || !bikeEligible) {
+    if (!bikeMode || !bikeEligible || waitingForRailBaseline) {
       setBikeConnections([]);
-      setBikeLoading(false);
+      setBikeLoading(bikeMode && bikeEligible && waitingForRailBaseline);
       setBikeNotice(null);
       return;
     }
@@ -1207,7 +1208,7 @@ export function Connections() {
       active = false;
       controller.abort();
     };
-  }, [bikeMode, bikeEligible, retry, bikeBaselineKey, maxBikeM]);
+  }, [bikeMode, bikeEligible, waitingForRailBaseline, retry, bikeBaselineKey, maxBikeM]);
 
   const combinedConnections = useMemo(
     () => (bikeMode && bikeEligible && bikeConnections.length

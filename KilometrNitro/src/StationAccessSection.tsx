@@ -76,116 +76,128 @@ export function StationAccessVariantList({
         const a11y = [
           rt.accessLeaveAt(option.connection.departAt),
           rt.accessArriveStation(option.connection.arriveAt),
+          option.walkOnly
+            ? rt.accessWalkOnly(option.connection.durationMin)
+            : option.bikeOnly
+              ? rt.accessBikeOnly(option.connection.durationMin)
+              : '',
           bufferLabel,
           caption,
           option.recommended ? rt.accessRecommended : '',
         ].filter(Boolean).join(', ');
 
+        // Koncentryczny pierścień z paddingu zamiast borderWidth + cornerCurve: 'continuous',
+        // bo na Androidzie Nitro UI obramowanie przy ciągłym promieniu jest krzywo przycinane.
         return (
-          <Pressable
+          <View
             key={option.id}
-            label={a11y}
-            selected={selected}
-            haptic="selection"
-            onPress={() => onSelect(option)}
-            layout={{
-              flexDirection: 'row',
-              alignItems: 'center',
-              paddingHorizontal: 14,
-              paddingVertical: 12,
-              minHeight: 74,
-              gap: 12,
-              borderWidth: selected ? 1.5 : 0.5,
-            }}
+            layout={{ padding: selected ? 1.5 : 0 }}
             style={{
-              background: selected ? scheme.surfaceContainerHigh : scheme.surfaceContainer,
-              borderColor: selected ? scheme.primary : scheme.outlineVariant,
-              cornerRadius: 20,
-              cornerCurve: 'continuous',
+              background: selected ? scheme.primary : undefined,
+              cornerRadius: 21.5,
             }}
           >
-            <View
+            <Pressable
+              label={a11y}
+              selected={selected}
+              haptic="selection"
+              onPress={() => onSelect(option)}
               layout={{
-                width: 22,
-                height: 22,
+                flexDirection: 'row',
                 alignItems: 'center',
-                justifyContent: 'center',
-                borderWidth: selected ? 0 : 1.5,
-                flexShrink: 0,
+                paddingHorizontal: 14,
+                paddingVertical: 12,
+                minHeight: 74,
+                gap: 12,
               }}
               style={{
-                background: selected ? scheme.primary : undefined,
-                borderColor: scheme.outline,
-                cornerRadius: shape.full,
+                background: selected ? scheme.surfaceContainerHigh : scheme.surfaceContainer,
+                cornerRadius: 20,
               }}
             >
-              {selected && <Icon name="check" size={14} color={scheme.onPrimary} />}
-            </View>
-
-            <View layout={{ flex: 1, minWidth: 0, gap: 6 }}>
-              <View layout={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: 6 }}>
-                <Text fontSize={18} fontWeight="bold" color={scheme.onSurface}>
-                  {option.connection.departAt}
-                </Text>
-                <Icon name="arrow-forward" size={13} color={scheme.onSurfaceVariant} />
-                <Text fontSize={14} fontWeight="semibold" color={scheme.onSurfaceVariant}>
-                  {option.connection.arriveAt}
-                </Text>
-                <Text fontSize={12.5} color={scheme.onSurfaceVariant}>
-                  {s.common.durMin(option.connection.durationMin)}
-                </Text>
-              </View>
-
-              <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
-                {option.walkOnly ? (
-                  <View
-                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3 }}
-                    style={{ background: scheme.surfaceContainerHighest, cornerRadius: shape.full }}
-                  >
-                    <Icon name="directions-walk" size={14} color={scheme.onSurfaceVariant} />
-                    <Text fontSize={12} fontWeight="semibold" color={scheme.onSurfaceVariant}>
-                      {rt.accessWalkOnly(option.connection.durationMin)}
-                    </Text>
-                  </View>
-                ) : (
-                  <>
-                    {visibleLegs.map((leg) => (
-                      <RouteLineBadge key={leg.id} leg={leg} compact />
-                    ))}
-                    {hiddenLegs > 0 && (
-                      <Text fontSize={12} fontWeight="semibold" color={scheme.onSurfaceVariant}>
-                        {`+${hiddenLegs}`}
-                      </Text>
-                    )}
-                  </>
-                )}
-                {option.recommended && (
-                  <View
-                    layout={{ paddingHorizontal: 8, paddingVertical: 2 }}
-                    style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}
-                  >
-                    <Text fontSize={11} fontWeight="bold" color={scheme.onSecondaryContainer}>
-                      {rt.accessRecommended}
-                    </Text>
-                  </View>
-                )}
-              </View>
-            </View>
-
-            <View layout={{ alignItems: 'flex-end', gap: 3, flexShrink: 0 }}>
               <View
-                layout={{ paddingHorizontal: 9, paddingVertical: 4 }}
-                style={{ background: palette.bg, cornerRadius: shape.full }}
+                layout={{
+                  width: 22,
+                  height: 22,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderWidth: selected ? 0 : 1.5,
+                  flexShrink: 0,
+                }}
+                style={{
+                  background: selected ? scheme.primary : undefined,
+                  borderColor: scheme.outline,
+                  cornerRadius: shape.full,
+                }}
               >
-                <Text fontSize={12.5} fontWeight="bold" color={palette.fg}>
-                  {bufferLabel}
+                {selected && <Icon name="check" size={14} color={scheme.onPrimary} />}
+              </View>
+
+              <View layout={{ flex: 1, minWidth: 0, gap: 6 }}>
+                <View layout={{ flexDirection: 'row', alignItems: 'baseline', flexWrap: 'wrap', gap: 6 }}>
+                  <Text fontSize={18} fontWeight="bold" color={scheme.onSurface}>
+                    {option.connection.departAt}
+                  </Text>
+                  <Icon name="arrow-forward" size={13} color={scheme.onSurfaceVariant} />
+                  <Text fontSize={14} fontWeight="semibold" color={scheme.onSurfaceVariant}>
+                    {option.connection.arriveAt}
+                  </Text>
+                  <Text fontSize={12.5} color={scheme.onSurfaceVariant}>
+                    {s.common.durMin(option.connection.durationMin)}
+                  </Text>
+                </View>
+
+                <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5 }}>
+                  {option.walkOnly ? (
+                    <View
+                      layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3 }}
+                      style={{ background: scheme.surfaceContainerHighest, cornerRadius: shape.full }}
+                    >
+                      <Icon name="directions-walk" size={14} color={scheme.onSurfaceVariant} />
+                      <Text fontSize={12} fontWeight="semibold" color={scheme.onSurfaceVariant}>
+                        {rt.accessWalkOnly(option.connection.durationMin)}
+                      </Text>
+                    </View>
+                  ) : (
+                    <>
+                      {visibleLegs.map((leg) => (
+                        <RouteLineBadge key={leg.id} leg={leg} compact />
+                      ))}
+                      {hiddenLegs > 0 && (
+                        <Text fontSize={12} fontWeight="semibold" color={scheme.onSurfaceVariant}>
+                          {`+${hiddenLegs}`}
+                        </Text>
+                      )}
+                    </>
+                  )}
+                  {option.recommended && (
+                    <View
+                      layout={{ paddingHorizontal: 8, paddingVertical: 2 }}
+                      style={{ background: scheme.secondaryContainer, cornerRadius: shape.full }}
+                    >
+                      <Text fontSize={11} fontWeight="bold" color={scheme.onSecondaryContainer}>
+                        {rt.accessRecommended}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              </View>
+
+              <View layout={{ alignItems: 'flex-end', gap: 3, flexShrink: 0 }}>
+                <View
+                  layout={{ paddingHorizontal: 9, paddingVertical: 4 }}
+                  style={{ background: palette.bg, cornerRadius: shape.full }}
+                >
+                  <Text fontSize={12.5} fontWeight="bold" color={palette.fg}>
+                    {bufferLabel}
+                  </Text>
+                </View>
+                <Text fontSize={11.5} color={scheme.onSurfaceVariant}>
+                  {caption}
                 </Text>
               </View>
-              <Text fontSize={11.5} color={scheme.onSurfaceVariant}>
-                {caption}
-              </Text>
-            </View>
-          </Pressable>
+            </Pressable>
+          </View>
         );
       })}
     </View>
@@ -284,13 +296,10 @@ export function SmartStationAccessCard({
             paddingLeft: 14,
             paddingRight: 8,
             minHeight: 50,
-            borderWidth: 0.5,
           }}
           style={{
             background: scheme.surfaceContainerHigh,
-            borderColor: scheme.outlineVariant,
             cornerRadius: 18,
-            cornerCurve: 'continuous',
           }}
         >
           <View
@@ -342,14 +351,19 @@ export function SmartStationAccessCard({
   return (
     <View layout={{ marginBottom: 4 }}>
       <View
-        layout={{ borderWidth: 1, overflow: 'hidden' }}
+        layout={{ padding: expanded ? 1.5 : 0 }}
         style={{
-          background: scheme.surfaceContainer,
-          borderColor: expanded ? scheme.primary : scheme.outlineVariant,
-          cornerRadius: 22,
-          cornerCurve: 'continuous',
+          background: expanded ? scheme.primary : undefined,
+          cornerRadius: 23.5,
         }}
       >
+        <View
+          layout={{ overflow: 'hidden' }}
+          style={{
+            background: scheme.surfaceContainer,
+            cornerRadius: 22,
+          }}
+        >
         <Pressable
           label={`${rt.smartPromptTitle(stationTitle)}, ${rt.smartPromptDetail(distLabel, target.trainLeg.departAt)}`}
           disabled={loading}
@@ -419,6 +433,7 @@ export function SmartStationAccessCard({
             )}
           </View>
         )}
+        </View>
       </View>
 
       {/* Dyskretny łącznik osi trasy prowadzący do dworca odjazdu pociągu. */}

@@ -2583,6 +2583,7 @@ export const en: Strings = {
     accessArriveStation: (time: string) => `At station by ${time}`,
     accessLeaveAt: (time: string) => `Leave at ${time}`,
     accessWalkOnly: (min: number) => `Walk (${min} min)`,
+    accessBikeOnly: (min: number) => `City bike (${min} min)`,
     accessOpenFullRoute: 'Open full route',
     accessOpenTrainOnly: 'Open train connection',
     accessAtStationTitle: 'You are already at the station',
