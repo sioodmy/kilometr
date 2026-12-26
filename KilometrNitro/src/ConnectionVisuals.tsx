@@ -23,7 +23,7 @@ import { railLogos } from './assets/rail';
 import { StationAmenities, TrainAmenities, TrainArrival } from './RailInfo';
 import { shouldShowStationAmenities } from '../../src/components/stationAmenitiesGate';
 import { inferRailAgency, railAgencyFullName, railDirectionLabel, isTrainLeg, railBadgeLine } from '../../src/services/railIdentity';
-import { formatPlatformLabel, parseRailPlatformTrack } from '../../src/services/platformLabel';
+import { formatMetroEntranceLabel, formatPlatformLabel, parseRailPlatformTrack } from '../../src/services/platformLabel';
 import { RailPlatformSign } from './RailPlatformSign';
 import { liveTracker } from '../../src/services/liveTracker';
 import { getOnboardEstimate } from '../../src/services/onboardGps';
@@ -42,7 +42,7 @@ import {
 } from '../../src/services/vehiclePosition';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import type { Connection, Leg, LegStop, RouteQuery, VehiclePosition } from '../../src/types/models';
+import type { Connection, Leg, LegStop, MetroEntranceRef, RouteQuery, VehiclePosition } from '../../src/types/models';
 import { Icon, modeIcons, type IconName } from './icons';
 import { IconButton, Pressable, RequestStopBadge } from './layout';
 import { useStrings } from './locale';
@@ -353,7 +353,7 @@ function JourneyStrip({ insights, connection, compact = false }: {
     <View layout={{ gap: 8, paddingTop: 2 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
         {visibleSteps.map((step) => {
-          if (step.kind === 'leg') return <RouteLineBadge key={step.key} leg={step.leg} compact />;
+          if (step.kind === 'leg') return <RouteLineBadge key={step.key} leg={step.leg} compact cityId={step.leg.cityId ?? cityId} />;
           const risk = step.kind === 'risk' ? step.risk : undefined;
           const critical = risk?.level === 'critical';
           const color = risk ? critical ? scheme.error : scheme.warning : scheme.onSurfaceVariant;
@@ -759,6 +759,62 @@ function StageNavigationButton({ label, onPress }: { label: string; onPress: () 
   );
 }
 
+function MetroEntranceCard({
+  kind,
+  entrance,
+  metroLeg,
+  cityId,
+}: {
+  kind: 'entrance' | 'exit';
+  entrance: MetroEntranceRef;
+  metroLeg?: Pick<Leg, 'mode' | 'line' | 'routeId' | 'railAgency' | 'railLine' | 'trainNumber' | 'railColor' | 'bikeSystemColor'>;
+  cityId?: string;
+}) {
+  const s = useStrings();
+  const badgeLeg = metroLeg ?? { mode: 'subway' as const };
+  const identity = resolveLineBadgeIdentity({
+    mode: badgeLeg.mode,
+    line: badgeLeg.line,
+    compact: true,
+    cityId,
+  });
+  const stroke = resolveRailStrokeColor(identity.bg, scheme.surfaceContainer);
+  const label = formatMetroEntranceLabel(s, kind, entrance);
+
+  if (!entrance.hint) {
+    return (
+      <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+        <View layout={{ paddingHorizontal: 8, paddingVertical: 3 }}
+          style={{ background: identity.bg, cornerRadius: 8 }}>
+          <Text fontSize={11.5} lineHeight={15} fontWeight="bold" color={identity.fg}>{label}</Text>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View layout={{ flexDirection: 'row', gap: 10, padding: 12 }}
+      style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
+      <View layout={{ width: 3, alignSelf: 'stretch' }}
+        style={{ background: stroke, cornerRadius: 2 }} />
+      <View layout={{ flex: 1, minWidth: 0, gap: 6 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {badgeLeg.line ? (
+            <RouteLineBadge leg={badgeLeg} compact cityId={cityId} />
+          ) : (
+            <Icon name="subway" size={16} color={stroke} />
+          )}
+          <Text fontSize={13.5} lineHeight={18} fontWeight="bold" color={scheme.onSurface}
+            layout={{ flex: 1, minWidth: 0 }}>
+            {label}
+          </Text>
+        </View>
+        <Text fontSize={13} lineHeight={19} color={scheme.onSurfaceVariant}>{entrance.hint}</Text>
+      </View>
+    </View>
+  );
+}
+
 export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBikeNav, onStartWalkNav }: {
   leg: Leg; legs: Leg[]; index: number; children?: ReactNode; onHeaderPress?: () => void; onStartBikeNav?: () => void; onStartWalkNav?: () => void;
 }) {
@@ -766,14 +822,19 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
   const city = useActiveCityId();
   const walking = leg.mode === 'walk';
   const bike = leg.mode === 'bike';
+  const subway = leg.mode === 'subway';
   const hasPrevious = index > 0;
   const hasNext = index + 1 < legs.length;
+  const prevLeg = hasPrevious ? legs[index - 1] : undefined;
+  const nextLeg = hasNext ? legs[index + 1] : undefined;
   const connector = scheme.outline;
   const speed = useWalkSpeedMps();
-  const agency = inferRailAgency(leg, city);
+  const legCity = leg.cityId ?? city;
+  const agency = inferRailAgency(leg, legCity);
   const badgeIdentity = resolveLineBadgeIdentity({
     mode: leg.mode,
     line: railBadgeLine(leg),
+    cityId: legCity,
     railColorOverride: leg.railColor,
     bikeColorOverride: leg.bikeSystemColor,
     railAgencyOverride: agency,
@@ -873,6 +934,9 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
     const sameStop = leg.fromStop.trim().toLowerCase() === leg.toStop.trim().toLowerCase();
     const headline = leg.walkM && leg.walkM > 0 ? `${s.leg.walkStep} · ${Math.round(leg.walkM)} m` : s.leg.walkStep;
     const targetStop = formatStopTitle(sameStop ? leg.fromStop : leg.toStop);
+    const hasWalkEntrance = Boolean(leg.fromEntrance || leg.toEntrance);
+    const exitMetroLeg = prevLeg?.mode === 'subway' ? prevLeg : undefined;
+    const entryMetroLeg = nextLeg?.mode === 'subway' ? nextLeg : undefined;
     return (
       <View layout={{ paddingHorizontal: LEG_INSET }}>
         <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP, minHeight: 56 }}>
@@ -893,7 +957,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
               <Icon name="directions-walk" size={14} color={scheme.onSurfaceVariant} />
             </View>
           </View>
-          <View layout={{ flex: 1, minWidth: 0, paddingVertical: 6, justifyContent: 'center' }}>
+          <View layout={{ flex: 1, minWidth: 0, paddingVertical: 6, justifyContent: 'center', gap: hasWalkEntrance ? 8 : 0 }}>
             <View layout={onStartWalkNav ? { gap: 10, padding: 12 } : { gap: 2 }}
               style={onStartWalkNav ? { background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' } : undefined}>
               <View layout={{ gap: 2 }}>
@@ -904,6 +968,22 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
                 <StageNavigationButton label={s.bike.navWalkButtonA11y(targetStop)} onPress={onStartWalkNav} />
               )}
             </View>
+            {leg.fromEntrance && (
+              <MetroEntranceCard
+                kind="exit"
+                entrance={leg.fromEntrance}
+                metroLeg={exitMetroLeg}
+                cityId={exitMetroLeg?.cityId ?? legCity}
+              />
+            )}
+            {leg.toEntrance && (
+              <MetroEntranceCard
+                kind="entrance"
+                entrance={leg.toEntrance}
+                metroLeg={entryMetroLeg}
+                cityId={entryMetroLeg?.cityId ?? legCity}
+              />
+            )}
           </View>
         </View>
       </View>
@@ -921,6 +1001,12 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
       ? undefined
       : (formatPlatformLabel(s, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode) ?? undefined);
   const hasStopLocation = Boolean(stopHint || hub3d);
+  const showFromEntrance = Boolean(
+    leg.fromEntrance && (!prevLeg || prevLeg.mode !== 'walk' || !prevLeg.toEntrance),
+  );
+  const showToEntrance = Boolean(
+    leg.toEntrance && (!nextLeg || nextLeg.mode !== 'walk' || !nextLeg.fromEntrance),
+  );
   const specs = bike ? null : classifyVehicleModel(liveModel ?? leg.vehicleModel, leg.mode);
   const specParts = [
     specs?.model,
@@ -941,7 +1027,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
     : undefined;
   const lineHeader = (
     <>
-      <RouteLineBadge leg={leg} compact />
+      <RouteLineBadge leg={leg} compact cityId={legCity} />
       <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
         <Text fontSize={15} lineHeight={20} fontWeight="bold" numberOfLines={train ? 2 : 1}
           color={scheme.onSurface}>{displayDirection}</Text>
@@ -978,8 +1064,8 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
             {departureStop.onRequest && <RequestStopBadge />}
             {platform && !bike && !hasStopLocation && (
               <View layout={{ paddingHorizontal: 7, paddingVertical: 2 }}
-                style={{ background: scheme.secondaryContainer, cornerRadius: 8 }}>
-                <Text fontSize={11.5} lineHeight={15} fontWeight="bold" color={scheme.onSecondaryContainer}>{platform}</Text>
+                style={{ background: subway ? badgeIdentity.bg : scheme.secondaryContainer, cornerRadius: 8 }}>
+                <Text fontSize={11.5} lineHeight={15} fontWeight="bold" color={subway ? badgeIdentity.fg : scheme.onSecondaryContainer}>{platform}</Text>
               </View>
             )}
           </View>
@@ -989,11 +1075,19 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
               track={railDepartureSign.track}
             />
           )}
+          {showFromEntrance && leg.fromEntrance && (
+            <MetroEntranceCard
+              kind="entrance"
+              entrance={leg.fromEntrance}
+              metroLeg={subway ? leg : undefined}
+              cityId={legCity}
+            />
+          )}
           {hasStopLocation && (
             <View layout={{ gap: 8, padding: 12 }}
               style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
               <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Icon name="location-on" size={18} color={scheme.primary} />
+                <Icon name="location-on" size={18} color={subway ? line : scheme.primary} />
                 <Text fontSize={13.5} lineHeight={18} fontWeight="bold" color={scheme.onSurface}
                   layout={{ flex: 1, minWidth: 0 }}>
                   {platform || s.hub3d.stopLocation}
@@ -1146,6 +1240,14 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
               </View>
             )}
           </View>
+          {showToEntrance && leg.toEntrance && (
+            <MetroEntranceCard
+              kind="exit"
+              entrance={leg.toEntrance}
+              metroLeg={subway ? leg : undefined}
+              cityId={legCity}
+            />
+          )}
           {train && <TrainArrival leg={leg} stops={stops} />}
           {!bike && shouldShowStationAmenities(legs, index, speed) && <StationAmenities leg={leg} />}
         </View>

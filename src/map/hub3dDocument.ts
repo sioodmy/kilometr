@@ -416,11 +416,39 @@ html, body {
   var lastDrawMs = 0;
   var activeTouch = false;
 
+  function stopMetroLine(s) {
+    if (!s || !s.lines) return null;
+    var hasM1 = false, hasM2 = false;
+    for (var i = 0; i < s.lines.length; i++) {
+      var l = String(s.lines[i] || '').toUpperCase();
+      if (l === 'M1') hasM1 = true;
+      else if (l === 'M2') hasM2 = true;
+    }
+    if (hasM1 && hasM2) return 'BOTH';
+    if (hasM1) return 'M1';
+    if (hasM2) return 'M2';
+    return null;
+  }
+  function isSubwayStop(s) {
+    return !!(s && s.modes && (s.modes.indexOf('subway') >= 0 || s.modes.indexOf('metro') >= 0));
+  }
   function stopColorHex(s) {
+    if (isSubwayStop(s)) {
+      var ml = stopMetroLine(s);
+      if (ml === 'M1') return '#0051A2';
+      if (ml === 'M2') return '#D61F26';
+      return '#4F46E5';
+    }
     if (s.modes && s.modes.length > 1) return '#6d28d9';
     return s.modes && s.modes[0] === 'tram' ? '#1d4ed8' : '#c2410c';
   }
   function stopColorRgb01(s) {
+    if (isSubwayStop(s)) {
+      var ml = stopMetroLine(s);
+      if (ml === 'M1') return [0.0, 0.32, 0.64];
+      if (ml === 'M2') return [0.84, 0.12, 0.15];
+      return [0.31, 0.27, 0.90];
+    }
     if (s.modes && s.modes.length > 1) return [0.43, 0.16, 0.85];
     return s.modes && s.modes[0] === 'tram' ? [0.11, 0.31, 0.85] : [0.76, 0.25, 0.05];
   }

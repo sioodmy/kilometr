@@ -78,7 +78,7 @@ import { useStopHint } from '../services/stopHints';
 import { getActiveCityIdSync } from '../services/cityStore';
 import { suggestCityForCoords } from '../cities';
 import { isFallbackOrigin } from '../config';
-import { formatPlatformLabel, parseRailPlatformTrack } from '../services/platformLabel';
+import { formatMetroEntranceLabel, formatPlatformLabel, parseRailPlatformTrack } from '../services/platformLabel';
 import { RailPlatformSign } from './RailPlatformSign';
 
 // Wspólna geometria 3-kolumnowej osi czasu: lewa kolumna z godzinami (54 px),
@@ -684,35 +684,34 @@ const LiveDataAgeInline = memo(function LiveDataAgeInline({ timestamp }: { times
 
 /** Karta jednego przejazdu M3 Expressive z ciągłą 3-kolumnową osią czasu. */
 
-function formatMetroEntranceLabel(
-  t: Strings,
-  kind: 'entrance' | 'exit',
-  entrance: MetroEntranceRef,
-): string {
-  const base =
-    kind === 'entrance'
-      ? t.leg.metroEntrance(entrance.num)
-      : t.leg.metroExit(entrance.num);
-  if (entrance.wheelchair && !/winda|lift|aufzug|ліфт/i.test(entrance.num)) {
-    return `${base} (${t.leg.metroElevatorTag})`;
-  }
-  return base;
-}
-
 function StopLocationBox({
   label,
   hint,
+  accentColor,
+  leadingBadge,
 }: {
   label?: string | null;
   hint: string;
+  accentColor?: string;
+  leadingBadge?: ReactNode;
 }) {
+  const accent = accentColor ?? scheme.primary;
   return (
     <View style={s.stopHintBox}>
-      <View style={s.stopHintIconWrap}>
-        <MapPin size={14} color={scheme.primary} />
-      </View>
+      {leadingBadge ? (
+        <View style={[s.stopHintAccentBar, { backgroundColor: accent }]} />
+      ) : (
+        <View style={s.stopHintIconWrap}>
+          <MapPin size={14} color={accent} />
+        </View>
+      )}
       <View style={s.stopHintBody}>
-        {label ? <Text style={s.stopHintLabel}>{label}</Text> : null}
+        {leadingBadge || label ? (
+          <View style={s.stopHintLabelRow}>
+            {leadingBadge}
+            {label ? <Text style={s.stopHintLabel}>{label}</Text> : null}
+          </View>
+        ) : null}
         <Text style={s.stopHintText}>{hint}</Text>
       </View>
     </View>
@@ -723,19 +722,42 @@ function MetroEntranceBlock({
   t,
   kind,
   entrance,
+  metroLeg,
 }: {
   t: Strings;
   kind: 'entrance' | 'exit';
   entrance: MetroEntranceRef;
+  metroLeg?: Leg;
 }) {
   const label = formatMetroEntranceLabel(t, kind, entrance);
+  const badgeColors = metroLeg ? resolveLegBadgeColors({ leg: metroLeg }) : null;
+  const accent = badgeColors
+    ? resolveRailStrokeColor(badgeColors.bg, scheme.surfaceContainerLow)
+    : undefined;
   return (
     <View style={s.entranceConnectorWrap}>
       {entrance.hint ? (
-        <StopLocationBox label={label} hint={entrance.hint} />
+        <StopLocationBox
+          label={label}
+          hint={entrance.hint}
+          accentColor={accent}
+          leadingBadge={metroLeg?.line ? <LineBadge leg={metroLeg} compact /> : undefined}
+        />
       ) : (
-        <View style={s.platformBadge}>
-          <Text style={s.platformBadgeText}>{label}</Text>
+        <View
+          style={[
+            s.platformBadge,
+            badgeColors ? { backgroundColor: badgeColors.bg } : null,
+          ]}
+        >
+          <Text
+            style={[
+              s.platformBadgeText,
+              badgeColors ? { color: badgeColors.fg } : null,
+            ]}
+          >
+            {label}
+          </Text>
         </View>
       )}
     </View>
@@ -1367,15 +1389,32 @@ const TransitLegCard = memo(function TransitLegCard({
                       </View>
                     ) : null}
                     {fromEntranceLabel && !combinedFromEntranceHint ? (
-                      <View style={s.platformBadge}>
-                        <Text style={s.platformBadgeText}>{fromEntranceLabel}</Text>
+                      <View
+                        style={[
+                          s.platformBadge,
+                          leg.mode === 'subway' ? { backgroundColor: badgeBg } : null,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            s.platformBadgeText,
+                            leg.mode === 'subway' ? { color: badgeFg } : null,
+                          ]}
+                        >
+                          {fromEntranceLabel}
+                        </Text>
                       </View>
                     ) : null}
                   </View>
                 ) : null}
 
                 {combinedFromEntranceHint && fromEntranceLabel ? (
-                  <StopLocationBox label={fromEntranceLabel} hint={combinedFromEntranceHint} />
+                  <StopLocationBox
+                    label={fromEntranceLabel}
+                    hint={combinedFromEntranceHint}
+                    accentColor={leg.mode === 'subway' ? railStroke : undefined}
+                    leadingBadge={leg.mode === 'subway' && leg.line ? <LineBadge leg={leg} compact /> : undefined}
+                  />
                 ) : null}
 
                 {stopHint ? (
@@ -1655,8 +1694,20 @@ const TransitLegCard = memo(function TransitLegCard({
                       </View>
                     ) : null}
                     {toEntranceLabel && !combinedToEntranceHint ? (
-                      <View style={s.platformBadge}>
-                        <Text style={s.platformBadgeText}>{toEntranceLabel}</Text>
+                      <View
+                        style={[
+                          s.platformBadge,
+                          leg.mode === 'subway' ? { backgroundColor: badgeBg } : null,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            s.platformBadgeText,
+                            leg.mode === 'subway' ? { color: badgeFg } : null,
+                          ]}
+                        >
+                          {toEntranceLabel}
+                        </Text>
                       </View>
                     ) : null}
                     {doorSide ? (
@@ -1681,7 +1732,12 @@ const TransitLegCard = memo(function TransitLegCard({
                   </View>
                 ) : null}
                 {combinedToEntranceHint && toEntranceLabel ? (
-                  <StopLocationBox label={toEntranceLabel} hint={combinedToEntranceHint} />
+                  <StopLocationBox
+                    label={toEntranceLabel}
+                    hint={combinedToEntranceHint}
+                    accentColor={leg.mode === 'subway' ? railStroke : undefined}
+                    leadingBadge={leg.mode === 'subway' && leg.line ? <LineBadge leg={leg} compact /> : undefined}
+                  />
                 ) : null}
               </>
             );
@@ -2008,10 +2064,20 @@ export const LegTimeline = memo(function LegTimeline({
                   </View>
                 ) : null}
                 {leg.fromEntrance ? (
-                  <MetroEntranceBlock t={t} kind="exit" entrance={leg.fromEntrance} />
+                  <MetroEntranceBlock
+                    t={t}
+                    kind="exit"
+                    entrance={leg.fromEntrance}
+                    metroLeg={prevLeg?.mode === 'subway' ? prevLeg : undefined}
+                  />
                 ) : null}
                 {leg.toEntrance ? (
-                  <MetroEntranceBlock t={t} kind="entrance" entrance={leg.toEntrance} />
+                  <MetroEntranceBlock
+                    t={t}
+                    kind="entrance"
+                    entrance={leg.toEntrance}
+                    metroLeg={nextLeg?.mode === 'subway' ? nextLeg : undefined}
+                  />
                 ) : null}
                 {isTransferWalk && transferState && isProtectedBridge(prevLeg, nextLeg) ? (
                   <TransferGuardPill state={transferState} onPress={onOpenTransferProtection} />
@@ -2343,6 +2409,17 @@ const s = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     gap: 2,
+  },
+  stopHintAccentBar: {
+    width: 3,
+    alignSelf: 'stretch',
+    borderRadius: 2,
+  },
+  stopHintLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
   },
   stopHintLabel: {
     ...type.labelMedium,
