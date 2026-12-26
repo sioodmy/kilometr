@@ -4315,6 +4315,7 @@ async function main() {
     let bad = false;
     let blobbed = 0;
     let skipped = 0;
+    let maxTripDur = 0;
     const flush = () => {
       if (curId === null) return;
       if (bad) {
@@ -4328,6 +4329,10 @@ async function main() {
           sb.writeInt32LE(seqs[i], i * 4);
           ab.writeInt32LE(arrs[i], i * 4);
           dbuf.writeInt32LE(deps[i], i * 4);
+        }
+        if (Number.isFinite(minDep) && Number.isFinite(maxArr)) {
+          const dur = maxArr - minDep;
+          if (dur > maxTripDur) maxTripDur = dur;
         }
         upd.run(sb, ab, dbuf, minDep, maxArr, curId);
         blobbed++;
@@ -4358,6 +4363,9 @@ async function main() {
       if (r.arr_sec > maxArr) maxArr = r.arr_sec;
     }
     flush();
+    if (maxTripDur > 0) {
+      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('max_trip_dur', ?)").run(String(maxTripDur));
+    }
     db.exec('COMMIT');
     log(`  kursów z blobem: ${blobbed}, pominiętych: ${skipped}`);
   }

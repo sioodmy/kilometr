@@ -149,15 +149,28 @@ function toBlobBytes(val: Uint8Array | ArrayBuffer): Uint8Array {
   return val instanceof Uint8Array ? val : new Uint8Array(val);
 }
 
-function bytesSeqKey(bytes: Uint8Array): string {
-  const n = bytes.byteLength;
-  let out = '';
-  let i = 0;
-  for (; i + 1 < n; i += 2) {
-    out += String.fromCharCode(bytes[i] | (bytes[i + 1] << 8));
+function hashSeqI32(arr: Int32Array): number {
+  let h = 2166136261 | 0;
+  for (let i = 0; i < arr.length; i++) {
+    h ^= arr[i];
+    h = Math.imul(h, 16777619);
   }
-  if (i < n) out += String.fromCharCode(bytes[i]);
-  return out;
+  return h;
+}
+
+function seqRefsEqual(a: Int32Array, b: Int32Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function asInt32View(bytes: Uint8Array, count: number): Int32Array {
+  if ((bytes.byteOffset & 3) === 0) {
+    return new Int32Array(bytes.buffer, bytes.byteOffset, count);
+  }
+  return new Int32Array(bytes.slice(0, count << 2).buffer);
 }
 
 class VersionedMap<K, V> extends Map<K, V> {
@@ -234,6 +247,7 @@ export class LocalGtfsStore {
   private jsStopGridSize = -1;
   // Schemat bazy i kolejność refów stopów (patrz buildSlice).
   private tripBlobSchema: boolean | null = null;
+  private maxTripDurCache: number | null | undefined = undefined;
   private stopRefsCache: string[] | null = null;
   private routeIdsByShortNameCache: Map<string, string[]> | null = null;
   private routeIdsByShortNameRef: Map<string, GtfsRoute> | null = null;
@@ -266,6 +280,7 @@ export class LocalGtfsStore {
     this.jsStopGrid = null;
     this.jsStopGridSize = -1;
     this.tripBlobSchema = null;
+    this.maxTripDurCache = undefined;
     this.stopRefsCache = null;
     this.routeIdsByShortNameCache = null;
     this.routeIdsByShortNameRef = null;
@@ -783,157 +798,203 @@ export class LocalGtfsStore {
 
     if (await this.hasTripBlobs(db)) {
       if (this.generation !== genAtStart) return emptyIdx;
-      const stopRefs = await this.getStopRefs(db);
+      const [stopRefs, maxTripDur] = await Promise.all([
+        this.getStopRefs(db),
+        this.getMaxTripDurationSec(db),
+      ]);
       if (this.generation !== genAtStart) return emptyIdx;
       const missing: string[] = [];
       // Wiele kursów współdzieli ten sam seq_blob: dekodujemy sekwencję raz na wzorzec.
-      const seqCache = new Map<string, { key: string; stopIds: string[] }>();
-      // Czytamy kursy stronami po rowid: jedno zapytanie na 5 tys. wierszy z trzema
-      // hex-blobami zamrażało wątek JS podczas deserializacji mostka i wywoływało GC spike.
-      let lastRowId = 0;
+      const seqBlobCache = new Map<number, { key: string; stopIds: string[]; refs: Int32Array }[]>();
+      const seqHexCache = new Map<string, { key: string; stopIds: string[] }>();
+      // Paginacja per service_id po (start_sec, rowid) korzysta wprost z indeksu
+      // idx_trips_time (service_id, start_sec) bez sortowania w temp B-tree.
+      const minStartSec = maxTripDur !== null ? bFrom - maxTripDur : null;
+      const startFilter = minStartSec !== null ? 'start_sec >= ? AND start_sec <= ?' : 'start_sec <= ?';
+      const firstPageSql =
+        `SELECT start_sec AS _start_sec, rowid AS _rowid, trip_id, route_id, service_id, headsign, direction, shape,
+                seq_blob, arr_blob, dep_blob
+         FROM trips
+         WHERE service_id = ? AND ${startFilter} AND end_sec >= ?
+         ORDER BY start_sec, rowid
+         LIMIT ${TRIP_BLOB_PAGE_SIZE}`;
+      const nextPageSql =
+        `SELECT start_sec AS _start_sec, rowid AS _rowid, trip_id, route_id, service_id, headsign, direction, shape,
+                seq_blob, arr_blob, dep_blob
+         FROM trips
+         WHERE service_id = ? AND ${startFilter} AND end_sec >= ?
+           AND (start_sec > ? OR (start_sec = ? AND rowid > ?))
+         ORDER BY start_sec, rowid
+         LIMIT ${TRIP_BLOB_PAGE_SIZE}`;
+      const pageTripIds: string[] = [];
       let sliceStart = performance.now();
-      while (true) {
-        const rows = await db.getAllAsync<{
-          _rowid?: number;
-          trip_id: string;
-          route_id: string;
-          service_id: string;
-          headsign: string;
-          direction: number;
-          shape: string;
-          seq_blob: BlobValue;
-          arr_blob: BlobValue;
-          dep_blob: BlobValue;
-        }>(
-          `SELECT rowid AS _rowid, trip_id, route_id, service_id, headsign, direction, shape,
-                  seq_blob, arr_blob, dep_blob
-           FROM trips
-           WHERE service_id IN (${servicePlaceholders}) AND start_sec <= ? AND end_sec >= ? AND rowid > ?
-           ORDER BY rowid
-           LIMIT ${TRIP_BLOB_PAGE_SIZE}`,
-          ...serviceIds,
-          bTo,
-          bFrom,
-          lastRowId,
-        );
-        if (this.generation !== genAtStart) return emptyIdx;
-        if (rows.length === 0) break;
-        // Wycinek budowany równolegle musi już trzymać kursy przed wyrzuceniem ich z LRU.
-        this.registerSliceTrips(cacheKey, rows.map((row) => row.trip_id));
-        for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
-          const r = rows[rowIdx];
-          const t = {
-            trip_id: r.trip_id,
-            route_id: r.route_id,
-            service_id: r.service_id,
-            trip_headsign: r.headsign,
-            direction_id: r.direction,
-            shape_id: r.shape,
-          };
-          this.trips.set(r.trip_id, t);
-          let group = tripsByRouteId.get(r.route_id);
-          if (!group) {
-            group = [];
-            tripsByRouteId.set(r.route_id, group);
-          }
-          group.push(t);
-          tripIds.push(r.trip_id);
-          if (r.seq_blob !== null && r.arr_blob !== null && r.dep_blob !== null) {
-            if (
-              typeof r.seq_blob !== 'string' &&
-              typeof r.arr_blob !== 'string' &&
-              typeof r.dep_blob !== 'string'
-            ) {
-              const seqBytes = toBlobBytes(r.seq_blob);
-              const seqKey = bytesSeqKey(seqBytes);
-              let seqEntry = seqCache.get(seqKey);
-              if (!seqEntry) {
+
+      for (let svcIdx = 0; svcIdx < serviceIds.length; svcIdx++) {
+        const svcId = serviceIds[svcIdx];
+        let hasCursor = false;
+        let lastStartSec = 0;
+        let lastRowId = 0;
+        while (true) {
+          const params: (string | number)[] =
+            minStartSec !== null
+              ? [svcId, minStartSec, bTo, bFrom]
+              : [svcId, bTo, bFrom];
+          if (hasCursor) params.push(lastStartSec, lastStartSec, lastRowId);
+          const rows = await db.getAllAsync<{
+            _start_sec: number;
+            _rowid?: number;
+            trip_id: string;
+            route_id: string;
+            service_id: string;
+            headsign: string;
+            direction: number;
+            shape: string;
+            seq_blob: BlobValue;
+            arr_blob: BlobValue;
+            dep_blob: BlobValue;
+          }>(hasCursor ? nextPageSql : firstPageSql, ...params);
+          if (this.generation !== genAtStart) return emptyIdx;
+          if (rows.length === 0) break;
+          pageTripIds.length = rows.length;
+          for (let i = 0; i < rows.length; i++) pageTripIds[i] = rows[i].trip_id;
+          // Wycinek budowany równolegle musi już trzymać kursy przed wyrzuceniem ich z LRU.
+          this.registerSliceTrips(cacheKey, pageTripIds);
+          for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+            const r = rows[rowIdx];
+            const t = {
+              trip_id: r.trip_id,
+              route_id: r.route_id,
+              service_id: r.service_id,
+              trip_headsign: r.headsign,
+              direction_id: r.direction,
+              shape_id: r.shape,
+            };
+            this.trips.set(r.trip_id, t);
+            let group = tripsByRouteId.get(r.route_id);
+            if (!group) {
+              group = [];
+              tripsByRouteId.set(r.route_id, group);
+            }
+            group.push(t);
+            tripIds.push(r.trip_id);
+            if (r.seq_blob !== null && r.arr_blob !== null && r.dep_blob !== null) {
+              if (
+                typeof r.seq_blob !== 'string' &&
+                typeof r.arr_blob !== 'string' &&
+                typeof r.dep_blob !== 'string'
+              ) {
+                const seqBytes = toBlobBytes(r.seq_blob);
                 const nSeq = seqBytes.byteLength >>> 2;
-                const seqView = new DataView(seqBytes.buffer, seqBytes.byteOffset, seqBytes.byteLength);
-                const stopIds = new Array<string>(nSeq);
-                for (let i = 0; i < nSeq; i++) {
-                  stopIds[i] = stopRefs[seqView.getInt32(i << 2, true)];
+                const seqI32 = asInt32View(seqBytes, nSeq);
+                const h = hashSeqI32(seqI32);
+                let bucket = seqBlobCache.get(h);
+                let seqEntry: { key: string; stopIds: string[]; refs: Int32Array } | undefined;
+                if (bucket) {
+                  for (let bi = 0; bi < bucket.length; bi++) {
+                    if (seqRefsEqual(bucket[bi].refs, seqI32)) {
+                      seqEntry = bucket[bi];
+                      break;
+                    }
+                  }
                 }
-                seqEntry = { key: stopIds.join(','), stopIds };
-                seqCache.set(seqKey, seqEntry);
-              }
-              const arrBytes = toBlobBytes(r.arr_blob);
-              const depBytes = toBlobBytes(r.dep_blob);
-              const stopIds = seqEntry.stopIds;
-              const n = Math.min(stopIds.length, arrBytes.byteLength >>> 2, depBytes.byteLength >>> 2);
-              const arrView = new DataView(arrBytes.buffer, arrBytes.byteOffset, arrBytes.byteLength);
-              const depView = new DataView(depBytes.buffer, depBytes.byteOffset, depBytes.byteLength);
-              const times = new Array<GtfsStopTime>(n);
-              for (let i = 0; i < n; i++) {
-                const off = i << 2;
-                times[i] = {
-                  trip_id: r.trip_id,
-                  stop_id: stopIds[i],
-                  arrival_sec: arrView.getInt32(off, true),
-                  departure_sec: depView.getInt32(off, true),
-                  stop_sequence: i,
-                };
-              }
-              this.stopTimes.set(r.trip_id, times);
-              if (n === stopIds.length) {
-                tripPatternMeta.set(r.trip_id, seqEntry);
-              }
-            } else if (
-              typeof r.seq_blob === 'string' &&
-              typeof r.arr_blob === 'string' &&
-              typeof r.dep_blob === 'string'
-            ) {
-              let seqEntry = seqCache.get(r.seq_blob);
-              if (!seqEntry) {
-                const nSeq = r.seq_blob.length >>> 3;
-                const stopIds = new Array<string>(nSeq);
-                for (let i = 0; i < nSeq; i++) {
-                  stopIds[i] = stopRefs[readInt32HexAt(r.seq_blob, i)];
+                if (!seqEntry) {
+                  const stopIds = new Array<string>(nSeq);
+                  for (let i = 0; i < nSeq; i++) {
+                    stopIds[i] = stopRefs[seqI32[i]];
+                  }
+                  seqEntry = { key: stopIds.join(','), stopIds, refs: seqI32.slice() };
+                  if (!bucket) {
+                    bucket = [];
+                    seqBlobCache.set(h, bucket);
+                  }
+                  bucket.push(seqEntry);
                 }
-                seqEntry = { key: stopIds.join(','), stopIds };
-                seqCache.set(r.seq_blob, seqEntry);
-              }
-              const stopIds = seqEntry.stopIds;
-              const n = Math.min(stopIds.length, r.arr_blob.length >>> 3, r.dep_blob.length >>> 3);
-              const times = new Array<GtfsStopTime>(n);
-              const arrHex = r.arr_blob;
-              const depHex = r.dep_blob;
-              for (let i = 0; i < n; i++) {
-                times[i] = {
-                  trip_id: r.trip_id,
-                  stop_id: stopIds[i],
-                  arrival_sec: readInt32HexAt(arrHex, i),
-                  departure_sec: readInt32HexAt(depHex, i),
-                  stop_sequence: i,
-                };
-              }
-              this.stopTimes.set(r.trip_id, times);
-              if (n === stopIds.length) {
-                tripPatternMeta.set(r.trip_id, seqEntry);
+                const arrBytes = toBlobBytes(r.arr_blob);
+                const depBytes = toBlobBytes(r.dep_blob);
+                const stopIds = seqEntry.stopIds;
+                const n = Math.min(stopIds.length, arrBytes.byteLength >>> 2, depBytes.byteLength >>> 2);
+                const arrI32 = asInt32View(arrBytes, n);
+                const depI32 = asInt32View(depBytes, n);
+                const times = new Array<GtfsStopTime>(n);
+                const tripId = r.trip_id;
+                for (let i = 0; i < n; i++) {
+                  times[i] = {
+                    trip_id: tripId,
+                    stop_id: stopIds[i],
+                    arrival_sec: arrI32[i],
+                    departure_sec: depI32[i],
+                    stop_sequence: i,
+                  };
+                }
+                this.stopTimes.set(tripId, times);
+                if (n === stopIds.length) {
+                  tripPatternMeta.set(tripId, seqEntry);
+                }
+              } else if (
+                typeof r.seq_blob === 'string' &&
+                typeof r.arr_blob === 'string' &&
+                typeof r.dep_blob === 'string'
+              ) {
+                let seqEntry = seqHexCache.get(r.seq_blob);
+                if (!seqEntry) {
+                  const nSeq = r.seq_blob.length >>> 3;
+                  const stopIds = new Array<string>(nSeq);
+                  for (let i = 0; i < nSeq; i++) {
+                    stopIds[i] = stopRefs[readInt32HexAt(r.seq_blob, i)];
+                  }
+                  seqEntry = { key: stopIds.join(','), stopIds };
+                  seqHexCache.set(r.seq_blob, seqEntry);
+                }
+                const stopIds = seqEntry.stopIds;
+                const n = Math.min(stopIds.length, r.arr_blob.length >>> 3, r.dep_blob.length >>> 3);
+                const times = new Array<GtfsStopTime>(n);
+                const arrHex = r.arr_blob;
+                const depHex = r.dep_blob;
+                const tripId = r.trip_id;
+                for (let i = 0; i < n; i++) {
+                  times[i] = {
+                    trip_id: tripId,
+                    stop_id: stopIds[i],
+                    arrival_sec: readInt32HexAt(arrHex, i),
+                    departure_sec: readInt32HexAt(depHex, i),
+                    stop_sequence: i,
+                  };
+                }
+                this.stopTimes.set(tripId, times);
+                if (n === stopIds.length) {
+                  tripPatternMeta.set(tripId, seqEntry);
+                }
+              } else {
+                missing.push(r.trip_id);
               }
             } else {
+              // Kurs bez bloba (nieznany stop_id w buildzie): stara ścieżka.
               missing.push(r.trip_id);
             }
-          } else {
-            // Kurs bez bloba (nieznany stop_id w buildzie): stara ścieżka.
-            missing.push(r.trip_id);
+            if ((rowIdx & 255) === 255 && performance.now() - sliceStart >= getUiYieldBudgetMs()) {
+              await yieldToUiFrame();
+              sliceStart = performance.now();
+              // Reset/import mógł wyczyścić mapy w trakcie porcji.
+              if (this.generation !== genAtStart) return emptyIdx;
+            }
           }
-          if ((rowIdx & 63) === 63 && performance.now() - sliceStart >= getUiYieldBudgetMs()) {
+          const tail = rows[rows.length - 1];
+          const tailRowId = tail._rowid;
+          if (
+            rows.length < TRIP_BLOB_PAGE_SIZE ||
+            tailRowId == null ||
+            (hasCursor && tail._start_sec === lastStartSec && tailRowId <= lastRowId)
+          ) {
+            break;
+          }
+          hasCursor = true;
+          lastStartSec = tail._start_sec;
+          lastRowId = tailRowId;
+          if (performance.now() - sliceStart >= getUiYieldBudgetMs()) {
             await yieldToUiFrame();
             sliceStart = performance.now();
-            // Reset/import mógł wyczyścić mapy w trakcie porcji.
             if (this.generation !== genAtStart) return emptyIdx;
           }
-        }
-        const tailRowId = rows[rows.length - 1]._rowid;
-        if (rows.length < TRIP_BLOB_PAGE_SIZE || tailRowId == null || tailRowId <= lastRowId) {
-          break;
-        }
-        lastRowId = tailRowId;
-        if (performance.now() - sliceStart >= getUiYieldBudgetMs()) {
-          await yieldToUiFrame();
-          sliceStart = performance.now();
-          if (this.generation !== genAtStart) return emptyIdx;
         }
       }
       if (missing.length > 0) {
@@ -1033,6 +1094,24 @@ export class LocalGtfsStore {
     const hasBlobs = cols.some((c) => c.name === 'seq_blob');
     if (generation === this.generation) this.tripBlobSchema = hasBlobs;
     return hasBlobs;
+  }
+
+  /** Najdłuższy czas trwania kursu z meta (do dolnej granicy start_sec w wycinku). */
+  private async getMaxTripDurationSec(db: GtfsDbHandle): Promise<number | null> {
+    if (this.maxTripDurCache !== undefined) return this.maxTripDurCache;
+    const generation = this.generation;
+    let value: number | null = null;
+    try {
+      const row = await db.getFirstAsync<{ value: string }>(
+        "SELECT value FROM meta WHERE key = 'max_trip_dur' LIMIT 1",
+      );
+      const parsed = Number(row?.value);
+      if (Number.isFinite(parsed) && parsed > 0) value = Math.ceil(parsed);
+    } catch {
+      value = null;
+    }
+    if (generation === this.generation) this.maxTripDurCache = value;
+    return value;
   }
 
   /** Refy stopów: pozycja stop_id po `ORDER BY stop_id` (tak numeruje builder). */

@@ -619,19 +619,31 @@ export async function hasNationalDb(): Promise<boolean> {
   }
 }
 
+const cityDbPresence = new Map<string, { value: boolean; at: number }>();
+
 /** Czy baza innego miasta leży na dysku i ma komplet danych (stops/trips/stop_times + znacznik). */
 export async function hasCityDb(cityId: string): Promise<boolean> {
+  if (swapGate) await waitForGtfsSwap();
+  const cached = cityDbPresence.get(cityId);
+  if (cached && (cached.value || Date.now() - cached.at < NATIONAL_NEG_CACHE_TTL_MS)) {
+    return cached.value;
+  }
   try {
-    if (swapGate) await waitForGtfsSwap();
     if (Platform.OS === 'web') {
-      if (!(await isWebDbReady(gtfsDbName(cityId)))) return false;
+      if (!(await isWebDbReady(gtfsDbName(cityId)))) {
+        cityDbPresence.set(cityId, { value: false, at: Date.now() });
+        return false;
+      }
     } else {
       const FileSystem = await import('expo-file-system/legacy');
       const base = FileSystem.documentDirectory;
       if (base) {
         const main = `${base.replace(/\/+$/, '')}/SQLite/${gtfsDbName(cityId)}`;
         const info = await FileSystem.getInfoAsync(main);
-        if (!info.exists || (typeof info.size === 'number' && info.size < 4096)) return false;
+        if (!info.exists || (typeof info.size === 'number' && info.size < 4096)) {
+          cityDbPresence.set(cityId, { value: false, at: Date.now() });
+          return false;
+        }
       }
     }
     const db = await openGtfsDbHandle(cityId);
@@ -640,17 +652,25 @@ export async function hasCityDb(cityId: string): Promise<boolean> {
               EXISTS(SELECT 1 FROM trips) AS t,
               EXISTS(SELECT 1 FROM stop_times) AS st`,
     );
-    if (!((row?.s ?? 0) > 0 && (row?.t ?? 0) > 0 && (row?.st ?? 0) > 0)) return false;
+    if (!((row?.s ?? 0) > 0 && (row?.t ?? 0) > 0 && (row?.st ?? 0) > 0)) {
+      cityDbPresence.set(cityId, { value: false, at: Date.now() });
+      return false;
+    }
     const marker = await db.getFirstAsync<{ value: string }>(
       'SELECT value FROM meta WHERE key = ?',
       GTFS_IMPORT_COMPLETE_META,
     );
-    if (marker?.value === '1') return true;
+    if (marker?.value === '1') {
+      cityDbPresence.set(cityId, { value: true, at: Date.now() });
+      return true;
+    }
     const importedAt = await db.getFirstAsync<{ value: string }>(
       'SELECT value FROM meta WHERE key = ?',
       'gtfs_imported_at',
     );
-    return Boolean(importedAt?.value);
+    const ok = Boolean(importedAt?.value);
+    cityDbPresence.set(cityId, { value: ok, at: Date.now() });
+    return ok;
   } catch {
     return false;
   }
@@ -760,6 +780,7 @@ let releaseSwapGate: (() => void) | null = null;
 
 export async function beginGtfsSwap(): Promise<void> {
   while (swapGate) await swapGate;
+  cityDbPresence.clear();
   swapGate = new Promise<void>((resolve) => {
     releaseSwapGate = resolve;
   });
@@ -784,6 +805,8 @@ export async function waitForGtfsSwap(): Promise<void> {
  * albo blokada na Androidzie.
  */
 export async function closeGtfsDb(cityId?: string): Promise<void> {
+  if (cityId) cityDbPresence.delete(cityId);
+  else cityDbPresence.clear();
   // Tylko bazy miast. Baza krajowa ma własną bramkę podmiany
   // (`beginNationalDbSwap`) i własne zamykanie; zamknięcie jej w trakcie
   // podmiany pliku otwierało plik w połowie `move`.
@@ -861,6 +884,8 @@ export async function prepareForBulkImport(cityId?: string): Promise<void> {
 export async function finishBulkImport(cityId?: string): Promise<void> {
   const db = await openGtfsDbHandle(cityId);
   activeServicesCache.delete(db);
+  if (cityId) cityDbPresence.delete(cityId);
+  else cityDbPresence.clear();
   // Klucz (trip_id, seq) nowych tabel WITHOUT ROWID pokrywa zapytania
   // po kursach. Legacy (rowid) odtwarzamy idx_trip po re-imporcie.
   const t = await db.getFirstAsync<{ sql: string | null }>(

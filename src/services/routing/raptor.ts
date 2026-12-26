@@ -1,4 +1,5 @@
 import {
+  isRaptorNetworkLoaded,
   runRaptorQueryAsync,
   runRaptorQuerySync,
   warmupRaptorNetworkAsync,
@@ -11,6 +12,7 @@ import {
   getRaptorNetAsync,
   packRaptorNet,
   packRaptorNetAsync,
+  TRIP_LOC_STRIDE,
   type RaptorNet,
 } from './network';
 
@@ -222,8 +224,9 @@ function packRaptorQuery(
       const d0 = Math.round(raw);
       if (!d0) continue;
       const loc = net.tripLoc.get(tripId);
-      if (loc) {
-        delayEntries.push(loc[0], loc[1], d0);
+      if (loc !== undefined) {
+        const pi = Math.floor(loc / TRIP_LOC_STRIDE);
+        delayEntries.push(pi, loc - pi * TRIP_LOC_STRIDE, d0);
       }
     }
   }
@@ -232,7 +235,10 @@ function packRaptorQuery(
     for (const [id, extra] of options.transferBuffers) {
       if (extra <= 0) continue;
       const loc = net.tripLoc.get(id);
-      if (loc) bufferEntries.push(loc[0], loc[1], Math.round(extra));
+      if (loc !== undefined) {
+        const pi = Math.floor(loc / TRIP_LOC_STRIDE);
+        bufferEntries.push(pi, loc - pi * TRIP_LOC_STRIDE, Math.round(extra));
+      }
     }
   }
 
@@ -491,7 +497,9 @@ export async function warmupRaptorNet(
     patternTimeOffsets,
     Math.round(timeOffsetSec),
   );
-  await packRaptorNetAsync(net);
+  if (!isRaptorNetworkLoaded(net.id)) {
+    await packRaptorNetAsync(net);
+  }
   await warmupRaptorNetworkAsync(net.id, () => packRaptorNet(net));
 }
 
@@ -511,7 +519,9 @@ export async function runRaptorAsync(
     options.patternTimeOffsets,
     Math.round(options.timeOffsetSec ?? 0),
   );
-  await packRaptorNetAsync(net);
+  if (!isRaptorNetworkLoaded(net.id)) {
+    await packRaptorNetAsync(net);
+  }
   const packedQuery = packRaptorQuery(net, origins, destinations, departureTimeSec, options);
   if (!packedQuery) return [];
   const res = await runRaptorQueryAsync(net.id, () => packRaptorNet(net), packedQuery);
