@@ -244,7 +244,7 @@ const GZM_NEWS_URL = 'https://rj.transportgzm.pl/v2/news/';
  * + opis). Numery linii siedzą w tytułach („objazdy dla 138”, „autobusów
  * 108, 130 i 162”), więc wyciągamy je regexem jak w ZTP/GZM.
  */
-export const WTP_FEED_URL = 'https://www.wtp.waw.pl/feed/';
+const WTP_FEED_URL = 'https://www.wtp.waw.pl/feed/';
 /**
  * Komunikaty ZTM Poznań: lista komunikatów pasażerskich HTML
  * (/komunikaty/feed/ to pusty RSS komentarzy WordPressa, a /feed/ zwraca
@@ -257,27 +257,27 @@ export const ZTM_POZNAN_FEED_URL = 'https://www.ztm.poznan.pl/komunikaty/';
  * url, alarmDateFrom/To, publishFrom/To }] }), bsk.json bieżące awarie
  * ({ komunikaty: [...] }). Numery linii są gotowe, nie trzeba regexów.
  */
-export const ZTM_GDANSK_ZNT_URL = 'https://files.cloudgdansk.pl/d/otwarte-dane/ztm/znt.json?v=1';
-export const ZTM_GDANSK_BSK_URL = 'https://files.cloudgdansk.pl/d/otwarte-dane/ztm/bsk.json?v=1';
+const ZTM_GDANSK_ZNT_URL = 'https://files.cloudgdansk.pl/d/otwarte-dane/ztm/znt.json?v=1';
+const ZTM_GDANSK_BSK_URL = 'https://files.cloudgdansk.pl/d/otwarte-dane/ztm/bsk.json?v=1';
 /**
  * Komunikaty MPK Łódź: zmiany w rozkładach (RSS z opisami pełnymi numerów
  * linii w linkach) oraz utrudnienia w ruchu (pusty kanał, gdy nic się nie
  * dzieje; parser zwraca wtedy zero pozycji bez błędu).
  */
-export const MPK_LODZ_ROZKLADY_RSS = 'https://mpk.lodz.pl/rozklady/rss/rozklady.jsp';
+const MPK_LODZ_ROZKLADY_RSS = 'https://mpk.lodz.pl/rozklady/rss/rozklady.jsp';
 const MPK_LODZ_UTRUDNIENIA_RSS = 'https://mpk.lodz.pl/showrss.action?c=1211';
 /**
  * Komunikaty ZTM Kielce: lista aktualności Joomla (tytuł + link + data
  * w time[datetime] + lead w pierwszym p + obrazek images/). Serwerowy HTML,
  * paginacja ?start=N na kolejnych ekranach (bierzemy pierwszy).
  */
-export const ZTM_KIELCE_NEWS_URL = 'https://ztm.kielce.pl/aktualnosci.html';
+const ZTM_KIELCE_NEWS_URL = 'https://ztm.kielce.pl/aktualnosci.html';
 /**
  * Komunikaty ZDiTM Szczecin: lista dla pasażera (tytuł + link + data
  * w time[datetime] + lead p.card-text na karcie). Serwerowy HTML,
  * bez JSON-a i paginacji na pierwszym ekranie.
  */
-export const ZDITM_SZCZECIN_INFO_URL = 'https://www.zditm.szczecin.pl/pl/pasazer/informacje';
+const ZDITM_SZCZECIN_INFO_URL = 'https://www.zditm.szczecin.pl/pl/pasazer/informacje';
 /**
  * Komunikaty MZDiK Radom: lista dla pasażera (tytuł + link względny
  * + lead div.article__info na karcie article.section__article).
@@ -285,7 +285,7 @@ export const ZDITM_SZCZECIN_INFO_URL = 'https://www.zditm.szczecin.pl/pl/pasazer
  * to dekoracyjny pasek, nie hero). Datę niesie tytuł komunikatu
  * ("od dnia 6.10.2026", "w nocy z 14 na 15.10.2026").
  */
-export const MZDIK_RADOM_KOMUNIKATY_URL = 'https://mzdik.pl/komunikaty';
+const MZDIK_RADOM_KOMUNIKATY_URL = 'https://mzdik.pl/komunikaty';
 /**
  * Komunikaty ZDiTM Lublin: lista aktualności (tytuł h3.inline + link
  * + lead w pierwszym p na karcie article.tiny). Data siedzi w h4
@@ -294,7 +294,7 @@ export const MZDIK_RADOM_KOMUNIKATY_URL = 'https://mzdik.pl/komunikaty';
  * Ikonki kategorii (uploads/Icons) to chrom UI, nie zdjęcia: imageUrl
  * celowo null.
  */
-export const ZDITM_LUBLIN_INFO_URL = 'https://www.zdtm.lublin.eu/pl/aktualnosci';
+const ZDITM_LUBLIN_INFO_URL = 'https://www.zdtm.lublin.eu/pl/aktualnosci';
 /**
  * Komunikaty ZDZiT Olsztyn: zwykły kanał RSS 2.0 WordPressa (tytuł + link
  * + pubDate + opis). Kanał miesza drogi z komunikacją (remonty dla
@@ -302,28 +302,28 @@ export const ZDITM_LUBLIN_INFO_URL = 'https://www.zdtm.lublin.eu/pl/aktualnosci'
  * jak miejski RSS Wrocławia. Numery linii siedzą w tytułach („linii
  * nr 303, 305”) i opisach, więc wyciągamy je regexem z walidacją.
  */
-export const ZDZIT_OLSZTYN_FEED_URL = 'https://zdzit.olsztyn.eu/feed/';
+const ZDZIT_OLSZTYN_FEED_URL = 'https://zdzit.olsztyn.eu/feed/';
 /**
  * Komunikaty BKM Białystok: lista dla pasażera (tytuł w a.news__title
  * z pełną treścią w atrybucie title, data w div.news__date jako
  * "DD.MM.RRRR HH:MM", leady news__lead puste). Serwerowy HTML (CMS BIT),
  * paginacja na podstronach, pierwszy ekran wystarcza.
  */
-export const BKM_BIALYSTOK_KOMUNIKATY_URL =
+const BKM_BIALYSTOK_KOMUNIKATY_URL =
   'https://komunikacja.bialystok.pl/pl/informacje/wiadomosci/komunikaty/';
 /**
  * Komunikaty MZK Opole: kanał RSS kategorii Aktualności (WordPress).
  * Główny feed (/feed/) miesza przetargi i oferty pracy z komunikatami,
  * więc bierzemy wprost kategorię z samymi aktualnościami dla pasażera.
  */
-export const MZK_OPOLE_FEED_URL = 'https://www.mzkopole.pl/category/aktualnosci/feed/';
+const MZK_OPOLE_FEED_URL = 'https://www.mzkopole.pl/category/aktualnosci/feed/';
 /**
  * Komunikaty ZTM Rzeszów: zwykły kanał RSS 2.0 WordPressa (tytuł + link +
  * pubDate + opis). Numery linii siedzą w tytułach („zmiany tras linii
  * 5, 6 i 11”, „Linia nr 6”) i w opisach („Linia 2: Baligrodzka – …”),
  * więc wyciągamy je regexem jak w Poznaniu (z allowlistą linii z GTFS).
  */
-export const ZTM_RZESZOW_FEED_URL = 'https://ztm.erzeszow.pl/feed/';
+const ZTM_RZESZOW_FEED_URL = 'https://ztm.erzeszow.pl/feed/';
 
 /**
  * Komunikaty ZTM GZM. Lista to serwerowy HTML bez JSON-a i paginacji

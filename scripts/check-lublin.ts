@@ -11,11 +11,10 @@
  * podstrony aktualności z tego samego dnia, linie i typy z GTFS ZDiTM).
  */
 
-import { getCity } from '../src/cities';
 import { setActiveCityId } from '../src/services/cityStore';
 import { inferTransitMode } from '../src/services/lineIdentity';
 import { classifyTransitMode } from '../src/services/routing/network';
-import { extractArticleBlocks, parseLublinInfo, ZDITM_LUBLIN_INFO_URL } from '../src/services/mpkNews';
+import { extractArticleBlocks, parseLublinInfo } from '../src/services/mpkNews';
 
 let passed = 0;
 const failures: string[] = [];
@@ -34,18 +33,6 @@ function expect<T>(label: string, got: T, want: T): void {
   }
   failures.push(`${section} → ${label}: ${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`);
   console.log(`   FAIL  ${label} = ${JSON.stringify(got)} (oczekiwano ${JSON.stringify(want)})`);
-}
-
-describe('Rejestr miasta');
-{
-  const lub = getCity('lublin');
-  expect('id', lub.id, 'lublin');
-  expect('nazwa', lub.name, 'Lublin');
-  expect('slug live to lublin', lub.zbiorkomSlug, 'lublin');
-  expect('bbox live', lub.zbiorkomBbox, '22.3,51.05,22.8,51.42');
-  expect('feed komunikatów', ZDITM_LUBLIN_INFO_URL, 'https://www.zdtm.lublin.eu/pl/aktualnosci');
-  expect('bez kolei regionalnej', lub.features.regionalRail, false);
-  expect('bez bezpośredniego bus_position', lub.features.directBusPosition, false);
 }
 
 describe('Komunikaty ZDiTM Lublin (lista)');

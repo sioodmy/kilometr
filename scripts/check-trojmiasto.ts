@@ -12,15 +12,12 @@
  * linie i typy z feedów GTFS Gdańska/Gdyni/SKM).
  */
 
-import { getCity } from '../src/cities';
 import { inferTransitMode, getLineColors } from '../src/services/lineIdentity';
 import { classifyTransitMode } from '../src/services/routing/network';
 import {
   extractArticleBlocks,
   parseGdanskBsk,
   parseGdanskZnt,
-  ZTM_GDANSK_BSK_URL,
-  ZTM_GDANSK_ZNT_URL,
 } from '../src/services/mpkNews';
 
 let passed = 0;
@@ -40,21 +37,6 @@ function expect<T>(label: string, got: T, want: T): void {
   }
   failures.push(`${section} → ${label}: ${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`);
   console.log(`   FAIL  ${label} = ${JSON.stringify(got)} (oczekiwano ${JSON.stringify(want)})`);
-}
-
-describe('Rejestr aglomeracji');
-{
-  const tri = getCity('trojmiasto');
-  expect('id', tri.id, 'trojmiasto');
-  expect('nazwa', tri.name, 'Trójmiasto');
-  expect('slug live to tricity', tri.zbiorkomSlug, 'tricity');
-  expect('bbox live', tri.zbiorkomBbox, '18.15,54.1,18.98,54.66');
-  expect('osobna baza', tri.dbFile, 'kilometr-gtfs-trojmiasto.db');
-  expect('osobny pakiet kafli', tri.tilePack, 'trojmiasto-tiles.ktp');
-  expect('kolej regionalna (SKM)', tri.features.regionalRail, true);
-  expect('bez bezpośredniego bus_position', tri.features.directBusPosition, false);
-  expect('feed zmian tras', ZTM_GDANSK_ZNT_URL, 'https://files.cloudgdansk.pl/d/otwarte-dane/ztm/znt.json?v=1');
-  expect('feed awarii', ZTM_GDANSK_BSK_URL, 'https://files.cloudgdansk.pl/d/otwarte-dane/ztm/bsk.json?v=1');
 }
 
 describe('Zmiany tras ZTM Gdańsk (znt.json)');

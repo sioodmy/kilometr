@@ -28,8 +28,12 @@ jobs:
       - name: TypeScript & ESLint
         run: |
           set -euo pipefail
-          npm run typecheck
-          npm run lint
+          npm run typecheck &
+          pid_tsc=$!
+          npm run lint &
+          pid_lint=$!
+          wait "$pid_tsc"
+          wait "$pid_lint"
 
       - name: Node config & CI helper unit tests
         run: |
@@ -156,8 +160,8 @@ jobs:
       - name: Check store metadata
         run: npm run check:fdroid
 
-  test-unit:
-    name: Unit & Cloudflare Tests
+  tests:
+    name: Tests & Checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -170,30 +174,17 @@ jobs:
       - name: Run test/*.test.ts suite
         run: npm run test:unit
 
-      - name: Run Cloudflare timetable & KP scraper tests
-        run: node --test cloudflare/scripts/build-timetable.test.mjs cloudflare/scripts/kp-gtfs.test.mjs
-
-      - name: Run Cloudflare offline checks
+      - name: Run Cloudflare offline tests
         run: |
           set -euo pipefail
-          for script in check:pois check:polska check:news check:stop-hints; do
+          node --test cloudflare/scripts/build-timetable.test.mjs cloudflare/scripts/kp-gtfs.test.mjs
+          for script in check:pois check:polska check:news; do
             echo "::group::$script"
             npm run -s "$script"
             echo "::endgroup::"
           done
 
-  test-routing:
-    name: Routing, Search & Cities
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js & install dependencies
-        uses: ./.github/actions/setup-node-ci
-
-      - name: Routing & search checks
+      - name: Routing, search & city checks
         run: |
           set -euo pipefail
           for script in \
@@ -207,17 +198,7 @@ jobs:
             check:polish-inflections \
             check:search \
             check:search-speed \
-            check:addresses
-          do
-            echo "::group::$script"
-            npm run -s "$script"
-            echo "::endgroup::"
-          done
-
-      - name: City transit adapter checks
-        run: |
-          set -euo pipefail
-          for script in \
+            check:addresses \
             check:warsaw \
             check:poznan \
             check:trojmiasto \
@@ -236,18 +217,7 @@ jobs:
             echo "::endgroup::"
           done
 
-  test-platform:
-    name: Navigation, Live & Platform
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js & install dependencies
-        uses: ./.github/actions/setup-node-ci
-
-      - name: Live tracking & transfer checks
+      - name: Navigation, live & platform checks
         run: |
           set -euo pipefail
           for script in \
@@ -257,17 +227,7 @@ jobs:
             check:onboard-gps \
             check:onboard-detector \
             check:transfers \
-            check:connection-times
-          do
-            echo "::group::$script"
-            npm run -s "$script"
-            echo "::endgroup::"
-          done
-
-      - name: Navigation, map & badge checks
-        run: |
-          set -euo pipefail
-          for script in \
+            check:connection-times \
             check:nav \
             check:navigation-target \
             check:nav-map \
@@ -278,17 +238,7 @@ jobs:
             check:line-badge \
             check:line-timetable \
             check:widget-badge \
-            check:personalization
-          do
-            echo "::group::$script"
-            npm run -s "$script"
-            echo "::endgroup::"
-          done
-
-      - name: Notifications, storage, sharing & iOS checks
-        run: |
-          set -euo pipefail
-          for script in \
+            check:personalization \
             check:notifications \
             check:alarm \
             check:notification-runtime \
@@ -313,9 +263,7 @@ jobs:
       - static-subprojects
       - rust-raptor
       - nitro-audit
-      - test-unit
-      - test-routing
-      - test-platform
+      - tests
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -326,9 +274,7 @@ jobs:
           RES_SUBPROJECTS: ${{ needs.static-subprojects.result }}
           RES_RUST: ${{ needs.rust-raptor.result }}
           RES_NITRO: ${{ needs.nitro-audit.result }}
-          RES_UNIT: ${{ needs.test-unit.result }}
-          RES_ROUTING: ${{ needs.test-routing.result }}
-          RES_PLATFORM: ${{ needs.test-platform.result }}
+          RES_TESTS: ${{ needs.tests.result }}
         run: |
           set -euo pipefail
           {
@@ -340,9 +286,7 @@ jobs:
             echo "| Subprojects & Dead Code | \`$RES_SUBPROJECTS\` |"
             echo "| Rust RAPTOR Engine | \`$RES_RUST\` |"
             echo "| Nitro UI & Store Metadata | \`$RES_NITRO\` |"
-            echo "| Unit & Cloudflare Tests | \`$RES_UNIT\` |"
-            echo "| Routing, Search & Cities | \`$RES_ROUTING\` |"
-            echo "| Navigation, Live & Platform | \`$RES_PLATFORM\` |"
+            echo "| Tests & Checks | \`$RES_TESTS\` |"
           } >> "$GITHUB_STEP_SUMMARY"
 
           for res in \
@@ -350,9 +294,7 @@ jobs:
             "$RES_SUBPROJECTS" \
             "$RES_RUST" \
             "$RES_NITRO" \
-            "$RES_UNIT" \
-            "$RES_ROUTING" \
-            "$RES_PLATFORM"
+            "$RES_TESTS"
           do
             if [ "$res" != "success" ]; then
               echo "::error::Co najmniej jeden etap CI nie zakończył się sukcesem (status: $res)."

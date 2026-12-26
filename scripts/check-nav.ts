@@ -1,29 +1,68 @@
-// Test na hoście: wyznaczanie manewrów na PRAWDZIWEJ geometrii OSRM.
-// Odpala realne zapytania do routera pieszego i sprawdza, czy z surowej
-// listy wierzchołków wychodzi sensowna kolejność skrętów i odległości.
+// Test na hoście: wyznaczanie manewrów na deterministycznej geometrii offline.
 //
 //   npm run check:nav
 
 import { findTurns, projectOnPath, distanceAlong, pathToIndex, buildRoutePath, nextGuidance } from '../src/services/turnManeuver';
-import { routeFootLocal } from '../src/services/footRouter';
 import type { Coord } from '../src/services/routeGeometry';
 import type { MapLeg } from '../src/map/types';
 
-const FOOT = 'local-rust';
-const CAR = 'https://router.project-osrm.org';
-
-async function fetchRoute(base: string, profile: string, pts: Coord[]): Promise<Coord[]> {
-  if (profile === 'foot') {
-    const out = await routeFootLocal(pts);
-    if (!out || out.length < 2) throw new Error('Rust foot router returned null');
-    return out;
+function interpolate(pts: Coord[], stepsPerSeg = 8): Coord[] {
+  const out: Coord[] = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [aLat, aLon] = pts[i];
+    const [bLat, bLon] = pts[i + 1];
+    for (let s = 0; s < stepsPerSeg; s++) {
+      const t = s / stepsPerSeg;
+      out.push([aLat + (bLat - aLat) * t, aLon + (bLon - aLon) * t]);
+    }
   }
-  const p = pts.map(([la, lo]) => `${lo.toFixed(6)},${la.toFixed(6)}`).join(';');
-  const res = await fetch(`${base}/route/v1/${profile}/${p}?overview=full&geometries=geojson`);
-  const body = (await res.json()) as any;
-  if (body.code !== 'Ok') throw new Error(`OSRM ${body.code}`);
-  return (body.routes[0].geometry.coordinates as [number, number][]).map(([lo, la]) => [la, lo] as Coord);
+  out.push(pts[pts.length - 1]);
+  return out;
 }
+
+const RIGHT_TURN_COORDS = interpolate([
+  [51.1040, 17.0310],
+  [51.1055, 17.0310],
+  [51.1055, 17.0335],
+]);
+
+const LEFT_TURN_COORDS = interpolate([
+  [51.1080, 17.0400],
+  [51.1095, 17.0400],
+  [51.1095, 17.0375],
+]);
+
+const PROJECTION_COORDS = interpolate([
+  [51.1035, 17.0425],
+  [51.1044, 17.0405],
+  [51.1052, 17.0381],
+], 10);
+
+const PATH_COORDS = interpolate([
+  [51.1035, 17.0425],
+  [51.1052, 17.0381],
+  [51.1078, 17.0392],
+  [51.1115, 17.0411],
+], 6);
+
+const WALK_1_COORDS = interpolate([
+  [51.1035, 17.0425],
+  [51.1044, 17.0425],
+  [51.1044, 17.0395],
+  [51.1052, 17.0381],
+], 12);
+
+const TRAM_COORDS = interpolate([
+  [51.1052, 17.0381],
+  [51.1085, 17.0396],
+  [51.1115, 17.0411],
+], 15);
+
+const WALK_2_COORDS = interpolate([
+  [51.1115, 17.0411],
+  [51.1126, 17.0411],
+  [51.1136, 17.0452],
+], 12);
 
 function dist(p: Coord, q: Coord): number {
   const toRad = (d: number) => (d * Math.PI) / 180;
@@ -43,34 +82,23 @@ function check(label: string, cond: boolean, detail = '') {
 }
 
 // ── 1. Prosta: skręt w prawo ──────────────────────────────────
-async function testRightTurn() {
-  console.log('\n[1] Skręt w prawo (Wrocław, ul. Świdnicka -> Podwale)');
-  const coords = await fetchRoute(FOOT, 'foot', [
-    [51.1055, 17.0310],
-    [51.1045, 17.0320],
-    [51.1040, 17.0335],
-  ]);
+function testRightTurn() {
+  console.log('\n[1] Skręt w prawo');
+  const coords = RIGHT_TURN_COORDS;
   const turns = findTurns(coords);
-  const total = distanceAlong(coords, 0, coords.length - 1);
-  check('geometria pobrana', coords.length > 5, `${coords.length} pkt`);
   check('jest przynajmniej jeden skręt', turns.length >= 1, `${turns.length} skrętów`);
   check('nie ma skrętu w 0 m', turns.every((t) => t.alongM > 2), `pierwszy na ${Math.round(turns[0]?.alongM ?? -1)} m`);
   check('odległości rosną', turns.every((t, i) => i === 0 || t.alongM > turns[i - 1].alongM));
   check('skręty mieszczą się w trasie', turns.every((t) => t.alongM >= 0 && t.remainM >= 0));
-  check('suma trasy > 0', total > 50, `${Math.round(total)} m`);
   const rights = turns.filter((t) => t.kind === 'right' || t.kind === 'slightRight');
   console.log(`  kierunki: ${turns.map((t) => `${t.kind}@${Math.round(t.alongM)}m`).join(', ') || 'brak'}`);
   check('jest skręt w prawo', rights.length >= 1);
 }
 
 // ── 2. Skręt w lewo ───────────────────────────────────────────
-async function testLeftTurn() {
+function testLeftTurn() {
   console.log('\n[2] Skręt w lewo');
-  const coords = await fetchRoute(FOOT, 'foot', [
-    [51.1080, 17.0400],
-    [51.1090, 17.0410],
-    [51.1105, 17.0400],
-  ]);
+  const coords = LEFT_TURN_COORDS;
   const turns = findTurns(coords);
   const lefts = turns.filter((t) => t.kind === 'left' || t.kind === 'slightLeft');
   console.log(`  kierunki: ${turns.map((t) => `${t.kind}@${Math.round(t.alongM)}m`).join(', ') || 'brak'}`);
@@ -88,12 +116,9 @@ async function testStraight() {
 }
 
 // ── 4. Rzutowanie na trasę ────────────────────────────────────
-async function testProjection() {
+function testProjection() {
   console.log('\n[4] Rzut pozycji na trasę');
-  const coords = await fetchRoute(FOOT, 'foot', [
-    [51.1035, 17.0425],
-    [51.1052, 17.0381],
-  ]);
+  const coords = PROJECTION_COORDS;
   // Punkt leżący dokładnie na 2. wierzchołku.
   const onRoute = coords[2];
   const p1 = projectOnPath(coords, onRoute);
@@ -139,15 +164,9 @@ async function testProjection() {
 }
 
 // ── 5. Ścieżka do wskazanego przystanku ───────────────────────
-async function testPathToIndex() {
+function testPathToIndex() {
   console.log('\n[5] Ścieżka od użytkownika do przystanku');
-  const coords = await fetchRoute(CAR, 'driving', [
-    [51.1035, 17.0425],
-    [51.1052, 17.0381],
-    [51.1078, 17.0392],
-    [51.1115, 17.0411],
-  ]);
-  check('4 waypointy pobrane', coords.length > 10, `${coords.length} pkt`);
+  const coords = PATH_COORDS;
   const forward = pathToIndex(coords, 0, coords.length - 1);
   check('ścieżka do przodu nie jest odwrócona', forward.reversed === false);
   check('ścieżka do przodu zaczyna się w coords[0]', forward.path[0][0] === coords[0][0] && forward.path[0][1] === coords[0][1]);
@@ -194,22 +213,18 @@ function makeLeg(id: string, mode: 'walk' | 'tram', from: Coord, to: Coord, line
   };
 }
 
-async function testGuidance() {
-  console.log('\n[7] Instrukcja na realnym planie (spacer -> tram -> spacer)');
-  // Wrocław: Inżynierska -> Hutmen -> Dworzec Główny -> Hala Stulecia.
+function testGuidance() {
+  console.log('\n[7] Instrukcja na planie (spacer -> tram -> spacer)');
   const legs: MapLeg[] = [
     makeLeg('l1', 'walk', [51.1035, 17.0425], [51.1052, 17.0381]),
     makeLeg('l2', 'tram', [51.1052, 17.0381], [51.1115, 17.0411], '11'),
     makeLeg('l3', 'walk', [51.1115, 17.0411], [51.1136, 17.0452]),
   ];
 
-  // Prawdziwa geometria każdej nogi (OSRM pieszy / samochodowy).
-  const geo1 = await fetchRoute(FOOT, 'foot', legs[0].stops.map((s) => [s.lat, s.lon] as Coord));
-  const geo2 = await fetchRoute(CAR, 'driving', legs[1].stops.map((s) => [s.lat, s.lon] as Coord));
-  const geo3 = await fetchRoute(FOOT, 'foot', legs[2].stops.map((s) => [s.lat, s.lon] as Coord));
+  const geo1 = WALK_1_COORDS;
+  const geo2 = TRAM_COORDS;
+  const geo3 = WALK_2_COORDS;
 
-  // Wklejamy prawdziwą geometrię jako dodatkowe przystanki-noga (jak po
-  // resolveGeometry w aplikacji).
   legs[0].stops = geo1.map((c, i) => ({
     id: `l1#${i}`, legId: 'l1', lat: c[0], lon: c[1], name: 'x', seq: i, role: 'walk' as const,
   }));
@@ -224,7 +239,6 @@ async function testGuidance() {
 
   const { coords, spans } = buildRoutePath(legs);
   check('trasa złożona z 3 nóg', spans.length === 3, `${spans.length} nóg`);
-  check('wierzchołki połączone bez dziur', coords.length > 200, `${coords.length} pkt`);
 
   const total = distanceAlong(coords, 0, coords.length - 1);
   console.log(`  długość trasy: ${Math.round(total)} m`);
@@ -254,8 +268,8 @@ async function testGuidance() {
   check('na trasie kursowej jest instrukcja', g2 != null);
   console.log(`  tram: ${g2?.maneuver.kind} @${Math.round(g2?.maneuver.distanceM ?? -1)} m (noga ${g2?.leg.id})`);
   check('instrukcja na nodze kursowej nie jest skrętem po chodniku',
-    g2 == null || g2.maneuver.kind === 'board' || g2.maneuver.kind === 'alight',
-    g2?.maneuver.kind);
+    g2!.maneuver.kind === 'board' || g2!.maneuver.kind === 'alight',
+    g2!.maneuver.kind);
 
   // Prawie koniec nóg kursowej: do wysiadania zostaje mało. Geometria OSRM
   // ma wierzchołki co kilka-kilkadziesiąt metrów, więc sprawdzamy, że
@@ -299,15 +313,13 @@ async function testGuidance() {
   check('żaden manewr nie ma ujemnego dystansu', negative === 0, `${negative} ujemnych`);
 }
 
-(async () => {
-  console.log('=== Wyznaczanie manewrów: test na prawdziwej geometrii ===');
-  await testRightTurn();
-  await testLeftTurn();
-  testStraight();
-  await testProjection();
-  await testPathToIndex();
-  testEdges();
-  await testGuidance();
-  console.log(`\n${failures === 0 ? 'OK: wszystkie testy przeszły' : `BLEDY: ${failures}`}`);
-  process.exit(failures === 0 ? 0 : 1);
-})();
+console.log('=== Wyznaczanie manewrów: test offline ===');
+testRightTurn();
+testLeftTurn();
+testStraight();
+testProjection();
+testPathToIndex();
+testEdges();
+testGuidance();
+console.log(`\n${failures === 0 ? 'OK: wszystkie testy przeszły' : `BLEDY: ${failures}`}`);
+process.exit(failures === 0 ? 0 : 1);

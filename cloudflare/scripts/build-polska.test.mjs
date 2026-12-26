@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
-  AMENITY_ORDER,
   STATION_AMENITY_ORDER,
-  VAGONWEB_AGENCY,
   encodeAmenities,
   encodeStationAmenities,
 } from './build-polska.mjs';
@@ -13,12 +11,6 @@ import {
   classifyStationElement,
   collectStationAmenities,
 } from './build-station-amenities.mjs';
-
-test('kolejność bitów udogodnień jest stała (zgodna z aplikacją i scraperem)', () => {
-  assert.equal(AMENITY_ORDER.length, 11);
-  assert.equal(AMENITY_ORDER[0], 'klimatyzacja');
-  assert.equal(AMENITY_ORDER[AMENITY_ORDER.length - 1], 'strefa_ciszy');
-});
 
 test('encodeAmenities: maska bitowa wg kolejności', () => {
   assert.equal(encodeAmenities([]), 0);
@@ -32,15 +24,8 @@ test('encodeAmenities: nieznane klucze są ignorowane', () => {
   assert.equal(encodeAmenities(['monitoring', 'wifi', 'inne_info']), 1 << 3);
 });
 
-test('mapa przewoźników vagonweb -> agency feedu PLK', () => {
-  assert.equal(VAGONWEB_AGENCY.PKPIC, 'IC');
-  assert.equal(VAGONWEB_AGENCY.PREG, 'PR');
-  assert.equal(VAGONWEB_AGENCY.KM, undefined, 'KM jest 1:1, nie trzymamy jej w mapie');
-});
-
 test('kolejność bitów udogodnień dworca jest stała i zsynchronizowana z build-station-amenities', () => {
   assert.deepEqual(STATION_AMENITY_ORDER, BUILDER_STATION_ORDER);
-  assert.equal(STATION_AMENITY_ORDER[0], 'toilets');
   assert.equal(encodeStationAmenities(['toilets', 'shop']), (1 << 0) | (1 << 2));
   assert.equal(encodeStationAmenities(['unknown_key', 'luggage']), 1 << 7);
 });

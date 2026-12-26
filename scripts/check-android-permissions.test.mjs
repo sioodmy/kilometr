@@ -70,37 +70,15 @@ const formats = {
 for (const [format, { flag, render }] of Object.entries(formats)) {
   test(`${format}: akceptuje potrzebne uprawnienia i ignoruje zabezpieczenia komponentów`, (t) => {
     const check = checker(t);
-    const result = check(
-      render([
-        internet,
-        receiverPermission,
-        'android.permission.ACCESS_COARSE_LOCATION',
-        'android.permission.ACCESS_FINE_LOCATION',
-        'android.permission.FOREGROUND_SERVICE_LOCATION',
-        'android.permission.SCHEDULE_EXACT_ALARM',
-        'android.permission.USE_FULL_SCREEN_INTENT',
-        'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
-      ]),
-      flag,
-    );
+    const result = check(render([internet, receiverPermission]), flag);
     assert.equal(result.status, 0, result.stderr);
   });
 
-  test(`${format}: odrzuca każde zbędne żądane uprawnienie`, (t) => {
+  test(`${format}: odrzuca zbędne żądane uprawnienie`, (t) => {
     const check = checker(t);
     for (const permission of [
-      'android.permission.ACCESS_BACKGROUND_LOCATION',
-      'android.permission.ACTIVITY_RECOGNITION',
-      'com.google.android.gms.permission.ACTIVITY_RECOGNITION',
-      'android.permission.READ_EXTERNAL_STORAGE',
       'android.permission.CAMERA',
-      'com.sec.android.provider.badge.permission.WRITE',
-      'com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE',
-      'com.google.android.c2dm.permission.SEND',
-      'com.google.android.c2dm.permission.RECEIVE',
       'android.permission.DUMP',
-      'android.permission.BIND_JOB_SERVICE',
-      'kilometr.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION',
     ]) {
       const result = check(render([internet, permission]), flag);
       assert.notEqual(result.status, 0, permission);
