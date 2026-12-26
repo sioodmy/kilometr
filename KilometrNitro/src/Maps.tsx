@@ -249,7 +249,12 @@ export function preloadLiveMap(city: CityId, width: number, height: number) {
     const map = new TransitMap();
     entry.map = map;
     map.onMessage = (raw) => {
-      const message = JSON.parse(raw) as LiveMapOutMessage;
+      let message: LiveMapOutMessage;
+      try {
+        message = JSON.parse(raw) as LiveMapOutMessage;
+      } catch {
+        return;
+      }
       if (message.t === 'ready') entry.ready = true;
       if (message.t === 'rendered') entry.rendered = true;
       if (message.t === 'tiles') entry.tilesAvailable = message.ok;
@@ -1207,18 +1212,16 @@ export function LiveMap() {
             })} />
         )}
         {selected && (
-          <>
-            <LiveVehicleBoard key={selected.vehicleId} vehicle={selected} direction={boarded?.direction ?? matchedTrip?.trip_headsign}
-              nextStops={upcoming} now={now} onStop={selectStop} onClose={clearSelection}
-              size={boardSize} distance={vehicleDistance} cityId={city}
-              onTimetable={() => nav.push('Line', { routeId: matchedTrip?.route_id ?? '', line: selected.line,
-                vehicle: { mode: selected.type, tripId: national?.route.tripId ?? selected.matchedTripId,
-                  direction: boarded?.direction ?? matchedTrip?.trip_headsign } })}
-              onBoard={boarded ? () => {
-                setPendingBoardedOrigin({ origin: boarded, target: params?.returnTo ?? 'home', openDestination: !params?.returnTo });
-                nav.goBack();
-              } : undefined} />
-          </>
+          <LiveVehicleBoard key={selected.vehicleId} vehicle={selected} direction={boarded?.direction ?? matchedTrip?.trip_headsign}
+            nextStops={upcoming} now={now} onStop={selectStop} onClose={clearSelection}
+            size={boardSize} distance={vehicleDistance} cityId={city}
+            onTimetable={() => nav.push('Line', { routeId: matchedTrip?.route_id ?? '', line: selected.line,
+              vehicle: { mode: selected.type, tripId: national?.route.tripId ?? selected.matchedTripId,
+                direction: boarded?.direction ?? matchedTrip?.trip_headsign } })}
+            onBoard={boarded ? () => {
+              setPendingBoardedOrigin({ origin: boarded, target: params?.returnTo ?? 'home', openDestination: !params?.returnTo });
+              nav.goBack();
+            } : undefined} />
         )}
       </View>}
     </View>
@@ -1252,7 +1255,8 @@ export function Guide() {
   const [walkPath, setWalkPath] = useState<{ to: string; coords: Coord[] }>();
   const insets = useSafeAreaInsets();
   const { location, state } = useCurrentLocation(focused, true);
-  const route = useMemo(() => buildMapRoute(params.connection), [params.connection]);
+  const city = useActiveCityId();
+  const route = useMemo(() => buildMapRoute(connection), [connection]);
   const startingStop = route.legs[0]?.stops[0];
   const centerLat = startingStop?.lat;
   const centerLon = startingStop?.lon;
@@ -1319,7 +1323,7 @@ export function Guide() {
   const ride = target && riding ? rideNavigation(target, now, vehicles, location) : null;
   useEffect(() => {
     if (!ready || !target) return;
-    const colors = getLineColors(target.leg.line ?? '', target.leg.mode);
+    const colors = getLineColors(target.leg.line ?? '', target.leg.mode, city);
     map.evaluate(`window.__navRoute(${JSON.stringify({
       id: `${target.leg.id}:${target.phase}`, stop, riding,
       path: ride?.remainingPath ?? (walkPath?.to === stopKey ? walkPath.coords : []),
@@ -1336,7 +1340,7 @@ export function Guide() {
       vehicle: ride?.position,
       heading: ride?.heading ?? location?.heading,
     })});`);
-  }, [location, map, ready, ride, riding, stop, stopKey, target, walkPath]);
+  }, [city, location, map, ready, ride, riding, stop, stopKey, target, walkPath]);
 
   const stopName = formatStopTitle((target?.end ? target.leg.toStop : target?.leg.fromStop) ?? '');
   const title = arrived ? s.notification.arrivedTitle

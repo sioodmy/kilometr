@@ -129,6 +129,7 @@ export function LineTimetable() {
   }, [date, params]);
 
   const selected = patterns.find((pattern) => pattern.id === patternId);
+  const selectedIndex = patterns.findIndex((pattern) => pattern.id === patternId);
   const now = useTimetableClock(today);
   const segment = selected && params.leg ? findTripSegment(selected.stops, params.leg) : null;
   const firstIndex = selected ? firstPhysicalStopIndex(selected.stops) : -1;
@@ -149,8 +150,7 @@ export function LineTimetable() {
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <ScreenHeader title={t.title} back={navigation.goBack}>
         {patterns.length > 1 && <IconButton icon="swap-vert" label={t.reverseDirection} onPress={() => {
-          const index = patterns.findIndex((pattern) => pattern.id === patternId);
-          setPatternId(patterns[(index + 1) % patterns.length].id);
+          setPatternId(patterns[(selectedIndex + 1) % patterns.length].id);
         }} />}
       </ScreenHeader>
       <Page horizontal={14} gap={14} top={4}>
@@ -175,7 +175,7 @@ export function LineTimetable() {
           {selected && <View layout={{ gap: 7 }}>
             <Text fontSize={11.5} fontWeight="bold" color={scheme.onSurfaceVariant}>{t.direction.toUpperCase()}</Text>
             <Text fontSize={22} lineHeight={26} fontWeight="bold" numberOfLines={2} color={scheme.onSurface}>
-              {selected.headsign || t.variant(1)}
+              {selected.headsign || t.variant(selectedIndex + 1)}
             </Text>
             <View layout={{ flexDirection: 'row', alignItems: 'center', height: 12 }}>
               <View layout={{ width: 10, height: 10, borderWidth: 2 }} style={{ borderColor: railColor, cornerRadius: 5 }} />

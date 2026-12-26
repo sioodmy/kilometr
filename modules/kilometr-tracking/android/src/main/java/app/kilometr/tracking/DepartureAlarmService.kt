@@ -11,7 +11,6 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
-import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -26,7 +25,6 @@ class DepartureAlarmService : Service() {
     const val CHANNEL = "kilometr.alarm"
     private const val ID = 4202
     fun ensureChannel(context: Context, labels: JSONObject) {
-      if (Build.VERSION.SDK_INT < 26) return
       context.getSystemService(NotificationManager::class.java).createNotificationChannel(
         NotificationChannel(CHANNEL, labels.getString("channel"), NotificationManager.IMPORTANCE_HIGH).apply {
           description = labels.getString("channelDescription")
@@ -78,12 +76,10 @@ class DepartureAlarmService : Service() {
       .apply { acquire(125_000L) }
     val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
       .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
-    if (Build.VERSION.SDK_INT >= 26) {
-      focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-        .setAudioAttributes(attributes).setOnAudioFocusChangeListener { change ->
-          if (change == AudioManager.AUDIOFOCUS_LOSS) DepartureAlarmStore.cancel(this)
-        }.build().also { audio.requestAudioFocus(it) }
-    }
+    focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+      .setAudioAttributes(attributes).setOnAudioFocusChangeListener { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS) DepartureAlarmStore.cancel(this)
+      }.build().also { audio.requestAudioFocus(it) }
     try {
       player = MediaPlayer().apply {
         setAudioAttributes(attributes)
@@ -99,8 +95,7 @@ class DepartureAlarmService : Service() {
       player = null
     }
     val pattern = longArrayOf(0, 450, 250, 450, 1200)
-    if (Build.VERSION.SDK_INT >= 26) vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0), attributes)
-    else @Suppress("DEPRECATION") vibrator.vibrate(pattern, 0)
+    vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0), attributes)
     handler.removeCallbacks(timeout)
     handler.postDelayed(timeout, 120_000L)
     return START_NOT_STICKY
@@ -111,7 +106,7 @@ class DepartureAlarmService : Service() {
     player?.release()
     player = null
     vibrator.cancel()
-    if (Build.VERSION.SDK_INT >= 26) focus?.let { audio.abandonAudioFocusRequest(it) }
+    focus?.let { audio.abandonAudioFocusRequest(it) }
     if (wakeLock?.isHeld == true) wakeLock?.release()
     stopForeground(STOP_FOREGROUND_REMOVE)
     super.onDestroy()

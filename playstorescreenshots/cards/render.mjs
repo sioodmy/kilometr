@@ -75,24 +75,37 @@ async function launchBrowser() {
     },
   );
 
-  const wsUrl = await new Promise((resolvePromise, reject) => {
-    let stderr = '';
-    const timer = setTimeout(() => reject(new Error(`Chromium start timeout: ${stderr}`)), 15_000);
-    proc.stderr?.on('data', (chunk) => {
-      stderr += chunk.toString('utf8');
-      const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (match) {
+  try {
+    const wsUrl = await new Promise((resolvePromise, reject) => {
+      let stderr = '';
+      const timer = setTimeout(
+        () => reject(new Error(`Chromium start timeout: ${stderr}`)),
+        15_000,
+      );
+      proc.stderr?.on('data', (chunk) => {
+        stderr += chunk.toString('utf8');
+        const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (match) {
+          clearTimeout(timer);
+          resolvePromise(match[1]);
+        }
+      });
+      proc.once('exit', (code) => {
         clearTimeout(timer);
-        resolvePromise(match[1]);
-      }
+        reject(new Error(`Chromium exited (${code}): ${stderr}`));
+      });
     });
-    proc.once('exit', (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Chromium exited (${code}): ${stderr}`));
-    });
-  });
 
-  return { proc, wsUrl, userDataDir };
+    return { proc, wsUrl, userDataDir };
+  } catch (error) {
+    if (proc.exitCode === null && proc.signalCode === null) {
+      const exited = new Promise((resolvePromise) => proc.once('exit', resolvePromise));
+      proc.kill('SIGKILL');
+      await exited.catch(() => {});
+    }
+    await rm(userDataDir, { recursive: true, force: true }).catch(() => {});
+    throw error;
+  }
 }
 
 class CDP {
@@ -165,11 +178,14 @@ async function waitPageReady(cdp, sessionId, expectedImages) {
 
 async function main() {
   await mkdir(OUT, { recursive: true });
-  const srv = await startServer();
-  const { proc, wsUrl, userDataDir } = await launchBrowser();
-  const cdp = await CDP.connect(wsUrl);
+  let srv;
+  let browser;
+  let cdp;
 
   try {
+    srv = await startServer();
+    browser = await launchBrowser();
+    cdp = await CDP.connect(browser.wsUrl);
     const { targetId } = await cdp.send('Target.createTarget', {
       url: 'about:blank',
     });
@@ -281,12 +297,16 @@ async function main() {
     console.error('Render failed:', err);
     process.exitCode = 1;
   } finally {
-    cdp.close();
-    const exited = new Promise((r) => proc.once('exit', r));
-    proc.kill('SIGKILL');
-    await exited.catch(() => {});
-    srv.close();
-    await rm(userDataDir, { recursive: true, force: true }).catch(() => {});
+    cdp?.close();
+    if (browser && browser.proc.exitCode === null && browser.proc.signalCode === null) {
+      const exited = new Promise((r) => browser.proc.once('exit', r));
+      browser.proc.kill('SIGKILL');
+      await exited.catch(() => {});
+    }
+    srv?.close();
+    if (browser) {
+      await rm(browser.userDataDir, { recursive: true, force: true }).catch(() => {});
+    }
   }
 }
 

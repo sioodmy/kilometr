@@ -1148,8 +1148,8 @@ const TransitLegCard = memo(function TransitLegCard({
     const idx = stops.findIndex((stop) => stop.stopId === nearestStop.stopId);
     if (idx !== 0 && idx !== stops.length - 1) return false;
     const departSec = timeStringToSeconds(leg.departAt);
-    const minutesToDeparture = (departSec - nowSecOfDay() + 86400) % 86400;
-    return minutesToDeparture > 0 && minutesToDeparture <= 20;
+    const secToDeparture = (departSec - nowSecOfDay() + 86400) % 86400;
+    return secToDeparture > 0 && secToDeparture <= 20 * 60;
   }, [nearestStop, stops, leg.mode, leg.departAt]);
 
   const livePositionDetail = useMemo(() => {

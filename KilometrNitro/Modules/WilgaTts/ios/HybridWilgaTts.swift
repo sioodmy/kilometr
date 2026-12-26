@@ -265,6 +265,35 @@ final class HybridWilgaTts: HybridWilgaTtsSpec {
     return sess
   }
 
+  private static func sessionHasInput(_ session: OpaquePointer, _ name: String) -> Bool {
+    let ort = api()
+    var count = 0
+    if let status = ort.pointee.SessionGetInputCount(session, &count) {
+      ort.pointee.ReleaseStatus(status)
+      return false
+    }
+    var allocator: OpaquePointer?
+    if let status = ort.pointee.GetAllocatorWithDefaultOptions(&allocator) {
+      ort.pointee.ReleaseStatus(status)
+      return false
+    }
+    guard let alloc = allocator else { return false }
+    for index in 0..<count {
+      var rawName: UnsafeMutablePointer<CChar>?
+      if let status = ort.pointee.SessionGetInputName(session, index, alloc, &rawName) {
+        ort.pointee.ReleaseStatus(status)
+        continue
+      }
+      guard let raw = rawName else { continue }
+      let matches = String(cString: raw) == name
+      if let status = ort.pointee.AllocatorFree(alloc, UnsafeMutableRawPointer(raw)) {
+        ort.pointee.ReleaseStatus(status)
+      }
+      if matches { return true }
+    }
+    return false
+  }
+
   private static func runUtterance(session: OpaquePointer, ph: Phonemes, speed: Float) -> [Float] {
     let ort = api()
     var memInfo: OpaquePointer?
@@ -279,15 +308,17 @@ final class HybridWilgaTts: HybridWilgaTtsSpec {
     let intType = ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64
     let floatType = ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT
     let row = [Int64(1), Int64(ph.ids.count)]
-    let input: [(name: String, data: NSData, shape: [Int64], type: ONNXTensorElementDataType)] = [
+    var input: [(name: String, data: NSData, shape: [Int64], type: ONNXTensorElementDataType)] = [
       ("tokens", ownedBytes(ph.ids), row, intType),
       ("stress", ownedBytes(ph.stress), row, intType),
       ("voice", ownedBytes([voiceMartaId]), [1], intType),
       ("speed", ownedBytes([speed]), [1], floatType),
       ("pitch_shift", ownedBytes([Float(0)]), [1], floatType),
       ("pitch_range", ownedBytes([Float(1)]), [1], floatType),
-      ("express", ownedBytes([Float(0), Float(0)]), [1, 2], floatType),
     ]
+    if sessionHasInput(session, "express") {
+      input.append(("express", ownedBytes([Float(0), Float(0)]), [1, 2], floatType))
+    }
     var inVals: [OpaquePointer?] = []
     defer { inVals.forEach { ort.pointee.ReleaseValue($0) } }
     for item in input {

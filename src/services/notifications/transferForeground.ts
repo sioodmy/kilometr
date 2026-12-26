@@ -5,6 +5,7 @@ import { liveTracker } from '../liveTracker';
 import { getSettingsSync, profileWalkSpeedMps } from '../settings';
 import { distanceMeters } from '../../gtfs/geo';
 import { computeLegTimeline } from './tripProgress';
+import { clockFromMs } from './format';
 import {
   TransferRideEstimator,
   TransferRiskDecision,
@@ -71,11 +72,6 @@ function buildFallbackStops(
   ];
 }
 
-function clockFromMs(ms: number): string {
-  const date = new Date(ms);
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-}
-
 function departureMsOf(connection: Connection, fallbackMs: number): number {
   const timeline = computeLegTimeline(connection, new Date(fallbackMs));
   return timeline[0]?.departMs ?? fallbackMs;
@@ -131,6 +127,7 @@ export class ForegroundTransferProtection {
   private readonly plannedArrivalMs: number;
   private rides: Ride[] = [];
   private loaded = false;
+  private loadPromise: Promise<void> | null = null;
   private loadFailed = false;
   private rideIndex = 0;
   private estimator = new TransferRideEstimator();
@@ -163,7 +160,17 @@ export class ForegroundTransferProtection {
 
   private async load(): Promise<void> {
     if (this.loaded) return;
-    this.loaded = true;
+    if (this.loadPromise) return this.loadPromise;
+    this.loadPromise = this.runLoad();
+    try {
+      await this.loadPromise;
+      this.loaded = true;
+    } finally {
+      this.loadPromise = null;
+    }
+  }
+
+  private async runLoad(): Promise<void> {
     const timeline = computeLegTimeline(this.trip.connection, new Date(this.trip.startedAt));
     const transitLegs = this.trip.connection.legs
       .map((leg, legIndex) => ({ leg, legIndex }))

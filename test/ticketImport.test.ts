@@ -194,10 +194,10 @@ describe('Parser biletów PKP IC (realne PDF-y)', () => {
 });
 
 describe('Import biletu z walidacją i powrotem do połączenia', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     // czysty indeks biletów między testami
     const { saveIndex } = require('../src/services/ticketStorage');
-    void saveIndex([]);
+    await saveIndex([]);
   });
 
   it('dodaje bilet i znajduje go po powrocie z nowym id połączenia (2 przesiadki)', async () => {
@@ -288,9 +288,9 @@ describe('Retencja biletów', () => {
 });
 
 describe('Samodzielny import biletu z ekranu głównego', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     const { saveIndex } = require('../src/services/ticketStorage');
-    void saveIndex([]);
+    await saveIndex([]);
   });
 
   it('importuje bilet PKP IC bez wcześniejszej trasy, zwraca go na liście i pozwala usunąć', async () => {

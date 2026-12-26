@@ -325,13 +325,6 @@ const MZK_OPOLE_FEED_URL = 'https://www.mzkopole.pl/category/aktualnosci/feed/';
  */
 const ZTM_RZESZOW_FEED_URL = 'https://ztm.erzeszow.pl/feed/';
 
-/**
- * Komunikaty ZTM GZM. Lista to serwerowy HTML bez JSON-a i paginacji
- * (jeden ekran, ~35 kart). Karta: div.panel.panel-default > h2 z linkiem
- * /v2/news/i/{id}/, data „Ostatnia aktualizacja: DD.MM.RRRR [HH:MM]”
- * albo „Data obowiązywania od: DD.MM.RRRR”, lead p.list_lead.
- */
-
 /** RSS bywa wolny; po 12 s uznajemy pobieranie za nieudane, żeby ekran nie wisiał. */
 const NEWS_TIMEOUT_MS = 12000;
 
@@ -2003,11 +1996,13 @@ function extractLublinArticle(html: string): ArticleBlock[] {
   const center =
     html.split(/class="main-center-panel[^>]*>/i)[1]?.split(/main-right-panel/i)[0] ?? '';
   if (!center.trim()) return blocks;
-  const frag = center
-    .replace(/<ol class="breadcrumb"[\s\S]*?<\/ol>/gi, ' ')
-    .replace(/<h2 class="text-header"[\s\S]*?<\/h2>/i, ' ')
-    // Cięcie na main-right-panel zostawia niedomknięty tag na końcu.
-    .replace(/<[^>]*$/, ' ');
+  const frag = scrubArticleHtml(
+    center
+      .replace(/<ol class="breadcrumb"[\s\S]*?<\/ol>/gi, ' ')
+      .replace(/<h2 class="text-header"[\s\S]*?<\/h2>/i, ' ')
+      // Cięcie na main-right-panel zostawia niedomknięty tag na końcu.
+      .replace(/<[^>]*$/, ' '),
+  );
   // Bloki h/p/li zastępujemy znacznikami miejsca (kolejność dokumentu
   // zostaje), a z reszty zbieramy luźny tekst: redakcja ZDiTM czasem
   // wstawia akapit wprost do div, bez p, i regex bloków go nie widzi.
@@ -2748,20 +2743,24 @@ export async function loadNewsCache(cityId?: CityId | string): Promise<MpkNewsIt
   }
 }
 
-let pendingNewsPersistTimer: ReturnType<typeof setTimeout> | null = null;
+const pendingNewsPersistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 async function rememberNews(items: MpkNewsItem[], cityId: string): Promise<MpkNewsItem[]> {
   // 200 OK bez ani jednego sparsowanego komunikatu to zwykle zmiana layoutu
   // źródła, nie "brak newsów": pusta lista nie może nadpisać dobrego cache
   // (loadNewsCache i tak odrzuca pusty wpis, tu pojawia się zwrot starych).
   if (items.length === 0) return (await loadNewsCache(cityId)) ?? [];
-  if (pendingNewsPersistTimer !== null) clearTimeout(pendingNewsPersistTimer);
+  const prevTimer = pendingNewsPersistTimers.get(cityId);
+  if (prevTimer !== undefined) clearTimeout(prevTimer);
   const key = cityKey(KEY_NEWS_CACHE, cityId);
   const snapshot = items;
-  pendingNewsPersistTimer = setTimeout(() => {
-    pendingNewsPersistTimer = null;
-    void kvSet(key, JSON.stringify(snapshot));
-  }, 600);
+  pendingNewsPersistTimers.set(
+    cityId,
+    setTimeout(() => {
+      pendingNewsPersistTimers.delete(cityId);
+      void kvSet(key, JSON.stringify(snapshot));
+    }, 600),
+  );
   if (activeCityId() === cityId) {
     cachedNewsItems = items;
     cachedNewsCity = cityId;

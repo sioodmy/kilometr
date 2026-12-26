@@ -27,6 +27,7 @@ import com.margelo.nitroui.runtime.NitroActivityInitializer
 import java.io.ByteArrayOutputStream
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
+import java.util.concurrent.CopyOnWriteArraySet
 
 internal fun dispatchHaptic(view: View?, style: String) {
   if (view == null || style.isEmpty() || style == "none") return
@@ -82,7 +83,7 @@ internal fun dispatchHaptic(view: View?, style: String) {
 
 object SystemPreferencesInitializer : NitroActivityInitializer, Application.ActivityLifecycleCallbacks {
   private val handler = Handler(Looper.getMainLooper())
-  private val listeners = mutableSetOf<Callback<(String) -> Unit>>()
+  private val listeners = CopyOnWriteArraySet<Callback<(String) -> Unit>>()
   private var initialized = false
   internal lateinit var context: Context
     private set

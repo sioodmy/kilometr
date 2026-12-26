@@ -46,7 +46,7 @@ import { Action, Page, Pressable } from './layout';
 import { initializeLocale, useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute, type Routes } from './navigation';
 import { CityPicker, OnboardingPermissions, Welcome } from './Onboarding';
-import { ConnectionDetails, Connections, Planner, PlannerSearch, SavedTrips } from './Planner';
+import { ConnectionDetails, Connections, Planner } from './Planner';
 import { Timetable } from './Offline';
 import { TransferAlert, TransferProtection } from './TransferProtection';
 import { Departures, Lines, LineTimetable } from './Timetables';
@@ -492,7 +492,6 @@ export function App() {
         })} />
         <Stack.Screen name="OnboardingPermissions" component={OnboardingPermissions} options={{ headerShown: false }} />
         <Stack.Screen name="Planner" component={Planner} options={{ headerShown: false }} />
-        <Stack.Screen name="PlannerSearch" component={PlannerSearch} options={{ headerShown: false, presentation: 'modal' }} />
         <Stack.Screen name="Connections" component={Connections} options={({ route }) => ({
           headerShown: false, sharedElementId: route.params.sharedHeaderId,
         })} />
@@ -505,7 +504,6 @@ export function App() {
         <Stack.Screen name="RailTicket" component={RailTicket} options={{ headerShown: false }} />
         <Stack.Screen name="TicketJourney" component={RailTicketJourney} options={{ headerShown: false }} />
         <Stack.Screen name="Timetable" component={Timetable} options={{ headerShown: false }} />
-        <Stack.Screen name="SavedTrips" component={SavedTrips} options={{ headerShown: false }} />
         <Stack.Screen name="Places" component={Places} options={{
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.9], sheetGrabberVisible: true, sheetCornerRadius: 28,
         }} />

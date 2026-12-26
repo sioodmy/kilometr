@@ -213,7 +213,7 @@ function resolveConnectionDayShift(connection: Connection): number {
     const match = connection.serviceDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (match) {
       const today = warsawNow();
-      const tMatch = today.dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const tMatch = today.isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
       if (tMatch) {
         const targetUtc = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
         const todayUtc = Date.UTC(Number(tMatch[1]), Number(tMatch[2]) - 1, Number(tMatch[3]));
