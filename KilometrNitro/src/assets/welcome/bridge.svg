@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="500" height="105" viewBox="0 0 500 105">
+<g transform="matrix(1 -.1 0 1 0 50)">
+<path fill="#203737" d="M0 0H100V55H0Z"/>
+<path fill="#0b181a" d="M0 8L38 47H0ZM14 8H86L50 44ZM62 47L100 8V47Z"/>
+<path d="M0 2H100" stroke="#3d6864" stroke-width="2"/>
+</g>
+<g transform="matrix(1 -.1 0 1 100 40)">
+<path fill="#203737" d="M0 0H100V55H0Z"/>
+<path fill="#0b181a" d="M0 8L38 47H0ZM14 8H86L50 44ZM62 47L100 8V47Z"/>
+<path d="M0 2H100" stroke="#3d6864" stroke-width="2"/>
+</g>
+<g transform="matrix(1 -.1 0 1 200 30)">
+<path fill="#203737" d="M0 0H100V55H0Z"/>
+<path fill="#0b181a" d="M0 8L38 47H0ZM14 8H86L50 44ZM62 47L100 8V47Z"/>
+<path d="M0 2H100" stroke="#3d6864" stroke-width="2"/>
+</g>
+<g transform="matrix(1 -.1 0 1 300 20)">
+<path fill="#203737" d="M0 0H100V55H0Z"/>
+<path fill="#0b181a" d="M0 8L38 47H0ZM14 8H86L50 44ZM62 47L100 8V47Z"/>
+<path d="M0 2H100" stroke="#3d6864" stroke-width="2"/>
+</g>
+<g transform="matrix(1 -.1 0 1 400 10)">
+<path fill="#203737" d="M0 0H100V55H0Z"/>
+<path fill="#0b181a" d="M0 8L38 47H0ZM14 8H86L50 44ZM62 47L100 8V47Z"/>
+<path d="M0 2H100" stroke="#3d6864" stroke-width="2"/>
+</g>
+</svg>

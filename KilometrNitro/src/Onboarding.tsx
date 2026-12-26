@@ -16,7 +16,8 @@ import { AppState, Linking, Platform } from './platform/runtime';
 import { useFocusEffect } from './platform/focus';
 import { Icon, type IconName } from './icons';
 import { CityTimetableDownload } from './CityTimetableDownload';
-import { haptic, KineticRail, StepSegment, useEntrance, useSpringPop, WelcomeLogo, WelcomeNetwork } from './Motion';
+import { haptic, KineticRail, StepSegment, useEntrance, useSpringPop, WelcomeLogo } from './Motion';
+import { WelcomeTrain } from './WelcomeTrain';
 import routeArrow from './assets/route-arrow.svg';
 
 function useScreenHeight() {
@@ -127,14 +128,14 @@ export function Welcome() {
       {compact ? (
         <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
           <ScrollViewContent layout={{ gap: 16, paddingTop: 8, paddingBottom: 12 }}>
-            <WelcomeNetwork height={heroHeight} />
+            <WelcomeTrain height={heroHeight} />
             {copyBlock}
           </ScrollViewContent>
         </ScrollView>
       ) : (
         <View layout={{ flex: 1, justifyContent: 'space-between' }}>
           <View layout={{ flex: 1, justifyContent: 'center' }}>
-            <WelcomeNetwork height={heroHeight} />
+            <WelcomeTrain height={heroHeight} />
           </View>
           {copyBlock}
         </View>
