@@ -699,6 +699,7 @@ export function mapJourneysToConnections(
   ctx: MapCtx,
   store: LocalGtfsStore = gtfsStore,
   skipPointlessCheck = false,
+  finalize = true,
 ): Connection[] {
   const connections: Connection[] = [];
 
@@ -847,6 +848,7 @@ export function mapJourneysToConnections(
     });
   }
 
+  if (!finalize) return connections;
   for (const connection of connections) {
     connection.id = stableConnectionId(connection);
   }
@@ -1590,16 +1592,21 @@ export async function planConnections(
   // Horyzont wypychania: tramwaje jeżdżą często (3 h), kolej rzadko (6 h,
   // pierwszy pociąg do celu bywa poza standardowym zapasem).
   const horizonSec = options.searchAheadSec ?? 10800;
-  // Jeśli pełny horyzont nie leży w cache, ale 1-godzinny wycinek z rozgrzewki już jest,
-  // liczymy najpierw pierwszą godzinę bez czekania na SQLite i kompilację 3h wycinka.
+  // Jeśli pełny horyzont nie leży w cache, ale 1-godzinny wycinek z rozgrzewki już jest
+  // (albo mamy onProgress w mieście), liczymy najpierw pierwszą godzinę bez czekania na
+  // pełny 3h odczyt SQLite i kompilację.
   const fullCached = !arrivalMode ? tryBuildCachedSearchSlices(rawTarget, store, horizonSec) : null;
   const warmOneHour =
     !arrivalMode && !fullCached && horizonSec > 3600
       ? tryBuildCachedSearchSlices(rawTarget, store, 3600)
       : null;
-  let loadedHorizonSec = fullCached || !warmOneHour ? horizonSec : 3600;
+  const splitFirstHour =
+    !arrivalMode && !fullCached && horizonSec > 3600 && (Boolean(warmOneHour) || (Boolean(options.onProgress) && store !== polskaStore));
+  let loadedHorizonSec = splitFirstHour ? 3600 : horizonSec;
   const slices =
-    fullCached ?? warmOneHour ?? (await buildSearchSlices(rawTarget, arrivalMode, store, horizonSec));
+    fullCached ??
+    warmOneHour ??
+    (await buildSearchSlices(rawTarget, arrivalMode, store, loadedHorizonSec));
   let { departureSec, dayOffsetSec, searchStartSec, searchIndex, patternOffsets } = slices;
   const dayShift = Math.round(dayOffsetSec / 86400);
   const targetWarsaw = dayShift === 0 ? nowWarsaw : shiftWarsawDate(nowWarsaw, dayShift);
@@ -1669,33 +1676,22 @@ export async function planConnections(
   let tripDelays = snapshot.delays;
   let uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map(id => [id, 120]));
   const rawJourneys: RawJourney[] = [];
-  // Dzielimy długie horyzonty na okna godzinne, żeby bezstratny early-exit po
-  // pierwszym oknie pomijał 2..3 h rozkładu w 90%+ dziennych zapytań.
+  // Jedno okno 1h daje w Ruście ~8 ms (szybciej niż podwójny split [0,900]+[900,2700]
+  // i re-render), a przy pełnym cache bez onProgress liczymy cały horyzont jednym przebiegiem.
   const timeWindows: [number, number][] = arrivalMode
     ? [[0, 3600]]
     : (() => {
         const total = Math.max(0, horizonSec);
         if (total <= 3600) {
-          if (options.onProgress && total > 900) {
-            return [
-              [0, 900],
-              [900, total - 900],
-            ];
-          }
           return [[0, total]];
         }
-        const windows: [number, number][] = [];
-        if (options.onProgress) {
-          windows.push([0, 900], [900, 2700]);
-        } else {
-          windows.push([0, 3600]);
+        if (fullCached && !options.onProgress) {
+          return [[0, total]];
         }
-        if (total > 7200) {
-          windows.push([3600, 3600], [7200, total - 7200]);
-        } else {
-          windows.push([3600, total - 3600]);
-        }
-        return windows;
+        return [
+          [0, 3600],
+          [3600, total - 3600],
+        ];
       })();
 
   // Siatka bezpieczeństwa: gdyby klasyfikacja na poziomie segmentu rozjechała
@@ -1755,19 +1751,48 @@ export async function planConnections(
 
   for (let wi = 0; wi < timeWindows.length; wi++) {
     const [offsetSec, windowSec] = timeWindows[wi];
-    // Dociągamy pełny wycinek dopiero wtedy, gdy pierwsze 60 min nie wystarczyło.
+    // Dociągamy tylko brakujący ogon horyzontu (bez ponownego czytania i kompilacji
+    // pierwszej godziny z SQLite). Przy przekroczeniu północy wracamy do pełnego wycinka.
     if (!arrivalMode && offsetSec + windowSec > loadedHorizonSec) {
-      const fullSlices = await buildSearchSlices(rawTarget, false, store, horizonSec);
-      departureSec = fullSlices.departureSec;
-      dayOffsetSec = fullSlices.dayOffsetSec;
-      searchStartSec = fullSlices.searchStartSec;
-      searchIndex = fullSlices.searchIndex;
-      patternOffsets = fullSlices.patternOffsets;
+      const tailHorizon = Math.max(0, horizonSec - loadedHorizonSec);
+      const tailSlices =
+        tailHorizon > 0
+          ? await buildSearchSlices(rawTarget + loadedHorizonSec, false, store, tailHorizon)
+          : null;
+      const usedTail = Boolean(tailSlices && tailSlices.dayOffsetSec === dayOffsetSec);
+      if (usedTail && tailSlices) {
+        searchIndex = tailSlices.searchIndex;
+        patternOffsets = tailSlices.patternOffsets;
+      } else {
+        const fullSlices = await buildSearchSlices(rawTarget, false, store, horizonSec);
+        departureSec = fullSlices.departureSec;
+        dayOffsetSec = fullSlices.dayOffsetSec;
+        searchStartSec = fullSlices.searchStartSec;
+        searchIndex = fullSlices.searchIndex;
+        patternOffsets = fullSlices.patternOffsets;
+      }
       loadedHorizonSec = horizonSec;
       if (dayOffsetSec === 0 && !store.cityId) {
-        snapshot = liveTracker.getRoutingSnapshot(searchIndex, patternOffsets);
-        tripDelays = snapshot.delays;
-        uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map((id) => [id, 120]));
+        const nextSnap = liveTracker.getRoutingSnapshot(searchIndex, patternOffsets);
+        if (usedTail) {
+          // Zachowujemy opóźnienia i pewność z pierwszego okna (10:00..11:00), żeby
+          // końcowe mapowanie podróży sprzed granicy ogona nie traciło flag live.
+          const mergedDelays = new Map(tripDelays);
+          for (const [k, v] of nextSnap.delays) mergedDelays.set(k, v);
+          const mergedConfidence = new Map(mapCtx.confidence);
+          for (const [k, v] of nextSnap.confidence) mergedConfidence.set(k, v);
+          const mergedBuffers = new Map(snapshot.transferBuffers);
+          for (const [k, v] of nextSnap.transferBuffers) mergedBuffers.set(k, v);
+          const mergedPenalty = new Map(uncertaintyPenalty);
+          for (const id of nextSnap.transferBuffers.keys()) mergedPenalty.set(id, 120);
+          snapshot = { delays: mergedDelays, confidence: mergedConfidence, transferBuffers: mergedBuffers };
+          tripDelays = mergedDelays;
+          uncertaintyPenalty = mergedPenalty;
+        } else {
+          snapshot = nextSnap;
+          tripDelays = snapshot.delays;
+          uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map((id) => [id, 120]));
+        }
         mapCtx.tripDelays = tripDelays;
         mapCtx.confidence = snapshot.confidence;
         costOpts.uncertaintyPenalty = uncertaintyPenalty;
@@ -1845,8 +1870,8 @@ export async function planConnections(
   // (osobno na okno dublowałyby się te same kursy).
   const filtered = finalSelected ?? select(rawJourneys);
 
-  // 4. Map into Connection model
-  const connections = mapJourneysToConnections(filtered, options, mapCtx, store);
+  // 4. Map into Connection model (bez duplikowania stableConnectionId/deduplicateConnections przed końcowym sortowaniem)
+  const connections = mapJourneysToConnections(filtered, options, mapCtx, store, false, false);
 
   // Opcja "na piechotę" dla bliskich celów (jak w Jakdojade) - jeśli prosto
   // jest w zasięgu spaceru z ustawień, dokładamy ją do listy.

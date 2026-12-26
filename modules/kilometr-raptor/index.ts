@@ -185,6 +185,10 @@ function readStatus(bytes: Uint8Array | null): number {
   return view.getInt32(0, true);
 }
 
+export function isRaptorNetworkLoaded(netId: number): boolean {
+  return nativeLoadedNetIds.has(netId) || wasmLoadedNetIds.has(netId);
+}
+
 async function ensureNativeNetworkAsync(
   nativeMod: NativeKilometrRaptorModule,
   netId: number,
@@ -199,10 +203,9 @@ async function ensureNativeNetworkAsync(
 
   const task = (async () => {
     try {
-      if (!forceReload && (await nativeMod.hasNetwork(netId))) {
-        nativeLoadedNetIds.add(netId);
-        return true;
-      }
+      // ID sieci jest przydzielane monotonicznie w JS; pierwszy load nie wymaga
+      // dodatkowego round-tripu hasNetwork przez mostek (retry na STATUS_NET_MISSING
+      // pokrywa ewentualny restart natywnego modułu).
       const packed = getPackedNet();
       const ok = await nativeMod.loadNetwork(netId, packed);
       if (ok) {
