@@ -9,6 +9,7 @@ import { getUiYieldBudgetMs, yieldToUiFrame } from './yieldFrame';
 export type TransitKind = 'tram' | 'bus' | 'train' | 'cable' | 'trolleybus' | 'subway';
 
 const NET_MAGIC = 0x52415031;
+const NET_EXT_MAGIC = 0x45585431; // "EXT1": stop_lat_e5, stop_lon_e5, pat_route
 
 let nextNetId = 1;
 
@@ -77,6 +78,9 @@ function kindToCode(kind: TransitKind): number {
 interface RaptorBase {
   stopIds: string[];
   stopIndex: Map<string, number>;
+  /** Współrzędne przystanków w 1e-5 stopnia (do przycinania A*-RAPTOR w Rust). */
+  stopLatE5: number[];
+  stopLonE5: number[];
   /** 1 = wirtualny punkt taryfowy (strefa), pomijany w kompilacji wzorców. */
   fareBoundary: Uint8Array;
   /** Przystanki objęte tablicami przejść (dopisane później ich nie mają). */
@@ -94,6 +98,8 @@ interface RaptorBase {
 interface CompiledPattern {
   id: string;
   routeId: string;
+  /** Numeryczny klucz linii (spójny dla wariantów tej samej linii, chroni przed reboardingiem). */
+  routeKey: number;
   kind: TransitKind;
   n: number;
   stops: Int32Array;
@@ -124,14 +130,19 @@ function* buildBaseSteps(store: LocalGtfsStore): Generator<void, RaptorBase, voi
   const stopIds = Array.from(store.stops.keys());
   const stopIndex = new Map<string, number>();
   const n = stopIds.length;
+  const stopLatE5 = new Array<number>(n);
+  const stopLonE5 = new Array<number>(n);
   const fareBoundary = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const id = stopIds[i];
+    const stop = store.stops.get(id);
     stopIndex.set(id, i);
-    if (isFareBoundary(store.stops.get(id)?.stop_name ?? '')) {
+    stopLatE5[i] = stop && Number.isFinite(stop.stop_lat) ? Math.round(stop.stop_lat * 1e5) : 0;
+    stopLonE5[i] = stop && Number.isFinite(stop.stop_lon) ? Math.round(stop.stop_lon * 1e5) : 0;
+    if (isFareBoundary(stop?.stop_name ?? '')) {
       fareBoundary[i] = 1;
     }
-    if ((i & 511) === 511) yield;
+    if ((i & 1023) === 1023) yield;
   }
   const fpStart = new Int32Array(n + 1);
   let total = 0;
@@ -141,7 +152,7 @@ function* buildBaseSteps(store: LocalGtfsStore): Generator<void, RaptorBase, voi
     if (list) {
       for (const fp of list) if (stopIndex.has(fp.to_stop_id)) total++;
     }
-    if ((i & 255) === 255) yield;
+    if ((i & 1023) === 1023) yield;
   }
   fpStart[n] = total;
   const fpTo = new Int32Array(total);
@@ -159,11 +170,13 @@ function* buildBaseSteps(store: LocalGtfsStore): Generator<void, RaptorBase, voi
       fpFixedSec[w] = fp.fixed ? Math.max(1, Math.round(fp.duration_sec)) : 0;
       w++;
     }
-    if ((i & 255) === 255) yield;
+    if ((i & 1023) === 1023) yield;
   }
   return {
     stopIds,
     stopIndex,
+    stopLatE5,
+    stopLonE5,
     fareBoundary,
     fpCount: n,
     fpStart,
@@ -217,6 +230,8 @@ function stopIdx(base: RaptorBase, id: string): number {
   if (i === undefined) {
     i = base.stopIds.length;
     base.stopIds.push(id);
+    base.stopLatE5.push(0);
+    base.stopLonE5.push(0);
     base.stopIndex.set(id, i);
   }
   return i;
@@ -274,6 +289,8 @@ function* compileSteps(
   const fareBoundary = base.fareBoundary;
   const fbLen = fareBoundary.length;
   const patterns: CompiledPattern[] = [];
+  const routeKeyMap = new Map<string, number>();
+  let nextRouteKey = 1;
   let patternIdx = 0;
   for (const [pid, pat] of idx.patterns) {
     const seq: string[] = pat.stopSequence;
@@ -306,6 +323,13 @@ function* compileSteps(
     const offset = offsets?.get(pid) ?? defaultOffset;
     const route = store.routes.get(pat.routeId);
     const kind = classifyTransitMode(route?.route_type, route?.route_short_name);
+    const shortNorm = (route?.route_short_name ?? '').trim().toUpperCase();
+    const rkLabel = shortNorm ? `${kind}:${shortNorm}` : pat.routeId;
+    let routeKey = routeKeyMap.get(rkLabel);
+    if (routeKey === undefined) {
+      routeKey = nextRouteKey++;
+      routeKeyMap.set(rkLabel, routeKey);
+    }
 
     const firstPos = positions === null ? 0 : positions[0];
     const rows: TripRef[] = [];
@@ -322,7 +346,7 @@ function* compileSteps(
       if (firstDep < prevFirstDep) alreadySorted = false;
       prevFirstDep = firstDep;
       rows.push({ id: trip.trip_id, times, firstDep });
-      if ((tripIdx & 63) === 63) yield;
+      if ((tripIdx & 255) === 255) yield;
     }
     if (rows.length === 0) continue;
     if (!alreadySorted) rows.sort((a, b) => a.firstDep - b.firstDep);
@@ -342,7 +366,7 @@ function* compileSteps(
         }
       }
       if (!placed) groups.push([row]);
-      if ((rowIdx & 127) === 127) yield;
+      if ((rowIdx & 255) === 255) yield;
     }
 
     for (let gi = 0; gi < groups.length; gi++) {
@@ -377,6 +401,7 @@ function* compileSteps(
       patterns.push({
         id: gi === 0 ? pid : `${pid}#${gi}`,
         routeId: pat.routeId,
+        routeKey,
         kind,
         n,
         stops,
@@ -386,9 +411,8 @@ function* compileSteps(
         arr,
         offset,
       });
-      if ((gi & 3) === 3) yield;
     }
-    if ((patternIdx++ & 3) === 3) yield;
+    if ((patternIdx++ & 31) === 31) yield;
   }
 
   const spCount = base.stopIds.length;
@@ -412,7 +436,7 @@ function* compileSteps(
       const tids = p.tripIds;
       for (let j = 0; j < tids.length; j++) tripLoc.set(tids[j], [pi, j]);
     }
-    if ((pi & 15) === 15) yield;
+    if ((pi & 63) === 63) yield;
   }
 
   const id = nextNetId++;
@@ -462,6 +486,7 @@ export function packRaptorNet(net: RaptorNet): Uint8Array {
   if (net.packed) return net.packed;
 
   const { base, patterns, spCount, spStart, spPat, spPos } = net;
+  const nStops = base.stopIds.length;
   const fpCount = base.fpCount;
   const fpEdges = base.fpTo.length;
   const spEdges = spPat.length;
@@ -477,13 +502,15 @@ export function packRaptorNet(net: RaptorNet): Uint8Array {
     const p = patterns[i];
     words += 3 + p.n + p.dep.length + p.arr.length;
   }
+  // Trailing blok EXT1: magic + stopLatE5[nStops] + stopLonE5[nStops] + patRoute[nPat]
+  words += 1 + nStops * 2 + patterns.length;
 
   const buf = new ArrayBuffer(words * 4);
   const i32 = new Int32Array(buf);
   let w = 0;
 
   i32[w++] = NET_MAGIC;
-  i32[w++] = base.stopIds.length;
+  i32[w++] = nStops;
   i32[w++] = fpCount;
   i32[w++] = fpEdges;
   i32[w++] = patterns.length;
@@ -519,6 +546,11 @@ export function packRaptorNet(net: RaptorNet): Uint8Array {
     w += p.arr.length;
   }
 
+  i32[w++] = NET_EXT_MAGIC;
+  for (let i = 0; i < nStops; i++) i32[w++] = base.stopLatE5[i] ?? 0;
+  for (let i = 0; i < nStops; i++) i32[w++] = base.stopLonE5[i] ?? 0;
+  for (let i = 0; i < patterns.length; i++) i32[w++] = patterns[i].routeKey;
+
   const packed = new Uint8Array(buf);
   net.packed = packed;
   return packed;
@@ -532,6 +564,7 @@ export async function packRaptorNetAsync(net: RaptorNet): Promise<Uint8Array> {
   if (net.packed) return net.packed;
 
   const { base, patterns, spCount, spStart, spPat, spPos } = net;
+  const nStops = base.stopIds.length;
   const fpCount = base.fpCount;
   const fpEdges = base.fpTo.length;
   const spEdges = spPat.length;
@@ -547,13 +580,14 @@ export async function packRaptorNetAsync(net: RaptorNet): Promise<Uint8Array> {
     const p = patterns[i];
     words += 3 + p.n + p.dep.length + p.arr.length;
   }
+  words += 1 + nStops * 2 + patterns.length;
 
   const buf = new ArrayBuffer(words * 4);
   const i32 = new Int32Array(buf);
   let w = 0;
 
   i32[w++] = NET_MAGIC;
-  i32[w++] = base.stopIds.length;
+  i32[w++] = nStops;
   i32[w++] = fpCount;
   i32[w++] = fpEdges;
   i32[w++] = patterns.length;
@@ -588,11 +622,16 @@ export async function packRaptorNetAsync(net: RaptorNet): Promise<Uint8Array> {
     w += p.dep.length;
     i32.set(p.arr, w);
     w += p.arr.length;
-    if ((i & 63) === 63 && performance.now() - sliceStart >= getUiYieldBudgetMs()) {
+    if ((i & 127) === 127 && performance.now() - sliceStart >= getUiYieldBudgetMs()) {
       await yieldToUiFrame();
       sliceStart = performance.now();
     }
   }
+
+  i32[w++] = NET_EXT_MAGIC;
+  for (let i = 0; i < nStops; i++) i32[w++] = base.stopLatE5[i] ?? 0;
+  for (let i = 0; i < nStops; i++) i32[w++] = base.stopLonE5[i] ?? 0;
+  for (let i = 0; i < patterns.length; i++) i32[w++] = patterns[i].routeKey;
 
   const packed = new Uint8Array(buf);
   net.packed = packed;

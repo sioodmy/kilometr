@@ -159,6 +159,23 @@ export function isPointlessShortRide(rj: RawJourney): boolean {
     }
     if (totalWalkM >= 250) return true;
   }
+  // Odrzuć oczywiste dzielenie tej samej linii przez 1-przystankowy podjazd do pętli.
+  for (let i = 1; i < transitSegs.length; i++) {
+    const prev = transitSegs[i - 1];
+    const cur = transitSegs[i];
+    if (
+      prev.mode === cur.mode &&
+      prev.line &&
+      cur.line &&
+      prev.line === cur.line &&
+      prev.mode !== 'train' &&
+      prev.mode !== 'subway' &&
+      prev.mode !== 'cable' &&
+      (prev.stopsCount <= 1 || cur.stopsCount <= 1)
+    ) {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -531,31 +548,118 @@ export interface SelectOptions {
   uncertaintyPenalty?: ReadonlyMap<string, number>;
 }
 
+export function walkPenaltySec(walkSec: number, walkReluctance: number, isTransfer: boolean): number {
+  if (walkSec <= 0) return 0;
+  const extra = Math.max(0, walkReluctance - 1);
+  const base = extra * walkSec;
+  if (isTransfer) {
+    const excess1 = Math.max(0, walkSec - 180);
+    const excess2 = Math.max(0, walkSec - 360);
+    return base + excess1 * 1.15 + excess2 * 1.15;
+  }
+  if (extra <= 0.001) return 0;
+  return base + Math.max(0, walkSec - 420) * 0.55;
+}
+
+export function transferComfortPenaltySec(
+  slackSec: number,
+  walkSec: number,
+  fromMode: string | undefined,
+  toMode: string | undefined,
+): number {
+  let pen = walkSec > 0 ? 22 : 0;
+  const comfortableMin =
+    toMode === 'train'
+      ? 300
+      : fromMode === 'train' || fromMode === 'subway' || toMode === 'subway'
+        ? 180
+        : 150;
+  if (slackSec < comfortableMin) {
+    pen += (comfortableMin - slackSec) * 1.15;
+  } else if (slackSec > 480) {
+    pen += Math.min(1200, slackSec - 480) * 0.16;
+  }
+  return pen;
+}
+
 /**
  * Koszt odczuwalny podróży: przyjazd liczony od chwili zapytania (albo czas
- * od wyjścia do celu w trybie „bądź na”) + dodatkowa waga marszu + kara
- * za przesiadki.
+ * od wyjścia do celu w trybie „bądź na”), progresywna kara marszu, komfort
+ * przesiadek, kara za ponowne wsiadanie w tę samą linię oraz premia za
+ * krótszy realny czas w trasie.
  */
 export function journeyCost(j: RawJourney, refSec: number, opts: SelectOptions = {}): number {
   const cost = opts.cost ?? DEFAULT_COST;
   const base =
     opts.arriveBySec !== undefined ? opts.arriveBySec - j.departureSec : j.arrivalSec - refSec;
-  let walk = 0;
+  let walkPen = 0;
+  let comfortPen = 0;
+  let sameLinePen = 0;
+  let microLegPen = 0;
   let uncertainty = 0;
   const penalty = opts.uncertaintyPenalty;
-  for (let i = 0; i < j.segments.length; i++) {
-    const s = j.segments[i];
+  const segs = j.segments;
+
+  let prevTransit: JourneySegment | null = null;
+  let transferWalkSec = 0;
+  let transitTotal = 0;
+  for (let i = 0; i < segs.length; i++) {
+    if (segs[i].type === 'transit') transitTotal++;
+  }
+  let transitSeen = 0;
+
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
     if (s.type === 'walk') {
-      const d = s.arriveSec - s.departSec;
-      if (d > 0) walk += d;
-    } else if (penalty && s.tripId) {
+      const d = Math.max(0, s.arriveSec - s.departSec);
+      const isTransferWalk = prevTransit !== null && transitSeen < transitTotal;
+      if (isTransferWalk) {
+        transferWalkSec += d;
+      } else {
+        walkPen += walkPenaltySec(d, cost.walkReluctance, false);
+      }
+      continue;
+    }
+    transitSeen++;
+    if (penalty && s.tripId) {
       uncertainty += penalty.get(s.tripId) ?? 0;
     }
+    if (prevTransit !== null) {
+      walkPen += walkPenaltySec(transferWalkSec, cost.walkReluctance, true);
+      const slack = s.departSec - prevTransit.arriveSec - transferWalkSec;
+      comfortPen += transferComfortPenaltySec(slack, transferWalkSec, prevTransit.mode, s.mode);
+      if (
+        prevTransit.mode === s.mode &&
+        prevTransit.line &&
+        s.line &&
+        prevTransit.line === s.line
+      ) {
+        sameLinePen += 540;
+      }
+      if (
+        transitSeen === transitTotal &&
+        s.stopsCount <= 1 &&
+        s.mode !== 'train' &&
+        s.mode !== 'subway' &&
+        s.mode !== 'cable' &&
+        (transferWalkSec >= 60 || slack >= 180)
+      ) {
+        microLegPen += 240;
+      }
+    }
+    prevTransit = s;
+    transferWalkSec = 0;
   }
+
+  const travelDur = Math.max(0, j.arrivalSec - j.departureSec);
   return (
     base +
-    (Math.max(1, cost.walkReluctance) - 1) * walk +
+    walkPen +
     j.transfers * cost.transferPenaltySec +
+    comfortPen +
+    sameLinePen +
+    microLegPen +
+    0.1 * travelDur +
     uncertainty
   );
 }
@@ -569,10 +673,7 @@ export function selectJourneys(
 ): RawJourney[] {
   const limit = opts.limit ?? 10;
   const cost = opts.cost ?? DEFAULT_COST;
-  const extraWalk = Math.max(1, cost.walkReluctance) - 1;
-  const transferPenalty = cost.transferPenaltySec;
   const arriveBySec = opts.arriveBySec;
-  const penalty = opts.uncertaintyPenalty;
 
   const scored: Array<{
     j: RawJourney;
@@ -580,15 +681,16 @@ export function selectJourneys(
     walk: number;
     chain: string;
     combo: string;
+    firstTripId: string;
   }> = [];
 
   for (let idx = 0; idx < journeys.length; idx++) {
     const j = journeys[idx];
     if (arriveBySec !== undefined && j.arrivalSec > arriveBySec) continue;
     let walk = 0;
-    let uncertainty = 0;
     let chain = '';
     let combo = '';
+    let firstTripId = '';
     let hasTransit = false;
     const segs = j.segments;
     for (let si = 0; si < segs.length; si++) {
@@ -597,25 +699,23 @@ export function selectJourneys(
         const d = s.arriveSec - s.departSec;
         if (d > 0) walk += d;
       } else {
-        if (hasTransit) {
+        if (!hasTransit) firstTripId = s.tripId ?? '';
+        else {
           chain += '|';
           combo += '+';
         }
         chain += s.tripId ?? '';
         combo += s.line ?? '';
         hasTransit = true;
-        if (penalty && s.tripId) {
-          uncertainty += penalty.get(s.tripId) ?? 0;
-        }
       }
     }
-    const base = arriveBySec !== undefined ? arriveBySec - j.departureSec : j.arrivalSec - refSec;
     scored.push({
       j,
-      cost: base + extraWalk * walk + j.transfers * transferPenalty + uncertainty,
+      cost: journeyCost(j, refSec, { cost, arriveBySec, uncertaintyPenalty: opts.uncertaintyPenalty }),
       walk,
       chain,
       combo,
+      firstTripId,
     });
   }
 
@@ -641,17 +741,29 @@ export function selectJourneys(
       if (k === i) continue;
       const y = unique[k];
       if (y.cost > x.cost) break;
-      if (
+      const fewerTransfers = x.j.transfers - y.j.transfers;
+      // Zaoszczędzona przesiadka uzasadnia rozsądnie dłuższy spacer (~210 m).
+      const walkTolerance = 30 + Math.max(0, fewerTransfers) * 180;
+      const standardDominated =
         y.j.departureSec >= x.j.departureSec &&
         y.j.arrivalSec <= x.j.arrivalSec &&
         y.j.transfers <= x.j.transfers &&
-        y.walk <= x.walk + 30 &&
+        y.walk <= x.walk + walkTolerance &&
         (y.j.departureSec > x.j.departureSec ||
           y.j.arrivalSec < x.j.arrivalSec ||
           y.j.transfers < x.j.transfers ||
           y.walk < x.walk - 30 ||
-          y.cost < x.cost)
-      ) {
+          y.cost < x.cost);
+      // Ten sam pierwszy kurs z mniejszą liczbą przesiadek: dodatkowa przesiadka
+      // ma sens tylko, gdy realnie skraca przyjazd (>= 3 min) albo ucina duży spacer (>= 350 m).
+      const sameFirstUselessTransfer =
+        fewerTransfers > 0 &&
+        x.firstTripId !== '' &&
+        y.firstTripId === x.firstTripId &&
+        (arriveBySec !== undefined
+          ? y.j.departureSec >= x.j.departureSec - 60 && y.walk <= x.walk + 300
+          : y.j.arrivalSec <= x.j.arrivalSec + 180 && y.walk <= x.walk + 300);
+      if (standardDominated || sameFirstUselessTransfer) {
         dominated = true;
         break;
       }
