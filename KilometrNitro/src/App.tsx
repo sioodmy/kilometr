@@ -62,6 +62,7 @@ import { registerTrackedTripCleanup } from './platform/tracking';
 import { NativeRoute } from './NativeRoute';
 import { Backup } from './Backup';
 import { RailTicket } from './RailTicket';
+import { RailTicketJourney } from './RailTicketJourney';
 import { TravelStats } from './TravelStats';
 import { LanguagePillStrip, SettingsGroup, SupportCard, ThemeSwatchStrip } from './SettingsVisuals';
 import { AnimatedSegment } from './Motion';
@@ -502,6 +503,7 @@ export function App() {
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.9], sheetGrabberVisible: true, sheetCornerRadius: 28,
         }} />
         <Stack.Screen name="RailTicket" component={RailTicket} options={{ headerShown: false }} />
+        <Stack.Screen name="TicketJourney" component={RailTicketJourney} options={{ headerShown: false }} />
         <Stack.Screen name="Timetable" component={Timetable} options={{ headerShown: false }} />
         <Stack.Screen name="SavedTrips" component={SavedTrips} options={{ headerShown: false }} />
         <Stack.Screen name="Places" component={Places} options={{

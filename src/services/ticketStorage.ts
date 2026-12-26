@@ -21,6 +21,8 @@ import { pickTicketDocument } from './ticketDocumentPicker';
 export interface AttachedRailTicket {
   id: string;
   connectionId: string;
+  /** Bilet dodany bezpośrednio z ekranu głównego (bez wcześniej wyszukanej trasy). */
+  standalone?: boolean;
   fileName: string;
   fileUri: string;
   fileSize: number;
@@ -36,6 +38,7 @@ export interface AttachedRailTicket {
 export interface TicketIndexEntry {
   id: string;
   connectionId: string;
+  standalone?: boolean;
   normalizedConnectionId?: string;
   stableConnectionId?: string;
   fileUri: string;
@@ -77,6 +80,23 @@ const MAX_TICKET_FILE_SIZE = 10 * 1024 * 1024; // 10 MB limit bezpieczeństwa (o
 // Bilet dodany w ciągu doby od teraz nigdy nie jest sprzątany: retencja czyta
 // stare pliki, a nie walczy z użytkownikiem, który właśnie dołączył bilet.
 const RETENTION_GRACE_MS = 24 * 3600 * 1000;
+
+const ticketListeners = new Set<() => void>();
+
+export function subscribeTickets(listener: () => void): () => void {
+  ticketListeners.add(listener);
+  return () => {
+    ticketListeners.delete(listener);
+  };
+}
+
+function notifyTicketsChanged(): void {
+  for (const listener of ticketListeners) {
+    try {
+      listener();
+    } catch {}
+  }
+}
 
 export function getTicketDir(): string | null {
   const base = FileSystem.documentDirectory ?? FileSystem.cacheDirectory;
@@ -499,6 +519,100 @@ export async function deleteTicketForConnection(connectionId: string): Promise<v
       (!ticketId || e.id !== ticketId),
   );
   await saveIndex(filtered);
+  notifyTicketsChanged();
+}
+
+export async function getTicketById(ticketId: string): Promise<AttachedRailTicket | null> {
+  const raw = await kvGet(`ticket_by_id:${ticketId}`);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as AttachedRailTicket;
+    const { exists, resolvedUri } = await checkTicketFileExists(parsed.fileUri, `${parsed.id}.pdf`);
+    if (!exists) return null;
+    resolveTicketUrisInPlace(parsed, resolvedUri);
+    return await hydrateWebTicketBarcodes(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteTicketById(ticketId: string): Promise<void> {
+  const index = await loadIndex();
+  const entry = index.find((e) => e.id === ticketId);
+  if (entry) {
+    await deleteTicketForConnection(entry.connectionId);
+    return;
+  }
+  const raw = await kvGet(`ticket_by_id:${ticketId}`);
+  if (raw) {
+    try {
+      const ticket = JSON.parse(raw) as AttachedRailTicket;
+      await deleteTicketForConnection(ticket.connectionId);
+      return;
+    } catch {}
+  }
+  await kvRemove(`ticket_by_id:${ticketId}`);
+  notifyTicketsChanged();
+}
+
+function ticketSortTimestamp(ticket: AttachedRailTicket): number | null {
+  const dateStr = ticket.tripDate ?? ticket.metadata.departDate;
+  if (!dateStr) return null;
+  const timeStr = ticket.metadata.departTime ?? '00:00';
+  const [hh, mm] = timeStr.split(':').map((v) => parseInt(v, 10));
+  const pad = (n: number) => String(Number.isFinite(n) ? n : 0).padStart(2, '0');
+  const parsed = Date.parse(`${dateStr}T${pad(hh)}:${pad(mm)}:00`);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/**
+ * Zwraca wszystkie samodzielne bilety kolejowe dodane z ekranu głównego.
+ * Nadchodzące bilety są na górze (od najbliższego odjazdu), przeszłe poniżej.
+ */
+export async function getStandaloneTickets(): Promise<AttachedRailTicket[]> {
+  const index = await loadIndex();
+  const standaloneEntries = index.filter(
+    (entry) => entry.standalone || entry.connectionId.startsWith('standalone:'),
+  );
+  if (standaloneEntries.length === 0) return [];
+
+  const tickets: AttachedRailTicket[] = [];
+  for (const entry of standaloneEntries) {
+    const raw =
+      (await kvGet(`ticket_by_id:${entry.id}`)) ??
+      (await kvGet(`ticket:${entry.connectionId}`));
+    if (!raw) continue;
+    try {
+      const parsed = JSON.parse(raw) as AttachedRailTicket;
+      const { exists, resolvedUri } = await checkTicketFileExists(parsed.fileUri, `${parsed.id}.pdf`);
+      if (!exists) continue;
+      resolveTicketUrisInPlace(parsed, resolvedUri);
+      tickets.push(await hydrateWebTicketBarcodes(parsed));
+    } catch {}
+  }
+
+  const now = Date.now() - 30 * 60 * 1000;
+  tickets.sort((a, b) => {
+    const tsA = ticketSortTimestamp(a);
+    const tsB = ticketSortTimestamp(b);
+    const upA = tsA == null ? true : tsA >= now;
+    const upB = tsB == null ? true : tsB >= now;
+    if (upA !== upB) return upA ? -1 : 1;
+    if (tsA != null && tsB != null) {
+      return upA ? tsA - tsB : tsB - tsA;
+    }
+    return b.addedAt - a.addedAt;
+  });
+
+  return tickets;
+}
+
+/**
+ * Importuje dowolny bilet kolejowy PDF bezpośrednio z ekranu głównego,
+ * bez wcześniejszego wyszukiwania połączenia.
+ */
+export async function importStandaloneTicketPdf(): Promise<TicketImportResult> {
+  return importTicketInternal(undefined, undefined, true);
 }
 
 /**
@@ -512,6 +626,14 @@ export async function deleteTicketForConnection(connectionId: string): Promise<v
 export async function importTicketPdf(
   connectionId: string,
   connection?: Connection,
+): Promise<TicketImportResult> {
+  return importTicketInternal(connectionId, connection, false);
+}
+
+async function importTicketInternal(
+  requestedConnectionId: string | undefined,
+  connection: Connection | undefined,
+  standalone: boolean,
 ): Promise<TicketImportResult> {
   const picked = await pickTicketDocument({
     type: ['application/pdf', 'application/octet-stream'],
@@ -554,13 +676,14 @@ export async function importTicketPdf(
   const {
     base64ToUint8Array,
     extractBarcodesFromPdf,
-    extractTextFromPdf,
+    extractTextChunksFromPdf,
     isLikelyRailTicket,
     parseRailTicketText,
     uint8ArrayToBase64,
   } = await import('./ticketParser');
 
   const ticketId = `ticket_${Date.now()}`;
+  const connectionId = requestedConnectionId ?? `standalone:${ticketId}`;
   let targetUri: string;
   let metadata: ParsedTicketMetadata = {};
   let barcodeUri: string | null = null;
@@ -582,8 +705,9 @@ export async function importTicketPdf(
     }
     targetUri = await webFilePut(`${ticketId}.pdf`, bytes, 'application/pdf');
     try {
-      text = extractTextFromPdf(bytes);
-      metadata = parseRailTicketText(text, asset.name);
+      const chunks = extractTextChunksFromPdf(bytes);
+      text = chunks.join(' ');
+      metadata = parseRailTicketText(text, asset.name, chunks);
       try {
         const barcodes = extractBarcodesFromPdf(bytes);
         trustedBarcode = barcodes.some((bc) => bc.monochromeVerified);
@@ -623,8 +747,9 @@ export async function importTicketPdf(
       });
       const bytes = base64ToUint8Array(base64);
 
-      text = extractTextFromPdf(bytes);
-      metadata = parseRailTicketText(text, asset.name);
+      const chunks = extractTextChunksFromPdf(bytes);
+      text = chunks.join(' ');
+      metadata = parseRailTicketText(text, asset.name, chunks);
 
       try {
         const barcodes = extractBarcodesFromPdf(bytes);
@@ -658,10 +783,11 @@ export async function importTicketPdf(
     return { status: 'rejected', reason: 'notTicket' };
   }
 
-  // Bez numeru pociągu ani pary stacja+godzina nie wiemy, co dołączamy.
+  // Bez numeru pociągu, pary stacja+godzina ani relacji nie wiemy, co dołączamy.
   const hasTrainDigits = Boolean(metadata.trainNumber?.match(/\d{3,6}/));
   const hasStationTime = Boolean(metadata.fromStation && metadata.departTime);
-  if (!hasTrainDigits && !hasStationTime) {
+  const hasRoutePair = Boolean(metadata.fromStation && metadata.toStation);
+  if (!hasTrainDigits && !hasStationTime && !(standalone && hasRoutePair)) {
     await discardImportedFiles(targetUri, barcodeUris);
     return { status: 'rejected', reason: 'notTicket' };
   }
@@ -746,6 +872,7 @@ export async function importTicketPdf(
   const ticket: AttachedRailTicket = {
     id: ticketId,
     connectionId,
+    standalone: standalone || undefined,
     fileName: asset.name || 'bilet.pdf',
     fileUri: targetUri,
     fileSize: declaredSize,
@@ -782,6 +909,7 @@ export async function importTicketPdf(
   updated.push({
     id: ticketId,
     connectionId,
+    standalone: standalone || undefined,
     normalizedConnectionId: normalizedId,
     stableConnectionId: stableId ?? undefined,
     fileUri: targetUri,
@@ -796,6 +924,7 @@ export async function importTicketPdf(
     delayAtAttachSec,
   });
   await saveIndex(updated);
+  notifyTicketsChanged();
 
   void cleanupExpiredTickets().catch((err) =>
     console.warn('[TicketStorage] cleanupExpiredTickets background error:', err),

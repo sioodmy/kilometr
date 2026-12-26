@@ -4,6 +4,7 @@ import type { Connection, Leg, LegMode, RouteQuery, SavedPlaceIcon, Suggestion }
 import type { MpkNewsItem } from '../../src/services/mpkNews';
 import type { LiveMapDisruptionMarker } from '../../src/services/liveMapDisruptions';
 import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
+import type { AttachedRailTicket } from '../../src/services/ticketStorage';
 import { isLegNavigable } from '../../src/services/bikeNavigation/eligibility';
 import { computeLegTimeline } from '../../src/services/notifications/tripProgress';
 
@@ -17,6 +18,7 @@ export type Routes = {
   Connection: { connection: Connection; options?: ConnectionGroupOption[]; sharedId?: string };
   DepartureAlarm: { connection: Connection };
   RailTicket: { connection: Connection };
+  TicketJourney: { ticket: AttachedRailTicket };
   Timetable: undefined;
   SavedTrips: undefined;
   Places: undefined;
