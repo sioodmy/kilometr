@@ -984,6 +984,8 @@ export const de: Strings = {
     storageFailBody: 'Prüfe den freien Speicher auf dem Telefon und versuche es erneut.',
   },
   home: {
+    downloadProgress: (percent: number) => `${percent}%`,
+    timetableDownloading: 'Fahrplan wird heruntergeladen…',
     searchToA11y: (title: string) => `Verbindungen suchen nach: ${title}`,
     editPlaceHint: 'Gedrückt halten, um diesen Ort zu bearbeiten.',
     title: 'Wohin geht’s?',
@@ -2276,7 +2278,8 @@ export const de: Strings = {
     title: 'Zugausstattung',
   },
   hub3d: {
-    button: '3D',
+    stopLocation: 'Haltestellenstandort',
+    button: '3D-Ansicht',
     openA11y: (stop: string) => `3D-Ansicht der Haltestelle: ${stop}`,
     loading: '3D-Ansicht wird geladen…',
     failed: '3D-Ansicht konnte nicht geladen werden.',
@@ -2287,7 +2290,7 @@ export const de: Strings = {
     compassOnA11y: 'Ansicht per Kompass drehen',
     compassOffA11y: 'Kompassdrehung beenden',
     compassLowAccuracy: 'Schwache Kompasskalibrierung',
-    backToStop: 'Meine Haltestelle',
+    backToStop: 'Zurück zu meiner Haltestelle',
   },
   stationAmenities: {
     toilets: 'Toiletten',

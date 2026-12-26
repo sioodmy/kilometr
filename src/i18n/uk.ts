@@ -1405,6 +1405,8 @@ export const uk: Strings = {
     storageFailBody: 'Перевірте вільне місце в пам’яті телефона та спробуйте ще раз.',
   },
   home: {
+    downloadProgress: (percent: number) => `${percent}%`,
+    timetableDownloading: 'Завантаження розкладу…',
     searchToA11y: (title: string) => `Знайти сполучення до: ${title}`,
     editPlaceHint: 'Натисни й утримуй, щоб редагувати місце.',
     title: 'Куди їдемо?',
@@ -2777,7 +2779,8 @@ export const uk: Strings = {
     title: 'Зручності потяга',
   },
   hub3d: {
-    button: '3D',
+    stopLocation: 'Розташування зупинки',
+    button: 'Перегляд у 3D',
     openA11y: (stop: string) => `3D-вигляд зупинки: ${stop}`,
     loading: 'Завантаження 3D-вигляду…',
     failed: 'Не вдалося завантажити 3D-вигляд.',
@@ -2788,7 +2791,7 @@ export const uk: Strings = {
     compassOnA11y: 'Обертати вигляд за компасом',
     compassOffA11y: 'Вимкнути обертання за компасом',
     compassLowAccuracy: 'Слабке калібрування компаса',
-    backToStop: 'Моя зупинка',
+    backToStop: 'Повернутися до моєї зупинки',
   },
   stationAmenities: {
     toilets: 'Туалет',

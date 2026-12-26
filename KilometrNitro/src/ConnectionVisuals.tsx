@@ -746,6 +746,19 @@ const LEG_STEM_WIDTH = 4;
 const LEG_STEM_LEFT = (LEG_AXIS_WIDTH - LEG_STEM_WIDTH) / 2;
 const LEG_STEM_OVERLAP = 1;
 
+function StageNavigationButton({ label, onPress }: { label: string; onPress: () => void }) {
+  const s = useStrings();
+  return (
+    <Pressable label={label} haptic="medium" onPress={onPress}
+      layout={{ minHeight: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center',
+        justifyContent: 'center', gap: 8 }}
+      style={{ background: scheme.primaryContainer, cornerRadius: 13, cornerCurve: 'continuous' }}>
+      <Icon name="navigation" size={16} color={scheme.onPrimaryContainer} />
+      <Text fontSize={13.5} fontWeight="bold" color={scheme.onPrimaryContainer}>{s.bike.navButton}</Text>
+    </Pressable>
+  );
+}
+
 export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBikeNav, onStartWalkNav }: {
   leg: Leg; legs: Leg[]; index: number; children?: ReactNode; onHeaderPress?: () => void; onStartBikeNav?: () => void; onStartWalkNav?: () => void;
 }) {
@@ -880,32 +893,16 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
               <Icon name="directions-walk" size={14} color={scheme.onSurfaceVariant} />
             </View>
           </View>
-          <View layout={{ flex: 1, minWidth: 0, gap: 8, paddingVertical: 8 }}>
-            {onStartWalkNav && (
-              <Pressable
-                label={s.bike.navWalkButtonA11y(targetStop)}
-                haptic="medium"
-                onPress={onStartWalkNav}
-                layout={{
-                  alignSelf: 'flex-start',
-                  minHeight: 44,
-                  paddingHorizontal: 16,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6,
-                }}
-                style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}
-              >
-                <Icon name="navigation" size={16} color={scheme.onPrimaryContainer} />
-                <Text fontSize={13.5} fontWeight="bold" color={scheme.onPrimaryContainer}>
-                  {s.bike.navButton}
-                </Text>
-              </Pressable>
-            )}
-            <View layout={{ minWidth: 0, justifyContent: 'center', gap: 1 }}>
-              <Text fontSize={13} fontWeight="semibold" color={scheme.onSurface}>{headline}</Text>
-              <Text fontSize={12} numberOfLines={2} color={scheme.onSurfaceVariant}>{targetStop}</Text>
+          <View layout={{ flex: 1, minWidth: 0, paddingVertical: 6, justifyContent: 'center' }}>
+            <View layout={onStartWalkNav ? { gap: 10, padding: 12 } : { gap: 2 }}
+              style={onStartWalkNav ? { background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' } : undefined}>
+              <View layout={{ gap: 2 }}>
+                <Text fontSize={14} fontWeight="bold" color={scheme.onSurface}>{headline}</Text>
+                <Text fontSize={13} color={scheme.onSurfaceVariant}>{targetStop}</Text>
+              </View>
+              {onStartWalkNav && (
+                <StageNavigationButton label={s.bike.navWalkButtonA11y(targetStop)} onPress={onStartWalkNav} />
+              )}
             </View>
           </View>
         </View>
@@ -923,7 +920,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
     : railDepartureSign
       ? undefined
       : (formatPlatformLabel(s, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode) ?? undefined);
-  const combinePlatformAndHint = !bike && !railDepartureSign && Boolean(platform && stopHint);
+  const hasStopLocation = Boolean(stopHint || hub3d);
   const specs = bike ? null : classifyVehicleModel(liveModel ?? leg.vehicleModel, leg.mode);
   const specParts = [
     specs?.model,
@@ -931,12 +928,12 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
       : specs?.floor === 'high' ? s.vehicleInfo.highFloor : undefined,
     specs?.ac === 'yes' ? s.vehicleInfo.ac : specs?.ac === 'no' ? s.vehicleInfo.noAc : undefined,
   ].filter(Boolean).join(' · ');
-  const displayDirection = bike
-    ? (leg.bikeSystemName || leg.line || s.bike.modeLabel)
-    : formatStopTitle(train ? railDirectionLabel(leg) || leg.toStop : leg.direction || leg.toStop);
-  const carrier = bike
-    ? (leg.walkM && leg.walkM > 0 ? formatDistance(leg.walkM) : undefined)
-    : (train ? railAgencyFullName(agency) : undefined);
+  const displayDirection = formatStopTitle(train ? railDirectionLabel(leg) || leg.toStop : leg.direction || leg.toStop);
+  const carrier = train ? railAgencyFullName(agency) : undefined;
+  const bikeDetails = [
+    leg.walkM && leg.walkM > 0 ? formatDistance(leg.walkM) : undefined,
+    bike ? platform : undefined,
+  ].filter(Boolean).join(' · ');
   const bikeDropoffBadge = bike
     ? (leg.bikeFreeRacks != null && leg.bikeFreeRacks > 0
       ? s.bike.freeRacks(leg.bikeFreeRacks)
@@ -979,7 +976,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
               {formatStopTitle(departureStop.name)}
             </Text>
             {departureStop.onRequest && <RequestStopBadge />}
-            {platform && !combinePlatformAndHint && (
+            {platform && !bike && !hasStopLocation && (
               <View layout={{ paddingHorizontal: 7, paddingVertical: 2 }}
                 style={{ background: scheme.secondaryContainer, cornerRadius: 8 }}>
                 <Text fontSize={11.5} lineHeight={15} fontWeight="bold" color={scheme.onSecondaryContainer}>{platform}</Text>
@@ -992,9 +989,19 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
               track={railDepartureSign.track}
             />
           )}
-          {(stopHint || hub3d) && (
-            <View layout={{ gap: 8, paddingHorizontal: 12, paddingVertical: 10 }}
-              style={{ background: scheme.surfaceContainer, cornerRadius: 14, cornerCurve: 'continuous' }}>
+          {hasStopLocation && (
+            <View layout={{ gap: 8, padding: 12 }}
+              style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Icon name="location-on" size={18} color={scheme.primary} />
+                <Text fontSize={13.5} lineHeight={18} fontWeight="bold" color={scheme.onSurface}
+                  layout={{ flex: 1, minWidth: 0 }}>
+                  {platform || s.hub3d.stopLocation}
+                </Text>
+              </View>
+              {(stopHint || hub3d?.t) && (
+                <Text fontSize={13} lineHeight={19} color={scheme.onSurfaceVariant}>{stopHint || hub3d?.t}</Text>
+              )}
               {hub3d && (
                 <Pressable
                   label={s.hub3d.openA11y(formatStopTitle(departureStop.name))}
@@ -1014,38 +1021,16 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
                       mode: leg.mode,
                     })
                   }
-                  layout={{
-                    alignSelf: 'flex-start',
-                    minHeight: 44,
-                    paddingHorizontal: 14,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 6,
-                  }}
-                  style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}
+                  layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10 }}
+                  style={{ background: scheme.surfaceContainerHighest, cornerRadius: 12, cornerCurve: 'continuous' }}
                 >
-                  <Icon name="view-in-ar" size={17} color={scheme.onPrimaryContainer} />
-                  <Text fontSize={13} fontWeight="bold" color={scheme.onPrimaryContainer}>
+                  <Icon name="view-in-ar" size={17} color={scheme.primary} />
+                  <Text fontSize={13} fontWeight="bold" color={scheme.onSurface} layout={{ flex: 1, minWidth: 0 }}>
                     {s.hub3d.button}
                   </Text>
+                  <Icon name="chevron-right" size={17} color={scheme.onSurfaceVariant} />
                 </Pressable>
               )}
-              <View layout={{ minWidth: 0, flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                <View layout={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center', marginTop: 1 }}>
-                  <Icon name="location-on" size={14} color={scheme.primary} />
-                </View>
-                <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-                  {combinePlatformAndHint && platform && (
-                    <Text fontSize={12.5} lineHeight={17} fontWeight="bold" color={scheme.onSurface}>
-                      {platform}
-                    </Text>
-                  )}
-                  <Text fontSize={12.5} lineHeight={18} color={scheme.onSurfaceVariant}>
-                    {stopHint || hub3d?.t}
-                  </Text>
-                </View>
-              </View>
             </View>
           )}
           {firstTrain && <StationAmenities leg={leg} boarding />}
@@ -1073,38 +1058,30 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
           )}
         </View>
         <View layout={{ flex: 1, minWidth: 0, gap: 6, paddingBottom: 10 }}>
-          {onHeaderPress ? (
+          {bike ? (
+            <View layout={{ gap: 10, padding: 12 }}
+              style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <RouteLineBadge leg={{ ...leg, line: undefined }} compact />
+                <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text fontSize={15} lineHeight={20} fontWeight="bold" color={scheme.onSurface}>
+                    {leg.bikeSystemName || leg.line || s.bike.modeLabel}
+                  </Text>
+                  {!!bikeDetails && <Text fontSize={12.5} color={scheme.onSurfaceVariant}>{bikeDetails}</Text>}
+                </View>
+              </View>
+              {onStartBikeNav && (
+                <StageNavigationButton label={s.bike.navButtonA11y(formatStopTitle(leg.toStop))} onPress={onStartBikeNav} />
+              )}
+            </View>
+          ) : onHeaderPress ? (
             <Pressable label={`${s.lineTimetable.line(leg.line ?? '')}, ${displayDirection}`}
               onPress={onHeaderPress} layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 4 }}>
               {lineHeader}
             </Pressable>
           ) : (
-            <View layout={{ gap: 8, paddingVertical: 2 }}>
-              {bike && onStartBikeNav && (
-                <Pressable
-                  label={s.bike.navButtonA11y(formatStopTitle(leg.toStop))}
-                  haptic="medium"
-                  onPress={onStartBikeNav}
-                  layout={{
-                    alignSelf: 'flex-start',
-                    minHeight: 44,
-                    paddingHorizontal: 16,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 6,
-                  }}
-                  style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}
-                >
-                  <Icon name="navigation" size={16} color={scheme.onPrimaryContainer} />
-                  <Text fontSize={13.5} fontWeight="bold" color={scheme.onPrimaryContainer}>
-                    {s.bike.navButton}
-                  </Text>
-                </Pressable>
-              )}
-              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36 }}>
-                {lineHeader}
-              </View>
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36 }}>
+              {lineHeader}
             </View>
           )}
           {specParts ? (

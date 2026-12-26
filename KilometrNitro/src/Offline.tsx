@@ -483,17 +483,30 @@ function BikeVoiceCard() {
 
   const busy = voice.phase === 'downloading' || voice.phase === 'warming';
   const ready = voice.phase === 'ready' || (downloaded && voice.phase === 'idle');
-  const message = voice.phase === 'downloading' ? s.navVoiceDownloading(Math.round(voice.progress * 100))
+  const failed = voice.phase === 'error' || voice.phase === 'unavailable';
+  const status = voice.phase === 'downloading' ? s.navVoiceDownloading(Math.round(voice.progress * 100))
     : voice.phase === 'warming' ? s.navVoiceWarming
-    : voice.phase === 'error' || voice.phase === 'unavailable' ? s.navVoiceError
+    : failed ? s.navVoiceError
     : ready ? s.navVoiceDownloaded
-    : s.navVoiceOfflineHint;
+    : undefined;
 
   return (
-    <Card gap={10} padding={16}>
-      <CardTitle>{s.navVoiceOfflineTitle}</CardTitle>
-      <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurfaceVariant}>{message}</Text>
+    <Card gap={12} padding={16}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <IconWell icon="volume-up" size={38} iconSize={19} radius={13}
+          background={ready ? scheme.primaryContainer : scheme.surfaceContainerHigh}
+          color={ready ? scheme.onPrimaryContainer : scheme.primary} />
+        <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <CardTitle>{s.navVoiceOfflineTitle}</CardTitle>
+          {status && (
+            <Text fontSize={type.bodySmall.fontSize} lineHeight={17}
+              color={failed ? scheme.error : ready ? scheme.success : scheme.onSurfaceVariant}>{status}</Text>
+          )}
+        </View>
+      </View>
+      {!ready && <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{s.navVoiceOfflineHint}</Text>}
       {voice.phase === 'downloading' && <ProgressBar progress={voice.progress} />}
+      {voice.phase === 'warming' && <ProgressBar progress={0} indeterminate />}
       {!ready && !busy && (
         <Button variant="tonal" icon="download" title={s.navVoiceDownload} onPress={() => { void ensureWilgaReady(); }} />
       )}

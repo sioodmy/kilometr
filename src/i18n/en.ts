@@ -982,6 +982,8 @@ export const en: Strings = {
     storageFailBody: 'Check free space on your phone and try again.',
   },
   home: {
+    downloadProgress: (percent: number) => `${percent}%`,
+    timetableDownloading: 'Downloading timetable…',
     searchToA11y: (title: string) => `Find connections to: ${title}`,
     editPlaceHint: 'Press and hold to edit this place.',
     title: 'Where to?',
@@ -2258,7 +2260,8 @@ export const en: Strings = {
     title: 'Train amenities',
   },
   hub3d: {
-    button: '3D',
+    stopLocation: 'Stop location',
+    button: '3D view',
     openA11y: (stop: string) => `3D view of stop: ${stop}`,
     loading: 'Loading 3D view…',
     failed: 'Could not load 3D view.',
@@ -2269,7 +2272,7 @@ export const en: Strings = {
     compassOnA11y: 'Rotate view with compass',
     compassOffA11y: 'Stop rotating with compass',
     compassLowAccuracy: 'Low compass calibration',
-    backToStop: 'My stop',
+    backToStop: 'Back to my stop',
   },
   stationAmenities: {
     toilets: 'Toilets',

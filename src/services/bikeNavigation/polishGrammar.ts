@@ -5,6 +5,13 @@
  */
 
 import type { BikeLandmarkPoi, LandmarkRelation, LandmarkSide } from './types';
+import {
+  inflectStopName,
+  isBareBikeSystemName,
+  lookupInflectedPoi,
+} from './polishInflection';
+
+export { inflectStopName, isBareBikeSystemName };
 
 const GARBAGE_STREET_RE =
   /^(?:bez\s+nazwy|trasa\s+bez\s+nazwy|n\/a|droga\s+wewnętrzna|dojazd|parking|ścieżka|chodnik)$/i;
@@ -767,6 +774,21 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
         },
       };
     }
+  }
+
+  // 1b. Rozszerzony słownik polskich POI (uczelnie, urzędy, areny, galerie, sieci).
+  const extraPoi = lookupInflectedPoi(name);
+  if (extraPoi) {
+    return {
+      displayName: extraPoi.label,
+      category: extraPoi.category,
+      salience: extraPoi.salience,
+      phraseFor: (rel, side) => {
+        if (rel === 'before') return extraPoi.before;
+        if (rel === 'ahead') return extraPoi.ahead;
+        return addSideSuffix(extraPoi.at, side, rel === 'at');
+      },
+    };
   }
 
   // 2. Wyraźne obiekty miejskie z pełną nazwą lub czytelnym typem.

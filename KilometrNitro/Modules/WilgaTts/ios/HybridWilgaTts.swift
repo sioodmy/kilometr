@@ -430,16 +430,22 @@ final class HybridWilgaTts: HybridWilgaTtsSpec {
       player.stop()
     }
 
-    let frameCount = UInt32(pcm.count / 2)
+    let padFrames: UInt32 = (!interrupt && player.isPlaying) ? UInt32(sampleRate * 0.16) : 0
+    let sampleCount = UInt32(pcm.count / 2)
+    let frameCount = padFrames + sampleCount
     guard let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false),
           let buffer = AVAudioPCMBuffer(pcmFormat: fmt, frameCapacity: frameCount),
           let dst = buffer.floatChannelData?[0]
     else { return }
     buffer.frameLength = frameCount
+    if padFrames > 0 {
+      for i in 0..<Int(padFrames) { dst[i] = 0 }
+    }
     pcm.withUnsafeBytes { raw in
       let src = raw.bindMemory(to: Int16.self)
-      for i in 0..<Int(frameCount) {
-        dst[i] = Float(Int16(littleEndian: src[i])) / 32768.0
+      let offset = Int(padFrames)
+      for i in 0..<Int(sampleCount) {
+        dst[offset + i] = Float(Int16(littleEndian: src[i])) / 32768.0
       }
     }
     playbackSequence += 1

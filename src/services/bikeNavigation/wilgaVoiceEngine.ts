@@ -70,6 +70,7 @@ let currentState: WilgaEngineState = {
   cachedItems: 0,
   avgSynthMs: 0,
 };
+let downloadInFlight: Promise<{ model: string; frontend: string } | null> | null = null;
 let initInFlight: Promise<boolean> | null = null;
 let phraseBankWarmed = false;
 
@@ -78,6 +79,9 @@ const queuedPrefetch = new Set<string>();
 const pendingPrefetch: BikeVoiceQueueItem[] = [];
 let prefetchRunning = false;
 let speechGeneration = 0;
+let lastSpokenText = '';
+let lastSpokenAtMs = 0;
+let speakChain: Promise<unknown> = Promise.resolve();
 
 function audioKey(text: string, speed = 1.05): string {
   return JSON.stringify([text, speed]);
@@ -155,8 +159,40 @@ async function ensureAsset(
 }
 
 /**
+ * Pobiera w tle i weryfikuje SHA-256 obu plików Wilgi (`pl`, głos Marta) bez uruchamiania
+ * sesji ONNX Runtime. Współdzieli trwające pobieranie z `ensureWilgaReady()`.
+ */
+export async function ensureWilgaDownloaded(): Promise<{ model: string; frontend: string } | null> {
+  const native = nativeMod;
+  if (!native) return null;
+  if (downloadInFlight) return downloadInFlight;
+
+  downloadInFlight = (async () => {
+    try {
+      const dir = wilgaDirUri();
+      await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+      const frontend = await ensureAsset(native, dir, WILGA_ASSETS.frontend, 0);
+      const model = await ensureAsset(native, dir, WILGA_ASSETS.model, WILGA_ASSETS.frontend.size);
+      if (currentState.phase === 'downloading') {
+        emit({ phase: 'idle', progress: 1, error: undefined });
+      }
+      return { model, frontend };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn('[Wilga] Błąd pobierania pakietu głosu:', msg);
+      emit({ phase: 'error', error: msg });
+      return null;
+    } finally {
+      downloadInFlight = null;
+    }
+  })();
+
+  return downloadInFlight;
+}
+
+/**
  * Zapewnia pobranie lokalnego modelu Wilga (`pl`, głos Marta) i inicjalizację
- * natywnego akceleratora (Tensor NNAPI / XNNPACK / CoreML ANE).
+ * natywnego akceleratora (XNNPACK NEON / CoreML ANE).
  */
 export async function ensureWilgaReady(): Promise<boolean> {
   const native = nativeMod;
@@ -169,13 +205,11 @@ export async function ensureWilgaReady(): Promise<boolean> {
 
   initInFlight = (async () => {
     try {
-      const dir = wilgaDirUri();
-      await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
-      const frontend = await ensureAsset(native, dir, WILGA_ASSETS.frontend, 0);
-      const model = await ensureAsset(native, dir, WILGA_ASSETS.model, WILGA_ASSETS.frontend.size);
+      const assets = await ensureWilgaDownloaded();
+      if (!assets) return false;
 
       emit({ phase: 'warming', progress: 1, error: undefined });
-      const initRes = await native.initialize(model, frontend);
+      const initRes = await native.initialize(assets.model, assets.frontend);
       if (!initRes.ready) {
         const msg = initRes.error ?? 'Błąd inicjalizacji modelu Wilga.';
         console.warn('[Wilga] Inicjalizacja nie powiodła się:', initRes.provider, msg);
@@ -267,25 +301,46 @@ export function enqueueWilgaPrefetch(items: readonly BikeVoiceQueueItem[]): void
 /** Wypowiada wskazówkę głosem Marta (z pamięci w < 5 ms jeśli pre-generowana). */
 export async function speakWilgaCue(
   item: Pick<BikeVoiceQueueItem, 'key' | 'text'>,
-  interrupt = true,
+  interrupt = false,
   speed = 1.05,
 ): Promise<NativeWilgaSynthResult | null> {
   if (!nativeMod || !item.text) return null;
-  const generation = speechGeneration;
-  if (currentState.phase !== 'ready') {
-    const ok = await ensureWilgaReady();
-    if (!ok) return null;
+  const now = Date.now();
+  if (!interrupt && item.text === lastSpokenText && now - lastSpokenAtMs < 3500) {
+    return null;
   }
-  if (generation !== speechGeneration) return null;
-  const res = await nativeMod.speak(audioKey(item.text, speed), item.text, speed, interrupt).catch(() => null);
-  if (!res || generation !== speechGeneration) return null;
-  const st = nativeMod.getStatus();
-  emit({ cachedItems: st.cachedItems, avgSynthMs: st.avgSynthMs, provider: res.provider });
-  return res;
+  const generation = interrupt ? ++speechGeneration : speechGeneration;
+  lastSpokenText = item.text;
+  lastSpokenAtMs = now;
+
+  const run = async (): Promise<NativeWilgaSynthResult | null> => {
+    if (!nativeMod || generation !== speechGeneration) return null;
+    if (currentState.phase !== 'ready') {
+      const ok = await ensureWilgaReady();
+      if (!ok || generation !== speechGeneration) return null;
+    }
+    const res = await nativeMod.speak(audioKey(item.text, speed), item.text, speed, interrupt).catch(() => null);
+    if (!res || generation !== speechGeneration) return null;
+    const st = nativeMod.getStatus();
+    emit({ cachedItems: st.cachedItems, avgSynthMs: st.avgSynthMs, provider: res.provider });
+    return res;
+  };
+
+  if (interrupt) {
+    const promise = run();
+    speakChain = promise.catch(() => undefined);
+    return promise;
+  }
+
+  const queued = speakChain.then(run, run);
+  speakChain = queued.catch(() => undefined);
+  return queued;
 }
 
 export function stopWilgaSpeech(): void {
   speechGeneration++;
+  lastSpokenText = '';
+  lastSpokenAtMs = 0;
   pendingPrefetch.length = 0;
   queuedPrefetch.clear();
   nativeMod?.stop();

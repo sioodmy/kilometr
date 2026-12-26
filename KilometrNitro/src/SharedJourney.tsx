@@ -2,6 +2,8 @@ import { useCallback, useState } from 'react';
 import { ShareSheet } from './ShareSheet';
 import { Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getLocaleSync } from '../../src/i18n/locale';
+import { isLegNearUserForNav } from '../../src/services/bikeNavigation/eligibility';
+import { useCurrentLocation } from '../../src/services/currentLocation';
 import { setActiveCityId } from '../../src/services/cityStore';
 import { ensureActiveCityTimetable } from '../../src/services/dataManager';
 import { sharedJourneySeconds } from '../../src/sharing/progress';
@@ -17,6 +19,7 @@ import { RouteMapHero } from './Maps';
 import { TripTracking } from './TripTracking';
 import { Icon } from './icons';
 import { KineticRail } from './Motion';
+import { useFocusEffect } from './platform/focus';
 import { formatStopTitle } from './textFormat';
 
 export function SharedJourney() {
@@ -25,6 +28,13 @@ export function SharedJourney() {
   const s = useStrings();
   const insets = useSafeAreaInsets();
   const { base, journey, connection, match, sameCity, now, loading, failed, retry } = useSharedJourney(params.token);
+  const [focused, setFocused] = useState(false);
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    return () => setFocused(false);
+  }, []));
+  const hasActiveLeg = connection?.legs.some((leg) => leg.mode === 'bike' || leg.mode === 'walk');
+  const { location, state: gpsState } = useCurrentLocation(focused && Boolean(hasActiveLeg));
   const [sharing, setSharing] = useState(false);
   const [switching, setSwitching] = useState(false);
   const openMap = useCallback((stageId?: string) => {
@@ -146,7 +156,8 @@ export function SharedJourney() {
               layout={{ paddingHorizontal: 4 }}>{s.share.itinerary}</Text>
             <View>
               {connection.legs.map((leg, index) => {
-                const navParams = buildLegNavParams(connection, index);
+                const navParams = gpsState === 'ok' && isLegNearUserForNav(leg, location)
+                  ? buildLegNavParams(connection, index) : null;
                 return (
                   <LegCard
                     key={leg.id}
@@ -183,7 +194,8 @@ export function SharedJourney() {
             {progressCard}
             <View>
               {connection.legs.map((leg, index) => {
-                const navParams = buildLegNavParams(connection, index);
+                const navParams = gpsState === 'ok' && isLegNearUserForNav(leg, location)
+                  ? buildLegNavParams(connection, index) : null;
                 return (
                   <LegCard
                     key={leg.id}

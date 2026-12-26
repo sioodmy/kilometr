@@ -75,6 +75,31 @@ export function isWalkNavEligible(leg: Leg, connection?: Connection): boolean {
   return walkM >= threshold;
 }
 
+export function isLegNearUserForNav(
+  leg: Leg,
+  userLocation: { lat: number; lon: number; timestamp?: number } | null | undefined,
+): boolean {
+  if (!userLocation || (leg.mode !== 'bike' && leg.mode !== 'walk') || !hasValidEndpoints(leg)) return false;
+  const { lat, lon, timestamp } = userLocation;
+  if (!Number.isFinite(lat) || Math.abs(lat) > 90 || !Number.isFinite(lon) || Math.abs(lon) > 180) return false;
+  if (timestamp != null && (!Number.isFinite(timestamp) || Date.now() - timestamp > 120_000)) return false;
+
+  const bike = leg.mode === 'bike';
+  const fromLat = leg.fromLat!;
+  const fromLon = leg.fromLon!;
+  if (shortDistanceMeters(fromLat, fromLon, lat, lon) <= (bike ? 1500 : 1000)) return true;
+
+  // Rzut na odcinek w lokalnym układzie, z korektą długości równoleżnika.
+  const lonScale = Math.cos((fromLat + leg.toLat!) * Math.PI / 360);
+  const x = (leg.toLon! - fromLon) * lonScale;
+  const y = leg.toLat! - fromLat;
+  const lengthSquared = x * x + y * y;
+  if (lengthSquared === 0) return false;
+  const projection = ((lon - fromLon) * lonScale * x + (lat - fromLat) * y) / lengthSquared;
+  const t = Math.max(0, Math.min(1, projection));
+  return shortDistanceMeters(fromLat + t * y, fromLon + t * (leg.toLon! - fromLon), lat, lon) <= (bike ? 450 : 350);
+}
+
 export function isLegNavigable(leg: Leg, connection?: Connection): 'bike' | 'walk' | null {
   if (isBikeNavEligible(leg)) return 'bike';
   if (isWalkNavEligible(leg, connection)) return 'walk';

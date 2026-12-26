@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SystemPreferences } from 'app-systempreferences';
 import { TransitMap } from 'app-transitmap';
 import { Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { distanceMeters } from '../../src/gtfs/geo';
 import {
   buildHub3DDocument,
+  formatHub3DStop,
   type Hub3DOutMessage,
   type Hub3DThemeTokens,
   type Hub3DUserState,
@@ -29,7 +31,8 @@ import { shape, type } from '../../src/theme/material';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { scheme } from '../../src/theme/scheme';
 import { Button } from './Controls';
-import { IconButton, Pressable } from './layout';
+import { IconButton } from './layout';
+import { Icon, modeIcons } from './icons';
 import { useStrings } from './locale';
 import { MapHost } from './MapHost';
 import { haptic } from './Motion';
@@ -67,6 +70,7 @@ export function StopHub3D() {
 
   const [map] = useState(() => new TransitMap());
   const [webReady, setWebReady] = useState(false);
+  const injectedKeyRef = useRef<string | null>(null);
   const [loadState, setLoadState] = useState<LoadState>('loading');
   const [attempt, setAttempt] = useState(0);
   const [hub, setHub] = useState<Hub3DEntry | null>(null);
@@ -103,12 +107,13 @@ export function StopHub3D() {
   // Ładuje samowystarczalny dokument HTML silnika 3D przy otwarciu lub zmianie motywu.
   useEffect(() => {
     setWebReady(false);
-    map.load(buildHub3DDocument(themeTokens));
+    map.load(buildHub3DDocument(themeTokens, SystemPreferences.motionEnabled()));
   }, [map, themeTokens]);
 
   // Pobiera manifest miasta oraz plik GLB (offline-first z cache dyskowego).
   useEffect(() => {
     let active = true;
+    injectedKeyRef.current = null;
     setLoadState('loading');
     setHub(null);
     setGlbBase64(null);
@@ -144,14 +149,18 @@ export function StopHub3D() {
       lat: params.stopLat,
       lon: params.stopLon,
       mode: params.mode,
-    });
+    }) ?? hub.stops[0] ?? null;
   }, [hub, params.mode, params.stopCode, params.stopId, params.stopLat, params.stopLon, params.stopName]);
 
-  // Przekazuje załadowany model GLB i metadane węzła do WebView, gdy oba są gotowe.
-  const injectedKeyRef = useRef<string | null>(null);
+  const stopLabels = useMemo(() => Object.fromEntries((hub?.stops ?? []).map((stop) => [
+    stop.key,
+    formatHub3DStop(stop, s, stop.key === targetStop?.key ? params : undefined),
+  ])), [hub, params, s, targetStop?.key]);
+
+  // Przekazuje dane węzła dopiero po odebraniu sygnału gotowości z WebView.
   useEffect(() => {
     if (!webReady || !hub || !glbBase64) return;
-    const key = `${hub.key}:${targetStop?.key ?? ''}:${themeTokens.dark ? 'd' : 'l'}`;
+    const key = JSON.stringify([hub.key, targetStop?.key, stopLabels]);
     if (injectedKeyRef.current === key) return;
     injectedKeyRef.current = key;
     setSelectedStopKey(targetStop?.key ?? null);
@@ -159,9 +168,10 @@ export function StopHub3D() {
       glbBase64,
       hub,
       targetStopKey: targetStop?.key ?? null,
+      stopLabels,
     });
     map.evaluate(`window.__hub3dLoad(${payload});true;`);
-  }, [glbBase64, hub, map, targetStop, themeTokens.dark, webReady]);
+  }, [glbBase64, hub, map, stopLabels, targetStop?.key, webReady]);
 
   // Nasłuch kompasu i bezpieczna fuzja z kursem GPS (wyłącznie gdy ekran jest aktywny).
   useEffect(() => {
@@ -342,9 +352,10 @@ export function StopHub3D() {
   );
 
   const displayName = formatStopTitle(activeStop?.name || params.stopName);
-  const displayPole = viewingOtherStop
-    ? activeStop?.pole
-    : (params.platformLabel || activeStop?.pole);
+  const activeLabel = activeStop ? stopLabels[activeStop.key] : undefined;
+  const displayPole = activeLabel?.full ?? (viewingOtherStop ? undefined : params.platformLabel);
+  const displayLine = viewingOtherStop ? undefined : params.line;
+  const displayMode = activeLabel?.mode ?? params.mode ?? 'bus';
   const displayHint = viewingOtherStop
     ? activeStop?.hint
     : (params.stopHint || activeStop?.hint);
@@ -360,78 +371,45 @@ export function StopHub3D() {
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={handleMessage} />
 
-      {/* Lewy górny róg: powrót */}
-      <View
-        layout={{ position: 'absolute', top: insets.top + 10, left: 12 }}
-        style={{
-          background: scheme.surfaceContainerHigh,
-          cornerRadius: shape.full,
-          boxShadow: [controlShadow],
-        }}
-      >
-        <IconButton grouped icon="chevron-left" label={s.map.backA11y} onPress={navigation.goBack} />
+      <View layout={{ position: 'absolute', top: insets.top + 10, left: 12, right: 12,
+        flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <View style={{ cornerRadius: shape.full, boxShadow: [controlShadow] }}>
+          <IconButton icon="chevron-left" grouped label={s.map.backA11y} onPress={navigation.goBack} />
+        </View>
+        {hub && (
+          <View layout={{ flex: 1, minWidth: 0, minHeight: 44, paddingHorizontal: 12, paddingVertical: 6,
+            justifyContent: 'center' }}
+            style={{ background: scheme.surfaceContainer, cornerRadius: 16, cornerCurve: 'continuous', boxShadow: [controlShadow] }}>
+            <Text fontSize={14} fontWeight="bold" numberOfLines={2} color={scheme.onSurface}>
+              {formatStopTitle(hub.shortTitle || hub.title)}
+            </Text>
+          </View>
+        )}
+        {loadState === 'ready' && (
+          <View style={{ cornerRadius: shape.full, boxShadow: [controlShadow] }}>
+            <IconButton icon="explore" grouped selected={compassFollow}
+              label={compassFollow ? s.hub3d.compassOffA11y : s.hub3d.compassOnA11y}
+              onPress={handleToggleCompass} />
+          </View>
+        )}
       </View>
 
-      {/* Subtelny komunikat tylko przy próbie włączenia słabo skalibrowanego kompasu */}
       {compassNotice && (
-        <View
-          layout={{
-            position: 'absolute',
-            top: insets.top + 14,
-            left: 68,
-            right: 68,
-            alignItems: 'center',
-          }}
-        >
-          <View
-            layout={{ paddingHorizontal: 14, paddingVertical: 8 }}
-            style={{
-              background: scheme.surfaceContainerHigh,
-              cornerRadius: shape.full,
-              boxShadow: [controlShadow],
-            }}
-          >
-            <Text fontSize={12.5} fontWeight="semibold" color={scheme.onSurface} numberOfLines={1}>
+        <View layout={{ position: 'absolute', top: insets.top + 68, left: 12, right: 68, alignItems: 'flex-start' }}>
+          <View layout={{ paddingHorizontal: 12, paddingVertical: 8 }}
+            style={{ background: scheme.surfaceContainer, cornerRadius: 12, cornerCurve: 'continuous', boxShadow: [controlShadow] }}>
+            <Text fontSize={12.5} fontWeight="semibold" color={scheme.onSurface}>
               {s.hub3d.compassLowAccuracy}
             </Text>
           </View>
         </View>
       )}
 
-      {/* Prawy górny róg: kompaktowe przyciski sterowania widokiem */}
-      {loadState === 'ready' && (
-        <View
-          layout={{
-            position: 'absolute',
-            top: insets.top + 10,
-            right: 12,
-            gap: 8,
-          }}
-        >
-          <View style={{ cornerRadius: shape.full, boxShadow: [controlShadow] }}>
-            <IconButton
-              icon="center-focus-strong"
-              label={s.hub3d.focusStopA11y}
-              onPress={handleFocusStop}
-            />
-          </View>
-          {userInBounds && (
-            <View style={{ cornerRadius: shape.full, boxShadow: [controlShadow] }}>
-              <IconButton
-                icon="my-location"
-                label={s.hub3d.focusUserA11y}
-                onPress={handleFocusUser}
-              />
-            </View>
-          )}
-          <View style={{ cornerRadius: shape.full, boxShadow: [controlShadow] }}>
-            <IconButton
-              icon="explore"
-              selected={compassFollow}
-              label={compassFollow ? s.hub3d.compassOffA11y : s.hub3d.compassOnA11y}
-              onPress={handleToggleCompass}
-            />
-          </View>
+      {loadState === 'ready' && (targetStop || userInBounds) && (
+        <View layout={{ position: 'absolute', top: insets.top + 68, right: 12, gap: 4, padding: 3 }}
+          style={{ background: scheme.surfaceContainer, cornerRadius: 25, cornerCurve: 'continuous', boxShadow: [controlShadow] }}>
+          {targetStop && <IconButton icon="center-focus-strong" grouped label={s.hub3d.focusStopA11y} onPress={handleFocusStop} />}
+          {userInBounds && <IconButton icon="my-location" grouped label={s.hub3d.focusUserA11y} onPress={handleFocusUser} />}
         </View>
       )}
 
@@ -477,71 +455,52 @@ export function StopHub3D() {
         </View>
       )}
 
-      {/* Minimalistyczna dolna karta z nazwą, słupkiem i opisem przystanku */}
-      <View
-        layout={{
-          position: 'absolute',
-          bottom: Math.max(insets.bottom, 12),
-          left: 12,
-          right: 12,
-          paddingHorizontal: 16,
-          paddingVertical: 14,
-          gap: 6,
-        }}
-        style={{
-          background: scheme.surfaceContainerLow,
-          cornerRadius: 26,
-          cornerCurve: 'continuous',
-          boxShadow: [{ offsetX: 0, offsetY: -4, blurRadius: 20, color: '#00000055' }],
-        }}
-      >
-        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <View layout={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-            <Text fontSize={16} lineHeight={21} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>
-              {displayName}
-            </Text>
-            {displayPole ? (
-              <View
-                layout={{ paddingHorizontal: 8, paddingVertical: 2 }}
-                style={{ background: scheme.secondaryContainer, cornerRadius: 8 }}
-              >
-                <Text fontSize={12} fontWeight="bold" color={scheme.onSecondaryContainer} numberOfLines={1}>
-                  {displayPole}
-                </Text>
-              </View>
-            ) : null}
+      <View layout={{ position: 'absolute', bottom: Math.max(insets.bottom, 12), left: 12, right: 12,
+        padding: 16, gap: 12 }}
+        style={{ background: scheme.surfaceContainerLow, cornerRadius: 24, cornerCurve: 'continuous',
+          boxShadow: [controlShadow] }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: scheme.primaryContainer, cornerRadius: 13, cornerCurve: 'continuous' }}>
+            <Icon name={modeIcons[displayMode]} size={21} color={scheme.onPrimaryContainer} />
           </View>
-          {distanceM != null && (
-            <Text fontSize={13} fontWeight="bold" color={scheme.primary} numberOfLines={1}>
-              {s.compass.distanceText(distanceM)}
-            </Text>
-          )}
+          <Text fontSize={18} lineHeight={23} fontWeight="bold" color={scheme.onSurface}
+            layout={{ flex: 1, minWidth: 0 }} numberOfLines={2}>
+            {displayName}
+          </Text>
         </View>
 
-        {displayHint ? (
-          <Text fontSize={13} lineHeight={18} color={scheme.onSurfaceVariant}>
-            {displayHint}
-          </Text>
-        ) : null}
+        {(displayPole || displayLine || distanceM != null) && (
+          <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+            {displayPole && (
+              <View layout={{ paddingHorizontal: 8, paddingVertical: 4 }}
+                style={{ background: scheme.secondaryContainer, cornerRadius: 8 }}>
+                <Text fontSize={12.5} fontWeight="bold" color={scheme.onSecondaryContainer}>{displayPole}</Text>
+              </View>
+            )}
+            {displayLine && (
+              <View layout={{ paddingHorizontal: 8, paddingVertical: 4 }}
+                style={{ background: scheme.primaryContainer, cornerRadius: 8 }}>
+                <Text fontSize={12.5} fontWeight="bold" color={scheme.onPrimaryContainer}>
+                  {s.lineTimetable.line(displayLine)}
+                </Text>
+              </View>
+            )}
+            {distanceM != null && (
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 4 }}>
+                <Icon name="directions-walk" size={16} color={scheme.onSurfaceVariant} />
+                <Text fontSize={12.5} fontWeight="medium" color={scheme.onSurfaceVariant}>
+                  {s.compass.distanceText(distanceM)}
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
+
+        {displayHint && <Text fontSize={13.5} lineHeight={19} color={scheme.onSurfaceVariant}>{displayHint}</Text>}
 
         {viewingOtherStop && (
-          <Pressable
-            label={s.hub3d.backToStop}
-            onPress={handleFocusStop}
-            layout={{
-              alignSelf: 'flex-start',
-              minHeight: 36,
-              paddingHorizontal: 12,
-              paddingVertical: 6,
-              marginTop: 2,
-              justifyContent: 'center',
-            }}
-            style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}
-          >
-            <Text fontSize={12.5} fontWeight="bold" color={scheme.onPrimaryContainer}>
-              {s.hub3d.backToStop}
-            </Text>
-          </Pressable>
+          <Button variant="tonal" icon="center-focus-strong" title={s.hub3d.backToStop} onPress={handleFocusStop} />
         )}
       </View>
     </View>

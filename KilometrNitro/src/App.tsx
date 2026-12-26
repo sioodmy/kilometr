@@ -34,6 +34,7 @@ import {
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
 import { setupNotifications } from '../../src/services/notifications/setup';
 import { restoreTrackedTrip, startTrackedTripListener, stopTracking } from '../../src/services/notifications/tripMonitor';
+import { ensureWilgaDownloaded, hasDownloadedWilga } from '../../src/services/bikeNavigation/wilgaVoiceEngine';
 import { initTheme, useThemeSetting } from '../../src/theme/personalization';
 import { sharedTripPath } from '../../src/sharing/links';
 import { scheme } from '../../src/theme/scheme';
@@ -443,6 +444,16 @@ export function App() {
     startTrackedTripListener();
     void setupNotifications().catch(console.error);
     void restoreTrackedTrip().catch(console.error);
+    // Automatyczne pobranie głosu nawigacji Marta w tle po ustabilizowaniu startu aplikacji.
+    if (initialRoute === 'Planner') {
+      const timer = setTimeout(() => {
+        void hasDownloadedWilga()
+          .then((cached) => { if (!cached) return ensureWilgaDownloaded(); return null; })
+          .catch(() => undefined);
+      }, 2500);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
   }, [initialRoute]);
 
   useEffect(() => {
