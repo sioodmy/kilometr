@@ -1,9 +1,12 @@
 import { parseFareBoundary } from '../../src/gtfs/fareBoundary';
 import { warsawNow } from '../../src/gtfs/geo';
 import { useFocusEffect } from './platform/focus';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getLocaleSync } from '../../src/i18n/locale';
+import { useActiveCityId } from '../../src/services/cityStore';
+import { matchDisruptionsToStop } from '../../src/services/disruptionMatching';
+import { getCachedNews, loadNewsCache, subscribeNewsCache, type MpkNewsItem } from '../../src/services/mpkNews';
 import {
   countPhysicalLineStops, findNextDeparture, findTripSegment, firstPhysicalStopIndex, lastPhysicalStopIndex, timetableClock,
   formatTimetableDateCompact, groupDeparturesByHour, physicalStopOrdinal, stepPhysicalStopIndex, loadLineTimetable, searchTransitLines, selectInitialPattern,
@@ -126,6 +129,7 @@ export function LineTimetable() {
   }, [date, params]);
 
   const selected = patterns.find((pattern) => pattern.id === patternId);
+  const selectedIndex = patterns.findIndex((pattern) => pattern.id === patternId);
   const now = useTimetableClock(today);
   const segment = selected && params.leg ? findTripSegment(selected.stops, params.leg) : null;
   const firstIndex = selected ? firstPhysicalStopIndex(selected.stops) : -1;
@@ -146,8 +150,7 @@ export function LineTimetable() {
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <ScreenHeader title={t.title} back={navigation.goBack}>
         {patterns.length > 1 && <IconButton icon="swap-vert" label={t.reverseDirection} onPress={() => {
-          const index = patterns.findIndex((pattern) => pattern.id === patternId);
-          setPatternId(patterns[(index + 1) % patterns.length].id);
+          setPatternId(patterns[(selectedIndex + 1) % patterns.length].id);
         }} />}
       </ScreenHeader>
       <Page horizontal={14} gap={14} top={4}>
@@ -172,7 +175,7 @@ export function LineTimetable() {
           {selected && <View layout={{ gap: 7 }}>
             <Text fontSize={11.5} fontWeight="bold" color={scheme.onSurfaceVariant}>{t.direction.toUpperCase()}</Text>
             <Text fontSize={22} lineHeight={26} fontWeight="bold" numberOfLines={2} color={scheme.onSurface}>
-              {selected.headsign || t.variant(1)}
+              {selected.headsign || t.variant(selectedIndex + 1)}
             </Text>
             <View layout={{ flexDirection: 'row', alignItems: 'center', height: 12 }}>
               <View layout={{ width: 10, height: 10, borderWidth: 2 }} style={{ borderColor: railColor, cornerRadius: 5 }} />
@@ -188,11 +191,19 @@ export function LineTimetable() {
             style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
             <View layout={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
               <StopCode primary label={t.yourTrip} />
-              <Text fontSize={12} fontWeight="bold" color={scheme.onSurface}>{params.leg.departAt} → {params.leg.arriveAt}</Text>
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                <Text fontSize={12} fontWeight="bold" color={scheme.onSurface}>{params.leg.departAt}</Text>
+                <Icon name="arrow-forward" size={12} color={scheme.onSurface} />
+                <Text fontSize={12} fontWeight="bold" color={scheme.onSurface}>{params.leg.arriveAt}</Text>
+              </View>
             </View>
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text fontSize={12} fontWeight="semibold" layout={{ flexShrink: 1 }} numberOfLines={2} color={scheme.onSurface}>
-                {params.leg.fromStop} → {params.leg.toStop}
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Text fontSize={12} fontWeight="semibold" layout={{ flexShrink: 1, minWidth: 0 }} numberOfLines={1} color={scheme.onSurface}>
+                {params.leg.fromStop}
+              </Text>
+              <Icon name="arrow-forward" size={12} color={scheme.onSurface} />
+              <Text fontSize={12} fontWeight="semibold" layout={{ flexShrink: 1, minWidth: 0 }} numberOfLines={1} color={scheme.onSurface}>
+                {params.leg.toStop}
               </Text>
               {boarding >= 0 && <Icon name="chevron-right" size={16} />}
             </View>
@@ -319,17 +330,52 @@ export function LineTimetable() {
   );
 }
 
+function stopActionLabel(action: string, news: ReturnType<typeof useStrings>['news']): string {
+  switch (action) {
+    case 'omitted': return news.stopActionOmitted;
+    case 'relocated': return news.stopActionRelocated;
+    case 'temporary': return news.stopActionTemporary;
+    case 'board_opposite': return news.stopActionOpposite;
+    case 'restored': return news.detail.stopRestored;
+    case 'transfer': return news.detail.transferAtLabel;
+    default: return news.stopActionOmitted;
+  }
+}
+
 export function Departures() {
   const s = useStrings();
   const t = s.lineTimetable;
+  const city = useActiveCityId();
   const navigation = useKilometrNavigation();
   const insets = useSafeAreaInsets();
   const { params } = useKilometrRoute<'Departures'>();
   const { pattern, date, mode, line, fullscreen } = params;
   const [index, setIndex] = useState(params.index);
+  const [news, setNews] = useState<MpkNewsItem[]>(() => getCachedNews() ?? []);
+  useEffect(() => {
+    let active = true;
+    const apply = (items: MpkNewsItem[] | null) => {
+      if (active && items) setNews(items);
+    };
+    apply(getCachedNews());
+    void loadNewsCache(city).then(apply).catch(() => undefined);
+    const unsub = subscribeNewsCache(() => apply(getCachedNews()));
+    return () => { active = false; unsub(); };
+  }, [city]);
   const stop = pattern.stops[index];
   const today = date === timetableToday();
   const now = useTimetableClock(today);
+  const nowMs = useMemo(() => {
+    if (today) return Date.now();
+    const match = date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return Date.now();
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0).getTime();
+  }, [date, today]);
+  const stopDisruptions = useMemo(() => matchDisruptionsToStop(
+    news,
+    { stop_id: stop.id, stop_name: stop.name, stop_code: stop.code },
+    { line, nowMs },
+  ), [line, news, nowMs, stop.code, stop.id, stop.name]);
   const next = stepPhysicalStopIndex(pattern.stops, index, 1);
   const previous = stepPhysicalStopIndex(pattern.stops, index, -1);
   const terminal = next < 0;
@@ -373,6 +419,36 @@ export function Departures() {
       </View>
       <ScrollView key={index} layout={{ flex: 1 }} isNestedScrollingEnabled contentInsetAdjustmentBehavior="never">
         <ScrollViewContent layout={{ paddingHorizontal: 14, paddingBottom: insets.bottom + 24, gap: 14 }}>
+          {stopDisruptions.length > 0 && (
+            <View layout={{ gap: 8 }}>
+              {stopDisruptions.slice(0, 3).map((hit, hitIndex) => {
+                const urgent = hit.isEmergency || hit.severity === 'blocking' || hit.severity === 'major';
+                const bg = urgent ? scheme.warningContainer : scheme.secondaryContainer;
+                const fg = urgent ? scheme.onWarningContainer : scheme.onSecondaryContainer;
+                const heading = [
+                  stopActionLabel(hit.action, s.news),
+                  hit.platformCode ? s.news.stopPlatformBadge(hit.platformCode) : undefined,
+                ].filter(Boolean).join(' · ');
+                const detail = hit.details || hit.item.disruption?.headline || hit.item.title;
+                const replaced = hit.replacedBy ? s.news.stopActionReplacedBy(hit.replacedBy) : undefined;
+                return (
+                  <Pressable key={`${hit.item.id}:${hit.platformCode ?? ''}:${hitIndex}`}
+                    label={[heading, detail, replaced].filter(Boolean).join('. ')}
+                    onPress={() => navigation.push('Article', { item: hit.item })}
+                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 14, paddingVertical: 11 }}
+                    style={{ background: bg, cornerRadius: shape.large }}>
+                    <Icon name={urgent ? 'warning' : 'info'} size={20} color={fg} />
+                    <View layout={{ flex: 1, minWidth: 0, gap: 3 }}>
+                      <Text fontSize={13.5} fontWeight="bold" color={fg} numberOfLines={1}>{heading}</Text>
+                      {!!detail && <Text fontSize={13} lineHeight={18} color={fg} numberOfLines={3}>{detail}</Text>}
+                      {!!replaced && <Text fontSize={12.5} fontWeight="semibold" color={fg}>{replaced}</Text>}
+                    </View>
+                    <Icon name="chevron-right" size={18} color={fg} />
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
           {terminal ? <View layout={{ padding: 16, gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: 24 }}>
             <Text fontSize={16} fontWeight="bold" color={scheme.onSurface}>{t.terminal}</Text>
             <Text color={scheme.onSurfaceVariant}>{t.terminalHint}</Text>

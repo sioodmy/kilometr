@@ -2,8 +2,10 @@ import type { ReactNode } from 'react';
 import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer';
 import { secondsToTimeString } from '../../src/gtfs/geo';
 import type { LiveMapStopItem } from '../../src/map/liveVehiclesMapDocument';
+import type { MatchedStopDisruption } from '../../src/services/disruptionMatching';
 import type { StopDepartureItem, VehicleStopEta } from '../../src/services/liveMapBoard';
 import type { TrackedVehicle } from '../../src/services/liveTracker';
+import type { MpkNewsItem } from '../../src/services/mpkNews';
 import { shape, type } from '../../src/theme/material';
 import { scheme } from '../../src/theme/scheme';
 import { RouteLineBadge } from './ConnectionVisuals';
@@ -49,12 +51,25 @@ type BoardSize = {
   bottomInset: number;
 };
 
-function Board({ title, badge, subtitle, color, distance, rows, empty, onClose, actions, section, size }: {
+function stopActionText(action: string, news: ReturnType<typeof useStrings>['news']): string {
+  switch (action) {
+    case 'omitted': return news.stopActionOmitted;
+    case 'relocated': return news.stopActionRelocated;
+    case 'temporary': return news.stopActionTemporary;
+    case 'board_opposite': return news.stopActionOpposite;
+    case 'restored': return news.detail.stopRestored;
+    case 'transfer': return news.detail.transferAtLabel;
+    default: return news.stopActionOmitted;
+  }
+}
+
+function Board({ title, badge, subtitle, color, distance, notice, rows, empty, onClose, actions, section, size }: {
   title: string;
   badge: ReactNode;
   subtitle: string;
   color?: string;
   distance?: number;
+  notice?: ReactNode;
   rows: ReactNode[];
   empty: string;
   onClose: () => void;
@@ -94,6 +109,7 @@ function Board({ title, badge, subtitle, color, distance, rows, empty, onClose, 
           label={s.toggleSheetA11y} onPress={size.onToggle} />}
         <IconButton icon="close" label={s.closeSheetA11y} onPress={onClose} />
       </View>
+      {notice}
       {rows.length ? (
         <>
           {section && <Text fontSize={type.labelMedium.fontSize} fontWeight="bold" color={scheme.onSurfaceVariant}>{section}</Text>}
@@ -108,7 +124,7 @@ function Board({ title, badge, subtitle, color, distance, rows, empty, onClose, 
   );
 }
 
-export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehicle, onClose, onPlan, size, cityId }: {
+export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehicle, onClose, onPlan, size, cityId, stopDisruptions, onOpenDisruption }: {
   stop: LiveMapStopItem;
   departures: StopDepartureItem[];
   scheduleAvailable: boolean;
@@ -118,9 +134,50 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
   onPlan: () => void;
   size: BoardSize;
   cityId: string;
+  stopDisruptions?: MatchedStopDisruption[];
+  onOpenDisruption?: (item: MpkNewsItem) => void;
 }) {
-  const { liveMap: s } = useStrings();
+  const { liveMap: s, news } = useStrings();
   const status = useDelayStatus();
+  const notice = stopDisruptions && stopDisruptions.length > 0 ? (
+    <View layout={{ gap: 6 }}>
+      {stopDisruptions.slice(0, 2).map((hit, idx) => {
+        const urgent = hit.isEmergency || hit.severity === 'blocking' || hit.severity === 'major';
+        const bg = urgent ? scheme.warningContainer : scheme.secondaryContainer;
+        const fg = urgent ? scheme.onWarningContainer : scheme.onSecondaryContainer;
+        const heading = [
+          stopActionText(hit.action, news),
+          hit.platformCode ? news.stopPlatformBadge(hit.platformCode) : undefined,
+        ].filter(Boolean).join(' · ');
+        const detail = hit.details || hit.item.disruption?.headline || hit.item.title;
+        const replaced = hit.replacedBy ? news.stopActionReplacedBy(formatStopTitle(hit.replacedBy)) : undefined;
+        const row = (
+          <>
+            <Icon name={urgent ? 'warning' : 'info'} size={18} color={fg} />
+            <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={fg} numberOfLines={1}>{heading}</Text>
+              {!!detail && <Text fontSize={type.bodySmall.fontSize} color={fg} numberOfLines={2}>{detail}</Text>}
+              {!!replaced && <Text fontSize={type.labelSmall.fontSize} fontWeight="semibold" color={fg} numberOfLines={1}>{replaced}</Text>}
+            </View>
+            {onOpenDisruption && <Icon name="chevron-right" size={18} color={fg} />}
+          </>
+        );
+        const key = `${hit.item.id}:${hit.platformCode ?? ''}:${idx}`;
+        const layout = { flexDirection: 'row' as const, alignItems: 'center' as const, gap: 10, minHeight: 44, paddingHorizontal: 12, paddingVertical: 8 };
+        return onOpenDisruption ? (
+          <Pressable key={key} label={[heading, detail, replaced].filter(Boolean).join('. ')}
+            onPress={() => onOpenDisruption(hit.item)} layout={layout}
+            style={{ background: bg, cornerRadius: shape.medium }}>
+            {row}
+          </Pressable>
+        ) : (
+          <View key={key} layout={layout} style={{ background: bg, cornerRadius: shape.medium }}>
+            {row}
+          </View>
+        );
+      })}
+    </View>
+  ) : undefined;
   const rows = departures.map((item, index) => {
     const delay = status(item.delayMin ?? 0, !item.live);
     const time = secondsToTimeString(item.expectedSec);
@@ -152,6 +209,7 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
       <Icon name={modeIcons[stop.mode]} color={stop.fg} />
     </View>}
     subtitle={stop.code ? `${s.stopBoardTitle} · ${s.stopCodeLabel(stop.code)}` : s.stopBoardTitle}
+    notice={notice}
     rows={rows} empty={scheduleAvailable ? s.stopNoDepartures : s.stopBoardUnavailable} onClose={onClose} size={size}
     actions={<Button icon="route" title={s.poiRouteCta} onPress={onPlan} />} />;
 }

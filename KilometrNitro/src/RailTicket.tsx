@@ -142,9 +142,17 @@ export function RailTicketPanel({ connection, ticket, failed, setTicket, onClose
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <View layout={{ flex: 1, gap: 4 }}>
           <Text fontWeight="bold" fontSize={21} color={scheme.onSurface}>{details || s.deckSheetTitle}</Text>
-          {summary && <Text numberOfLines={2} fontSize={14} color={scheme.onSurfaceVariant}>
-            {summary.fromStation} → {summary.toStation}
-          </Text>}
+          {summary && (
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Text numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} fontSize={14} color={scheme.onSurfaceVariant}>
+                {summary.fromStation}
+              </Text>
+              <Icon name="arrow-forward" size={14} color={scheme.onSurfaceVariant} />
+              <Text numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} fontSize={14} color={scheme.onSurfaceVariant}>
+                {summary.toStation}
+              </Text>
+            </View>
+          )}
         </View>
         <IconButton icon="close" label={strings.common.close} onPress={close} disabled={busy} />
       </View>

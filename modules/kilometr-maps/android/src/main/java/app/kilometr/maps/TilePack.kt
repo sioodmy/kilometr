@@ -31,25 +31,38 @@ class TilePack(val file: File) {
 
     class MissingTile : Exception("Brak kafla w pakiecie")
 
-    private val raf: RandomAccessFile = RandomAccessFile(file, "r")
+    private data class Header(val version: Int, val count: Int, val maxZoom: Int)
+
+    private val raf: RandomAccessFile
     val version: Int
     val isGzipped: Boolean
     val count: Int
     val maxZoom: Int
 
     init {
-        val header = ByteBuffer.allocate(HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
-        raf.seek(0)
-        raf.readFully(header.array())
-        // Magic to cztery bajty ASCII, więc porównujemy je jako tekst.
-        val magic = String(header.array(), 0, 4, Charsets.US_ASCII)
-        if (magic != "KMTP") throw IllegalStateException("To nie jest archiwum KMTP")
-        header.position(4)
-        version = header.int
-        if (version != 1 && version != 2) throw IllegalStateException("Nieobsługiwana wersja pakietu: $version")
-        isGzipped = (version == 2)
-        count = header.int
-        maxZoom = header.int
+        val handle = RandomAccessFile(file, "r")
+        val header = try {
+            val bytes = ByteBuffer.allocate(HEADER_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+            handle.seek(0)
+            handle.readFully(bytes.array())
+            // Magic to cztery bajty ASCII, więc porównujemy je jako tekst.
+            val magic = String(bytes.array(), 0, 4, Charsets.US_ASCII)
+            if (magic != "KMTP") throw IllegalStateException("To nie jest archiwum KMTP")
+            bytes.position(4)
+            val parsedVersion = bytes.int
+            if (parsedVersion != 1 && parsedVersion != 2) {
+                throw IllegalStateException("Nieobsługiwana wersja pakietu: $parsedVersion")
+            }
+            Header(parsedVersion, bytes.int, bytes.int)
+        } catch (error: Throwable) {
+            runCatching { handle.close() }
+            throw error
+        }
+        raf = handle
+        version = header.version
+        isGzipped = (header.version == 2)
+        count = header.count
+        maxZoom = header.maxZoom
     }
 
     private data class Entry(val offset: Long, val length: Int, val z: Int, val x: Int, val y: Int)

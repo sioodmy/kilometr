@@ -41,6 +41,31 @@ let readyCityId: string | null = null;
 let addressCount = 0;
 let loading: { db: Database; promise: Promise<boolean> } | null = null;
 let generation = 0;
+let activeInteractiveCount = 0;
+let interactiveWaiters: Array<() => void> = [];
+
+/**
+ * Zatrzymuje ładowanie kolejnych paczek adresów (np. 618k wierszy GZM) na czas
+ * interaktywnego wyszukiwania przystanków/POI, żeby nie blokować SQLite ani JS threadu.
+ */
+export function withAddressWarmupYield<T>(task: Promise<T>): Promise<T> {
+  activeInteractiveCount++;
+  return task.finally(() => {
+    activeInteractiveCount = Math.max(0, activeInteractiveCount - 1);
+    if (activeInteractiveCount === 0 && interactiveWaiters.length > 0) {
+      const waiters = interactiveWaiters;
+      interactiveWaiters = [];
+      for (const wake of waiters) wake();
+    }
+  });
+}
+
+function waitForInteractiveIdle(): Promise<void> {
+  if (activeInteractiveCount === 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    interactiveWaiters.push(resolve);
+  });
+}
 
 export function hasOfflineAddressIndex(): boolean {
   return readyDb !== null && readyCityId === getActiveCityIdSync() && addressCount > 0;
@@ -69,13 +94,15 @@ export async function warmupAddressIndex(): Promise<boolean> {
     let after = 0;
     let count = 0;
     while (current()) {
+      await waitForInteractiveIdle();
+      if (!current()) return false;
       const rows = await db.getAllAsync<AddressRow>(
         `SELECT rowid, osm_id, street, house, locality, lat, lon${stopCol}${weightCol} FROM addresses WHERE rowid > ? ORDER BY rowid LIMIT ${ADDRESS_BATCH_SIZE}`,
         after,
       );
-      if (!current() || db !== (await openGtfsDbHandle()) || !current()) return false;
+      if (!current()) return false;
       if (!rows.length) break;
-      const writer = new BinaryWriter(500_000).u8Val(1).u32(rows.length);
+      const writer = new BinaryWriter(Math.max(4096, rows.length * 96)).u8Val(1).u32(rows.length);
       for (const row of rows) {
         const stopM =
           stopCol && row.stop_m != null && Number.isFinite(row.stop_m)
@@ -103,7 +130,9 @@ export async function warmupAddressIndex(): Promise<boolean> {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
     }
-    if (!current() || !(await accepted(new BinaryWriter().u8Val(2)))) return false;
+    if (!current() || db !== (await openGtfsDbHandle()) || !(await accepted(new BinaryWriter().u8Val(2)))) {
+      return false;
+    }
     readyDb = db;
     readyCityId = cityId;
     addressCount = count;

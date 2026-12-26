@@ -94,7 +94,7 @@ Kilometr obsługuje **132 miasta i aglomeracje w Polsce** zdefiniowane w [`src/c
 Struktura repozytorium:
 
 - [`KilometrNitro/`](KilometrNitro/): aplikacja mobilna i konfiguracja wydań Androida oraz iOS.
-- [`app/`](app/) i [`src/`](src/): ekrany Web/PWA na Expo Router oraz współdzielone źródła, klient GTFS/SQLite, logika ochrony przesiadek, style mapy M3 oraz słowniki [`src/i18n/`](src/i18n/) (`pl`, `en`, `de`, `uk`).
+- [`src/`](src/): współdzielony kod, klient GTFS/SQLite, logika ochrony przesiadek, style mapy M3 oraz słowniki [`src/i18n/`](src/i18n/) (`pl`, `en`, `de`, `uk`).
 - [`modules/kilometr-raptor/`](modules/kilometr-raptor/): natywny moduł routingu w Rust ([`Cargo.toml`](modules/kilometr-raptor/rust/Cargo.toml)) z fallbackiem WebAssembly.
 - [`modules/kilometr-maps/`](modules/kilometr-maps/): obsługa paczek kafelków offline i lokalnego serwera map.
 - [`modules/kilometr-tracking/`](modules/kilometr-tracking/): serwis pierwszoplanowy Androida i obsługa powiadomień o podróży.
@@ -113,9 +113,6 @@ nix develop
 
 # Instalacja zależności, nałożenie łatek z patches/ i zbudowanie bundla MapLibre
 npm ci
-
-# Uruchomienie Web/PWA
-npm run web
 
 # Przygotowanie aplikacji mobilnej
 (cd KilometrNitro && bun install --frozen-lockfile)
@@ -137,7 +134,7 @@ npm run check:transfers
 npm run check:fdroid
 ```
 
-Zobacz [konfigurację wydań mobilnych](KilometrNitro/README.md) oraz [wariant F-Droid](docs/fdroid.md).
+Zobacz [uruchamianie w symulatorze i zbieranie logów iOS](KilometrNitro/README.md#symulator-ios), [konfigurację wydań mobilnych](KilometrNitro/README.md) oraz [wariant F-Droid](docs/fdroid.md).
 
 ## Źródła danych
 

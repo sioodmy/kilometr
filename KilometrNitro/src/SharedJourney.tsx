@@ -2,13 +2,15 @@ import { useCallback, useState } from 'react';
 import { ShareSheet } from './ShareSheet';
 import { Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getLocaleSync } from '../../src/i18n/locale';
+import { isLegNearUserForNav } from '../../src/services/bikeNavigation/eligibility';
+import { useCurrentLocation } from '../../src/services/currentLocation';
 import { setActiveCityId } from '../../src/services/cityStore';
 import { ensureActiveCityTimetable } from '../../src/services/dataManager';
 import { sharedJourneySeconds } from '../../src/sharing/progress';
 import { useSharedJourney } from '../../src/sharing/useSharedJourney';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import { useKilometrNavigation, useKilometrRoute } from './navigation';
+import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
 import { Action, IconButton, Page, Pressable } from './layout';
 import { Button, Card } from './Controls';
 import { useStrings } from './locale';
@@ -17,6 +19,7 @@ import { RouteMapHero } from './Maps';
 import { TripTracking } from './TripTracking';
 import { Icon } from './icons';
 import { KineticRail } from './Motion';
+import { useFocusEffect } from './platform/focus';
 import { formatStopTitle } from './textFormat';
 
 export function SharedJourney() {
@@ -25,6 +28,13 @@ export function SharedJourney() {
   const s = useStrings();
   const insets = useSafeAreaInsets();
   const { base, journey, connection, match, sameCity, now, loading, failed, retry } = useSharedJourney(params.token);
+  const [focused, setFocused] = useState(false);
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    return () => setFocused(false);
+  }, []));
+  const hasActiveLeg = connection?.legs.some((leg) => leg.mode === 'bike' || leg.mode === 'walk');
+  const { location, state: gpsState } = useCurrentLocation(focused && Boolean(hasActiveLeg));
   const [sharing, setSharing] = useState(false);
   const [switching, setSwitching] = useState(false);
   const openMap = useCallback((stageId?: string) => {
@@ -93,9 +103,15 @@ export function SharedJourney() {
         ) : null}
       </View>
       <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <Text fontSize={28} lineHeight={32} fontWeight="bold" color={scheme.onSurface}>
-          {`${connection.departAt} → ${connection.arriveAt}`}
-        </Text>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Text fontSize={28} lineHeight={32} fontWeight="bold" color={scheme.onSurface}>
+            {connection.departAt}
+          </Text>
+          <Icon name="arrow-forward" size={20} color={scheme.primary} />
+          <Text fontSize={28} lineHeight={32} fontWeight="bold" color={scheme.onSurface}>
+            {connection.arriveAt}
+          </Text>
+        </View>
         <View layout={{ paddingHorizontal: 10, paddingVertical: 4 }}
           style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
           <Text fontSize={13} fontWeight="bold" color={scheme.onSurface}>
@@ -103,9 +119,15 @@ export function SharedJourney() {
           </Text>
         </View>
       </View>
-      <Text fontSize={13} numberOfLines={1} color={scheme.onSurfaceVariant}>
-        {`${formatStopTitle(connection.fromTitle)} → ${formatStopTitle(connection.toTitle)}`}
-      </Text>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <Text fontSize={13} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
+          {formatStopTitle(connection.fromTitle)}
+        </Text>
+        <Icon name="arrow-forward" size={14} color={scheme.onSurfaceVariant} />
+        <Text fontSize={13} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
+          {formatStopTitle(connection.toTitle)}
+        </Text>
+      </View>
       <View layout={{ height: 6, overflow: 'hidden' }}
         style={{ background: scheme.surfaceContainerHighest, cornerRadius: 3 }}>
         <View layout={{ height: 6, width: `${Math.round(progress * 100)}%` }}
@@ -133,9 +155,20 @@ export function SharedJourney() {
             <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}
               layout={{ paddingHorizontal: 4 }}>{s.share.itinerary}</Text>
             <View>
-              {connection.legs.map((leg, index) => (
-                <LegCard key={leg.id} leg={leg} legs={connection.legs} index={index} />
-              ))}
+              {connection.legs.map((leg, index) => {
+                const navParams = gpsState === 'ok' && isLegNearUserForNav(leg, location)
+                  ? buildLegNavParams(connection, index) : null;
+                return (
+                  <LegCard
+                    key={leg.id}
+                    leg={leg}
+                    legs={connection.legs}
+                    index={index}
+                    onStartBikeNav={navParams?.mode === 'bike' ? () => nav.push('BikeNav', navParams) : undefined}
+                    onStartWalkNav={navParams?.mode === 'walk' ? () => nav.push('BikeNav', navParams) : undefined}
+                  />
+                );
+              })}
             </View>
           </View>
         </Page>
@@ -160,9 +193,20 @@ export function SharedJourney() {
             </Card>
             {progressCard}
             <View>
-              {connection.legs.map((leg, index) => (
-                <LegCard key={leg.id} leg={leg} legs={connection.legs} index={index} />
-              ))}
+              {connection.legs.map((leg, index) => {
+                const navParams = gpsState === 'ok' && isLegNearUserForNav(leg, location)
+                  ? buildLegNavParams(connection, index) : null;
+                return (
+                  <LegCard
+                    key={leg.id}
+                    leg={leg}
+                    legs={connection.legs}
+                    index={index}
+                    onStartBikeNav={navParams?.mode === 'bike' ? () => nav.push('BikeNav', navParams) : undefined}
+                    onStartWalkNav={navParams?.mode === 'walk' ? () => nav.push('BikeNav', navParams) : undefined}
+                  />
+                );
+              })}
             </View>
           </Page>
         </>

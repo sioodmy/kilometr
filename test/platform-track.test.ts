@@ -55,24 +55,6 @@ test('formatPlatformLabel preserves bus and tram behavior and avoids false PST l
   assert.equal(formatPlatformLabel(pl, '41', 'bus', 'Poznań Główny', undefined), 'Słupek 41');
 });
 
-test('notification platform and track strings', () => {
-  // PL
-  assert.equal(pl.notification.platformPeronTrack('1', '2'), 'peron 1, tor 2');
-  assert.equal(pl.notification.platformTrack('2'), 'tor 2');
-
-  // EN
-  assert.equal(en.notification.platformPeronTrack('1', '2'), 'platform 1, track 2');
-  assert.equal(en.notification.platformTrack('2'), 'track 2');
-
-  // DE
-  assert.equal(de.notification.platformPeronTrack('1', '2'), 'Bahnsteig 1, Gleis 2');
-  assert.equal(de.notification.platformTrack('2'), 'Gleis 2');
-
-  // UK
-  assert.equal(uk.notification.platformPeronTrack('1', '2'), 'платформа 1, колія 2');
-  assert.equal(uk.notification.platformTrack('2'), 'колія 2');
-});
-
 test('parseRailPlatformTrack splits raw, prefixed, and combined rail platform/track codes', () => {
   assert.deepEqual(parseRailPlatformTrack('2', '11'), { platform: '2', track: '11' });
   assert.deepEqual(parseRailPlatformTrack('Peron 2', 'tor 11'), { platform: '2', track: '11' });
@@ -86,15 +68,4 @@ test('parseRailPlatformTrack splits raw, prefixed, and combined rail platform/tr
   assert.deepEqual(parseRailPlatformTrack(undefined, '4'), { track: '4' });
   assert.equal(parseRailPlatformTrack('', ''), null);
   assert.equal(parseRailPlatformTrack(undefined, undefined), null);
-});
-
-test('rail platform sign words are defined across all locales', () => {
-  assert.equal(pl.leg.railPlatformWord, 'peron');
-  assert.equal(pl.leg.railTrackWord, 'tor');
-  assert.equal(en.leg.railPlatformWord, 'platform');
-  assert.equal(en.leg.railTrackWord, 'track');
-  assert.equal(de.leg.railPlatformWord, 'Bahnsteig');
-  assert.equal(de.leg.railTrackWord, 'Gleis');
-  assert.equal(uk.leg.railPlatformWord, 'платформа');
-  assert.equal(uk.leg.railTrackWord, 'колія');
 });

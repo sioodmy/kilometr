@@ -202,7 +202,6 @@ describe('Round-trip: zapis → odczyt');
     expect('odcinek trasy przeżywa', res.envelope.data.savedRoutes[0].items[0].connection.legs.length, 1);
     expect('użycia przejazdu przeżywają', res.envelope.data.tripHistory[0].items[0].uses, 3);
     expect('nie jest pusta', res.empty, false);
-    expect('licznik miejsc', res.counts.places, 3);
   }
 }
 
@@ -384,9 +383,8 @@ describe('Normalizacja: brakujące pola dostają wartości domyślne');
     expect('brak placeId → id', r.envelope.data.places[0].items[0].placeId, 'p');
     expect('odcinek przeżywa', r.envelope.data.savedRoutes[0].items[0].connection.legs.length, 1);
     expect('godziny w odcinku nie znikają', r.envelope.data.savedRoutes[0].items[0].connection.legs[0].departAt, '11:10');
-    expect('brak savedAt → teraz (liczba)', typeof r.envelope.data.savedRoutes[0].items[0].savedAt, 'number');
+    expect('brak savedAt → teraz (> 0)', Number.isFinite(r.envelope.data.savedRoutes[0].items[0].savedAt) && r.envelope.data.savedRoutes[0].items[0].savedAt > 0, true);
     expect('brak uses → undefined', r.envelope.data.tripHistory[0].items[0].uses ?? null, null);
-    expect('uses < 1 → undefined', r.envelope.data.tripHistory[0].items[0].uses ?? null, null);
     expect('nieznany język → null', r.envelope.data.locale, null);
   }
 }

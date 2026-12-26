@@ -14,8 +14,27 @@ func transitSymbol(_ mode: String) -> String {
   case "train": return "train.side.front.car"
   case "subway": return "tram.tunnel.fill"
   case "cable": return "cablecar.fill"
+  case "bike": return "bicycle"
   case "bus", "trolleybus": return "bus.fill"
   default: return "figure.walk"
+  }
+}
+
+func maneuverSymbol(_ kind: String, mode: String = "walk") -> String {
+  switch kind {
+  case "right": return "arrow.turn.up.right"
+  case "left": return "arrow.turn.up.left"
+  case "slightRight": return "arrow.up.right"
+  case "slightLeft": return "arrow.up.left"
+  case "sharpRight": return "arrow.uturn.right"
+  case "sharpLeft": return "arrow.uturn.left"
+  case "forkRight", "forkLeft": return "arrow.triangle.branch"
+  case "roundabout": return "arrow.triangle.2.circlepath"
+  case "uturn": return "arrow.uturn.down"
+  case "steps": return "figure.stairs"
+  case "arrive": return "flag.checkered"
+  case "depart", "enterCycleway": return mode == "bike" ? "bicycle" : "figure.walk"
+  default: return "arrow.up"
   }
 }
 

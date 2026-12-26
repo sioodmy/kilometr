@@ -1,1 +1,1 @@
-export { LocationAccess, type LocationFix } from './LocationAccess.nitro'
+export { LocationAccess, type HeadingSample, type LocationFix } from './LocationAccess.nitro'

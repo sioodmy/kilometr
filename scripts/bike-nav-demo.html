@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="pl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nawigacja rowerowa · Kilometr</title>
+<style>
+:root { color-scheme: dark; font: 15px/1.45 system-ui, sans-serif; color: var(--foreground, #edf5f0); }
+body { margin: 0; }
+nav, .controls, .cues { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+button { font: inherit; color: inherit; min-height: 44px; padding: 0 12px; border: 1px solid var(--border, #53665e); background: var(--card, #182820); border-radius: 9px; cursor: pointer; }
+button[aria-pressed="true"], #ride { background: #b6f5cf; color: #0e2e1f; border-color: transparent; }
+header { display: grid; gap: 5px; margin: 14px 0 10px; }
+h1, p { margin: 0; }
+h1 { font-size: clamp(18px, 4vw, 24px); }
+.map { position: relative; }
+canvas { display: block; width: 100%; height: 360px; border-radius: 12px; }
+.credit { position: absolute; bottom: 4px; right: 7px; color: #d3e2da; font-size: 11px; }
+.controls { margin-top: 10px; }
+input { flex: 1; min-width: 90px; accent-color: #73d49b; }
+#spoken { min-height: 48px; margin: 8px 0; color: var(--foreground, #edf5f0); }
+#steps { max-height: 285px; overflow: auto; border-top: 1px solid var(--border, #53665e); }
+details { padding: 8px 0; border-bottom: 1px solid var(--border, #53665e); }
+summary { cursor: pointer; min-height: 32px; padding: 6px 0; }
+.cues p { width: 100%; display: flex; align-items: center; gap: 10px; }
+.cues button { flex-shrink: 0; }
+footer { margin-top: 8px; font-size: 12px; }
+a { color: inherit; }
+@media (max-width: 475px) { canvas { height: 310px; } }
+</style>
+<nav aria-label="Miasta" id="cities"></nav>
+<header>
+  <h1 id="routeTitle"></h1>
+  <p id="routeMeta"></p>
+</header>
+<div class="map">
+  <canvas id="map" role="img"></canvas>
+  <a class="credit" href="https://www.openstreetmap.org/copyright">© OpenStreetMap · OpenFreeMap</a>
+</div>
+<div class="controls">
+  <button id="ride">Odtwórz przejazd</button>
+  <button id="reset">Od początku</button>
+  <input id="position" type="range" min="0" value="0" aria-label="Pozycja na trasie">
+  <output id="distance"></output>
+</div>
+<p id="spoken" aria-live="polite"></p>
+<div id="steps"></div>
+<footer>Głos Marta · <a href="https://huggingface.co/lion-ai/wilga">Wilga, thelion.ai · CC BY-NC 4.0</a></footer>
+<script>
+const data = /* DEMO_DATA */;
+const labels = { advance: 'Z wyprzedzeniem', approach: 'Przed manewrem', now: 'W miejscu manewru', reassurance: 'Potwierdzenie' };
+const $ = id => document.getElementById(id);
+const canvas = $('map');
+const ctx = canvas.getContext('2d');
+const voice = new Audio();
+const distance = m => m >= 1000 ? (m / 1000).toLocaleString('pl', { maximumFractionDigits: 2 }) + ' km' : m + ' m';
+let route, frame, selected, running, timer, audioQueue = [];
+
+function playNext() {
+  const cue = audioQueue.shift();
+  if (!cue) return;
+  $('spoken').textContent = cue;
+  voice.src = 'data:audio/mpeg;base64,' + data.audio[cue];
+  voice.play().catch(() => { $('spoken').textContent = cue + ' (odtwarzanie zablokowane)'; });
+}
+voice.addEventListener('ended', playNext);
+
+function speak(cues, interrupt = false) {
+  if (!cues.length) return;
+  if (interrupt) {
+    voice.pause();
+    audioQueue = [];
+  }
+  audioQueue.push(...cues);
+  if (voice.paused || voice.ended) playNext();
+}
+
+function draw() {
+  if (!route) return;
+  const w = canvas.clientWidth, h = canvas.clientHeight, dpr = devicePixelRatio;
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  ctx.scale(dpr, dpr);
+  ctx.fillStyle = '#13231c';
+  ctx.fillRect(0, 0, w, h);
+  const [left, top, right, bottom] = route.bounds;
+  const scale = Math.min((w - 24) / (right - left), (h - 24) / (bottom - top));
+  const xy = ([x, y]) => [w / 2 + (x - (right + left) / 2) * scale, h / 2 + (y - (bottom + top) / 2) * scale];
+  for (const bike of [0, 1]) {
+    ctx.beginPath();
+    for (const [x, y, a, b, type] of route.roads) {
+      if (type !== bike) continue;
+      ctx.moveTo(...xy([x, y]));
+      ctx.lineTo(...xy([a, b]));
+    }
+    ctx.lineWidth = bike ? 1.4 : 1;
+    ctx.strokeStyle = bike ? '#48785d' : '#3b5046';
+    ctx.stroke();
+  }
+  ctx.font = '10px system-ui';
+  ctx.fillStyle = '#c6d6cc';
+  const cells = new Set();
+  for (const [name, gx, gy] of route.names) {
+    const [x, y] = xy([gx, gy]);
+    const cell = Math.floor(x / 88) + ':' + Math.floor(y / 26);
+    if (!cells.has(cell) && x > 10 && x < w - 80) {
+      cells.add(cell);
+      ctx.fillText(name, x, y, 85);
+    }
+  }
+  ctx.beginPath();
+  route.grid.forEach((point, i) => i ? ctx.lineTo(...xy(point)) : ctx.moveTo(...xy(point)));
+  ctx.lineJoin = ctx.lineCap = 'round';
+  ctx.lineWidth = 9;
+  ctx.strokeStyle = '#101b15';
+  ctx.stroke();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#7ce5aa';
+  ctx.stroke();
+  function dot(point, radius, color) {
+    ctx.beginPath();
+    ctx.arc(...xy(point), radius, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  route.steps.forEach(step => dot(step.at, 2.8, '#d4fce5'));
+  for (const poi of route.landmarks) {
+    dot(poi.at, 3.5, '#f4bd63');
+    const [x, y] = xy(poi.at);
+    ctx.fillStyle = '#ffe4b9';
+    ctx.fillText(poi.name, Math.max(4, Math.min(w - 118, x + 7)), y - 5, 116);
+  }
+  dot(route.grid.at(-1), 5, '#f4bd63');
+  if (selected !== null) dot(route.steps[selected].at, 7, '#f4bd63');
+  dot(route.fixes[frame].point, 6, '#fff');
+  canvas.setAttribute('aria-label', 'Trasa ' + route.origin + ' → ' + route.destination);
+}
+
+function update(index) {
+  frame = index;
+  $('position').value = frame;
+  $('distance').textContent = distance(route.fixes[frame].along);
+  draw();
+}
+
+function stop() {
+  clearTimeout(timer);
+  running = false;
+  voice.pause();
+  audioQueue = [];
+  $('ride').textContent = 'Odtwórz przejazd';
+}
+
+function selectRoute(index) {
+  stop();
+  route = data.routes[index];
+  selected = null;
+  [...$('cities').children].forEach((button, i) => button.setAttribute('aria-pressed', i === index));
+  $('routeTitle').textContent = route.origin + ' → ' + route.destination;
+  $('routeMeta').textContent = distance(route.distance) + ' · ' + route.cycleways + '% dróg dla rowerów';
+  $('position').max = route.fixes.length - 1;
+  $('spoken').textContent = '';
+  $('steps').replaceChildren(...route.steps.map((step, index) => {
+    const panel = document.createElement('details');
+    const title = document.createElement('summary');
+    title.textContent = distance(step.along) + ' · ' + step.title;
+    panel.append(title);
+    panel.addEventListener('toggle', () => {
+      if (panel.open) selected = index;
+      else if (selected === index) selected = null;
+      draw();
+    });
+    const cues = document.createElement('div');
+    cues.className = 'cues';
+    for (const [stage, cue] of Object.entries(step.cues)) {
+      if (!cue) continue;
+      const row = document.createElement('p');
+      const button = document.createElement('button');
+      button.textContent = 'Odsłuchaj';
+      button.setAttribute('aria-label', labels[stage] + ': ' + cue);
+      button.onclick = () => { stop(); speak([cue], true); };
+      row.append(button, document.createTextNode(labels[stage] + ' · ' + cue));
+      cues.append(row);
+    }
+    panel.append(cues);
+    if (index === 0) panel.open = true;
+    return panel;
+  }));
+  update(0);
+}
+
+function tick() {
+  update(frame);
+  const fix = route.fixes[frame];
+  $('spoken').textContent = fix.cues.at(-1) ?? $('spoken').textContent;
+  speak(fix.cues);
+  if (frame === route.fixes.length - 1) {
+    running = false;
+    $('ride').textContent = 'Odtwórz przejazd';
+    return;
+  }
+  timer = setTimeout(() => { frame++; tick(); }, 650);
+}
+
+data.routes.forEach((value, index) => {
+  const button = document.createElement('button');
+  button.textContent = value.city;
+  button.onclick = () => selectRoute(index);
+  $('cities').append(button);
+});
+$('ride').onclick = () => {
+  if (running) { stop(); return; }
+  if (frame === route.fixes.length - 1) update(0);
+  running = true;
+  selected = null;
+  $('ride').textContent = 'Wstrzymaj';
+  tick();
+};
+$('reset').onclick = () => { stop(); selected = null; update(0); $('spoken').textContent = ''; };
+$('position').oninput = event => { stop(); selected = null; update(Number(event.target.value)); };
+new ResizeObserver(draw).observe(canvas);
+selectRoute(0);
+</script>
+</html>

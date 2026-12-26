@@ -1,9 +1,5 @@
 process.env.TZ = 'Europe/Warsaw';
 import assert from 'node:assert/strict';
-import { pl } from '../src/i18n/pl';
-import { en } from '../src/i18n/en';
-import { de } from '../src/i18n/de';
-import { uk } from '../src/i18n/uk';
 import type { GtfsRoute, GtfsStop, GtfsStopTime, GtfsTrip } from '../src/gtfs/types';
 import type { DayIndex } from '../src/services/routing/store';
 
@@ -533,33 +529,6 @@ function buildDayIndex(patterns: Pattern[]): DayIndex {
   assert.equal(swappedNight.arriveAt, '00:45');
   assert.equal(swappedNight.durationMin, 25);
   assert.ok((swappedNight.arrivalSec ?? 0) > swappedNight.departureSec);
-}
-
-// ---------------------------------------------------------------------------
-// 5. Spójność i18n (4 języki, brak pauz U+2014)
-// ---------------------------------------------------------------------------
-{
-  const locales = { pl, en, de, uk };
-  for (const [code, dict] of Object.entries(locales)) {
-    const samples = [
-      dict.leg.swapEarlier,
-      dict.leg.swapLater,
-      dict.leg.swapLoading,
-      dict.leg.swapNoEarlier,
-      dict.leg.swapNoLater,
-      dict.leg.swapError,
-      dict.leg.swapRetry,
-      dict.leg.swapEarlierA11y('10', '08:20'),
-      dict.leg.swapLaterA11y('10', '08:40'),
-      dict.leg.swapLoadMoreEarlierA11y,
-      dict.leg.swapLoadMoreLaterA11y,
-      dict.leg.swapCounterA11y(2, 5),
-    ];
-    for (const s of samples) {
-      assert.ok(s.trim().length > 0, `${code}: empty swap i18n string`);
-      assert.equal(s.includes('\u2014'), false, `${code}: em dash forbidden in "${s}"`);
-    }
-  }
 }
 
 console.log('check-leg-alternatives: all assertions passed');

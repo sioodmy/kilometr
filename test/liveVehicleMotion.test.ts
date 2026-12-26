@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import { LIVE_VEHICLE_MOTION_SCRIPT } from '../src/map/liveVehicleMotion';
-import { buildLiveVehiclesMapDocument } from '../src/map/liveVehiclesMapDocument';
 
 interface RenderedItem {
   id: string;
@@ -267,39 +266,6 @@ test('stepFrame zostawia tylko wybrany pojazd, gdy coś jest zaznaczone', () => 
     ['selected-out'],
   );
   assert.equal(frame.animating, false);
-});
-
-test('buildLiveVehiclesMapDocument osadza skrypt ruchu, warstwy trasy pojazdu i ikony przewoznikow', () => {
-  const html = buildLiveVehiclesMapDocument({
-    center: [17.0385, 51.1079],
-    vehicles: [makeVehicle()],
-    stops: [],
-    selectedId: null,
-    selectedStopId: null,
-    selectedRoute: {
-      color: '#1565C0',
-      coords: [
-        [51.11, 17.03],
-        [51.112, 17.035],
-      ],
-      stops: [
-        { id: 'S1', name: 'Start', lat: 51.11, lon: 17.03, passed: true, isNext: false },
-        { id: 'S2', name: 'Koniec', lat: 51.112, lon: 17.035, passed: false, isNext: true },
-      ],
-    },
-    userPos: null,
-  });
-  assert.ok(html.includes('createVehicleMotionController'));
-  assert.ok(html.includes('paddedViewportBounds'));
-  assert.ok(html.includes('live-selected-route-line'));
-  assert.ok(html.includes('live-selected-stop'));
-  assert.ok(html.includes('ensureVehicleArrowSprite'));
-  assert.ok(html.includes('live-veh-arrows'));
-  assert.ok(html.includes('"icon-rotate"'));
-  assert.ok(html.includes('RAIL_SPECS'));
-  assert.ok(html.includes('var MIN_VEHICLE_ZOOM = 13.4;'));
-  // Wybrany pojazd ma znacznik także poniżej progu zoomu, więc warstwy nie mogą go odcinać przez minzoom.
-  assert.ok(html.includes('< MIN_VEHICLE_ZOOM && selectedId == null'));
 });
 
 test('dokladny kierunek z geometrii (bearingExact) aktualizuje stojacy pojazd i utrzymuje zakret', () => {

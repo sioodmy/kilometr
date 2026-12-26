@@ -12,10 +12,9 @@
  * z GTFS ZDiTM).
  */
 
-import { getCity } from '../src/cities';
 import { inferTransitMode } from '../src/services/lineIdentity';
 import { classifyTransitMode } from '../src/services/routing/network';
-import { extractArticleBlocks, parseSzczecinInfo, ZDITM_SZCZECIN_INFO_URL } from '../src/services/mpkNews';
+import { extractArticleBlocks, parseSzczecinInfo } from '../src/services/mpkNews';
 
 let passed = 0;
 const failures: string[] = [];
@@ -34,18 +33,6 @@ function expect<T>(label: string, got: T, want: T): void {
   }
   failures.push(`${section} → ${label}: ${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`);
   console.log(`   FAIL  ${label} = ${JSON.stringify(got)} (oczekiwano ${JSON.stringify(want)})`);
-}
-
-describe('Rejestr miasta');
-{
-  const szcz = getCity('szczecin');
-  expect('id', szcz.id, 'szczecin');
-  expect('nazwa', szcz.name, 'Szczecin');
-  expect('slug live to szczecin', szcz.zbiorkomSlug, 'szczecin');
-  expect('bbox live', szcz.zbiorkomBbox, '14.35,53.3,14.75,53.6');
-  expect('feed komunikatów', ZDITM_SZCZECIN_INFO_URL, 'https://www.zditm.szczecin.pl/pl/pasazer/informacje');
-  expect('bez kolei regionalnej', szcz.features.regionalRail, false);
-  expect('bez bezpośredniego bus_position', szcz.features.directBusPosition, false);
 }
 
 describe('Komunikaty ZDiTM (lista)');

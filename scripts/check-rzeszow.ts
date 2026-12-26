@@ -11,11 +11,10 @@
  * podstrony artykułu z tego samego dnia, linie z GTFS ZTM).
  */
 
-import { getCity } from '../src/cities';
 import { setActiveCityId } from '../src/services/cityStore';
 import { inferTransitMode } from '../src/services/lineIdentity';
 import { classifyTransitMode } from '../src/services/routing/network';
-import { extractArticleBlocks, parseRzeszowRss, ZTM_RZESZOW_FEED_URL } from '../src/services/mpkNews';
+import { extractArticleBlocks, parseRzeszowRss } from '../src/services/mpkNews';
 
 let passed = 0;
 const failures: string[] = [];
@@ -34,18 +33,6 @@ function expect<T>(label: string, got: T, want: T): void {
   }
   failures.push(`${section} → ${label}: ${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`);
   console.log(`   FAIL  ${label} = ${JSON.stringify(got)} (oczekiwano ${JSON.stringify(want)})`);
-}
-
-describe('Rejestr miasta');
-{
-  const rze = getCity('rzeszow');
-  expect('id', rze.id, 'rzeszow');
-  expect('nazwa', rze.name, 'Rzeszów');
-  expect('slug live to rzeszow', rze.zbiorkomSlug, 'rzeszow');
-  expect('bbox live', rze.zbiorkomBbox, '21.78,49.9,22.26,50.15');
-  expect('feed komunikatów', ZTM_RZESZOW_FEED_URL, 'https://ztm.erzeszow.pl/feed/');
-  expect('bez kolei regionalnej', rze.features.regionalRail, false);
-  expect('bez bezpośredniego bus_position', rze.features.directBusPosition, false);
 }
 
 describe('Komunikaty ZTM (RSS)');

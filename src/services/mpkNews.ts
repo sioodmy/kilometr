@@ -70,9 +70,9 @@ function newsTitleFallback(): string {
   return tr().newsSvc.untitled;
 }
 
-export type NewsSource = 'city' | 'mpk' | 'gps';
+type NewsSource = 'city' | 'mpk' | 'gps';
 
-export interface DisruptionImpactedLine {
+interface DisruptionImpactedLine {
   line: string;
   direction: string | null;
   impact_type: string;
@@ -83,7 +83,7 @@ export interface DisruptionImpactedLine {
 }
 
 /** Okno czasowe w ciągu doby ("11:45" do "13:00"), tylko z treści komunikatu. */
-export interface DisruptionHours {
+interface DisruptionHours {
   from: string;
   to: string;
 }
@@ -120,7 +120,7 @@ export interface LineChange {
 }
 
 /** Linia uruchamiana czasowo (mecz, święta, komunikacja zastępcza), spoza stałego rozkładu. */
-export interface TemporaryLine {
+interface TemporaryLine {
   line: string;
   /** Pełna trasa linii w kolejności jazdy z tekstu. */
   via: string[];
@@ -131,8 +131,11 @@ export interface TemporaryLine {
   details: string;
 }
 
-export interface DisruptionStop {
+export type DisruptionScope = 'stop' | 'corridor' | 'line' | 'citywide';
+
+interface DisruptionStop {
   name: string;
+  platform_code?: string | null;
   action: string;
   lines: string[];
   /** Gdy action=replaced_by: przystanek obsługiwany zamiast tego. */
@@ -140,20 +143,27 @@ export interface DisruptionStop {
   details: string;
 }
 
-export interface DisruptionCorridor {
+export interface DisruptionFreeTransit {
+  active: boolean;
+  summary: string;
+  valid_from?: string | null;
+  valid_to?: string | null;
+}
+
+interface DisruptionCorridor {
   label: string;
   from_stop: string | null;
   to_stop: string | null;
   stops?: string[];
 }
 
-export interface DisruptionTicketHonoring {
+interface DisruptionTicketHonoring {
   active: boolean;
   summary: string;
   operators: string[];
 }
 
-export interface DisruptionPhase {
+interface DisruptionPhase {
   label: string;
   from: string | null;
   to: string | null;
@@ -173,6 +183,9 @@ export interface DisruptionAlert {
   link: string;
   published_at: string | null;
   is_transit_alert: boolean;
+  scope?: DisruptionScope;
+  already_in_gtfs?: boolean;
+  free_transit?: DisruptionFreeTransit | null;
   headline: string;
   disruption_type: 'accident' | 'infrastructure_failure' | 'planned_works' | 'event' | 'weather' | 'fare' | 'other';
   is_emergency: boolean;
@@ -231,40 +244,40 @@ const GZM_NEWS_URL = 'https://rj.transportgzm.pl/v2/news/';
  * + opis). Numery linii siedzą w tytułach („objazdy dla 138”, „autobusów
  * 108, 130 i 162”), więc wyciągamy je regexem jak w ZTP/GZM.
  */
-export const WTP_FEED_URL = 'https://www.wtp.waw.pl/feed/';
+const WTP_FEED_URL = 'https://www.wtp.waw.pl/feed/';
 /**
- * Komunikaty ZTM Poznań: zwykły kanał RSS 2.0 WordPressa (tytuł + link +
- * pubDate + opis). Numery linii siedzą w tytułach („objazdy dla 138”,
- * „na trasę linii 0”), więc wyciągamy je regexem jak w WTP.
+ * Komunikaty ZTM Poznań: lista komunikatów pasażerskich HTML
+ * (/komunikaty/feed/ to pusty RSS komentarzy WordPressa, a /feed/ zwraca
+ * głównie aktualności z kategorii /pozostale/).
  */
-export const ZTM_POZNAN_FEED_URL = 'https://www.ztm.poznan.pl/feed/';
+export const ZTM_POZNAN_FEED_URL = 'https://www.ztm.poznan.pl/komunikaty/';
 /**
  * Komunikaty ZTM Gdańsk: JSON, nie RSS. znt.json niesie zmiany tras
  * ({ results: [{ lineNumbers: ["117","143","N4"], title, summary, content,
  * url, alarmDateFrom/To, publishFrom/To }] }), bsk.json bieżące awarie
  * ({ komunikaty: [...] }). Numery linii są gotowe, nie trzeba regexów.
  */
-export const ZTM_GDANSK_ZNT_URL = 'https://files.cloudgdansk.pl/d/otwarte-dane/ztm/znt.json?v=1';
-export const ZTM_GDANSK_BSK_URL = 'https://files.cloudgdansk.pl/d/otwarte-dane/ztm/bsk.json?v=1';
+const ZTM_GDANSK_ZNT_URL = 'https://files.cloudgdansk.pl/d/otwarte-dane/ztm/znt.json?v=1';
+const ZTM_GDANSK_BSK_URL = 'https://files.cloudgdansk.pl/d/otwarte-dane/ztm/bsk.json?v=1';
 /**
  * Komunikaty MPK Łódź: zmiany w rozkładach (RSS z opisami pełnymi numerów
  * linii w linkach) oraz utrudnienia w ruchu (pusty kanał, gdy nic się nie
  * dzieje; parser zwraca wtedy zero pozycji bez błędu).
  */
-export const MPK_LODZ_ROZKLADY_RSS = 'https://mpk.lodz.pl/rozklady/rss/rozklady.jsp';
+const MPK_LODZ_ROZKLADY_RSS = 'https://mpk.lodz.pl/rozklady/rss/rozklady.jsp';
 const MPK_LODZ_UTRUDNIENIA_RSS = 'https://mpk.lodz.pl/showrss.action?c=1211';
 /**
  * Komunikaty ZTM Kielce: lista aktualności Joomla (tytuł + link + data
  * w time[datetime] + lead w pierwszym p + obrazek images/). Serwerowy HTML,
  * paginacja ?start=N na kolejnych ekranach (bierzemy pierwszy).
  */
-export const ZTM_KIELCE_NEWS_URL = 'https://ztm.kielce.pl/aktualnosci.html';
+const ZTM_KIELCE_NEWS_URL = 'https://ztm.kielce.pl/aktualnosci.html';
 /**
  * Komunikaty ZDiTM Szczecin: lista dla pasażera (tytuł + link + data
  * w time[datetime] + lead p.card-text na karcie). Serwerowy HTML,
  * bez JSON-a i paginacji na pierwszym ekranie.
  */
-export const ZDITM_SZCZECIN_INFO_URL = 'https://www.zditm.szczecin.pl/pl/pasazer/informacje';
+const ZDITM_SZCZECIN_INFO_URL = 'https://www.zditm.szczecin.pl/pl/pasazer/informacje';
 /**
  * Komunikaty MZDiK Radom: lista dla pasażera (tytuł + link względny
  * + lead div.article__info na karcie article.section__article).
@@ -272,7 +285,7 @@ export const ZDITM_SZCZECIN_INFO_URL = 'https://www.zditm.szczecin.pl/pl/pasazer
  * to dekoracyjny pasek, nie hero). Datę niesie tytuł komunikatu
  * ("od dnia 6.10.2026", "w nocy z 14 na 15.10.2026").
  */
-export const MZDIK_RADOM_KOMUNIKATY_URL = 'https://mzdik.pl/komunikaty';
+const MZDIK_RADOM_KOMUNIKATY_URL = 'https://mzdik.pl/komunikaty';
 /**
  * Komunikaty ZDiTM Lublin: lista aktualności (tytuł h3.inline + link
  * + lead w pierwszym p na karcie article.tiny). Data siedzi w h4
@@ -281,7 +294,7 @@ export const MZDIK_RADOM_KOMUNIKATY_URL = 'https://mzdik.pl/komunikaty';
  * Ikonki kategorii (uploads/Icons) to chrom UI, nie zdjęcia: imageUrl
  * celowo null.
  */
-export const ZDITM_LUBLIN_INFO_URL = 'https://www.zdtm.lublin.eu/pl/aktualnosci';
+const ZDITM_LUBLIN_INFO_URL = 'https://www.zdtm.lublin.eu/pl/aktualnosci';
 /**
  * Komunikaty ZDZiT Olsztyn: zwykły kanał RSS 2.0 WordPressa (tytuł + link
  * + pubDate + opis). Kanał miesza drogi z komunikacją (remonty dla
@@ -289,35 +302,28 @@ export const ZDITM_LUBLIN_INFO_URL = 'https://www.zdtm.lublin.eu/pl/aktualnosci'
  * jak miejski RSS Wrocławia. Numery linii siedzą w tytułach („linii
  * nr 303, 305”) i opisach, więc wyciągamy je regexem z walidacją.
  */
-export const ZDZIT_OLSZTYN_FEED_URL = 'https://zdzit.olsztyn.eu/feed/';
+const ZDZIT_OLSZTYN_FEED_URL = 'https://zdzit.olsztyn.eu/feed/';
 /**
  * Komunikaty BKM Białystok: lista dla pasażera (tytuł w a.news__title
  * z pełną treścią w atrybucie title, data w div.news__date jako
  * "DD.MM.RRRR HH:MM", leady news__lead puste). Serwerowy HTML (CMS BIT),
  * paginacja na podstronach, pierwszy ekran wystarcza.
  */
-export const BKM_BIALYSTOK_KOMUNIKATY_URL =
+const BKM_BIALYSTOK_KOMUNIKATY_URL =
   'https://komunikacja.bialystok.pl/pl/informacje/wiadomosci/komunikaty/';
 /**
  * Komunikaty MZK Opole: kanał RSS kategorii Aktualności (WordPress).
  * Główny feed (/feed/) miesza przetargi i oferty pracy z komunikatami,
  * więc bierzemy wprost kategorię z samymi aktualnościami dla pasażera.
  */
-export const MZK_OPOLE_FEED_URL = 'https://www.mzkopole.pl/category/aktualnosci/feed/';
+const MZK_OPOLE_FEED_URL = 'https://www.mzkopole.pl/category/aktualnosci/feed/';
 /**
  * Komunikaty ZTM Rzeszów: zwykły kanał RSS 2.0 WordPressa (tytuł + link +
  * pubDate + opis). Numery linii siedzą w tytułach („zmiany tras linii
  * 5, 6 i 11”, „Linia nr 6”) i w opisach („Linia 2: Baligrodzka – …”),
  * więc wyciągamy je regexem jak w Poznaniu (z allowlistą linii z GTFS).
  */
-export const ZTM_RZESZOW_FEED_URL = 'https://ztm.erzeszow.pl/feed/';
-
-/**
- * Komunikaty ZTM GZM. Lista to serwerowy HTML bez JSON-a i paginacji
- * (jeden ekran, ~35 kart). Karta: div.panel.panel-default > h2 z linkiem
- * /v2/news/i/{id}/, data „Ostatnia aktualizacja: DD.MM.RRRR [HH:MM]”
- * albo „Data obowiązywania od: DD.MM.RRRR”, lead p.list_lead.
- */
+const ZTM_RZESZOW_FEED_URL = 'https://ztm.erzeszow.pl/feed/';
 
 /** RSS bywa wolny; po 12 s uznajemy pobieranie za nieudane, żeby ekran nie wisiał. */
 const NEWS_TIMEOUT_MS = 12000;
@@ -1990,11 +1996,13 @@ function extractLublinArticle(html: string): ArticleBlock[] {
   const center =
     html.split(/class="main-center-panel[^>]*>/i)[1]?.split(/main-right-panel/i)[0] ?? '';
   if (!center.trim()) return blocks;
-  const frag = center
-    .replace(/<ol class="breadcrumb"[\s\S]*?<\/ol>/gi, ' ')
-    .replace(/<h2 class="text-header"[\s\S]*?<\/h2>/i, ' ')
-    // Cięcie na main-right-panel zostawia niedomknięty tag na końcu.
-    .replace(/<[^>]*$/, ' ');
+  const frag = scrubArticleHtml(
+    center
+      .replace(/<ol class="breadcrumb"[\s\S]*?<\/ol>/gi, ' ')
+      .replace(/<h2 class="text-header"[\s\S]*?<\/h2>/i, ' ')
+      // Cięcie na main-right-panel zostawia niedomknięty tag na końcu.
+      .replace(/<[^>]*$/, ' '),
+  );
   // Bloki h/p/li zastępujemy znacznikami miejsca (kolejność dokumentu
   // zostaje), a z reszty zbieramy luźny tekst: redakcja ZDiTM czasem
   // wstawia akapit wprost do div, bez p, i regex bloków go nie widzi.
@@ -2215,7 +2223,97 @@ function extractRzeszowArticle(html: string): ArticleBlock[] {
 }
 
 const ARTICLE_JUNK_RE =
-  /^(galeria zdjęć|zobacz galerię|zobacz galerię zdjęć tego artykułu|rozwiń|czytaj także|polecane|udostępnij)$/i;
+  /^(galeria zdjęć|zobacz galerię|zobacz galerię zdjęć tego artykułu|rozwiń|czytaj także|polecane|udostępnij|udostępnij artykuł)$/i;
+
+function extractDivInner(html: string, start: number): string {
+  const openEnd = html.indexOf('>', start);
+  if (openEnd < 0) return '';
+  let i = openEnd + 1;
+  let depth = 1;
+  const lower = html.toLowerCase();
+  while (i < html.length && depth > 0) {
+    const nextOpen = lower.indexOf('<div', i);
+    const nextClose = lower.indexOf('</div>', i);
+    if (nextClose < 0) return html.slice(openEnd + 1);
+    if (nextOpen >= 0 && nextOpen < nextClose) {
+      const after = lower.charCodeAt(nextOpen + 4);
+      if (after === 62 || after <= 32 || after === 47) {
+        depth += 1;
+      }
+      i = nextOpen + 4;
+    } else {
+      depth -= 1;
+      if (depth === 0) return html.slice(openEnd + 1, nextClose);
+      i = nextClose + 6;
+    }
+  }
+  return html.slice(openEnd + 1);
+}
+
+function extractGzmFragment(html: string): string {
+  const mcontent = html.split(/id="mcontent"[^>]*>/i)[1];
+  const scope = mcontent ?? html;
+  const panelMatch = scope.match(/<div\b[^>]*class="[^"]*\bpanel-body\b[^"]*"[^>]*>/i);
+  let frag =
+    panelMatch && panelMatch.index != null
+      ? extractDivInner(scope, panelMatch.index)
+      : (mcontent ?? '');
+  frag = frag.split(/<div\b[^>]*class="[^"]*\bmodal\b|<footer\b|Zmiana ustawień prywatności/i)[0] ?? frag;
+  return frag;
+}
+
+function extractMpkWrocFragment(html: string): string {
+  const mainMatch = html.match(/<div\b[^>]*class="[^"]*\bmain__inner\b[^"]*"[^>]*>/i);
+  let frag =
+    mainMatch && mainMatch.index != null
+      ? extractDivInner(html, mainMatch.index)
+      : (html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] ?? '');
+  frag = removeTaggedBlocks(
+    frag,
+    /<div\b[^>]*(?:class|id)="[^"]*(?:cookie|consent|rodo|cmp|privacy)[^"]*"[^>]*>/gi,
+  );
+  frag = frag.split(/<footer\b/i)[0] ?? frag;
+  const contactIdx = frag.search(/(?:<h[1-6][^>]*>\s*Kontakt\b|\bKontakt\s*<\/(?:h[1-6]|strong|b|p)>)/i);
+  if (contactIdx >= 0) {
+    frag = frag.slice(0, contactIdx);
+  }
+  // Gdy strona ma wstęp przed treścią komunikatu, zacznij od "linie:" / "obowiązuje:".
+  const markerIdx = frag.search(/\b(?:linie|obowi[ąa]zuje)\s*:/i);
+  if (markerIdx > 0) {
+    const prefix = frag.slice(0, markerIdx);
+    const blockStart = Math.max(
+      prefix.lastIndexOf('<p'),
+      prefix.lastIndexOf('<div'),
+      prefix.lastIndexOf('<li'),
+      prefix.lastIndexOf('<h'),
+    );
+    frag = blockStart >= 0 ? frag.slice(blockStart) : frag.slice(markerIdx);
+  }
+  return frag;
+}
+
+function extractWroclawFragment(html: string): string {
+  let frag =
+    html.match(/id="article-content"[\s\S]*?>([\s\S]*?)<div class="box-container c-tags/i)?.[1] ??
+    '';
+  if (!frag) {
+    const acMatch = html.match(/<div\b[^>]*id="article-content"[^>]*>/i);
+    if (acMatch && acMatch.index != null) {
+      frag = extractDivInner(html, acMatch.index);
+    }
+  }
+  frag = removeTaggedBlocks(frag, /<div\b[^>]*class="[^"]*\b(?:share|social-share|c-share)\b[^"]*"[^>]*>/gi);
+  frag = frag
+    .replace(/<a\b[^>]*>[^<]*Udost[ęe]pnij\s+artyku[łl][^<]*<\/a>/gi, ' ')
+    .replace(/<p\b[^>]*>\s*Udost[ęe]pnij\s+artyku[łl]\s*<\/p>/gi, ' ');
+  const cutIdx = frag.search(/(?:Zobacz\s+tak[żz]e|B[ąa]d[źz]\s+na\s+bie[żz][ąa]co)/i);
+  if (cutIdx >= 0) {
+    const before = frag.slice(0, cutIdx);
+    const openTagIdx = before.search(/<(?:h[1-6]|div|p|section|strong|b|span)\b[^>]*>\s*$/i);
+    frag = openTagIdx >= 0 ? before.slice(0, openTagIdx) : before;
+  }
+  return frag;
+}
 
 function removeTaggedBlocks(html: string, openRe: RegExp): string {
   let out = html;
@@ -2354,7 +2452,7 @@ export function extractArticleBlocks(html: string, url: string): ArticleBlock[] 
     return out;
   }
   let fragment = mpk
-    ? (html.match(/class="main__inner"[^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? '')
+    ? extractMpkWrocFragment(html)
     : mpkLodz
       ? (html.match(/<div id="dWrkspc">([\s\S]*?)<\/td>/i)?.[1] ?? '')
       : ztp
@@ -2363,7 +2461,7 @@ export function extractArticleBlocks(html: string, url: string): ArticleBlock[] 
         html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] ??
         '')
       : gzm
-        ? (html.split(/id="mcontent"/i)[1]?.split(/<div class="modal"|<footer/i)[0] ?? '')
+        ? extractGzmFragment(html)
         : wtp || zdzitOlsztyn || mzkOpole
           ? (html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i)?.[1] ??
             html.match(/class="entry-content"[^>]*>([\s\S]*?)<\/div>/i)?.[1] ??
@@ -2371,8 +2469,7 @@ export function extractArticleBlocks(html: string, url: string): ArticleBlock[] 
             '')
           : ztmPoznan
             ? (html.split(/class="row content mt-4"/i)[1]?.split(/<\/section>/i)[0] ?? '')
-            : (html.match(/id="article-content"[\s\S]*?>([\s\S]*?)<div class="box-container c-tags/i)?.[1] ??
-            '');
+            : extractWroclawFragment(html);
   if (gzm) {
     // Tytuł niesie nagłówek ekranu (params.title), więc w treści go pomijamy.
     fragment = fragment.replace(/<h2\b[^>]*>[\s\S]*?<\/h2>/i, ' ');
@@ -2480,10 +2577,6 @@ function notifyNewsCacheListeners(): void {
     }
   }
 }
-let inMemoryLastSeenDate: string | null = null;
-let inMemoryLastSeenTs: number | null = null;
-let inMemorySeenCity: string | null = null;
-let inMemorySeenUrgentIds: Set<string> | null = null;
 
 // Zmiana miasta czyści komunikaty w pamięci, żeby nagłówki i karty innego miasta
 // nie widziały wpisów poprzedniego przewoźnika (np. MPK Wrocław po przełączeniu).
@@ -2491,10 +2584,6 @@ subscribeActiveCity(() => {
   cachedNewsItems = null;
   cachedNewsCity = null;
   cachedNewsFetchedAt = 0;
-  inMemoryLastSeenDate = null;
-  inMemoryLastSeenTs = null;
-  inMemorySeenCity = null;
-  inMemorySeenUrgentIds = null;
   transientNewsItems.clear();
   notifyNewsCacheListeners();
 });
@@ -2521,41 +2610,6 @@ export function rememberNewsItemForDetail(item: MpkNewsItem): void {
     const oldest = transientNewsItems.keys().next();
     if (!oldest.done) transientNewsItems.delete(oldest.value);
   }
-}
-
-/** Odszukuje komunikat po id lub linku z pamięci i trwałego cache miasta. */
-export async function findNewsItemForDetail(
-  id?: string,
-  url?: string,
-): Promise<MpkNewsItem | null> {
-  const cleanId = id?.trim() || '';
-  const cleanUrl = url ? normalizeArticleUrl(url) || url.trim() : '';
-
-  if (cleanId) {
-    const direct = transientNewsItems.get(cleanId);
-    if (direct) return direct;
-  }
-
-  const matchInList = (list: MpkNewsItem[] | null | undefined): MpkNewsItem | null => {
-    if (!list || list.length === 0) return null;
-    if (cleanId) {
-      const byId = list.find((i) => i.id === cleanId);
-      if (byId) return byId;
-    }
-    if (cleanUrl) {
-      const byUrl = list.find((i) => (normalizeArticleUrl(i.link) || i.link) === cleanUrl);
-      if (byUrl) return byUrl;
-    }
-    return null;
-  };
-
-  const memHit = matchInList(getCachedNews());
-  if (memHit) return memHit;
-
-  const diskHit = matchInList(await loadNewsCache());
-  if (diskHit) return diskHit;
-
-  return null;
 }
 
 /**
@@ -2689,20 +2743,24 @@ export async function loadNewsCache(cityId?: CityId | string): Promise<MpkNewsIt
   }
 }
 
-let pendingNewsPersistTimer: ReturnType<typeof setTimeout> | null = null;
+const pendingNewsPersistTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 async function rememberNews(items: MpkNewsItem[], cityId: string): Promise<MpkNewsItem[]> {
   // 200 OK bez ani jednego sparsowanego komunikatu to zwykle zmiana layoutu
   // źródła, nie "brak newsów": pusta lista nie może nadpisać dobrego cache
   // (loadNewsCache i tak odrzuca pusty wpis, tu pojawia się zwrot starych).
   if (items.length === 0) return (await loadNewsCache(cityId)) ?? [];
-  if (pendingNewsPersistTimer !== null) clearTimeout(pendingNewsPersistTimer);
+  const prevTimer = pendingNewsPersistTimers.get(cityId);
+  if (prevTimer !== undefined) clearTimeout(prevTimer);
   const key = cityKey(KEY_NEWS_CACHE, cityId);
   const snapshot = items;
-  pendingNewsPersistTimer = setTimeout(() => {
-    pendingNewsPersistTimer = null;
-    void kvSet(key, JSON.stringify(snapshot));
-  }, 600);
+  pendingNewsPersistTimers.set(
+    cityId,
+    setTimeout(() => {
+      pendingNewsPersistTimers.delete(cityId);
+      void kvSet(key, JSON.stringify(snapshot));
+    }, 600),
+  );
   if (activeCityId() === cityId) {
     cachedNewsItems = items;
     cachedNewsCity = cityId;
@@ -2712,7 +2770,7 @@ async function rememberNews(items: MpkNewsItem[], cityId: string): Promise<MpkNe
   return items;
 }
 
-export async function fetchDisruptionsFromWorker(
+async function fetchDisruptionsFromWorker(
   cityId: string,
   signal?: AbortSignal,
 ): Promise<MpkNewsItem[] | null> {
@@ -2763,8 +2821,7 @@ function hasRichDisruptions(items: MpkNewsItem[] | null | undefined): boolean {
 
 /** Bezpośrednie źródła miasta: RSS/JSON/HTML scrapery. null = brak feedu. */
 function fetchCityFeed(cityId: string, signal?: AbortSignal): Promise<MpkNewsItem[] | null> {
-  // W przeglądarce bezpośrednie RSS/HTML przewoźników są blokowane przez CORS;
-  // PWA korzysta z disruptions.json z workera (CORS *).
+  // CORS blokuje bezpośrednie pobieranie RSS i HTML przewoźników w przeglądarce.
   if (typeof window !== 'undefined' && typeof document !== 'undefined') {
     return Promise.resolve(null);
   }
@@ -3103,13 +3160,53 @@ async function fetchRzeszowNews(signal?: AbortSignal): Promise<MpkNewsItem[]> {
   }
 }
 
-/** Komunikaty ZTM Poznań: jedno źródło (RSS), brak fallbacku. */
+/**
+ * Parser listy komunikatów pasażerskich ZTM Poznań (https://www.ztm.poznan.pl/komunikaty/).
+ */
+function parsePoznanKomunikatyHtml(html: string): MpkNewsItem[] {
+  const items: MpkNewsItem[] = [];
+  const seen = new Set<string>();
+  const cards = html.split(/<div class="box-news">/i).slice(1);
+  for (const card of cards) {
+    const linkM = card.match(
+      /<a href="(https:\/\/www\.ztm\.poznan\.pl\/aktualnosci\/komunikaty\/[^"]+)"[^>]*>[\s\S]*?<h2[^>]*class="box-news__title"[^>]*>([\s\S]*?)<\/h2>/i,
+    );
+    if (!linkM) continue;
+    const link = linkM[1].trim();
+    if (seen.has(link) || /archiwum/i.test(link)) continue;
+    seen.add(link);
+    const rawTitle = decodeEntities(htmlToText(linkM[2])).replace(/\s+/g, ' ').trim();
+    const title = cleanNewsTitle(rawTitle);
+    if (!title) continue;
+    const periodRaw = htmlToText((card.match(/<div class="box-news__period">([\s\S]*?)<\/div>/i) ?? [])[1] ?? '').trim();
+    const dateM = periodRaw.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/);
+    const ts = dateM
+      ? Date.parse(`${dateM[3]}-${dateM[2].padStart(2, '0')}-${dateM[1].padStart(2, '0')}T00:00:00`)
+      : NaN;
+    const pubDate = Number.isFinite(ts) ? ts : null;
+    items.push({
+      id: link,
+      title,
+      link,
+      description: periodRaw,
+      imageUrl: null,
+      urgent: isUrgentNews(title, periodRaw),
+      pubDate,
+      dateLabel: periodRaw || formatNewsDate(pubDate),
+      source: 'mpk',
+      lines: extractPoznanLines(title, periodRaw),
+    });
+  }
+  return items;
+}
+
+/** Komunikaty ZTM Poznań: strona listy komunikatów pasażerskich (HTML). */
 async function fetchPoznanNews(signal?: AbortSignal): Promise<MpkNewsItem[]> {
   const scope = withTimeout(NEWS_TIMEOUT_MS, signal);
   try {
-    const xml = await fetchText(ZTM_POZNAN_FEED_URL, scope.signal, 'application/rss+xml, application/xml, text/xml, */*');
-    const items = parsePoznanRss(xml);
-    if (items.length === 0) console.warn('[News] Poznań: pusty feed (zmiana formatu?)');
+    const body = await fetchText(ZTM_POZNAN_FEED_URL, scope.signal, 'text/html, application/xhtml+xml, */*');
+    const items = /<rss\b|<item\b/i.test(body) ? parsePoznanRss(body) : parsePoznanKomunikatyHtml(body);
+    if (items.length === 0) console.warn('[News] Poznań: pusta lista komunikatów (zmiana formatu?)');
     return sortNews(items);
   } finally {
     scope.dispose();
@@ -3257,84 +3354,15 @@ export async function markNewsSeen(items?: MpkNewsItem[]): Promise<void> {
   const cityId = activeCityId();
   const today = getTodayDateString();
   const now = Date.now();
-  inMemoryLastSeenDate = today;
-  inMemoryLastSeenTs = now;
-  inMemorySeenCity = cityId;
 
   const currentItems = items || (cachedNewsCity === cityId ? cachedNewsItems : null) || [];
   const urgentIds = currentItems
     .filter((i) => i.urgent && isToday(i.pubDate))
     .map((i) => i.id);
 
-  inMemorySeenUrgentIds = new Set(urgentIds);
-
   await Promise.all([
     kvSet(cityKey(KEY_NEWS_LAST_SEEN_DATE, cityId), today),
     kvSet(cityKey(KEY_NEWS_LAST_SEEN_TS, cityId), String(now)),
     kvSet(cityKey(KEY_NEWS_SEEN_URGENT_IDS, cityId), JSON.stringify(urgentIds)),
   ]);
-}
-
-/**
- * Sprawdza czy należy pokazać wykrzyknik przy dzwonku powiadomień.
- * Jeśli użytkownik wszedł już dzisiaj do sekcji aktualności i widział bieżące utrudnienia,
- * wykrzyknik nie jest pokazywany (znika).
- * Pojawia się ponownie tylko w nowym dniu lub gdy pojawi się nowy pilny komunikat
- * opublikowany po wizycie użytkownika.
- */
-export async function shouldShowNewsAlert(items: MpkNewsItem[]): Promise<boolean> {
-  const todayUrgent = items.filter((i) => i.urgent && isToday(i.pubDate));
-  if (todayUrgent.length === 0) return false;
-
-  const today = getTodayDateString();
-  const cityId = activeCityId();
-
-  // Sprawdź pamięć podręczną lub KV store
-  let lastSeenDate = inMemorySeenCity === cityId ? inMemoryLastSeenDate : null;
-  if (!lastSeenDate) {
-    lastSeenDate = await kvGet(cityKey(KEY_NEWS_LAST_SEEN_DATE, cityId));
-    if (inMemorySeenCity === cityId) inMemoryLastSeenDate = lastSeenDate;
-  }
-
-  // Jeśli użytkownik w ogóle nie wchodził dzisiaj w sekcję aktualności -> pokaż wykrzyknik
-  if (lastSeenDate !== today) {
-    return true;
-  }
-
-  // Użytkownik wszedł dzisiaj w tę sekcję. Sprawdź, czy są jakieś NOWE utrudnienia,
-  // których wcześniej nie widział.
-  let seenIds = inMemorySeenCity === cityId ? inMemorySeenUrgentIds : null;
-  if (!seenIds) {
-    const rawSeen = await kvGet(cityKey(KEY_NEWS_SEEN_URGENT_IDS, cityId));
-    if (rawSeen) {
-      try {
-        seenIds = new Set<string>(JSON.parse(rawSeen));
-      } catch {
-        seenIds = new Set<string>();
-      }
-    } else {
-      seenIds = new Set<string>();
-    }
-    if (inMemorySeenCity === cityId) inMemorySeenUrgentIds = seenIds;
-  }
-
-  let lastSeenTs = inMemorySeenCity === cityId ? inMemoryLastSeenTs : null;
-  if (lastSeenTs == null) {
-    const rawTs = await kvGet(cityKey(KEY_NEWS_LAST_SEEN_TS, cityId));
-    lastSeenTs = rawTs ? Number(rawTs) : 0;
-    if (inMemorySeenCity === cityId) inMemoryLastSeenTs = lastSeenTs;
-  }
-
-  // Czy pojawił się nowy komunikat, którego nie było na liście i ma pubDate po wizycie?
-  const hasUnseenNewUrgent = todayUrgent.some((item) => {
-    if (seenIds.has(item.id)) return false;
-    // Jeśli nie ma w seenIds, ale pubDate jest starszy niż wizyta (np. zmiana linku/ID lub brak pubDate),
-    // nie spamujemy wykrzyknikiem jeśli użytkownik był już dzisiaj.
-    if (item.pubDate != null && lastSeenTs > 0 && item.pubDate <= lastSeenTs + 60000) {
-      return false;
-    }
-    return true;
-  });
-
-  return hasUnseenNewUrgent;
 }

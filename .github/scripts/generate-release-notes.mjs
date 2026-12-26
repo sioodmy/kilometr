@@ -35,11 +35,12 @@ function parseArgs() {
   return params;
 }
 
-function runGit(command) {
+function runGit(command, { allowFailure = false } = {}) {
   try {
     return execSync(command, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
-  } catch {
-    return '';
+  } catch (error) {
+    if (allowFailure) return '';
+    throw error;
   }
 }
 
@@ -255,7 +256,8 @@ function main() {
   const params = parseArgs();
 
   if (!params.tag) {
-    params.tag = runGit('git describe --tags --exact-match 2>/dev/null') || 'v-latest';
+    params.tag =
+      runGit('git describe --tags --exact-match 2>/dev/null', { allowFailure: true }) || 'v-latest';
   }
 
   const fromTag = params.from || findPreviousTag(params.tag);

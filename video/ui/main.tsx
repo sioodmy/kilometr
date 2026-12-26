@@ -1,10 +1,10 @@
-// Ekrany aplikacji do telefonu w wideo: prawdziwe komponenty z app/ i src/
+// Ekrany aplikacji do telefonu w wideo: prawdziwe komponenty z video/ui/screens/ i src/
 // w react-native-web, z połączeniem policzonym z GTFS (video/.cache/data.json).
 // Otwiera je scripts/render.ts: /video/ui.html?screen=trip|routes|train.
 import './react-version';
 import { AppRegistry } from 'react-native';
-import RouteDetailsScreen from '../../app/routes/[id]';
-import RoutesScreen from '../../app/routes/index';
+import RouteDetailsScreen from './screens/[id]';
+import RoutesScreen from './screens/index';
 import { RoutingService, rememberPlannedConnection } from '../../src/services/api';
 import * as dataManager from '../../src/services/dataManager';
 import { liveTracker } from '../../src/services/liveTracker';

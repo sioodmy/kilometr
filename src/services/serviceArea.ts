@@ -4,7 +4,7 @@
 // z GPS - użytkownik musi wybrać punkt startowy ręcznie, bo planer
 // liczy trasy wyłącznie po rozkładzie aktywnego miasta.
 
-import { getCity, isOutsideCity, suggestCityForCoords as suggest } from '../cities';
+import { getCity, isOutsideCity } from '../cities';
 import { getActiveCityIdSync } from './cityStore';
 
 /**
@@ -15,12 +15,4 @@ import { getActiveCityIdSync } from './cityStore';
 export function isOutsideServiceArea(lat: number, lon: number, cityId?: string): boolean {
   const city = getCity(cityId ?? getActiveCityIdSync());
   return isOutsideCity(city, lat, lon);
-}
-
-/**
- * Miasto dla współrzędnych GPS (do sugestii w onboardingu). Zwraca wpis
- * miasta w strefie albo null, gdy GPS jest poza wszystkimi miastami.
- */
-export function suggestCityForGps(lat: number, lon: number) {
-  return suggest(lat, lon);
 }

@@ -1,7 +1,7 @@
 # Kilometr API (`api.kilometr.app`)
 
 Lekki backend w Rust (Axum + Tokio + SQLite WAL) zaprojektowany pod VPS **Mikrus 3.5** (4 GB RAM, 40 GB dysku).
-Aplikacja mobilna, Web PWA i strona udostepnionego polaczenia korzystaja z niego z pelnym bezpiecznym fallbackiem: wylaczenie serwera nie blokuje zadnej funkcji pasazera.
+Aplikacja mobilna i strona udostepnionego polaczenia korzystaja z niego z pelnym bezpiecznym fallbackiem: wylaczenie serwera nie blokuje zadnej funkcji pasazera.
 
 ## Co robi backend
 

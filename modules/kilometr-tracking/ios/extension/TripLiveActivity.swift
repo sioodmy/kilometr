@@ -3,6 +3,116 @@ import SwiftUI
 import WidgetKit
 
 private let tripAccent = Color(red: 0.36, green: 0.86, blue: 0.75)
+private let walkNavAccent = Color(red: 0.063, green: 0.725, blue: 0.506)
+private let bikeNavAccent = Color(red: 0.961, green: 0.769, blue: 0.0)
+
+private func isNavGuidanceActive(_ context: ActivityViewContext<TripAttributes>) -> Bool {
+  !context.isStale && context.state.phase != "arrived" && context.state.navManeuver != nil
+}
+
+private func navAccentColor(_ state: TripAttributes.ContentState) -> Color {
+  state.navMode == "bike" ? bikeNavAccent : walkNavAccent
+}
+
+private struct NavManeuverBadge: View {
+  let maneuver: String
+  let mode: String
+  var size: CGFloat = 44
+
+  var body: some View {
+    let accent = mode == "bike" ? bikeNavAccent : walkNavAccent
+    let fg: Color = mode == "bike" ? Color(red: 0.06, green: 0.08, blue: 0.07) : .white
+    ZStack {
+      RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(accent)
+      Image(systemName: maneuverSymbol(maneuver, mode: mode))
+        .font(.system(size: size * 0.5, weight: .bold))
+        .foregroundStyle(fg)
+    }
+    .frame(width: size, height: size)
+    .accessibilityHidden(true)
+  }
+}
+
+private struct NavTurnSummary: View {
+  let context: ActivityViewContext<TripAttributes>
+  var island = false
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    let state = context.state
+    let mode = state.navMode ?? "walk"
+    let maneuver = state.navManeuver ?? "straight"
+    let accent = navAccentColor(state)
+    VStack(alignment: .leading, spacing: island ? 8 : 10) {
+      HStack(alignment: .center, spacing: 12) {
+        if !island {
+          NavManeuverBadge(maneuver: maneuver, mode: mode, size: 46)
+        }
+        VStack(alignment: .leading, spacing: 3) {
+          if !island, let dist = state.navDistance, !dist.isEmpty {
+            Text(dist)
+              .font(.title2.weight(.bold))
+              .monospacedDigit()
+              .foregroundStyle(accent)
+              .lineLimit(1)
+          }
+          Text(state.navInstruction ?? state.targetName ?? state.title)
+            .font(island ? .headline.weight(.bold) : .subheadline.weight(.semibold))
+            .lineLimit(2)
+          if !typeSize.isAccessibilitySize, let hint = state.navHint, !hint.isEmpty {
+            Text(hint)
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        if !island {
+          VStack(alignment: .trailing, spacing: 3) {
+            TripCountdown(context: context)
+              .font(.headline.weight(.semibold))
+              .foregroundStyle(.white)
+              .frame(width: 78, alignment: .trailing)
+              .multilineTextAlignment(.trailing)
+            Text(state.timerLabel ?? state.arrivalLabel ?? "")
+              .font(.caption2)
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
+        }
+      }
+      if !typeSize.isAccessibilitySize, let nextText = state.navNextText, !nextText.isEmpty {
+        HStack(spacing: 6) {
+          if let nextManeuver = state.navNextManeuver, !nextManeuver.isEmpty {
+            Image(systemName: maneuverSymbol(nextManeuver, mode: mode))
+              .font(.caption.weight(.bold))
+              .foregroundStyle(accent)
+              .accessibilityHidden(true)
+          }
+          Text(nextText)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+      }
+      if let navProgress = state.navProgress {
+        ProgressView(value: min(1.0, max(0.0, navProgress)), total: 1.0)
+          .tint(accent)
+          .labelsHidden()
+      } else {
+        ProgressView(
+          timerInterval: Date(timeIntervalSince1970: state.startAt)...Date(timeIntervalSince1970: max(state.startAt + 1, state.endAt)),
+          countsDown: false
+        )
+        .tint(accent)
+        .labelsHidden()
+      }
+    }
+    .foregroundStyle(.white)
+    .environment(\.colorScheme, .dark)
+    .environment(\.locale, Locale(identifier: state.locale ?? Locale.current.identifier))
+  }
+}
 
 private struct TripCountdown: View {
   let context: ActivityViewContext<TripAttributes>
@@ -102,40 +212,100 @@ private struct TripSummary: View {
 struct KilometrLiveActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: TripAttributes.self) { context in
-      TripSummary(context: context)
-        .padding(16)
-        .activityBackgroundTint(Color(red: 0.067, green: 0.078, blue: 0.078))
-        .activitySystemActionForegroundColor(.white)
-        .widgetURL(URL(string: context.attributes.deepLink))
+      Group {
+        if isNavGuidanceActive(context) {
+          NavTurnSummary(context: context)
+        } else {
+          TripSummary(context: context)
+        }
+      }
+      .padding(16)
+      .activityBackgroundTint(Color(red: 0.067, green: 0.078, blue: 0.078))
+      .activitySystemActionForegroundColor(.white)
+      .widgetURL(URL(string: context.attributes.deepLink))
     } dynamicIsland: { context in
       DynamicIsland {
         DynamicIslandExpandedRegion(.leading) {
-          TripService(context: context)
+          if isNavGuidanceActive(context) {
+            NavManeuverBadge(
+              maneuver: context.state.navManeuver ?? "straight",
+              mode: context.state.navMode ?? "walk",
+              size: 42
+            )
+          } else {
+            TripService(context: context)
+          }
         }
         DynamicIslandExpandedRegion(.trailing) {
-          VStack(alignment: .trailing, spacing: 2) {
-            TripCountdown(context: context).font(.title3.weight(.semibold))
-              .frame(width: 90, alignment: .trailing).multilineTextAlignment(.trailing)
-            Text(context.isStale ? context.state.arrivalLabel ?? "" : context.state.timerLabel ?? "")
-              .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+          if isNavGuidanceActive(context) {
+            VStack(alignment: .trailing, spacing: 2) {
+              Text(context.state.navDistance ?? "")
+                .font(.title3.weight(.bold))
+                .monospacedDigit()
+                .foregroundStyle(navAccentColor(context.state))
+                .lineLimit(1)
+              HStack(spacing: 4) {
+                Text(context.state.timerLabel ?? "")
+                  .font(.caption2)
+                  .foregroundStyle(.secondary)
+                  .lineLimit(1)
+                TripCountdown(context: context)
+                  .font(.caption2.weight(.semibold))
+                  .foregroundStyle(.secondary)
+              }
+            }
+          } else {
+            VStack(alignment: .trailing, spacing: 2) {
+              TripCountdown(context: context).font(.title3.weight(.semibold))
+                .frame(width: 90, alignment: .trailing).multilineTextAlignment(.trailing)
+              Text(context.isStale ? context.state.arrivalLabel ?? "" : context.state.timerLabel ?? "")
+                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .foregroundStyle(tripAccent)
           }
-          .foregroundStyle(tripAccent)
         }
         DynamicIslandExpandedRegion(.bottom) {
-          TripSummary(context: context, island: true).padding(.top, 4)
+          if isNavGuidanceActive(context) {
+            NavTurnSummary(context: context, island: true).padding(.top, 4)
+          } else {
+            TripSummary(context: context, island: true).padding(.top, 4)
+          }
         }
       } compactLeading: {
-        TripService(context: context, compact: true)
+        if isNavGuidanceActive(context) {
+          Image(systemName: maneuverSymbol(context.state.navManeuver ?? "straight", mode: context.state.navMode ?? "walk"))
+            .font(.system(size: 15, weight: .bold))
+            .foregroundStyle(navAccentColor(context.state))
+            .accessibilityLabel(context.state.navInstruction ?? context.state.title)
+        } else {
+          TripService(context: context, compact: true)
+        }
       } compactTrailing: {
-        TripCountdown(context: context).font(.caption.weight(.semibold))
-          .foregroundStyle(tripAccent).frame(width: 60).multilineTextAlignment(.trailing)
+        if isNavGuidanceActive(context) {
+          Text(context.state.navDistance ?? "")
+            .font(.caption.weight(.bold))
+            .monospacedDigit()
+            .foregroundStyle(navAccentColor(context.state))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+        } else {
+          TripCountdown(context: context).font(.caption.weight(.semibold))
+            .foregroundStyle(tripAccent).frame(width: 60).multilineTextAlignment(.trailing)
+        }
       } minimal: {
-        Image(systemName: context.state.phase == "arrived" ? "checkmark" : context.isStale ? "clock" : transitSymbol(context.state.mode ?? "walk"))
-          .foregroundStyle(tripAccent)
-          .accessibilityLabel(context.isStale ? context.state.staleTitle : context.state.title)
+        if isNavGuidanceActive(context) {
+          Image(systemName: maneuverSymbol(context.state.navManeuver ?? "straight", mode: context.state.navMode ?? "walk"))
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(navAccentColor(context.state))
+            .accessibilityLabel(context.state.navInstruction ?? context.state.title)
+        } else {
+          Image(systemName: context.state.phase == "arrived" ? "checkmark" : context.isStale ? "clock" : transitSymbol(context.state.mode ?? "walk"))
+            .foregroundStyle(tripAccent)
+            .accessibilityLabel(context.isStale ? context.state.staleTitle : context.state.title)
+        }
       }
       .widgetURL(URL(string: context.attributes.deepLink))
-      .keylineTint(tripAccent)
+      .keylineTint(isNavGuidanceActive(context) ? navAccentColor(context.state) : tripAccent)
     }
   }
 }

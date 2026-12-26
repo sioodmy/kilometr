@@ -209,11 +209,15 @@ impl StorageHandle {
     }
 
     pub fn db_size_bytes(&self) -> u64 {
-        let main_len = std::fs::metadata(&self.db_path).map(|m| m.len()).unwrap_or(0);
-        let wal_path = PathBuf::from(format!("{}-wal", self.db_path.display()));
-        let wal_len = std::fs::metadata(wal_path).map(|m| m.len()).unwrap_or(0);
-        main_len + wal_len
+        sqlite_db_size_bytes(&self.db_path)
     }
+}
+
+fn sqlite_db_size_bytes(db_path: &Path) -> u64 {
+    let main_len = std::fs::metadata(db_path).map(|m| m.len()).unwrap_or(0);
+    let wal_path = PathBuf::from(format!("{}-wal", db_path.display()));
+    let wal_len = std::fs::metadata(wal_path).map(|m| m.len()).unwrap_or(0);
+    main_len + wal_len
 }
 
 fn open_sqlite(path: &Path) -> Result<Connection, String> {
@@ -588,7 +592,7 @@ fn run_maintenance(
         .map_err(|e| e.to_string())?;
 
     // Twarde zabezpieczenie dysku VPS 40GB: jesli baza przekroczy prog, skracamy surowe obserwacje.
-    let size_mb = std::fs::metadata(db_path).map(|m| m.len() / (1024 * 1024)).unwrap_or(0);
+    let size_mb = sqlite_db_size_bytes(db_path) / (1024 * 1024);
     if size_mb > max_db_size_mb {
         let aggressive_cutoff = jiff::Timestamp::now().as_second() - 6 * 3600;
         let extra = conn

@@ -3,14 +3,37 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{OnceLock, RwLock};
 
 use crate::search::{
-    damerau_levenshtein_chars, distance_meters, expand_token_synonyms, normalize_polish,
-    stop_penalty,
+    damerau_levenshtein_bytes, damerau_levenshtein_chars, distance_meters, expand_token_synonyms,
+    normalize_polish, stop_penalty,
 };
+
+const MASK_OTHER_BIT: u64 = 1u64 << 63;
+
+fn word_mask(text: &str) -> u64 {
+    let mut mask = 0u64;
+    for b in text.bytes() {
+        match b {
+            b'a'..=b'z' => mask |= 1u64 << (b - b'a'),
+            b'0'..=b'9' => mask |= 1u64 << (26 + (b - b'0')),
+            _ => mask |= MASK_OTHER_BIT,
+        }
+    }
+    mask
+}
+
+/// Kwadrat przybliżonej odległości w stopniach (z korektą cos(lat)) do porównań w obrębie ulicy.
+#[inline]
+fn approx_dist_sq(lat1: f64, lon1: f64, cos_lat: f64, lat2: f64, lon2: f64) -> f64 {
+    let dy = lat2 - lat1;
+    let dx = (lon2 - lon1) * cos_lat;
+    dx * dx + dy * dy
+}
 
 #[derive(Default)]
 struct AddressCatalog {
     streets: Vec<Street>,
-    street_ids: HashMap<(String, String), usize>,
+    street_ids: HashMap<String, Vec<usize>>,
+    last_street: Option<usize>,
     words: Vec<Word>,
 }
 
@@ -19,6 +42,8 @@ struct Street {
     name: String,
     locality: String,
     addresses: Vec<Address>,
+    /// Indeks najlepszego adresu bez GPS (liczony raz w `finish`).
+    best_address_idx: usize,
 }
 
 struct Address {
@@ -35,7 +60,8 @@ struct Address {
 
 struct Word {
     text: String,
-    chars: Vec<char>,
+    char_len: u16,
+    mask: u64,
     streets: Vec<usize>,
 }
 
@@ -106,17 +132,17 @@ impl AddressCatalog {
         {
             return;
         }
-        let next = self.streets.len();
-        let key = (name.to_owned(), locality.to_owned());
-        let idx = *self.street_ids.entry(key).or_insert_with(|| {
-            self.streets.push(Street {
-                id: id.to_owned(),
-                name: name.to_owned(),
-                locality: locality.to_owned(),
-                addresses: Vec::new(),
-            });
-            next
-        });
+        let idx = if let Some(last) = self.last_street {
+            let street = &self.streets[last];
+            if street.name == name && street.locality == locality {
+                last
+            } else {
+                self.resolve_street(id, name, locality)
+            }
+        } else {
+            self.resolve_street(id, name, locality)
+        };
+        self.last_street = Some(idx);
         self.streets[idx].addresses.push(Address {
             id: id.to_owned(),
             house: house.to_owned(),
@@ -128,12 +154,48 @@ impl AddressCatalog {
         });
     }
 
+    fn resolve_street(&mut self, id: &str, name: &str, locality: &str) -> usize {
+        if let Some(indices) = self.street_ids.get(name) {
+            for &idx in indices {
+                if self.streets[idx].locality == locality {
+                    return idx;
+                }
+            }
+        }
+        let next = self.streets.len();
+        self.streets.push(Street {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            locality: locality.to_owned(),
+            addresses: Vec::new(),
+            best_address_idx: 0,
+        });
+        if let Some(indices) = self.street_ids.get_mut(name) {
+            indices.push(next);
+        } else {
+            self.street_ids.insert(name.to_owned(), vec![next]);
+        }
+        next
+    }
+
     fn finish(&mut self) {
         let mut postings: HashMap<String, Vec<usize>> = HashMap::new();
         for (idx, street) in self.streets.iter_mut().enumerate() {
             street
                 .addresses
                 .sort_unstable_by(|a, b| a.norm_house.cmp(&b.norm_house));
+            let mut best_idx = 0usize;
+            for (addr_idx, addr) in street.addresses.iter().enumerate().skip(1) {
+                let best = &street.addresses[best_idx];
+                let ord = stop_penalty(addr.stop_m)
+                    .cmp(&stop_penalty(best.stop_m))
+                    .then_with(|| best.stop_w.cmp(&addr.stop_w))
+                    .then_with(|| addr.id.cmp(&best.id));
+                if ord.is_lt() {
+                    best_idx = addr_idx;
+                }
+            }
+            street.best_address_idx = best_idx;
             let text = normalize_polish(&format!("{} {}", street.name, street.locality));
             let unique: HashSet<&str> = tokens(&text).into_iter().collect();
             for word in unique {
@@ -142,15 +204,44 @@ impl AddressCatalog {
         }
         self.words = postings
             .into_iter()
-            .map(|(text, streets)| Word {
-                chars: text.chars().collect(),
-                text,
-                streets,
+            .map(|(text, streets)| {
+                let char_len = text.chars().count().min(u16::MAX as usize) as u16;
+                let mask = word_mask(&text);
+                Word {
+                    text,
+                    char_len,
+                    mask,
+                    streets,
+                }
             })
             .collect();
         self.words.sort_unstable_by(|a, b| a.text.cmp(&b.text));
         self.street_ids.clear();
         self.street_ids.shrink_to_fit();
+        self.last_street = None;
+    }
+
+    fn estimate_token_streets(&self, token: &str) -> usize {
+        let mut total = 0usize;
+        for variant in expand_token_synonyms(token) {
+            let numeric = variant.chars().any(|c| c.is_ascii_digit());
+            let start = self
+                .words
+                .partition_point(|word| word.text.as_str() < variant);
+            for word in self.words[start..]
+                .iter()
+                .take_while(|word| word.text.starts_with(variant))
+            {
+                if numeric && word.text != variant {
+                    break;
+                }
+                total = total.saturating_add(word.streets.len());
+                if total >= 2000 {
+                    return total;
+                }
+            }
+        }
+        total
     }
 
     fn record(
@@ -172,7 +263,20 @@ impl AddressCatalog {
     fn match_streets(&self, query: &[&str], fuzzy: bool) -> HashMap<usize, i32> {
         let mut matches: Option<HashMap<usize, i32>> = None;
         let mut ordered = query.to_vec();
-        ordered.sort_by_key(|token| !token.chars().any(|c| c.is_ascii_digit()));
+        if ordered.len() > 1 {
+            // Sortowanie po liczbie ulic zmniejsza mapę przy zapytaniach typu "katowice korfantego".
+            ordered.sort_by_key(|token| {
+                let non_numeric = !token.chars().any(|c| c.is_ascii_digit());
+                let est = if fuzzy {
+                    0
+                } else {
+                    self.estimate_token_streets(token)
+                };
+                (non_numeric, est)
+            });
+        }
+        let mut q_chars = Vec::new();
+        let mut word_chars = Vec::new();
         for token in ordered {
             let mut current: HashMap<usize, i32> = HashMap::new();
             let previous = matches.as_ref();
@@ -197,13 +301,38 @@ impl AddressCatalog {
                     }
                 }
                 if fuzzy && !numeric && variant.chars().count() >= 4 {
-                    let q_chars: Vec<char> = variant.chars().collect();
-                    let max_edits = if q_chars.len() >= 7 { 2 } else { 1 };
+                    let q_len = variant.chars().count();
+                    let q_mask = word_mask(variant);
+                    let q_is_ascii = (q_mask & MASK_OTHER_BIT) == 0;
+                    let max_edits = if q_len >= 7 { 2 } else { 1 };
+                    if !q_is_ascii {
+                        q_chars.clear();
+                        q_chars.extend(variant.chars());
+                    }
                     for word in &self.words {
-                        if word.chars.len().abs_diff(q_chars.len()) > max_edits {
+                        if (word.char_len as usize).abs_diff(q_len) > max_edits {
                             continue;
                         }
-                        let distance = damerau_levenshtein_chars(&q_chars, &word.chars);
+                        let w_is_ascii = (word.mask & MASK_OTHER_BIT) == 0;
+                        if q_is_ascii && w_is_ascii {
+                            // Każda edycja zmienia maks. 1 bit w każdym kierunku (zero false negatives).
+                            if (q_mask & !word.mask).count_ones() as usize > max_edits
+                                || (word.mask & !q_mask).count_ones() as usize > max_edits
+                            {
+                                continue;
+                            }
+                        }
+                        let distance = if q_is_ascii && w_is_ascii {
+                            damerau_levenshtein_bytes(variant.as_bytes(), word.text.as_bytes())
+                        } else {
+                            if q_is_ascii {
+                                q_chars.clear();
+                                q_chars.extend(variant.chars());
+                            }
+                            word_chars.clear();
+                            word_chars.extend(word.text.chars());
+                            damerau_levenshtein_chars(&q_chars, &word_chars)
+                        };
                         if distance as usize > max_edits {
                             continue;
                         }
@@ -257,15 +386,69 @@ impl AddressCatalog {
                 }
             }
         }
-        let mut hits = Vec::with_capacity(limit);
+        let mut hits: Vec<Hit<'_>> = Vec::with_capacity(limit);
+        let cos_lat = position.map(|(lat, _)| lat.to_radians().cos());
         for (idx, score) in matches {
             let street = &self.streets[idx];
+            if house.is_none() {
+                // stop_penalty >= 0, więc ulica z gorszym score bazowym nie wejdzie do top-limit.
+                if hits.len() == limit && score < hits[limit - 1].score {
+                    continue;
+                }
+                let chosen = match (position, cos_lat) {
+                    (None, _) => {
+                        let address = &street.addresses[street.best_address_idx];
+                        Hit {
+                            address,
+                            street,
+                            with_house: false,
+                            score: score - stop_penalty(address.stop_m),
+                            distance: None,
+                        }
+                    }
+                    (Some((lat, lon)), Some(c_lat)) => {
+                        let mut best_addr = &street.addresses[0];
+                        let mut best_score = score - stop_penalty(best_addr.stop_m);
+                        let mut best_approx = approx_dist_sq(lat, lon, c_lat, best_addr.lat, best_addr.lon);
+                        for address in &street.addresses[1..] {
+                            let cand_score = score - stop_penalty(address.stop_m);
+                            if cand_score < best_score {
+                                continue;
+                            }
+                            let cand_approx = approx_dist_sq(lat, lon, c_lat, address.lat, address.lon);
+                            if cand_score > best_score
+                                || cand_approx < best_approx
+                                || (cand_approx == best_approx
+                                    && (best_addr.stop_w < address.stop_w
+                                        || (best_addr.stop_w == address.stop_w
+                                            && address.id < best_addr.id)))
+                            {
+                                best_addr = address;
+                                best_score = cand_score;
+                                best_approx = cand_approx;
+                            }
+                        }
+                        Hit {
+                            address: best_addr,
+                            street,
+                            with_house: false,
+                            score: best_score,
+                            distance: Some(
+                                distance_meters(lat, lon, best_addr.lat, best_addr.lon).round()
+                                    as i32,
+                            ),
+                        }
+                    }
+                    _ => continue,
+                };
+                insert_hit(&mut hits, chosen, limit);
+                continue;
+            }
             let start = house.as_ref().map_or(0, |house| {
                 street
                     .addresses
                     .partition_point(|address| address.norm_house < *house)
             });
-            let mut nearest: Option<Hit<'_>> = None;
             for address in &street.addresses[start..] {
                 let mut score = score;
                 if let Some(house) = &house {
@@ -289,20 +472,10 @@ impl AddressCatalog {
                 let hit = Hit {
                     address,
                     street,
-                    with_house: house.is_some(),
+                    with_house: true,
                     score,
                     distance,
                 };
-                if house.is_some() {
-                    insert_hit(&mut hits, hit, limit);
-                } else if nearest
-                    .as_ref()
-                    .is_none_or(|best| hit.compare(best).is_lt())
-                {
-                    nearest = Some(hit);
-                }
-            }
-            if let Some(hit) = nearest {
                 insert_hit(&mut hits, hit, limit);
             }
         }

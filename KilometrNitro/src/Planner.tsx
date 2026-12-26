@@ -4,20 +4,40 @@ import { Keyboard, ScrollView, ScrollViewContent, Text, TextInput, View, useRoot
 import { type CityId } from '../../src/cities';
 import { defaultLocationForCity } from '../../src/config';
 import { secondsToTimeString } from '../../src/gtfs/geo';
-import { describeRequestStop } from '../../src/gtfs/requestStop';
 import { useLegAlternatives, type LegSwapSlotState, type SwapDirection } from '../../src/hooks/useLegAlternatives';
 import { useActiveCityId } from '../../src/services/cityStore';
+import { isLegNearUserForNav } from '../../src/services/bikeNavigation/eligibility';
+import { getWilgaState, subscribeWilgaState } from '../../src/services/bikeNavigation/wilgaVoiceEngine';
 import { useCurrentLocation } from '../../src/services/currentLocation';
 import { isDisruptionActiveForMap } from '../../src/services/liveMapDisruptions';
+import {
+  extractCitywideNotices,
+  matchDisruptionsToConnection,
+  type MatchedConnectionDisruption,
+} from '../../src/services/disruptionMatching';
+import { toAbsoluteMs } from '../../src/services/notifications/format';
 import { findAnchorForLocation } from '../../src/services/anchorService';
-import { checkTimetableForUpdates, ensureActiveCityTimetable, getDataStatus, importGtfsFromNetwork, subscribeDataStatus } from '../../src/services/dataManager';
+import { ensureActiveCityTimetable, getDataStatus, importGtfsFromNetwork, subscribeDataStatus } from '../../src/services/dataManager';
 import { consumePendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
 import { isDepartureAlarmSupported, useDepartureAlarm } from '../../src/services/departureAlarm';
 import { ensureNationalTimetable, nationalTimetableReady } from '../../src/services/nationalTimetable';
 import { RailDownload } from './RailInfo';
 import { RailTicketPanel, TicketTile, useRailTicket } from './RailTicket';
+import { AddRailTicketButton, RailTicketCard } from './RailTicketCard';
+import { SmartStationAccessCard } from './StationAccessSection';
+import {
+  getStandaloneTickets,
+  importStandaloneTicketPdf,
+  subscribeTickets,
+  type AttachedRailTicket,
+} from '../../src/services/ticketStorage';
+import {
+  prependStationAccessToConnection,
+  shouldOfferStationAccess,
+  type StationAccessOption,
+} from '../../src/services/stationAccess';
 import { liveTracker } from '../../src/services/liveTracker';
-import { getCachedNews, loadNewsCache, subscribeNewsCache } from '../../src/services/mpkNews';
+import { fetchCityNews, getCachedNews, loadNewsCache, subscribeNewsCache, type MpkNewsItem } from '../../src/services/mpkNews';
 import { ONBOARD_MIN_SPEED_MPS, detectBoardedVehicles } from '../../src/services/onboardDetector';
 import { ensureNotificationPermission, openNotificationSettings } from '../../src/services/notifications/permissions';
 import { getTrackedTripSync, stopTracking, updateTrackedConnection } from '../../src/services/notifications/tripMonitor';
@@ -34,7 +54,6 @@ import { isOutsideServiceArea } from '../../src/services/serviceArea';
 import { useRoutingSettings, useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
 import { useRailLiveConnections } from '../../src/services/useRailLiveConnections';
 import { buildRoutesLink, mergeWidgetSnapshot } from '../../src/services/widgetSnapshot';
-import { deleteOfflineMap, downloadOfflineMap, getOfflineMapState } from '../../src/services/offlineMap';
 import { FavoritesService, LocationService, RoutingService, SearchService, isIntercityRouteQuery, rememberPlannedConnection, subscribeSavedRoutes } from '../../src/services/api';
 import type { SavedPlace, SavedRoute, SmartDestination } from '../../src/types/models';
 import type { BoardedTripOrigin, Connection, RouteQuery, Suggestion } from '../../src/types/models';
@@ -44,7 +63,7 @@ import { Action, IconButton, Page, Pressable } from './layout';
 import { Card, IconWell } from './Controls';
 import { Toggle } from './Controls';
 import { useStrings } from './locale';
-import { useKilometrNavigation, useKilometrRoute } from './navigation';
+import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
 import { getForegroundPermissionsAsync, requestForegroundPermissionsAsync } from './platform/location';
 import { useFocusEffect } from './platform/focus';
 import { AppState } from './platform/runtime';
@@ -64,8 +83,8 @@ import { discardMapPreloads, preloadLiveMap, preloadRouteMap, ROUTE_MAP_HERO_HEI
 import { ConnectionPeek } from './ConnectionPeek';
 import { ConnectionPagination } from './ConnectionPagination';
 import { HomePull } from './HomePull';
-import { AnimatedSegment, haptic, Reveal } from './Motion';
-import { HOME_SAVED_PLACE_LIMIT, HomePlanner, HomeShortcuts, HomeTabs, HomeTopBar, HomeTrackedTrip, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
+import { AnimatedSegment, DisclosureIcon, haptic, Reveal } from './Motion';
+import { HOME_SAVED_PLACE_LIMIT, HomeDownloadStatus, HomePlanner, HomeTabs, HomeTopBar, HomeTrackedTrip, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
 import { SearchSheet } from './SearchSheet';
 import { CityTimetableDownload, searchCityScope, useSearchCityReady } from './CityTimetableDownload';
 import { scopedRouteCities } from '../../src/services/routing/query';
@@ -166,85 +185,6 @@ export function SearchField({
   );
 }
 
-type SearchState = {
-  items: Suggestion[];
-  status: 'loading' | 'ready' | 'failed';
-};
-
-export function LocationPicker({
-  label, selected, onSelect, scope, cityId, autoFocus,
-}: {
-  label: string;
-  selected: Suggestion | undefined;
-  onSelect: (item: Suggestion | undefined) => void;
-  scope: string;
-  cityId: CityId;
-  autoFocus?: boolean;
-}) {
-  const s = useStrings();
-  const [query, setQuery] = useState('');
-  const targetCity = searchCityScope(query, cityId);
-  const targetReady = useSearchCityReady(query, cityId);
-  const [state, setState] = useState<SearchState>({ items: [], status: 'loading' });
-  useEffect(() => {
-    if (selected) return;
-    let active = true;
-    const search = query.trim();
-    setState({ items: [], status: 'loading' });
-    const update = (items: Suggestion[]) => {
-      if (active) setState({ items, status: 'ready' });
-    };
-    void (search ? SearchService.search(search, undefined, scope, (items) => {
-      if (items.length) update(items);
-    }) : SearchService.recent())
-      .then(update)
-      .catch(() => { if (active) setState({ items: [], status: 'failed' }); });
-    return () => {
-      active = false;
-      SearchService.cancel(scope);
-    };
-  }, [cityId, query, scope, selected, targetReady]);
-
-  if (selected) {
-    return <Action icon="location-on" title={selected.title} detail={selected.address} onPress={() => onSelect(undefined)} />;
-  }
-  const trimmed = query.trim();
-  return (
-    <View layout={{ gap: 8 }}>
-      <SearchField label={label} value={query} onChange={setQuery} autoFocus={autoFocus} />
-      {targetCity && state.items.length === 0 && <CityTimetableDownload key={targetCity} cityId={targetCity} onlyMissing />}
-      {state.status !== 'loading' && state.items.length === 0 && (
-        <View layout={{ paddingHorizontal: 22, paddingVertical: 28, gap: 12, alignItems: 'center', borderWidth: 0.5 }}
-          style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
-          <View layout={{ width: 56, height: 56, alignItems: 'center', justifyContent: 'center' }}
-            style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-            <Icon name="search" size={26} color={scheme.onPrimaryContainer} />
-          </View>
-          <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" textAlign="center" color={scheme.onSurface}>
-            {state.status === 'failed' ? s.search.errorTitle : trimmed ? s.search.noResultsFor(trimmed) : s.search.emptyTitle}
-          </Text>
-          <Text fontSize={type.bodyMedium.fontSize} lineHeight={20} textAlign="center" color={scheme.onSurfaceVariant}>
-            {state.status === 'failed' ? s.search.errorHint : trimmed ? s.search.noResultsHint(targetCity ?? cityId) : s.search.emptyHint}
-          </Text>
-        </View>
-      )}
-      {!trimmed && state.items.length > 0 &&
-        <Text fontSize={type.labelLarge.fontSize} color={scheme.onSurfaceVariant}>{s.home.historyTitle}</Text>}
-      {state.items.slice(0, 20).map((item) => {
-        const stop = item.kind === 'stop' ? describeRequestStop(item.title, item.requestStop)
-          : { name: item.title, onRequest: false };
-        const icon = stop.onRequest ? 'front-hand'
-          : item.kind === 'stop' ? 'directions-bus' : item.kind === 'history' ? 'history' : 'location-on';
-        return <Action key={item.id} icon={icon} title={stop.name}
-          detail={stop.onRequest ? s.suggestion.requestStop : item.address} onPress={() => {
-            void SearchService.recordRecent(item).catch(() => undefined);
-            onSelect(item);
-          }} />;
-      })}
-    </View>
-  );
-}
-
 function isDefaultLocation(fix: { title: string; lat: number; lon: number }, city: CityId) {
   const fallback = defaultLocationForCity(city);
   return fix.lat === fallback.lat && fix.lon === fallback.lon && fix.title === fallback.title;
@@ -255,6 +195,50 @@ function savedSuggestion(place: SavedPlace): Suggestion {
     id: place.placeId || 'saved:' + place.id, title: place.name, address: place.address,
     kind: 'place', savedIcon: place.icon, lat: place.lat, lon: place.lon,
   };
+}
+
+function useStandaloneTickets(onImported?: (ticket: AttachedRailTicket) => void) {
+  const s = useStrings();
+  const [tickets, setTickets] = useState<AttachedRailTicket[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef(false);
+
+  const refresh = useCallback(() => {
+    void getStandaloneTickets().then(setTickets).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    return subscribeTickets(refresh);
+  }, [refresh]);
+
+  const importTicket = useCallback(async () => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await importStandaloneTicketPdf();
+      if (result.status === 'cancelled') return;
+      if (result.status === 'attached') {
+        haptic('success');
+        refresh();
+        onImported?.(result.ticket);
+        return;
+      }
+      haptic('warning');
+      const rt = s.railTickets;
+      setError(result.reason === 'tooLarge' ? rt.rejectTooLargeBody : rt.rejectNotTicketBody);
+    } catch {
+      setError(s.railTickets.importError);
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }, [onImported, refresh, s.railTickets]);
+
+  return { tickets, busy, error, importTicket, refresh };
 }
 
 export function Planner() {
@@ -268,6 +252,11 @@ export function Planner() {
   const [to, setTo] = useState<Suggestion>();
   const [places, setPlaces] = useState<SavedPlace[]>([]);
   const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
+  const openImportedTicket = useCallback((ticket: AttachedRailTicket) => {
+    setSavedTab(true);
+    navigation.push('TicketJourney', { ticket });
+  }, [navigation]);
+  const railTickets = useStandaloneTickets(openImportedTicket);
   const [savedTab, setSavedTab] = useState(false);
   const [departureClockActive, setDepartureClockActive] = useState(false);
   const [smart, setSmart] = useState<SmartDestination[]>([]);
@@ -397,11 +386,13 @@ export function Planner() {
     return list;
   }, [boarded, dismissedOnboardKey, gps, gtfsLoaded, isCustomOrigin, liveVersion, motionLocation]);
 
+  const refreshRailTickets = railTickets.refresh;
   useEffect(() => {
     void ensureActiveCityTimetable({ checkUpdates: true });
     const refresh = () => {
       void FavoritesService.list().then(setPlaces).catch(() => undefined);
       void RoutingService.getSavedRoutes().then(setSavedRoutes).catch(() => undefined);
+      refreshRailTickets();
       void SearchService.recent().then(setHistory).catch(() => undefined);
       const pending = consumePendingBoardedOrigin('home');
       const origin = pending?.origin;
@@ -421,7 +412,7 @@ export function Planner() {
     };
     refresh();
     return navigation.addListener('focus', refresh);
-  }, [city, navigation, s]);
+  }, [city, navigation, refreshRailTickets, s]);
 
   useEffect(() => {
     let active = true;
@@ -618,26 +609,36 @@ export function Planner() {
     previews: (item: Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>) =>
       from && !boarded ? getDeparturePreviews(city, planFrom(from, item, from.source === 'gps')) : undefined,
   };
-  const updating = data.state === 'downloading' || data.state === 'importing'
-    ? s.settings.dataDownloading(Math.round(data.progress * 100)) : undefined;
+  const timetableBusy = data.state === 'downloading' || data.state === 'importing';
+  const voice = useSyncExternalStore(subscribeWilgaState, getWilgaState);
+  const cityTimetable = s.settings.dataTitle(s.city.operatorShort(city));
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <HomePull enabled={!sheet} extraBottom={trip ? 72 : 0} header={
         <>
           <HomeTopBar city={city} onCity={() => navigation.push('City', { onboarding: false })}
+            onMap={(sharedId) => navigation.push('LiveMap', { sharedId })}
+            onNews={(sharedId) => navigation.push('News', { sharedId })} hasUrgentNews={hasUrgentNews}
             onSettings={() => navigation.push('Settings')} />
           <HomePlanner origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
             customOrigin={from?.source === 'manual'} originRequestStop={from?.requestStop}
-            needsOrigin={!from && gps !== 'locating'} updating={updating}
+            needsOrigin={!from && gps !== 'locating'}
             sharedHeaderId={sheet ? 'home-search-header' : sharedHeaderId}
             onSearch={() => openSheet('to')} onOrigin={() => openSheet('from')}
             onReset={() => { void setStartFromGps(); }} />
+          {timetableBusy && (
+            <HomeDownloadStatus icon="train" title={cityTimetable}
+              detail={data.state === 'importing' ? data.step : s.home.timetableDownloading}
+              progress={data.progress} />
+          )}
+          {voice.phase === 'downloading' && (
+            <HomeDownloadStatus icon="volume-up" title={s.bike.navVoiceOfflineTitle}
+              progress={voice.progress} />
+          )}
         </>
       }>
-        <HomeShortcuts city={city} onMap={(sharedId) => navigation.push('LiveMap', { sharedId })}
-          onNews={(sharedId) => navigation.push('News', { sharedId })} hasUrgentNews={hasUrgentNews} />
-        {data.state !== 'ready' && !updating && <TimetableStatus />}
+        {data.state !== 'ready' && !timetableBusy && <TimetableStatus />}
         {onboardCandidates.length > 0 && !boarded && (
           <View layout={{ padding: 14, gap: 10, borderWidth: 0.5 }}
             style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
@@ -690,15 +691,36 @@ export function Planner() {
         )}
         <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')} departures={placeDepartures}
           onAdd={() => navigation.push('Place', {})} onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })} />
-        <HomeTabs saved={savedTab} count={savedRoutes.length} onChange={setSavedTab} />
+        <HomeTabs saved={savedTab} count={savedRoutes.length + railTickets.tickets.length} onChange={setSavedTab} />
         {savedTab ? (
-          savedRoutes.length ? savedRoutes.map((item, index) => (
-            <Reveal key={item.id} index={index} y={12}>
-              <SavedTripCard item={item} active={departureClockActive} sharedPrefix="saved-home" />
+          <View layout={{ gap: 10 }}>
+            <Reveal key="add-rail-ticket" y={8}>
+              <AddRailTicketButton
+                busy={railTickets.busy}
+                error={railTickets.error}
+                prominent={railTickets.tickets.length === 0 && savedRoutes.length === 0}
+                onPress={() => { void railTickets.importTicket(); }}
+              />
             </Reveal>
-          )) : <Reveal key="saved-empty" y={10}>
-            <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
-          </Reveal>
+            {railTickets.tickets.map((ticket, index) => (
+              <Reveal key={ticket.id} index={index} y={10}>
+                <RailTicketCard
+                  ticket={ticket}
+                  onPress={() => navigation.push('TicketJourney', { ticket })}
+                />
+              </Reveal>
+            ))}
+            {savedRoutes.map((item, index) => (
+              <Reveal key={item.id} index={index + railTickets.tickets.length} y={12}>
+                <SavedTripCard item={item} active={departureClockActive} sharedPrefix="saved-home" />
+              </Reveal>
+            ))}
+            {railTickets.tickets.length === 0 && savedRoutes.length === 0 && (
+              <Reveal key="saved-empty" y={10}>
+                <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
+              </Reveal>
+            )}
+          </View>
         ) : (
           recent.length ? <RecentPlacesList items={recent} history={history} departures={placeDepartures}
             onSelect={(item) => selectDestination({ ...item, kind: 'place' })} />
@@ -776,27 +798,6 @@ function HomeEmpty({ icon, title, body }: { icon: IconName; title: string; body:
   );
 }
 
-export function PlannerSearch() {
-  const { params: { field } } = useKilometrRoute<'PlannerSearch'>();
-  const navigation = useKilometrNavigation();
-  const s = useStrings();
-  const city = useActiveCityId();
-  return (
-    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader title={field === 'from' ? s.search.fromPrefix : s.home.searchLabel} back={navigation.goBack} />
-      <Page horizontal={14} gap={10}>
-        <LocationPicker label={field === 'from' ? s.home.searchPlaceholderFrom : s.search.defaultPlaceholder(s.city.name(city))}
-          cityId={city} scope={`nitro-${field}`} selected={undefined} autoFocus onSelect={(place) => {
-            if (place) navigation.popTo('Planner', { selection: { field, place } });
-          }} />
-        {field === 'from' && <Action icon="my-location" title={s.routes.gpsAddress}
-          onPress={() => navigation.popTo('Planner', { selection: { field: 'from', gps: true } })} />}
-        <Action icon="departure-board" title={s.lineTimetable.title} onPress={() => navigation.push('Lines')} />
-      </Page>
-    </View>
-  );
-}
-
 function TimetableStatus() {
   const s = useStrings();
   const data = useSyncExternalStore(subscribeDataStatus, getDataStatus);
@@ -812,71 +813,42 @@ function TimetableStatus() {
   );
 }
 
-export function Timetable() {
-  const s = useStrings();
-  const city = useActiveCityId();
-  return (
-    <Page>
-      <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>{s.settings.dataTitle(s.city.operator(city))}</Text>
-      <TimetableStatus />
-      <Action title={s.settings.downloadReady} onPress={() => { void checkTimetableForUpdates().catch(() => undefined); }} />
-      <RailDownload />
-      <OfflineMaps cityId={city} />
-    </Page>
-  );
-}
-
-function OfflineMaps({ cityId }: { cityId: CityId }) {
-  const s = useStrings();
-  const [state, setState] = useState<'missing' | 'ready' | 'invalid'>('missing');
-  const [progress, setProgress] = useState<number>();
-  const [failed, setFailed] = useState(false);
-  const [confirm, setConfirm] = useState(false);
-  const city = s.city.name(cityId);
-  useEffect(() => {
-    let active = true;
-    void getOfflineMapState(cityId).then((value) => { if (active) setState(value); });
-    return () => { active = false; };
-  }, [cityId]);
-  async function download() {
-    setFailed(false);
-    setProgress(0);
-    try {
-      const result = await downloadOfflineMap((event) => setProgress(event.progress), cityId);
-      setFailed(!result.ok);
-      setState(await getOfflineMapState(cityId));
-    } catch {
-      setFailed(true);
-    } finally {
-      setProgress(undefined);
-    }
-  }
-  return (
-    <View layout={{ gap: 8 }}>
-      <Text fontSize={type.titleLarge.fontSize} color={scheme.onSurface}>{s.settings.offlineMapTitle(city)}</Text>
-      {failed && <Caption text={s.map.offlineTitle} />}
-      {progress !== undefined ? (
-        <Caption text={s.settings.offlineMapDownloading(Math.round(progress * 100))} />
-      ) : state === 'ready' ? (
-        <>
-          <Caption text={s.settings.offlineMapReady(city)} />
-          <Action title={confirm ? s.settings.offlineMapDeleteTitle : s.settings.offlineMapDelete}
-            onPress={() => {
-              if (!confirm) setConfirm(true);
-              else void deleteOfflineMap(cityId).then(() => setState('missing')).catch(() => setFailed(true));
-            }} />
-          {confirm && <Action title={s.common.cancel} onPress={() => setConfirm(false)} />}
-        </>
-      ) : (
-        <Action title={s.settings.offlineMapDownload} onPress={() => { void download(); }} />
-      )}
-    </View>
-  );
-}
-
 const EMPTY_DELAYS: ReturnType<typeof liveTracker.getTripDelays> = new Map();
 
 type ResultState = { connections: Connection[]; loading: boolean; issue?: 'rail' | 'local' | 'failed' | 'trains'; missingCities?: CityId[] };
+
+function stopActionLabel(action: string, news: ReturnType<typeof useStrings>['news']): string {
+  switch (action) {
+    case 'omitted': return news.stopActionOmitted;
+    case 'relocated': return news.stopActionRelocated;
+    case 'temporary': return news.stopActionTemporary;
+    case 'board_opposite': return news.stopActionOpposite;
+    case 'restored': return news.detail.stopRestored;
+    case 'transfer': return news.detail.transferAtLabel;
+    default: return news.stopActionOmitted;
+  }
+}
+
+function useCachedCityNews(city: CityId): MpkNewsItem[] {
+  const [news, setNews] = useState<MpkNewsItem[]>(() => getCachedNews() ?? []);
+  useEffect(() => {
+    let active = true;
+    const controller = new AbortController();
+    const apply = (items: MpkNewsItem[] | null) => {
+      if (active && items) setNews(items);
+    };
+    const initial = getCachedNews();
+    if (initial) apply(initial);
+    void loadNewsCache(city).then((disk) => {
+      apply(disk);
+      if (!active || (initial?.length ?? 0) > 0 || (disk?.length ?? 0) > 0) return;
+      void fetchCityNews(controller.signal).then(apply).catch(() => undefined);
+    }).catch(() => undefined);
+    const unsubscribe = subscribeNewsCache(() => apply(getCachedNews()));
+    return () => { active = false; controller.abort(); unsubscribe(); };
+  }, [city]);
+  return news;
+}
 
 export function Connections() {
   const { params } = useKilometrRoute<'Connections'>();
@@ -899,6 +871,7 @@ export function Connections() {
   const [gpsIssue, setGpsIssue] = useState<'outside' | 'unavailable'>();
   const gpsTicket = useRef(0);
   const city = useActiveCityId();
+  const news = useCachedCityNews(city);
   const editSearch = useSheetSearch(
     'nitro-route-sheet', editing, editQuery, city, route.current.fromLat, route.current.fromLon,
   );
@@ -1089,15 +1062,22 @@ export function Connections() {
     return () => { gpsTicket.current++; setFocused(false); unsubscribe(); liveTracker.release(); };
   }, [s]));
   const query = route.current;
-  const bikeEligible = !isIntercityRouteQuery(query) && !query.boardedTrip;
+  const queryTimeMs = useMemo(() => {
+    const sec = query.departureTimeSec ?? query.arriveBySec;
+    return sec !== undefined ? toAbsoluteMs(sec) : Date.now();
+  }, [query.arriveBySec, query.departureTimeSec]);
+  const citywideNotices = useMemo(() => extractCitywideNotices(news, queryTimeMs), [news, queryTimeMs]);
+  const topCitywideNotice = citywideNotices[0];
+  const bikeEligible = !query.boardedTrip;
   const bikeBaselineKey = result.connections.length > 0 ? `${result.connections.length}:${result.connections[0].id}` : '0';
   const transitConnectionsRef = useRef(result.connections);
   transitConnectionsRef.current = result.connections;
 
+  const waitingForRailBaseline = isIntercityRouteQuery(query) && result.loading && result.connections.length === 0;
   useEffect(() => {
-    if (!bikeMode || !bikeEligible) {
+    if (!bikeMode || !bikeEligible || waitingForRailBaseline) {
       setBikeConnections([]);
-      setBikeLoading(false);
+      setBikeLoading(bikeMode && bikeEligible && waitingForRailBaseline);
       setBikeNotice(null);
       return;
     }
@@ -1127,7 +1107,7 @@ export function Connections() {
       active = false;
       controller.abort();
     };
-  }, [bikeMode, bikeEligible, retry, bikeBaselineKey, maxBikeM]);
+  }, [bikeMode, bikeEligible, waitingForRailBaseline, retry, bikeBaselineKey, maxBikeM]);
 
   const combinedConnections = useMemo(
     () => (bikeMode && bikeEligible && bikeConnections.length
@@ -1253,6 +1233,32 @@ export function Connections() {
         {gpsIssue && <Action icon="location-off" onPress={() => setEditing('from')}
           title={gpsIssue === 'outside' ? s.home.gpsBlockedTitle : s.routes.gpsFailTitle}
           detail={gpsIssue === 'outside' ? s.home.gpsBlockedBodyUnknown(s.city.gen(city)) : s.routes.gpsFailBody} />}
+        {topCitywideNotice && (() => {
+          const isFree = Boolean(topCitywideNotice.freeTransit?.active);
+          const bg = isFree ? scheme.primaryContainer : scheme.surfaceContainer;
+          const fg = isFree ? scheme.onPrimaryContainer : scheme.onSurface;
+          const subFg = isFree ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
+          const heading = [
+            isFree ? s.news.freeTransitTitle : s.news.citywideNoticeLabel,
+            topCitywideNotice.timeframe || undefined,
+          ].filter(Boolean).join(' · ');
+          const summary = topCitywideNotice.freeTransit?.summary || topCitywideNotice.headline;
+          return (
+            <Pressable
+              label={[heading, summary].filter(Boolean).join('. ')}
+              onPress={() => navigation.push('Article', { item: topCitywideNotice.item })}
+              layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, paddingHorizontal: 14, paddingVertical: 10 }}
+              style={{ background: bg, cornerRadius: shape.large }}
+            >
+              <Icon name={isFree ? 'confirmation-number' : 'info'} size={19} color={fg} />
+              <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text fontSize={13} fontWeight="bold" color={fg} numberOfLines={1}>{heading}</Text>
+                <Text fontSize={12.5} lineHeight={17} color={subFg} numberOfLines={2}>{summary}</Text>
+              </View>
+              <Icon name="chevron-right" size={18} color={subFg} />
+            </Pressable>
+          );
+        })()}
         {result.loading && (result.connections.length > 0 || showSkeleton) && (
           <View layout={{ minHeight: 44, justifyContent: 'center', alignItems: 'center' }}>
             <Text fontSize={12.5} fontWeight="medium" color={scheme.onSurfaceVariant}>
@@ -1447,6 +1453,7 @@ export function ConnectionDetails() {
   const closeTicket = useCallback(() => setTicketConnection(undefined), []);
   const [selected, setSelected] = useState(params.connection);
   const [swapped, setSwapped] = useState<Connection>();
+  const [appliedAccess, setAppliedAccess] = useState<StationAccessOption | null>(null);
   const [delays, setDelays] = useState(() => liveTracker.getTripDelays());
   const [focused, setFocused] = useState(false);
   const [settled, setSettled] = useState(false);
@@ -1455,8 +1462,41 @@ export function ConnectionDetails() {
   const pendingLiveRefresh = useRef(false);
   const base = useMemo(() => [swapped ?? selected], [selected, swapped]);
   const [live] = useRailLiveConnections(base, delays, focused);
-  const isTracked = trip && (trip.id === selected.id || trip.id === swapped?.id);
-  const connection = isTracked ? trip.connection : live ?? base[0];
+  const liveOrSelected = live ?? base[0];
+  const appliedConnection = useMemo(
+    () => (appliedAccess ? prependStationAccessToConnection(liveOrSelected, appliedAccess.connection) : liveOrSelected),
+    [appliedAccess, liveOrSelected],
+  );
+  const trackedAlias = useRef<string | null>(null);
+  const matchesTrip = (id: string | undefined) => Boolean(
+    trip && id && normalizeConnectionId(trip.id) === normalizeConnectionId(id),
+  );
+  const directlyTracked = matchesTrip(selected.id) || matchesTrip(swapped?.id) || matchesTrip(appliedConnection.id);
+  useEffect(() => {
+    if (!trip) {
+      trackedAlias.current = null;
+      return;
+    }
+    if (directlyTracked) {
+      trackedAlias.current = trip.id;
+    } else if (trackedAlias.current &&
+      normalizeConnectionId(trackedAlias.current) !== normalizeConnectionId(trip.id)) {
+      trackedAlias.current = null;
+    }
+  }, [directlyTracked, trip]);
+  const aliasedTracked = Boolean(trip && trackedAlias.current &&
+    normalizeConnectionId(trackedAlias.current) === normalizeConnectionId(trip.id));
+  const isTracked = directlyTracked || aliasedTracked;
+  const trackedConnection = isTracked && trip ? trip.connection : undefined;
+  const baseConnection = trackedConnection ?? liveOrSelected;
+  const hasTrain = baseConnection.legs.some(isTrainLeg);
+  const hasActiveLeg = baseConnection.legs.some((leg) => leg.mode === 'bike' || leg.mode === 'walk');
+  const { location, state: gpsState } = useCurrentLocation(focused && (hasActiveLeg || hasTrain));
+  const smartAccessTarget = useMemo(
+    () => (isTracked ? null : shouldOfferStationAccess(liveOrSelected, location)),
+    [isTracked, liveOrSelected, location],
+  );
+  const connection = trackedConnection ?? appliedConnection;
   const showTicket = connection.legs.some(isTrainLeg);
   const showProtection = hasTransfer(connection) && !(trip?.sharedJourney && (isTracked || trip.id === connection.id));
   const railTicket = useRailTicket(ticketConnection ?? (showTicket ? connection : undefined));
@@ -1464,6 +1504,7 @@ export function ConnectionDetails() {
     connection, routeKey: selected.id, tripDelays: delays, ready: focused && settled,
     onApplySwap: (next) => {
       rememberPlannedConnection(next);
+      setAppliedAccess(null);
       setSwapped(next);
       haptic('confirm');
       if (isTracked) void updateTrackedConnection(next, { reason: 'legSwap' }).catch(() => undefined);
@@ -1475,6 +1516,26 @@ export function ConnectionDetails() {
   const [saved, setSaved] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState<'storage' | 'notification' | 'tracking'>();
+  const [expandLineAlerts, setExpandLineAlerts] = useState(false);
+  const news = useCachedCityNews(city);
+  const tripStartMs = useMemo(() => boardingDepartureMs(connection), [connection]);
+  const matchedDisruptions = useMemo(
+    () => matchDisruptionsToConnection(
+      news,
+      connection,
+      tripStartMs,
+      gtfsStore.cityId === city ? gtfsStore : null,
+    ),
+    [city, connection, news, tripStartMs],
+  );
+  const priorityDisruptions = useMemo(
+    () => matchedDisruptions.filter((m) => m.level === 'direct_stop' || m.isEmergency || m.level === 'corridor'),
+    [matchedDisruptions],
+  );
+  const lineDisruptions = useMemo(
+    () => matchedDisruptions.filter((m) => m.level === 'line' && !m.isEmergency),
+    [matchedDisruptions],
+  );
   const pinInFlight = useRef(false);
   const pinButton = useRef<ViewRef>(null);
   const pinned = saved || Boolean(isTracked);
@@ -1568,10 +1629,13 @@ export function ConnectionDetails() {
         return;
       }
       if (pinned) {
-        if (isTracked && getTrackedTripSync()?.id === trip.id) await stopTracking();
+        if (isTracked && normalizeConnectionId(getTrackedTripSync()?.id ?? '') === normalizeConnectionId(trip?.id ?? '')) {
+          await stopTracking();
+        }
         haptic('light');
       } else if (await ensureNotificationPermission()) {
         await startConnectionTracking(connection);
+        trackedAlias.current = connection.id;
         haptic('success');
       } else {
         setPinError('notification');
@@ -1654,28 +1718,154 @@ export function ConnectionDetails() {
           {pinError === 'tracking' && <Caption text={s.routes.trackFailTitle} />}
           {currentAlarm && <Action icon="alarm" title={s.alarm.title} detail={s.alarm.ringsAt(currentAlarm.time)} selected
             onPress={() => nav.push('DepartureAlarm', { connection })} />}
+          {priorityDisruptions.length > 0 && (
+            <Reveal key="priority-disruptions" y={8} delay={sectionDelay}>
+              <View layout={{ gap: 8 }}>
+                {priorityDisruptions.slice(0, 3).map((m: MatchedConnectionDisruption) => {
+                  const urgent = m.isEmergency;
+                  const bg = urgent ? scheme.warningContainer : scheme.surfaceContainer;
+                  const fg = urgent ? scheme.onWarningContainer : scheme.onSurface;
+                  const subFg = urgent ? scheme.onWarningContainer : scheme.onSurfaceVariant;
+                  const stopAction = m.directStopAction;
+                  const heading = stopAction
+                    ? [
+                        formatStopTitle(stopAction.stopName),
+                        stopAction.platformCode ? s.news.stopPlatformBadge(stopAction.platformCode) : undefined,
+                      ].filter(Boolean).join(' · ')
+                    : m.level === 'corridor'
+                      ? s.news.corridorImpact
+                      : m.item.disruption?.headline || m.item.title;
+                  const actionText = stopAction
+                    ? stopAction.action === 'replaced_by' && stopAction.replacedBy
+                      ? s.news.stopActionReplacedBy(formatStopTitle(stopAction.replacedBy))
+                      : stopActionLabel(stopAction.action, s.news)
+                    : undefined;
+                  const detail = stopAction?.details || m.item.disruption?.glance?.problem || m.item.disruption?.headline || m.item.title;
+                  const replacement = stopAction?.replacedBy && stopAction.action !== 'replaced_by'
+                    ? stopAction.replacedBy
+                    : m.replacementLine || m.item.disruption?.glance?.solution;
+                  return (
+                    <Pressable
+                      key={m.item.id}
+                      label={[heading, actionText, detail, replacement].filter(Boolean).join('. ')}
+                      onPress={() => nav.push('Article', { item: m.item })}
+                      layout={{ flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 52, paddingHorizontal: 14, paddingVertical: 11 }}
+                      style={{ background: bg, cornerRadius: shape.large }}
+                    >
+                      <Icon name={urgent ? 'warning' : 'info'} size={20} color={fg} />
+                      <View layout={{ flex: 1, minWidth: 0, gap: 3 }}>
+                        <Text fontSize={14} fontWeight="bold" color={fg} numberOfLines={2}>{heading}</Text>
+                        {!!actionText && <Text fontSize={12.5} fontWeight="semibold" color={fg} numberOfLines={1}>{actionText}</Text>}
+                        {!!detail && detail !== heading && (
+                          <Text fontSize={13} lineHeight={18} color={subFg} numberOfLines={3}>{detail}</Text>
+                        )}
+                        {!!replacement && (
+                          <Text fontSize={12.5} fontWeight="semibold" color={fg} numberOfLines={2}>
+                            {s.news.stopActionReplacedBy(replacement)}
+                          </Text>
+                        )}
+                      </View>
+                      <Icon name="chevron-right" size={18} color={subFg} />
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </Reveal>
+          )}
+          {priorityDisruptions.length === 0 && lineDisruptions.length > 0 && (
+            <Reveal key="line-disruptions" y={8} delay={sectionDelay}>
+              <View style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}
+                layout={{ paddingHorizontal: 12, paddingVertical: 4 }}>
+                <Pressable
+                  label={s.routeDetails.lineAlertsCount(lineDisruptions.length)}
+                  selected={expandLineAlerts}
+                  onPress={() => setExpandLineAlerts((prev) => !prev)}
+                  layout={{ flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 48 }}
+                >
+                  <Icon name="info" size={18} color={scheme.primary} />
+                  <Text fontSize={13.5} fontWeight="semibold" color={scheme.onSurface} layout={{ flex: 1, minWidth: 0 }} numberOfLines={1}>
+                    {s.routeDetails.lineAlertsCount(lineDisruptions.length)}
+                  </Text>
+                  <DisclosureIcon expanded={expandLineAlerts} size={18} />
+                </Pressable>
+                {expandLineAlerts && (
+                  <View layout={{ gap: 4, paddingBottom: 8 }}>
+                    {lineDisruptions.slice(0, 4).map((m) => (
+                      <Pressable
+                        key={m.item.id}
+                        label={m.item.disruption?.headline || m.item.title}
+                        onPress={() => nav.push('Article', { item: m.item })}
+                        layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 6, paddingHorizontal: 4 }}
+                      >
+                        <View layout={{ flexDirection: 'row', gap: 4, flexShrink: 0 }}>
+                          {m.matchedLines.slice(0, 2).map((l) => (
+                            <RouteLineBadge key={l} leg={{ mode: 'bus', line: l }} cityId={city} compact />
+                          ))}
+                        </View>
+                        <Text fontSize={13} lineHeight={18} color={scheme.onSurface} layout={{ flex: 1, minWidth: 0 }} numberOfLines={2}>
+                          {m.item.disruption?.headline || m.item.title}
+                        </Text>
+                        <Icon name="chevron-right" size={16} color={scheme.onSurfaceVariant} />
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
+              </View>
+            </Reveal>
+          )}
           {params.options && params.options.length > 1 && (
             <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
               <ConnectionVariants options={params.options} selectedId={selected.id}
                 onSelect={(next) => {
                   if (normalizeConnectionId(next.id) === normalizeConnectionId(selected.id)) return;
                   rememberPlannedConnection(next);
+                  setAppliedAccess(null);
                   setSwapped(undefined);
                   setSelected(next);
                 }} />
             </Reveal>
           )}
-          <Reveal index={revealSlot++} y={12} delay={sectionDelay}>
-            {connection.legs.map((leg, index) => (
-              <LegCard key={leg.id + (leg.tripId ?? '')} leg={leg} legs={connection.legs} index={index}
-                onHeaderPress={leg.mode !== 'bike' && leg.line && leg.routeId
-                  ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}>
-                <LegAlternatives slot={isSwappableUrbanLeg(connection, index) ? swapStates.get(leg.id) : undefined}
-                  onSwap={(direction) => swapLeg(leg.id, direction)}
-                  retry={() => retryLeg(leg.id)} />
-              </LegCard>
-            ))}
-          </Reveal>
+          {smartAccessTarget && location && (
+            <Reveal key="smart-station-access" y={8} delay={sectionDelay}>
+              <SmartStationAccessCard
+                target={smartAccessTarget}
+                origin={{
+                  title: s.home.gpsTitle,
+                  lat: location.lat,
+                  lon: location.lon,
+                }}
+                appliedOption={appliedAccess}
+                onApply={(option) => {
+                  setAppliedAccess(option);
+                  rememberPlannedConnection(prependStationAccessToConnection(baseConnection, option.connection));
+                }}
+                onClear={() => setAppliedAccess(null)}
+              />
+            </Reveal>
+          )}
+          <View>
+            {connection.legs.map((leg, index) => {
+              const navParams = gpsState === 'ok' && isLegNearUserForNav(leg, location)
+                ? buildLegNavParams(connection, index) : null;
+              return (
+                <Reveal key={leg.id + (leg.tripId ?? '')} y={8} delay={sectionDelay + 0.04 * Math.min(index, 9)}>
+                  <LegCard leg={leg} legs={connection.legs} index={index}
+                    onHeaderPress={leg.mode !== 'bike' && leg.line && leg.routeId
+                      ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}
+                    onStartBikeNav={navParams?.mode === 'bike'
+                      ? () => nav.push('BikeNav', navParams)
+                      : undefined}
+                    onStartWalkNav={navParams?.mode === 'walk'
+                      ? () => nav.push('BikeNav', navParams)
+                      : undefined}>
+                    <LegAlternatives slot={isSwappableUrbanLeg(connection, index) ? swapStates.get(leg.id) : undefined}
+                      onSwap={(direction) => swapLeg(leg.id, direction)}
+                      retry={() => retryLeg(leg.id)} />
+                  </LegCard>
+                </Reveal>
+              );
+            })}
+          </View>
           {(showTicket || showProtection) && (
             <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
               <View layout={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
@@ -1683,7 +1873,7 @@ export function ConnectionDetails() {
                   <TicketTile connection={connection} ticket={railTicket.ticket} onPress={() => setTicketConnection(connection)} />
                 </View>}
                 {showProtection && <View layout={{ flex: 1, minWidth: 0 }}>
-                  <TripTracking guard connection={connection} trackedId={isTracked ? trip.id : undefined} />
+                  <TripTracking guard connection={connection} trackedId={isTracked ? trip?.id : undefined} />
                 </View>}
               </View>
             </Reveal>
@@ -1802,33 +1992,4 @@ function SavedTripCard({ item, active, sharedPrefix = 'saved' }: { item: SavedRo
     onPress={() => nav.push('Connection', { connection: item.connection, sharedId })}
     departurePill={preview && preview.leaveBy >= now - 30_000 && preview.boardingAt <= now + 3 * 3600_000
       ? { previews: [preview], active } : undefined} />;
-}
-
-export function SavedTrips() {
-  const s = useStrings();
-  const nav = useKilometrNavigation();
-  const [items, setItems] = useState<SavedRoute[]>([]);
-  const [active, setActive] = useState(false);
-  useFocusEffect(useCallback(() => {
-    setActive(true);
-    return () => setActive(false);
-  }, []));
-  useEffect(() => {
-    const refresh = () => { void RoutingService.getSavedRoutes().then(setItems).catch(() => undefined); };
-    refresh();
-    return nav.addListener('focus', refresh);
-  }, [nav]);
-  return (
-    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader plain title={s.home.tabSaved} back={nav.goBack} />
-      <Page horizontal={14} gap={10}>
-        {!items.length && <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />}
-        {items.map((item, index) => (
-          <Reveal key={item.id} index={index} y={12}>
-            <SavedTripCard item={item} active={active} sharedPrefix="saved-list" />
-          </Reveal>
-        ))}
-      </Page>
-    </View>
-  );
 }

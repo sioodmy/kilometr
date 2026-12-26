@@ -369,20 +369,29 @@ async function main() {
 
   // Skip buildu, gdy feed bez zmian i manifest już leży na R2 (jak per-miasto).
   const fingerprint = await headVersion(FEED_URL);
+  const fingerprintHash = fingerprint
+    ? createHash('sha256').update(fingerprint).digest('hex').slice(0, 8)
+    : null;
+  const versionSuffix = `-plk${
+    fingerprintHash || createHash('sha256').update(String(Date.now())).digest('hex').slice(0, 8)
+  }r${SCHEMA_REV}`;
   const todayCompact = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  const version = `${todayCompact}-plk${createHash('sha256')
-    .update(fingerprint || String(Date.now()))
-    .digest('hex')
-    .slice(0, 8)}r${SCHEMA_REV}`;
-  if (!FORCE) {
+  const version = `${todayCompact}${versionSuffix}`;
+  if (!FORCE && fingerprintHash) {
     try {
       const remote = await (
         await fetch(`${PUBLIC_URL}/polska/manifest.json`, {
           headers: { Accept: 'application/json' },
         })
       ).json();
-      if (remote?.version === version) {
-        log(`feed bez zmian (${version}), skip.`);
+      const sameFingerprint =
+        remote?.sources?.plk?.fingerprint === fingerprint &&
+        typeof remote?.version === 'string' &&
+        remote.version.endsWith(`r${SCHEMA_REV}`);
+      const sameVersionSuffix =
+        typeof remote?.version === 'string' && remote.version.endsWith(versionSuffix);
+      if (sameFingerprint || sameVersionSuffix) {
+        log(`feed bez zmian (${remote.version}), skip.`);
         process.exit(2);
       }
     } catch {
@@ -759,6 +768,7 @@ async function main() {
     let deps = [];
     let minDep = Infinity;
     let maxArr = -Infinity;
+    let maxTripDur = 0;
     const flush = () => {
       if (curId === null) return;
       const n = seqs.length;
@@ -769,6 +779,10 @@ async function main() {
         sb.writeInt32LE(seqs[i], i * 4);
         ab.writeInt32LE(arrs[i], i * 4);
         dbuf.writeInt32LE(deps[i], i * 4);
+      }
+      if (Number.isFinite(minDep) && Number.isFinite(maxArr)) {
+        const dur = maxArr - minDep;
+        if (dur > maxTripDur) maxTripDur = dur;
       }
       upd.run(sb, ab, dbuf, minDep, maxArr, curId);
       curId = null;
@@ -795,6 +809,9 @@ async function main() {
       if (r.arr_sec > maxArr) maxArr = r.arr_sec;
     }
     flush();
+    if (maxTripDur > 0) {
+      db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('max_trip_dur', ?)").run(String(maxTripDur));
+    }
     db.exec('COMMIT');
   }
   db.exec('CREATE INDEX idx_trips_time ON trips (service_id, start_sec)');

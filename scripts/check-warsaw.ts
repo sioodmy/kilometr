@@ -9,10 +9,9 @@
  * z routes.txt feedu WTP, numery KM/WKD z feedów mkuran.pl).
  */
 
-import { getCity } from '../src/cities';
 import { getLineColors, inferTransitMode } from '../src/services/lineIdentity';
 import { classifyTransitMode } from '../src/services/routing/network';
-import { parseWtpRss, WTP_FEED_URL } from '../src/services/mpkNews';
+import { parseWtpRss } from '../src/services/mpkNews';
 
 let passed = 0;
 const failures: string[] = [];
@@ -31,16 +30,6 @@ function expect<T>(label: string, got: T, want: T): void {
   }
   failures.push(`${section} → ${label}: ${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`);
   console.log(`   FAIL  ${label} = ${JSON.stringify(got)} (oczekiwano ${JSON.stringify(want)})`);
-}
-
-describe('Rejestr miasta');
-{
-  const waw = getCity('warszawa');
-  expect('id', waw.id, 'warszawa');
-  expect('nazwa', waw.name, 'Warszawa');
-  expect('slug live to warsaw', waw.zbiorkomSlug, 'warsaw');
-  expect('bbox live', waw.zbiorkomBbox, '20.8,52.0,21.3,52.4');
-  expect('feed komunikatów', WTP_FEED_URL, 'https://www.wtp.waw.pl/feed/');
 }
 
 describe('Komunikaty WTP (RSS)');

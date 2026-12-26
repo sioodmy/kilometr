@@ -23,13 +23,14 @@ import { railLogos } from './assets/rail';
 import { StationAmenities, TrainAmenities, TrainArrival } from './RailInfo';
 import { shouldShowStationAmenities } from '../../src/components/stationAmenitiesGate';
 import { inferRailAgency, railAgencyFullName, railDirectionLabel, isTrainLeg, railBadgeLine } from '../../src/services/railIdentity';
-import { formatPlatformLabel, parseRailPlatformTrack } from '../../src/services/platformLabel';
+import { formatMetroEntranceLabel, formatPlatformLabel, parseRailPlatformTrack } from '../../src/services/platformLabel';
 import { RailPlatformSign } from './RailPlatformSign';
 import { liveTracker } from '../../src/services/liveTracker';
 import { getOnboardEstimate } from '../../src/services/onboardGps';
 import { ensureTrainTrack, type TrainTrack } from '../../src/services/trainTrack';
 import { classifyVehicleModel } from '../../src/services/vehicleInfo';
 import { useStopHint } from '../../src/services/stopHints';
+import { findHub3DForStop } from '../../src/services/hub3d';
 import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
 import { normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { boardingDepartureMs, boardingDepartureSec, legDurationMin, scheduledLegTimes } from '../../src/services/routing/connectionTimes';
@@ -41,10 +42,11 @@ import {
 } from '../../src/services/vehiclePosition';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import type { Connection, Leg, LegStop, RouteQuery, VehiclePosition } from '../../src/types/models';
+import type { Connection, Leg, LegStop, MetroEntranceRef, RouteQuery, VehiclePosition } from '../../src/types/models';
 import { Icon, modeIcons, type IconName } from './icons';
 import { IconButton, Pressable, RequestStopBadge } from './layout';
 import { useStrings } from './locale';
+import { useKilometrNavigation } from './navigation';
 import {
   PLANNER_CARD_PADDING, PLANNER_FIELD_GAP,
   PLANNER_TOOLBAR_GAP, PLANNER_TOOLBAR_HEIGHT, plannerCardLayout, plannerCardShape, plannerFieldLayout,
@@ -351,7 +353,7 @@ function JourneyStrip({ insights, connection, compact = false }: {
     <View layout={{ gap: 8, paddingTop: 2 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
         {visibleSteps.map((step) => {
-          if (step.kind === 'leg') return <RouteLineBadge key={step.key} leg={step.leg} compact />;
+          if (step.kind === 'leg') return <RouteLineBadge key={step.key} leg={step.leg} compact cityId={step.leg.cityId ?? cityId} />;
           const risk = step.kind === 'risk' ? step.risk : undefined;
           const critical = risk?.level === 'critical';
           const color = risk ? critical ? scheme.error : scheme.warning : scheme.onSurfaceVariant;
@@ -428,7 +430,7 @@ export function DepartureCountdownPill({ leg, label, urgent, compact = false }: 
   );
 }
 
-export function DeparturePill({ previews, active, fallback = null, compact = false }: {
+function DeparturePill({ previews, active, fallback = null, compact = false }: {
   previews: readonly DeparturePreview[]; active: boolean; fallback?: ReactNode; compact?: boolean;
 }) {
   const next = useNextDeparture(previews, active);
@@ -719,9 +721,15 @@ export function ConnectionSummary({ connection, compact = false, sharedId }: {
           {countdown && !connection.boarded && <Text fontSize={13.5} fontWeight="bold" color={scheme.primary}>{countdown}</Text>}
           <Text fontSize={13} color={scheme.onSurfaceVariant}>{transfers}</Text>
         </View>
-        <Text fontSize={13} numberOfLines={1} color={scheme.onSurfaceVariant}>
-          {`${fromLabel} → ${toLabel}`}
-        </Text>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <Text fontSize={13} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
+            {fromLabel}
+          </Text>
+          <Icon name="arrow-forward" size={14} color={scheme.onSurfaceVariant} />
+          <Text fontSize={13} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
+            {toLabel}
+          </Text>
+        </View>
         {!compact && <JourneyStrip connection={connection} insights={insights} />}
       </View>
     </View>
@@ -738,28 +746,100 @@ const LEG_STEM_WIDTH = 4;
 const LEG_STEM_LEFT = (LEG_AXIS_WIDTH - LEG_STEM_WIDTH) / 2;
 const LEG_STEM_OVERLAP = 1;
 
-export function LegCard({ leg, legs, index, children, onHeaderPress }: {
-  leg: Leg; legs: Leg[]; index: number; children?: ReactNode; onHeaderPress?: () => void;
+function StageNavigationButton({ label, onPress }: { label: string; onPress: () => void }) {
+  const s = useStrings();
+  return (
+    <Pressable label={label} haptic="medium" onPress={onPress}
+      layout={{ minHeight: 44, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center',
+        justifyContent: 'center', gap: 8 }}
+      style={{ background: scheme.primaryContainer, cornerRadius: 13, cornerCurve: 'continuous' }}>
+      <Icon name="navigation" size={16} color={scheme.onPrimaryContainer} />
+      <Text fontSize={13.5} fontWeight="bold" color={scheme.onPrimaryContainer}>{s.bike.navButton}</Text>
+    </Pressable>
+  );
+}
+
+function MetroEntranceCard({
+  kind,
+  entrance,
+  metroLeg,
+  cityId,
+}: {
+  kind: 'entrance' | 'exit';
+  entrance: MetroEntranceRef;
+  metroLeg?: Pick<Leg, 'mode' | 'line' | 'routeId' | 'railAgency' | 'railLine' | 'trainNumber' | 'railColor' | 'bikeSystemColor'>;
+  cityId?: string;
+}) {
+  const s = useStrings();
+  const badgeLeg = metroLeg ?? { mode: 'subway' as const };
+  const identity = resolveLineBadgeIdentity({
+    mode: badgeLeg.mode,
+    line: badgeLeg.line,
+    compact: true,
+    cityId,
+  });
+  const stroke = resolveRailStrokeColor(identity.bg, scheme.surfaceContainer);
+  const label = formatMetroEntranceLabel(s, kind, entrance);
+
+  if (!entrance.hint) {
+    return (
+      <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+        <View layout={{ paddingHorizontal: 8, paddingVertical: 3 }}
+          style={{ background: identity.bg, cornerRadius: 8 }}>
+          <Text fontSize={11.5} lineHeight={15} fontWeight="bold" color={identity.fg}>{label}</Text>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View layout={{ flexDirection: 'row', gap: 10, padding: 12 }}
+      style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
+      <View layout={{ width: 3, alignSelf: 'stretch' }}
+        style={{ background: stroke, cornerRadius: 2 }} />
+      <View layout={{ flex: 1, minWidth: 0, gap: 6 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {badgeLeg.line ? (
+            <RouteLineBadge leg={badgeLeg} compact cityId={cityId} />
+          ) : (
+            <Icon name="subway" size={16} color={stroke} />
+          )}
+          <Text fontSize={13.5} lineHeight={18} fontWeight="bold" color={scheme.onSurface}
+            layout={{ flex: 1, minWidth: 0 }}>
+            {label}
+          </Text>
+        </View>
+        <Text fontSize={13} lineHeight={19} color={scheme.onSurfaceVariant}>{entrance.hint}</Text>
+      </View>
+    </View>
+  );
+}
+
+export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBikeNav, onStartWalkNav }: {
+  leg: Leg; legs: Leg[]; index: number; children?: ReactNode; onHeaderPress?: () => void; onStartBikeNav?: () => void; onStartWalkNav?: () => void;
 }) {
   const s = useStrings();
   const city = useActiveCityId();
   const walking = leg.mode === 'walk';
   const bike = leg.mode === 'bike';
+  const subway = leg.mode === 'subway';
   const hasPrevious = index > 0;
   const hasNext = index + 1 < legs.length;
+  const prevLeg = hasPrevious ? legs[index - 1] : undefined;
+  const nextLeg = hasNext ? legs[index + 1] : undefined;
   const connector = scheme.outline;
   const speed = useWalkSpeedMps();
-  const agency = inferRailAgency(leg, city);
-  const line = walking ? scheme.outline : resolveRailStrokeColor(
-    resolveLineBadgeIdentity({
-      mode: leg.mode,
-      line: railBadgeLine(leg),
-      railColorOverride: leg.railColor,
-      bikeColorOverride: leg.bikeSystemColor,
-      railAgencyOverride: agency,
-    }).bg,
-    scheme.surfaceContainer,
-  );
+  const legCity = leg.cityId ?? city;
+  const agency = inferRailAgency(leg, legCity);
+  const badgeIdentity = resolveLineBadgeIdentity({
+    mode: leg.mode,
+    line: railBadgeLine(leg),
+    cityId: legCity,
+    railColorOverride: leg.railColor,
+    bikeColorOverride: leg.bikeSystemColor,
+    railAgencyOverride: agency,
+  });
+  const line = walking ? scheme.outline : resolveRailStrokeColor(badgeIdentity.bg, scheme.surfaceContainer);
   const [vehicle, setVehicle] = useState<ReturnType<typeof liveTracker.findVehicleByTripId>>();
   const [liveModel, setLiveModel] = useState<string>();
   const [expanded, setExpanded] = useState(false);
@@ -788,19 +868,35 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
       else setFailed(true);
     }, () => setFailed(true)).finally(() => setLoading(false));
   }
+  const navigation = useKilometrNavigation();
   const [liveDetail, setLiveDetail] = useState<{ text: string; minutes?: number }>();
-  const stopHint = useStopHint(walking || bike ? '' : leg.cityId ?? city, leg.platformCode, leg.fromStopId, leg.fromStop, leg.mode);
+  const hintCity = walking || bike ? '' : leg.cityId ?? city;
+  const stopHint = useStopHint(hintCity, leg.platformCode, leg.fromStopId, leg.fromStop, leg.mode);
+  const hub3d = useMemo(
+    () =>
+      walking || bike
+        ? null
+        : findHub3DForStop(hintCity, {
+            stopCode: leg.platformCode,
+            stopId: leg.fromStopId,
+            stopName: leg.fromStop,
+            lat: leg.fromLat,
+            lon: leg.fromLon,
+            mode: leg.mode,
+          }),
+    [bike, hintCity, leg.fromLat, leg.fromLon, leg.fromStop, leg.fromStopId, leg.mode, leg.platformCode, walking],
+  );
   useEffect(() => {
     if (walking || bike) return;
     const refresh = () => {
-      const vehicle = leg.tripId ? liveTracker.findVehicleByTripId(leg.tripId, leg.line, 120_000) : undefined;
-      setLiveModel(vehicle?.model);
-      setVehicle(expanded ? vehicle : undefined);
-      if (leg.live || vehicle) {
-        const delay = vehicle?.delaySec ?? leg.delaySec;
+      const matched = leg.tripId ? liveTracker.findVehicleByTripId(leg.tripId, leg.line, 120_000) : undefined;
+      setLiveModel(matched?.model);
+      setVehicle(matched);
+      if (leg.live || matched) {
+        const delay = matched?.delaySec ?? leg.delaySec;
         const minutes = delay != null && Number.isFinite(delay) ? Math.round(delay / 60) : undefined;
-        const place = vehicle?.currentStopName ?? vehicle?.nextStopName ?? leg.liveNextStop;
-        const age = vehicle ? Math.max(0, Math.round((Date.now() - vehicle.updatedAt) / 1000)) : undefined;
+        const place = matched?.currentStopName ?? matched?.nextStopName ?? leg.liveNextStop;
+        const age = matched ? Math.max(0, Math.round((Date.now() - matched.updatedAt) / 1000)) : undefined;
         const text = [
           minutes === 0 ? s.routeDetails.onTime : undefined,
           place ? formatStopTitle(place) : undefined,
@@ -811,7 +907,23 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
     };
     refresh();
     return liveTracker.subscribe(refresh);
-  }, [bike, expanded, leg, s, walking]);
+  }, [bike, leg, s, walking]);
+  const onboardActive = !walking && !bike && getOnboardEstimate()?.legId === leg.id;
+  const livePositionActive = !walking && !bike && (expanded || leg.live || vehicle != null || onboardActive);
+  const position = useLegLivePosition({
+    leg,
+    stops,
+    start,
+    end,
+    vehicle,
+    active: livePositionActive,
+    useGps: expanded || onboardActive,
+  });
+  const departurePassed = position != null && start <= position.passedStopIndex;
+  const legCompleted = position != null && (position.passedStopIndex >= end || position.atStopIndex === end);
+  const isInTransitOnLeg = position != null && departurePassed && !legCompleted && position.marker != null;
+  const departureSpineColor = departurePassed ? scheme.outlineVariant : line;
+  const arrivalTopSpineColor = legCompleted || isEdgePassed(position, end - 1) ? scheme.outlineVariant : line;
   const estimatedDelay = leg.delayConfidence === 'estimated' && !leg.live && liveDetail?.minutes === undefined;
   const delayMin = liveDetail?.minutes ?? (estimatedDelay && leg.delaySec != null && Number.isFinite(leg.delaySec)
     ? Math.round(leg.delaySec / 60) : liveDelay(leg));
@@ -822,6 +934,9 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
     const sameStop = leg.fromStop.trim().toLowerCase() === leg.toStop.trim().toLowerCase();
     const headline = leg.walkM && leg.walkM > 0 ? `${s.leg.walkStep} · ${Math.round(leg.walkM)} m` : s.leg.walkStep;
     const targetStop = formatStopTitle(sameStop ? leg.fromStop : leg.toStop);
+    const hasWalkEntrance = Boolean(leg.fromEntrance || leg.toEntrance);
+    const exitMetroLeg = prevLeg?.mode === 'subway' ? prevLeg : undefined;
+    const entryMetroLeg = nextLeg?.mode === 'subway' ? nextLeg : undefined;
     return (
       <View layout={{ paddingHorizontal: LEG_INSET }}>
         <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP, minHeight: 56 }}>
@@ -842,9 +957,33 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
               <Icon name="directions-walk" size={14} color={scheme.onSurfaceVariant} />
             </View>
           </View>
-          <View layout={{ flex: 1, minWidth: 0, justifyContent: 'center', paddingVertical: 8, gap: 1 }}>
-            <Text fontSize={13} fontWeight="semibold" color={scheme.onSurface}>{headline}</Text>
-            <Text fontSize={12} numberOfLines={1} color={scheme.onSurfaceVariant}>{targetStop}</Text>
+          <View layout={{ flex: 1, minWidth: 0, paddingVertical: 6, justifyContent: 'center', gap: hasWalkEntrance ? 8 : 0 }}>
+            <View layout={onStartWalkNav ? { gap: 10, padding: 12 } : { gap: 2 }}
+              style={onStartWalkNav ? { background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' } : undefined}>
+              <View layout={{ gap: 2 }}>
+                <Text fontSize={14} fontWeight="bold" color={scheme.onSurface}>{headline}</Text>
+                <Text fontSize={13} color={scheme.onSurfaceVariant}>{targetStop}</Text>
+              </View>
+              {onStartWalkNav && (
+                <StageNavigationButton label={s.bike.navWalkButtonA11y(targetStop)} onPress={onStartWalkNav} />
+              )}
+            </View>
+            {leg.fromEntrance && (
+              <MetroEntranceCard
+                kind="exit"
+                entrance={leg.fromEntrance}
+                metroLeg={exitMetroLeg}
+                cityId={exitMetroLeg?.cityId ?? legCity}
+              />
+            )}
+            {leg.toEntrance && (
+              <MetroEntranceCard
+                kind="entrance"
+                entrance={leg.toEntrance}
+                metroLeg={entryMetroLeg}
+                cityId={entryMetroLeg?.cityId ?? legCity}
+              />
+            )}
           </View>
         </View>
       </View>
@@ -861,7 +1000,13 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
     : railDepartureSign
       ? undefined
       : (formatPlatformLabel(s, leg.platformCode, leg.mode, leg.fromStop, leg.trackCode) ?? undefined);
-  const combinePlatformAndHint = !bike && !railDepartureSign && Boolean(platform && stopHint);
+  const hasStopLocation = Boolean(stopHint || hub3d);
+  const showFromEntrance = Boolean(
+    leg.fromEntrance && (!prevLeg || prevLeg.mode !== 'walk' || !prevLeg.toEntrance),
+  );
+  const showToEntrance = Boolean(
+    leg.toEntrance && (!nextLeg || nextLeg.mode !== 'walk' || !nextLeg.fromEntrance),
+  );
   const specs = bike ? null : classifyVehicleModel(liveModel ?? leg.vehicleModel, leg.mode);
   const specParts = [
     specs?.model,
@@ -869,12 +1014,12 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
       : specs?.floor === 'high' ? s.vehicleInfo.highFloor : undefined,
     specs?.ac === 'yes' ? s.vehicleInfo.ac : specs?.ac === 'no' ? s.vehicleInfo.noAc : undefined,
   ].filter(Boolean).join(' · ');
-  const displayDirection = bike
-    ? (leg.bikeSystemName || leg.line || s.bike.modeLabel)
-    : formatStopTitle(train ? railDirectionLabel(leg) || leg.toStop : leg.direction || leg.toStop);
-  const carrier = bike
-    ? (leg.walkM && leg.walkM > 0 ? formatDistance(leg.walkM) : undefined)
-    : (train ? railAgencyFullName(agency) : undefined);
+  const displayDirection = formatStopTitle(train ? railDirectionLabel(leg) || leg.toStop : leg.direction || leg.toStop);
+  const carrier = train ? railAgencyFullName(agency) : undefined;
+  const bikeDetails = [
+    leg.walkM && leg.walkM > 0 ? formatDistance(leg.walkM) : undefined,
+    bike ? platform : undefined,
+  ].filter(Boolean).join(' · ');
   const bikeDropoffBadge = bike
     ? (leg.bikeFreeRacks != null && leg.bikeFreeRacks > 0
       ? s.bike.freeRacks(leg.bikeFreeRacks)
@@ -882,7 +1027,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
     : undefined;
   const lineHeader = (
     <>
-      <RouteLineBadge leg={leg} compact />
+      <RouteLineBadge leg={leg} compact cityId={legCity} />
       <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
         <Text fontSize={15} lineHeight={20} fontWeight="bold" numberOfLines={train ? 2 : 1}
           color={scheme.onSurface}>{displayDirection}</Text>
@@ -907,9 +1052,9 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
               style={{ background: connector }} />
           )}
           <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: 24, bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
-            style={{ background: line }} />
+            style={{ background: departureSpineColor }} />
           <View layout={{ width: 12, height: 12, borderWidth: 2.5, marginTop: 18, marginBottom: 16 }}
-            style={{ borderColor: line, cornerRadius: shape.full, background: scheme.surface }} />
+            style={{ borderColor: departurePassed ? scheme.outline : line, cornerRadius: shape.full, background: scheme.surface }} />
         </View>
         <View layout={{ flex: 1, minWidth: 0, gap: 6, paddingTop: 14, paddingBottom: 12 }}>
           <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
@@ -917,10 +1062,10 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
               {formatStopTitle(departureStop.name)}
             </Text>
             {departureStop.onRequest && <RequestStopBadge />}
-            {platform && !combinePlatformAndHint && (
+            {platform && !bike && !hasStopLocation && (
               <View layout={{ paddingHorizontal: 7, paddingVertical: 2 }}
-                style={{ background: scheme.secondaryContainer, cornerRadius: 8 }}>
-                <Text fontSize={11.5} lineHeight={15} fontWeight="bold" color={scheme.onSecondaryContainer}>{platform}</Text>
+                style={{ background: subway ? badgeIdentity.bg : scheme.secondaryContainer, cornerRadius: 8 }}>
+                <Text fontSize={11.5} lineHeight={15} fontWeight="bold" color={subway ? badgeIdentity.fg : scheme.onSecondaryContainer}>{platform}</Text>
               </View>
             )}
           </View>
@@ -930,22 +1075,56 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
               track={railDepartureSign.track}
             />
           )}
-          {stopHint && (
-            <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8, paddingHorizontal: 12, paddingVertical: 9 }}
-              style={{ background: scheme.surfaceContainer, cornerRadius: 14, cornerCurve: 'continuous' }}>
-              <View layout={{ width: 18, height: 18, alignItems: 'center', justifyContent: 'center' }}>
-                <Icon name="location-on" size={14} color={scheme.primary} />
-              </View>
-              <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-                {combinePlatformAndHint && platform && (
-                  <Text fontSize={12.5} lineHeight={17} fontWeight="bold" color={scheme.onSurface}>
-                    {platform}
-                  </Text>
-                )}
-                <Text fontSize={12.5} lineHeight={17} color={scheme.onSurfaceVariant}>
-                  {stopHint}
+          {showFromEntrance && leg.fromEntrance && (
+            <MetroEntranceCard
+              kind="entrance"
+              entrance={leg.fromEntrance}
+              metroLeg={subway ? leg : undefined}
+              cityId={legCity}
+            />
+          )}
+          {hasStopLocation && (
+            <View layout={{ gap: 8, padding: 12 }}
+              style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Icon name="location-on" size={18} color={subway ? line : scheme.primary} />
+                <Text fontSize={13.5} lineHeight={18} fontWeight="bold" color={scheme.onSurface}
+                  layout={{ flex: 1, minWidth: 0 }}>
+                  {platform || s.hub3d.stopLocation}
                 </Text>
               </View>
+              {(stopHint || hub3d?.t) && (
+                <Text fontSize={13} lineHeight={19} color={scheme.onSurfaceVariant}>{stopHint || hub3d?.t}</Text>
+              )}
+              {hub3d && (
+                <Pressable
+                  label={s.hub3d.openA11y(formatStopTitle(departureStop.name))}
+                  haptic="light"
+                  onPress={() =>
+                    navigation.push('StopHub3D', {
+                      cityId: hintCity,
+                      hubKey: hub3d.k,
+                      stopCode: leg.platformCode,
+                      stopId: leg.fromStopId,
+                      stopName: leg.fromStop,
+                      stopLat: leg.fromLat,
+                      stopLon: leg.fromLon,
+                      stopHint: stopHint ?? undefined,
+                      platformLabel: platform,
+                      line: leg.line,
+                      mode: leg.mode,
+                    })
+                  }
+                  layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10 }}
+                  style={{ background: scheme.surfaceContainerHighest, cornerRadius: 12, cornerCurve: 'continuous' }}
+                >
+                  <Icon name="view-in-ar" size={17} color={scheme.primary} />
+                  <Text fontSize={13} fontWeight="bold" color={scheme.onSurface} layout={{ flex: 1, minWidth: 0 }}>
+                    {s.hub3d.button}
+                  </Text>
+                  <Icon name="chevron-right" size={17} color={scheme.onSurfaceVariant} />
+                </Pressable>
+              )}
             </View>
           )}
           {firstTrain && <StationAmenities leg={leg} boarding />}
@@ -955,18 +1134,47 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
         <View layout={{ width: LEG_TIME_WIDTH, alignItems: 'flex-end', paddingTop: 6 }}>
           <Text fontSize={11.5} fontWeight="semibold" color={scheme.onSurfaceVariant}>{s.common.durMin(legDurationMin(leg))}</Text>
         </View>
-        <View layout={{ width: LEG_AXIS_WIDTH }}>
-          <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
-            style={{ background: line }} />
+        <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center', justifyContent: 'center' }}>
+          {!expanded && isInTransitOnLeg ? (
+            <>
+              <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: '50%', width: LEG_STEM_WIDTH }}
+                style={{ background: scheme.outlineVariant }} />
+              <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: '50%', bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+                style={{ background: line }} />
+              <View layout={{ width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}
+                style={{ background: badgeIdentity.bg, cornerRadius: 7 }}>
+                <Icon name={modeIcons[leg.mode]} size={13} color={badgeIdentity.fg} />
+              </View>
+            </>
+          ) : (
+            <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+              style={{ background: legCompleted || (expanded && departurePassed) ? scheme.outlineVariant : line }} />
+          )}
         </View>
         <View layout={{ flex: 1, minWidth: 0, gap: 6, paddingBottom: 10 }}>
-          {onHeaderPress ? (
+          {bike ? (
+            <View layout={{ gap: 10, padding: 12 }}
+              style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <RouteLineBadge leg={{ ...leg, line: undefined }} compact />
+                <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text fontSize={15} lineHeight={20} fontWeight="bold" color={scheme.onSurface}>
+                    {leg.bikeSystemName || leg.line || s.bike.modeLabel}
+                  </Text>
+                  {!!bikeDetails && <Text fontSize={12.5} color={scheme.onSurfaceVariant}>{bikeDetails}</Text>}
+                </View>
+              </View>
+              {onStartBikeNav && (
+                <StageNavigationButton label={s.bike.navButtonA11y(formatStopTitle(leg.toStop))} onPress={onStartBikeNav} />
+              )}
+            </View>
+          ) : onHeaderPress ? (
             <Pressable label={`${s.lineTimetable.line(leg.line ?? '')}, ${displayDirection}`}
               onPress={onHeaderPress} layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 4 }}>
               {lineHeader}
             </Pressable>
           ) : (
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingVertical: 2 }}>
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36 }}>
               {lineHeader}
             </View>
           )}
@@ -1000,8 +1208,9 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
           )}
         </View>
       </View>
-      {expanded && <StopTray leg={leg} line={line} stops={stops} start={start} end={end}
-        vehicle={vehicle} failed={failed} loading={loading} retry={fetchStops} />}
+      {expanded && <StopTray leg={leg} line={line} badgeBg={badgeIdentity.bg} badgeFg={badgeIdentity.fg}
+        stops={stops} start={start} end={end} position={position}
+        entryColor={departureSpineColor} failed={failed} loading={loading} retry={fetchStops} />}
       <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP }}>
         <View layout={{ width: LEG_TIME_WIDTH, alignItems: 'flex-end', gap: 2 }}>
           <Text fontSize={15.5} lineHeight={20} fontWeight="bold" color={scheme.onSurface}>{leg.arriveAt}</Text>
@@ -1009,13 +1218,13 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
         </View>
         <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center' }}>
           <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, height: 10 + LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
-            style={{ background: line }} />
+            style={{ background: arrivalTopSpineColor }} />
           {hasNext && (
             <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: 10, bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
               style={{ background: connector }} />
           )}
           <View layout={{ width: 12, height: 12, marginTop: 4, marginBottom: hasNext ? 12 : 0 }}
-            style={{ background: line, cornerRadius: shape.full }} />
+            style={{ background: legCompleted ? scheme.outline : line, cornerRadius: shape.full }} />
         </View>
         <View layout={{ flex: 1, gap: 6, paddingBottom: 12 }}>
           <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
@@ -1031,6 +1240,14 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
               </View>
             )}
           </View>
+          {showToEntrance && leg.toEntrance && (
+            <MetroEntranceCard
+              kind="exit"
+              entrance={leg.toEntrance}
+              metroLeg={subway ? leg : undefined}
+              cityId={legCity}
+            />
+          )}
           {train && <TrainArrival leg={leg} stops={stops} />}
           {!bike && shouldShowStationAmenities(legs, index, speed) && <StationAmenities leg={leg} />}
         </View>
@@ -1039,23 +1256,42 @@ export function LegCard({ leg, legs, index, children, onHeaderPress }: {
   );
 }
 
-function StopTray({ leg, line, stops, start, end, vehicle, failed, loading, retry }: {
-  leg: Leg; line: string; stops: LegStop[]; start: number; end: number;
-  vehicle: ReturnType<typeof liveTracker.findVehicleByTripId>; failed: boolean; loading: boolean; retry: () => void;
-}) {
-  const s = useStrings();
-  const { location: userLocation } = useCurrentLocation(true, false);
+function isEdgePassed(position: LiveStopPosition | null, fromIdx: number): boolean {
+  if (!position) return false;
+  if (position.atStopIndex != null) return fromIdx < position.atStopIndex;
+  return fromIdx < position.passedStopIndex;
+}
+
+function useLegLivePosition({
+  leg,
+  stops,
+  start,
+  end,
+  vehicle,
+  active,
+  useGps,
+}: {
+  leg: Leg;
+  stops: LegStop[];
+  start: number;
+  end: number;
+  vehicle: ReturnType<typeof liveTracker.findVehicleByTripId>;
+  active: boolean;
+  useGps: boolean;
+}): LiveStopPosition | null {
+  const { location: userLocation } = useCurrentLocation(useGps, false);
   const [now, setNow] = useState(Date.now);
   const [track, setTrack] = useState<TrainTrack | null>(null);
   const train = isTrainLeg(leg);
 
   useEffect(() => {
+    if (!active) return;
     const timer = setInterval(() => setNow(Date.now()), 5_000);
     return () => clearInterval(timer);
-  }, []);
+  }, [active]);
 
   useEffect(() => {
-    if (!train || stops.length < 2) {
+    if (!active || !train || stops.length < 2) {
       setTrack(null);
       return;
     }
@@ -1064,7 +1300,7 @@ function StopTray({ leg, line, stops, start, end, vehicle, failed, loading, retr
       if (mounted) setTrack(nextTrack);
     }).catch(() => undefined);
     return () => { mounted = false; };
-  }, [train, leg, stops, start, end]);
+  }, [active, train, leg, stops, start, end]);
 
   const effectiveVehicle = useMemo<VehiclePosition | null>(() => {
     const onboard = getOnboardEstimate();
@@ -1091,13 +1327,13 @@ function StopTray({ leg, line, stops, start, end, vehicle, failed, loading, retr
     rankSourceRef.current = 'vehicle';
   }
 
-  const shift = leg.live || leg.delayConfidence === 'estimated' ? leg.delaySec ?? 0 : 0;
-  const position = useMemo(() => {
+  return useMemo(() => {
+    if (!active) return null;
     const pos = locateLiveStopPosition(
       stops,
       leg,
       effectiveVehicle,
-      userLocation,
+      useGps ? userLocation : null,
       now,
       rankRef.current,
       rankSourceRef.current,
@@ -1110,7 +1346,36 @@ function StopTray({ leg, line, stops, start, end, vehicle, failed, loading, retr
       rankSourceRef.current = pos.source;
     }
     return pos;
-  }, [stops, leg, effectiveVehicle, userLocation, now, track]);
+  }, [active, stops, leg, effectiveVehicle, useGps, userLocation, now, track]);
+}
+
+function InTransitStopRow({ mode, badgeBg, badgeFg, line }: {
+  mode: Leg['mode']; badgeBg: string; badgeFg: string; line: string;
+}) {
+  return (
+    <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP, minHeight: 28 }}>
+      <View layout={{ width: LEG_TIME_WIDTH }} />
+      <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center', justifyContent: 'center' }}>
+        <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: '50%', width: LEG_STEM_WIDTH }}
+          style={{ background: scheme.outlineVariant }} />
+        <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: '50%', bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+          style={{ background: line }} />
+        <View layout={{ width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}
+          style={{ background: badgeBg, cornerRadius: 7 }}>
+          <Icon name={modeIcons[mode]} size={13} color={badgeFg} />
+        </View>
+      </View>
+      <View layout={{ flex: 1 }} />
+    </View>
+  );
+}
+
+function StopTray({ leg, line, badgeBg, badgeFg, stops, start, end, position, entryColor, failed, loading, retry }: {
+  leg: Leg; line: string; badgeBg: string; badgeFg: string; stops: LegStop[]; start: number; end: number;
+  position: LiveStopPosition | null; entryColor: string; failed: boolean; loading: boolean; retry: () => void;
+}) {
+  const s = useStrings();
+  const shift = leg.live || leg.delayConfidence === 'estimated' ? leg.delaySec ?? 0 : 0;
   const [limit, setLimit] = useState(18);
   useEffect(() => {
     if (limit >= end - start - 1) return;
@@ -1125,6 +1390,13 @@ function StopTray({ leg, line, stops, start, end, vehicle, failed, loading, retr
       clearTimeout(timer);
     };
   }, [limit, start, end]);
+  const visibleStops = stops.slice(start + 1, Math.min(end, start + 1 + limit));
+  const showTrailingInTransit =
+    !loading &&
+    limit >= end - start - 1 &&
+    position?.marker?.placement === 'between' &&
+    position.marker.index === end - 1 &&
+    end > start;
   return (
     <View>
       {(loading || failed) && (
@@ -1132,7 +1404,7 @@ function StopTray({ leg, line, stops, start, end, vehicle, failed, loading, retr
           <View layout={{ width: LEG_TIME_WIDTH }} />
           <View layout={{ width: LEG_AXIS_WIDTH }}>
             <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
-              style={{ background: line }} />
+              style={{ background: entryColor }} />
           </View>
           {loading && <Text layout={{ flex: 1, paddingVertical: 10 }} color={scheme.onSurfaceVariant}>{s.share.loading}</Text>}
           {failed && <Pressable label={s.common.retry} onPress={retry} layout={{ flex: 1, minHeight: 44, justifyContent: 'center' }}>
@@ -1140,11 +1412,17 @@ function StopTray({ leg, line, stops, start, end, vehicle, failed, loading, retr
           </Pressable>}
         </View>
       )}
-      {stops.slice(start + 1, Math.min(end, start + 1 + limit)).map((stop, offset) => {
+      {visibleStops.map((stop, offset) => {
         const index = start + 1 + offset;
         const passed = position != null && index <= position.passedStopIndex;
         const here = position?.marker?.placement === 'at_stop' && position.marker.index === index;
-        const approaching = position?.marker?.placement === 'between' && position.marker.index === index - 1;
+        const showInTransitBefore = position?.marker?.placement === 'between' && position.marker.index === index - 1;
+        const topPassed = showInTransitBefore ? false : isEdgePassed(position, index - 1);
+        const bottomPassed = position?.marker?.placement === 'between' && position.marker.index === index
+          ? true
+          : isEdgePassed(position, index);
+        const topColor = topPassed ? scheme.outlineVariant : line;
+        const bottomColor = bottomPassed ? scheme.outlineVariant : line;
         const arrival = stop.arriveSec != null ? secondsToTimeString(stop.arriveSec + shift) : undefined;
         const departure = stop.departSec != null ? secondsToTimeString(stop.departSec + shift) : arrival;
         const dwell = Math.floor(((stop.departSec ?? 0) - (stop.arriveSec ?? 0)) / 60);
@@ -1153,54 +1431,59 @@ function StopTray({ leg, line, stops, start, end, vehicle, failed, loading, retr
         const meta = [platform, dwell >= 2 && s.leg.dwellMin(dwell)].filter(Boolean).join(' · ');
         const boundary = parseFareBoundary(stop.name);
         const stopDescription = describeRequestStop(stop.name, stop.requestStop);
-        const color = passed ? scheme.outlineVariant : line;
         return (
-          <View key={stop.seq} layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP, minHeight: 38 }}>
-            <View layout={{ width: LEG_TIME_WIDTH, justifyContent: 'center', alignItems: 'flex-end', gap: 1 }}>
-              {!boundary && dual && <Text fontSize={10.5} color={scheme.onSurfaceVariant}>{arrival}</Text>}
-              {!boundary && <Text fontSize={12} fontWeight="semibold" color={passed ? scheme.outline : scheme.onSurface}>{departure}</Text>}
-            </View>
-            <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center', justifyContent: 'center' }}>
-              {/* Zakładka 1 dp domyka szczeliny subpikselowe między wierszami przystanków. */}
-              {boundary ? (
-                <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
-                  style={{ background: color }} />
-              ) : (
-                <>
-                  <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: '50%', width: LEG_STEM_WIDTH }}
-                    style={{ background: color }} />
-                  <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: '50%', bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
-                    style={{ background: here ? line : color }} />
-                </>
-              )}
-              {approaching && (
-                <View layout={{ width: 20, height: 20, alignItems: 'center', justifyContent: 'center' }}
-                  style={{ background: scheme.surface, cornerRadius: shape.full }}>
-                  <Icon name={modeIcons[leg.mode]} size={14} color={line} />
-                </View>
-              )}
-              {here ? (
-                <View layout={{ width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}
-                  style={{ background: scheme.surface, cornerRadius: shape.full }}>
-                  <Icon name={modeIcons[leg.mode]} size={16} color={line} />
-                </View>
-              ) : !boundary && (
-                <View layout={{ width: 8, height: 8, borderWidth: 2 }}
-                  style={{ borderColor: color, background: scheme.surfaceContainerLow, cornerRadius: 4 }} />
-              )}
-            </View>
-            <View layout={{ flex: 1, justifyContent: 'center', gap: 1, paddingVertical: 5 }}>
-              <Text fontSize={13.5} lineHeight={18} fontWeight="medium" color={passed ? scheme.onSurfaceVariant : scheme.onSurface}>
-                {boundary ? s.leg.fareBoundary : formatStopTitle(stopDescription.name)}
-              </Text>
-              {!boundary && stopDescription.onRequest && <RequestStopBadge />}
-              {(boundary || meta) && <Text fontSize={11.5} color={scheme.onSurfaceVariant}>
-                {boundary ? s.leg.fareBoundaryDetail(boundary.areas, boundary.point) : meta}
-              </Text>}
+          <View key={stop.seq}>
+            {showInTransitBefore && (
+              <InTransitStopRow mode={leg.mode} badgeBg={badgeBg} badgeFg={badgeFg} line={line} />
+            )}
+            <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP, minHeight: 38 }}>
+              <View layout={{ width: LEG_TIME_WIDTH, justifyContent: 'center', alignItems: 'flex-end', gap: 1 }}>
+                {!boundary && dual && <Text fontSize={10.5} color={scheme.onSurfaceVariant}>{arrival}</Text>}
+                {!boundary && <Text fontSize={12} fontWeight="semibold" color={passed && !here ? scheme.outline : scheme.onSurface}>{departure}</Text>}
+              </View>
+              <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center', justifyContent: 'center' }}>
+                {/* Zakładka 1 dp domyka szczeliny subpikselowe między wierszami przystanków. */}
+                {boundary ? (
+                  <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+                    style={{ background: topColor }} />
+                ) : (
+                  <>
+                    <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: '50%', width: LEG_STEM_WIDTH }}
+                      style={{ background: topColor }} />
+                    <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: '50%', bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+                      style={{ background: bottomColor }} />
+                  </>
+                )}
+                {here ? (
+                  <View layout={{ width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}
+                    style={{ background: badgeBg, cornerRadius: 7 }}>
+                    <Icon name={modeIcons[leg.mode]} size={13} color={badgeFg} />
+                  </View>
+                ) : passed && !boundary ? (
+                  <View layout={{ width: 7, height: 7 }}
+                    style={{ background: scheme.outline, cornerRadius: shape.full }} />
+                ) : !boundary && (
+                  <View layout={{ width: 9, height: 9, borderWidth: 2 }}
+                    style={{ borderColor: line, background: scheme.surfaceContainerLow, cornerRadius: 4.5 }} />
+                )}
+              </View>
+              <View layout={{ flex: 1, justifyContent: 'center', gap: 1, paddingVertical: 5 }}>
+                <Text fontSize={13.5} lineHeight={18} fontWeight={here ? 'bold' : 'medium'}
+                  color={passed && !here ? scheme.onSurfaceVariant : scheme.onSurface}>
+                  {boundary ? s.leg.fareBoundary : formatStopTitle(stopDescription.name)}
+                </Text>
+                {!boundary && stopDescription.onRequest && <RequestStopBadge />}
+                {(boundary || meta) && <Text fontSize={11.5} color={scheme.onSurfaceVariant}>
+                  {boundary ? s.leg.fareBoundaryDetail(boundary.areas, boundary.point) : meta}
+                </Text>}
+              </View>
             </View>
           </View>
         );
       })}
+      {showTrailingInTransit && (
+        <InTransitStopRow mode={leg.mode} badgeBg={badgeBg} badgeFg={badgeFg} line={line} />
+      )}
     </View>
   );
 }

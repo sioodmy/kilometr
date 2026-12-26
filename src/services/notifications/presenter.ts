@@ -12,7 +12,7 @@ import { getTicketForConnection } from '../ticketStorage';
 import { buildLivePlanJson, buildTripCopy, tripNotificationData } from './content';
 import { buildIOSLiveActivity } from './iosLiveActivity';
 import { cancelScheduledAlerts, scheduleIOSTripAlerts } from './alerts';
-import type { NotificationPreferences, TripProgress, TrackedTrip } from './types';
+import type { LiveNavGuidance, NotificationPreferences, TripProgress, TrackedTrip } from './types';
 
 // Wywieszenie stanu podróży na powiadomieniu.
 //
@@ -79,8 +79,22 @@ async function closeWebNotification(tag: string): Promise<void> {
   } catch {}
 }
 
-async function presentFallback(p: TripProgress, trip: TrackedTrip): Promise<void> {
-  const copy = buildTripCopy(p, trip.connection, tr(), !!trip.sharedJourney);
+async function presentFallback(
+  p: TripProgress,
+  trip: TrackedTrip,
+  navGuidance?: LiveNavGuidance | null,
+): Promise<void> {
+  const baseCopy = buildTripCopy(p, trip.connection, tr(), !!trip.sharedJourney);
+  const copy =
+    navGuidance && !trip.sharedJourney && p.phase !== 'arrived'
+      ? {
+          title: navGuidance.distanceText
+            ? `${navGuidance.distanceText} · ${navGuidance.instruction}`
+            : navGuidance.instruction,
+          subtitle: [navGuidance.hint, navGuidance.nextText].filter(Boolean).join(' · ') || baseCopy.subtitle,
+          body: navGuidance.subText || baseCopy.body,
+        }
+      : baseCopy;
   const fallbackText = `${copy.title}\n${copy.subtitle ?? ''}\n${copy.body}`;
   if (Platform.OS === 'web') {
     if (fallbackText === lastFallbackText) return;
@@ -138,12 +152,19 @@ async function dismissFallback(): Promise<void> {
   }
 }
 
+export interface PresentTripOptions {
+  navGuidance?: LiveNavGuidance | null;
+  gpsWalkNavEnabled?: boolean;
+}
+
 /** Wysyła plan podróży do natywnego Live Update. */
 export async function presentTrip(
   trip: TrackedTrip,
   p: TripProgress,
   prefs: NotificationPreferences,
+  options?: PresentTripOptions,
 ): Promise<void> {
+  const navGuidance = options?.navGuidance ?? null;
   if (!prefs.trackingEnabled) {
     if (Platform.OS === 'ios') await cancelScheduledAlerts();
     await dismissTracking();
@@ -156,7 +177,7 @@ export async function presentTrip(
   const native = getTrackingNative();
   if (!native) {
     if (Platform.OS === 'android') warnUnsupportedOnce('Live Update');
-    await presentFallback(p, trip);
+    await presentFallback(p, trip, navGuidance);
     return;
   }
 
@@ -170,7 +191,7 @@ export async function presentTrip(
     } catch {
       // jw.
     }
-    await presentFallback(p, trip);
+    await presentFallback(p, trip, navGuidance);
     return;
   }
 
@@ -182,12 +203,14 @@ export async function presentTrip(
       : !!(await getTicketForConnection(trip.connection.id, trip.connection).catch(() => null));
     const json =
       Platform.OS === 'ios'
-        ? buildIOSLiveActivity(p, trip, tr(), hasTicket)
+        ? buildIOSLiveActivity(p, trip, tr(), hasTicket, navGuidance)
         : buildLivePlanJson(p, trip.connection, trip, tr(), {
             alightAlertsEnabled: prefs.trackingEnabled,
             transferAlertsEnabled: prefs.disruptionAlertsEnabled,
             gpsOnboardEnabled: prefs.trackingEnabled,
+            gpsWalkNavEnabled: Boolean(options?.gpsWalkNavEnabled || navGuidance),
             hasTicket,
+            navGuidance,
           });
     if (await native.startTrip(json)) {
       await dismissFallback();
@@ -197,7 +220,7 @@ export async function presentTrip(
     console.warn('[Powiadomienia] natywne Live Update nie wystartowało:', err);
   }
   if (await native.hasStopRequest?.()) return;
-  await presentFallback(p, trip);
+  await presentFallback(p, trip, navGuidance);
 }
 
 /** Zdejmuje powiadomienie śledzące i zatrzymuje serwis. */

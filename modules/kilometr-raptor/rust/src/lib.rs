@@ -1,10 +1,13 @@
 pub mod address;
+pub mod bike_nav;
 pub mod foot_router;
 pub mod jni_bridge;
 pub mod live;
 pub mod raptor;
 pub mod search;
 pub mod trip_engine;
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
+pub mod wilga_wasm;
 #[cfg(any(not(target_arch = "wasm32"), test))]
 mod ios_bridge;
 
@@ -28,12 +31,11 @@ pub fn dispatch_invoke(cmd: i32, payload: &[u8]) -> Vec<u8> {
         25 => live::handle_live_load_schedule_cmd(payload),
         26 => live::handle_live_match_batch_cmd(payload),
         22 => live::handle_match_zb_kd_cmd(payload),
-        23 => live::handle_match_vehicle_to_leg_cmd(payload),
-        24 => live::handle_route_geometry_cmd(payload),
         30 => trip_engine::handle_vehicle_position_cmd(payload),
         31 => trip_engine::handle_plan_match_cmd(payload),
         32 => trip_engine::handle_turn_maneuver_cmd(payload),
         33 => trip_engine::handle_trip_progress_cmd(payload),
+        34 => bike_nav::handle_bike_route_detailed_cmd(payload),
         _ => Vec::new(),
     }
 }

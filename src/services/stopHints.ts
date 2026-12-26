@@ -46,6 +46,11 @@ function shouldReplaceDataset(
   const nextSchema = next.schemaVersion ?? 1;
   if (nextSchema < curSchema) return false;
   if (nextSchema > curSchema) return true;
+  const curEntrancesCount = current.metroEntrances?.length ?? 0;
+  // Nie pozwalamy zdalnej kopii bez wejść metra skasować lokalnych wejść w tej samej wersji schematu.
+  if (curEntrancesCount > 0 && nextEntrancesCount === 0) {
+    return false;
+  }
   if (current.generatedAt && next.generatedAt && next.generatedAt < current.generatedAt) {
     return false;
   }
@@ -128,14 +133,15 @@ function stripKnownStopIdPrefixes(rawId: string): string[] {
     cur = cur.slice(5);
     out.push(cur);
   }
-  const krkMatch = cur.match(/^KRK:[ATM]:(.+)$/);
-  if (krkMatch) {
-    out.push(krkMatch[1]);
+  const prefixedCityMatch = cur.match(/^(?:KRK:[ATM]|GDA|GDY):(.+)$/i);
+  if (prefixedCityMatch) {
+    out.push(prefixedCityMatch[1]);
+    cur = prefixedCityMatch[1];
   }
-  // Poznań zbiorkom: "poznan-glowny73-wqjhw" -> "poznan-glowny73"
-  const poznanMatch = cur.match(/^([a-z0-9-]+\d{2})-[a-z0-9]{4,6}$/i);
-  if (poznanMatch) {
-    out.push(poznanMatch[1]);
+  // Poznań i Łódź (zbiorkom): "poznan-glowny73-wqjhw" -> "poznan-glowny73", "piotrkowska-centrum2094-gb3hl" -> "piotrkowska-centrum2094"
+  const geohashMatch = cur.match(/^([a-z0-9-]+\d{2,4}[a-z]?)-[a-z0-9]{4,6}$/i);
+  if (geohashMatch) {
+    out.push(geohashMatch[1]);
   }
   return out;
 }
@@ -157,6 +163,12 @@ function loadBundledStopHints(cityId: string): Promise<StopHintsDataset | null> 
   }
   if (c === 'poznan' || c === 'poznań') {
     return import('../data/stopHintsPoznan').then((m) => m.STOP_HINTS_POZNAN);
+  }
+  if (c === 'trojmiasto' || c === 'trójmiasto' || c === 'gdansk' || c === 'gdańsk' || c === 'gdynia' || c === 'sopot') {
+    return import('../data/stopHintsTrojmiasto').then((m) => m.STOP_HINTS_TROJMIASTO);
+  }
+  if (c === 'lodz' || c === 'łódź') {
+    return import('../data/stopHintsLodz').then((m) => m.STOP_HINTS_LODZ);
   }
   return Promise.resolve(null);
 }
@@ -333,8 +345,8 @@ export function resolveStopHint(
     slug = normalizeSlug(cleanName);
     snake = normalizeSnake(cleanName);
 
-    // Jeśli nazwa przystanku sama zawiera numer słupka na końcu (Poznań: "Poznań Główny 73")
-    const trailingPoleMatch = cleanName.match(/^(.*?)\s+(\d{2})$/);
+    // Jeśli nazwa przystanku sama zawiera numer słupka na końcu (Poznań/Gdańsk: "Oliwa 03", Łódź: "Piotrkowska Centrum 2094")
+    const trailingPoleMatch = cleanName.match(/^(.*?)\s+(\d{2,4}[a-z]?)$/i);
     if (trailingPoleMatch) {
       const baseSlug = normalizeSlug(trailingPoleMatch[1]);
       const poleNum = trailingPoleMatch[2];

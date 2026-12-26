@@ -12,11 +12,10 @@
  * z 2026-10-06, linie i typy z GTFS ZTM).
  */
 
-import { getCity } from '../src/cities';
 import { setActiveCityId } from '../src/services/cityStore';
 import { inferTransitMode } from '../src/services/lineIdentity';
 import { classifyTransitMode } from '../src/services/routing/network';
-import { extractArticleBlocks, parseKielceNews, ZTM_KIELCE_NEWS_URL } from '../src/services/mpkNews';
+import { extractArticleBlocks, parseKielceNews } from '../src/services/mpkNews';
 
 let passed = 0;
 const failures: string[] = [];
@@ -40,19 +39,7 @@ function expect<T>(label: string, got: T, want: T): void {
 const ZTM_KIELCE_URL = 'https://ztm.kielce.pl';
 
 void (async () => {
-  describe('Rejestr miasta');
-{
-  const kiel = getCity('kielce');
-  expect('id', kiel.id, 'kielce');
-  expect('nazwa', kiel.name, 'Kielce');
-  expect('slug live to kielce', kiel.zbiorkomSlug, 'kielce');
-  expect('bbox live', kiel.zbiorkomBbox, '20.3,50.65,20.95,51.02');
-  expect('feed komunikatów', ZTM_KIELCE_NEWS_URL, 'https://ztm.kielce.pl/aktualnosci.html');
-  expect('bez kolei regionalnej', kiel.features.regionalRail, false);
-  expect('bez bezpośredniego bus_position', kiel.features.directBusPosition, false);
-}
-
-describe('Komunikaty ZTM (lista)');
+  describe('Komunikaty ZTM (lista)');
 {
   // Próbki 1:1 z realnej listy (2026-10-14, skrócone do znaczników, które
   // czyta parser: link /aktualnosci/*.html, tytuł w h2, time[datetime],

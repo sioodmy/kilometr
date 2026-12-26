@@ -2,8 +2,6 @@ import '../scripts/stub-expo.cjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  fetchBackendAnomalies,
-  fetchBackendDelayHubs,
   fetchBackendRouteInsights,
   fetchBackendVehicles,
   isKilometrApiAvailable,
@@ -102,47 +100,6 @@ test('domyslny backend jest odciety, a circuit breaker chroni przed kolejnymi ti
     // Kolejne wywolanie nie dotyka sieci dopoki circuit breaker jest otwarty.
     assert.equal(await fetchBackendVehicles('wroclaw', { baseUrl: TEST_BASE_URL }), null);
     assert.equal(calls, 3);
-  } finally {
-    globalThis.fetch = originalFetch;
-    resetKilometrApiCircuit();
-  }
-});
-
-test('fetchBackendDelayHubs pobiera normy wezlow bez stref heatmapy', async () => {
-  resetKilometrApiCircuit();
-  const originalFetch = globalThis.fetch;
-  try {
-    globalThis.fetch = async () =>
-      new Response(
-        JSON.stringify({
-          city: 'wroclaw',
-          updated_at: Date.now(),
-          hubs: [
-            {
-              id: 'hub:rondo',
-              name: 'Rondo Reagana',
-              lat: 51.111,
-              lon: 17.061,
-              avg_delay_sec: 420,
-              p90_delay_sec: 540,
-              max_delay_sec: 600,
-              vehicle_count: 3,
-              delayed_count: 2,
-              severity: 'severe',
-              top_lines: ['4', '10'],
-              typical_delay_sec: 120,
-              delta_vs_typical_sec: 300,
-            },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-
-    const hubs = await fetchBackendDelayHubs('wroclaw', null, undefined, TEST_BASE_URL);
-    assert.ok(hubs);
-    assert.equal(hubs.length, 1);
-    assert.equal(hubs[0].name, 'Rondo Reagana');
-    assert.equal(hubs[0].typicalDelaySec, 120);
   } finally {
     globalThis.fetch = originalFetch;
     resetKilometrApiCircuit();
@@ -257,95 +214,6 @@ test('fetchBackendRouteInsights zwraca null przy ready=false oraz pelne dane prz
         headers: { 'Content-Type': 'application/json' },
       });
     assert.equal(await fetchBackendRouteInsights('wroclaw', conn, undefined, TEST_BASE_URL), null);
-
-    globalThis.fetch = async () =>
-      new Response(
-        JSON.stringify({
-          city: 'wroclaw',
-          updated_at: Date.now(),
-          ready: true,
-          risk_level: 'high',
-          day_type: 'weekday',
-          focus_hour: 13,
-          focus_line: '4',
-          focus_mode: 'tram',
-          expected_delay_sec: 300,
-          p90_delay_sec: 540,
-          late_probability: 0.65,
-          sample_count: 142,
-          hourly_profile: [
-            { hour: 11, avg_delay_sec: 120, p90_delay_sec: 240, sample_count: 30, is_departure_hour: false },
-            { hour: 12, avg_delay_sec: 180, p90_delay_sec: 300, sample_count: 35, is_departure_hour: false },
-            { hour: 13, avg_delay_sec: 300, p90_delay_sec: 540, sample_count: 42, is_departure_hour: true },
-            { hour: 14, avg_delay_sec: 420, p90_delay_sec: 660, sample_count: 35, is_departure_hour: false },
-            { hour: 15, avg_delay_sec: 240, p90_delay_sec: 420, sample_count: 28, is_departure_hour: false },
-          ],
-          transfer_risks: [
-            {
-              stop_name: 'Rondo Reagana',
-              from_line: '4',
-              to_line: 'D',
-              margin_sec: 240,
-              feeder_p90_delay_sec: 420,
-              risk: 'risky',
-            },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-
-    const res = await fetchBackendRouteInsights('wroclaw', conn, undefined, TEST_BASE_URL);
-    assert.ok(res);
-    assert.equal(res.ready, true);
-    assert.equal(res.focusLine, '4');
-    assert.equal(res.hourlyProfile.length, 5);
-    assert.equal(res.transferRisks[0]?.risk, 'risky');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test('fetchBackendAnomalies mapuje automatyczne zatory GPS', async () => {
-  resetKilometrApiCircuit();
-  const originalFetch = globalThis.fetch;
-  try {
-    globalThis.fetch = async () =>
-      new Response(
-        JSON.stringify({
-          city: 'wroclaw',
-          updated_at: Date.now(),
-          anomalies: [
-            {
-              id: 'jam:wroclaw:tram_stall:16225:3412',
-              city: 'wroclaw',
-              kind: 'tram_stall',
-              severity: 'blocking',
-              mode: 'tram',
-              location_name: 'Rondo Reagana',
-              lat: 51.1112,
-              lon: 17.0615,
-              lines: ['4', '10', '33'],
-              stalled_vehicles: 3,
-              affected_vehicles: 3,
-              avg_delay_sec: 480,
-              max_delay_sec: 600,
-              typical_delay_sec: 150,
-              delta_vs_normal_sec: 330,
-              detected_at_ms: Date.now() - 360000,
-              updated_at_ms: Date.now(),
-              duration_sec: 360,
-            },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
-
-    const list = await fetchBackendAnomalies('wroclaw', undefined, TEST_BASE_URL);
-    assert.ok(list);
-    assert.equal(list.length, 1);
-    assert.equal(list[0].kind, 'tram_stall');
-    assert.equal(list[0].stalledVehicles, 3);
-    assert.deepEqual(list[0].lines, ['4', '10', '33']);
   } finally {
     globalThis.fetch = originalFetch;
   }
