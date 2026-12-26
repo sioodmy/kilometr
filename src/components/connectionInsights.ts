@@ -224,31 +224,36 @@ export function analyzeConnection(
       const nextDepSec = legTimes[nextIdx].depSec;
       const walkSec = legWalkDurationSec(intermediateWalks, walkMps);
       const slackSec = Math.round(nextDepSec - prevArrSec - walkSec);
-      minTransferSlackSec =
-        minTransferSlackSec === null ? slackSec : Math.min(minTransferSlackSec, slackSec);
 
-      const requiredBufferSec =
-        nextLeg.mode === 'train'
-          ? Math.max(120, thresholds.trainMinTransferSec)
-          : Math.max(60, thresholds.minTransferSec);
-      const tightCeilingSec =
-        nextLeg.mode === 'train'
-          ? Math.max(300, thresholds.trainMinTransferSec)
-          : leg.mode === 'bike'
-            ? 120
-            : 180;
+      // Przesiadka na rower miejski stojący na stacji nie ma sztywnego rozkładu odjazdu:
+      // nie grozi „ucieczką pojazdu” ani nie zaniża najciaśniejszego zapasu połączenia.
+      if (nextLeg.mode !== 'bike') {
+        minTransferSlackSec =
+          minTransferSlackSec === null ? slackSec : Math.min(minTransferSlackSec, slackSec);
 
-      if (slackSec < 60 || slackSec < requiredBufferSec || (leg.mode === 'bike' ? slackSec < tightCeilingSec : slackSec <= tightCeilingSec)) {
-        const level: TransferRiskInfo['level'] = slackSec < 60 ? 'critical' : 'tight';
-        const slackMin = slackSec <= 0 ? 0 : Math.floor(slackSec / 60);
-        transferRiskAfter = {
-          afterTransitIndex: i,
-          stopName: leg.toStop || nextLeg.fromStop,
-          slackSec,
-          slackMin,
-          level,
-        };
-        riskyTransfers.push(transferRiskAfter);
+        const requiredBufferSec =
+          nextLeg.mode === 'train'
+            ? Math.max(120, thresholds.trainMinTransferSec)
+            : Math.max(60, thresholds.minTransferSec);
+        const tightCeilingSec =
+          nextLeg.mode === 'train'
+            ? Math.max(300, thresholds.trainMinTransferSec)
+            : leg.mode === 'bike'
+              ? 120
+              : 180;
+
+        if (slackSec < 60 || slackSec < requiredBufferSec || (leg.mode === 'bike' ? slackSec < tightCeilingSec : slackSec <= tightCeilingSec)) {
+          const level: TransferRiskInfo['level'] = slackSec < 60 ? 'critical' : 'tight';
+          const slackMin = slackSec <= 0 ? 0 : Math.floor(slackSec / 60);
+          transferRiskAfter = {
+            afterTransitIndex: i,
+            stopName: leg.toStop || nextLeg.fromStop,
+            slackSec,
+            slackMin,
+            level,
+          };
+          riskyTransfers.push(transferRiskAfter);
+        }
       }
     }
 
