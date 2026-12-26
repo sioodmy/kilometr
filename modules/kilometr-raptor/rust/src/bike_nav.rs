@@ -3,6 +3,10 @@
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
+use crate::raptor::FxBuildHasher;
+
+type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher>;
+
 use crate::foot_router::{
     global_grid_to_lat_lon, lat_lon_to_global_grid, tile_registry, CachedFootTile, NamedWay,
     BRUNNEL_BRIDGE, BRUNNEL_TUNNEL, DEFAULT_EXTENT, ROAD_KIND_CROSSING, ROAD_KIND_CYCLEWAY,
@@ -157,7 +161,7 @@ fn turn_penalty(profile: DetailedProfile, e1: &BikeEdge, e2: &BikeEdge) -> f64 {
     let long_pair = e1.len > 4.5 && e2.len > 4.5;
     match profile {
         DetailedProfile::Bike => {
-            if cos_a < -0.5 {
+            let mut pen = if cos_a < -0.5 {
                 65.0
             } else if cos_a < 0.35 && long_pair {
                 14.0
@@ -165,7 +169,27 @@ fn turn_penalty(profile: DetailedProfile, e1: &BikeEdge, e2: &BikeEdge) -> f64 {
                 (0.75 - cos_a) * 6.0
             } else {
                 0.0
+            };
+            // Lewoskręt przez ruch przeciwny na ruchliwej arterii bez infrastruktury rowerowej.
+            if (e1.flags & SEG_FLAG_MAJOR) != 0
+                && (e1.flags & SEG_FLAG_BIKE_DESIGNATED) == 0
+                && (e2.flags & SEG_FLAG_BIKE_DESIGNATED) == 0
+                && long_pair
+            {
+                let cross = e1.ux * e2.uy - e1.uy * e2.ux;
+                if cross < -0.35 {
+                    pen += 38.0;
+                }
             }
+            // Wygładź zbędne skakanie między jezdnią a chodnikiem/ciągiem pieszym.
+            let is_foot1 = matches!(e1.road_kind, ROAD_KIND_PEDESTRIAN | ROAD_KIND_PATH)
+                && (e1.flags & SEG_FLAG_BIKE_DESIGNATED) == 0;
+            let is_foot2 = matches!(e2.road_kind, ROAD_KIND_PEDESTRIAN | ROAD_KIND_PATH)
+                && (e2.flags & SEG_FLAG_BIKE_DESIGNATED) == 0;
+            if is_foot1 != is_foot2 && long_pair {
+                pen += 12.0;
+            }
+            pen
         }
         DetailedProfile::Walk => {
             if cos_a < -0.5 {
@@ -260,37 +284,6 @@ fn match_street_name(
     best_name.map(str::to_owned)
 }
 
-fn has_nearby_tram(mx: f64, my: f64, tiles: &[CachedFootTile]) -> bool {
-    // 22 jednostki siatki z14 to ok. 8 m w Polsce.
-    const TRAM_RADIUS_SQ: f64 = 22.0 * 22.0;
-    for tile in tiles {
-        let tx_min = f64::from(tile.tx * DEFAULT_EXTENT) - 64.0;
-        let tx_max = f64::from((tile.tx + 1) * DEFAULT_EXTENT) + 64.0;
-        let ty_min = f64::from(tile.ty * DEFAULT_EXTENT) - 64.0;
-        let ty_max = f64::from((tile.ty + 1) * DEFAULT_EXTENT) + 64.0;
-        if mx < tx_min || mx > tx_max || my < ty_min || my > ty_max {
-            continue;
-        }
-        for s in &tile.trams {
-            let x1 = f64::from(s.x1);
-            let y1 = f64::from(s.y1);
-            let x2 = f64::from(s.x2);
-            let y2 = f64::from(s.y2);
-            if mx < x1.min(x2) - 24.0
-                || mx > x1.max(x2) + 24.0
-                || my < y1.min(y2) - 24.0
-                || my > y1.max(y2) + 24.0
-            {
-                continue;
-            }
-            if point_to_seg_dist_sq(mx, my, x1, y1, x2, y2) <= TRAM_RADIUS_SQ {
-                return true;
-            }
-        }
-    }
-    false
-}
-
 fn try_route_detailed(
     tiles: &[CachedFootTile],
     g_waypoints: &[(i32, i32)],
@@ -312,19 +305,24 @@ fn try_route_detailed(
     min_y -= margin;
     max_y += margin;
 
-    let mut node_grid: HashMap<i64, Vec<usize>> = HashMap::with_capacity(4096);
+    let mut node_grid: FxHashMap<i64, u32> =
+        FxHashMap::with_capacity_and_hasher(4096, FxBuildHasher::default());
+    let mut grid_next: Vec<u32> = Vec::with_capacity(4096);
     let mut nodes: Vec<BikeNode> = Vec::with_capacity(4096);
     let mut out_edges: Vec<Vec<usize>> = Vec::with_capacity(4096);
     let mut edges: Vec<BikeEdge> = Vec::with_capacity(12288);
-    let mut seen_pair: HashMap<(usize, usize), usize> = HashMap::with_capacity(8192);
+    let mut seen_pair: FxHashMap<(usize, usize), usize> =
+        FxHashMap::with_capacity_and_hasher(8192, FxBuildHasher::default());
 
+    #[allow(clippy::too_many_arguments)]
     fn get_or_insert(
         x: i32,
         y: i32,
         layer: i8,
         brunnel: u8,
         is_endpoint: bool,
-        node_grid: &mut HashMap<i64, Vec<usize>>,
+        node_grid: &mut FxHashMap<i64, u32>,
+        grid_next: &mut Vec<u32>,
         nodes: &mut Vec<BikeNode>,
         out_edges: &mut Vec<Vec<usize>>,
     ) -> usize {
@@ -333,8 +331,10 @@ fn try_route_detailed(
         for dx in -1..=1 {
             for dy in -1..=1 {
                 let key = (i64::from(bx + dx) << 32) | i64::from((by + dy) as u32);
-                if let Some(bucket) = node_grid.get(&key) {
-                    for &id in bucket {
+                if let Some(&head) = node_grid.get(&key) {
+                    let mut cur = head;
+                    while cur != u32::MAX {
+                        let id = cur as usize;
                         let n = nodes[id];
                         let ddx = i64::from(n.x - x);
                         let ddy = i64::from(n.y - y);
@@ -350,6 +350,7 @@ fn try_route_detailed(
                             }
                             return id;
                         }
+                        cur = grid_next[id];
                     }
                 }
             }
@@ -364,7 +365,8 @@ fn try_route_detailed(
         });
         out_edges.push(Vec::with_capacity(4));
         let key = (i64::from(bx) << 32) | i64::from(by as u32);
-        node_grid.entry(key).or_default().push(id);
+        let prev = node_grid.insert(key, id as u32).unwrap_or(u32::MAX);
+        grid_next.push(prev);
         id
     }
 
@@ -404,6 +406,7 @@ fn try_route_detailed(
                 s.brunnel,
                 (s.flags & SEG_FLAG_P1_END) != 0,
                 &mut node_grid,
+                &mut grid_next,
                 &mut nodes,
                 &mut out_edges,
             );
@@ -414,6 +417,7 @@ fn try_route_detailed(
                 s.brunnel,
                 (s.flags & SEG_FLAG_P2_END) != 0,
                 &mut node_grid,
+                &mut grid_next,
                 &mut nodes,
                 &mut out_edges,
             );
@@ -436,7 +440,7 @@ fn try_route_detailed(
                             is_rev: bool,
                             edges: &mut Vec<BikeEdge>,
                             out_edges: &mut Vec<Vec<usize>>,
-                            seen_pair: &mut HashMap<(usize, usize), usize>| {
+                            seen_pair: &mut FxHashMap<(usize, usize), usize>| {
                 let mut c = len * (f64::from(s.weight_milli) * 0.001);
                 if is_rev {
                     c *= 4.2;
@@ -564,8 +568,13 @@ fn try_route_detailed(
     let mut edge_dist = vec![f64::INFINITY; edges.len()];
     let mut edge_prev = vec![usize::MAX; edges.len()];
     let mut edge_origin = vec![usize::MAX; edges.len()];
+    let mut is_target_edge = vec![0_u8; edges.len()];
     let mut touched: Vec<usize> = Vec::with_capacity(1024);
     let mut heap: BinaryHeap<HeapItem> = BinaryHeap::with_capacity(1024);
+    let h_weight = match profile {
+        DetailedProfile::Bike => 0.73,
+        DetailedProfile::Walk => 0.94,
+    };
 
     for step in 0..g_waypoints.len() - 1 {
         let from_cands = snap(g_waypoints[step].0, g_waypoints[step].1);
@@ -577,9 +586,8 @@ fn try_route_detailed(
         let ft_y = f64::from(g_waypoints[step + 1].1);
         let max_cand_d = to_cands.iter().map(|c| c.dist).fold(0.0_f64, f64::max);
 
-        let mut target_map: HashMap<usize, Vec<usize>> = HashMap::with_capacity(to_cands.len());
-        for (bi, bc) in to_cands.iter().enumerate() {
-            target_map.entry(bc.edge).or_default().push(bi);
+        for bc in &to_cands {
+            is_target_edge[bc.edge] = 1;
         }
 
         let mut best_g = f64::INFINITY;
@@ -589,11 +597,10 @@ fn try_route_detailed(
         let mut best_same = false;
 
         for (ai, ac) in from_cands.iter().enumerate() {
-            if let Some(bis) = target_map.get(&ac.edge) {
+            if is_target_edge[ac.edge] != 0 {
                 let e = &edges[ac.edge];
-                for &bi in bis {
-                    let bc = &to_cands[bi];
-                    if bc.t >= ac.t - 1e-6 {
+                for (bi, bc) in to_cands.iter().enumerate() {
+                    if bc.edge == ac.edge && bc.t >= ac.t - 1e-6 {
                         let g = ac.snap_cost + (bc.t - ac.t).max(0.0) * e.cost + bc.snap_cost;
                         if g < best_g {
                             best_g = g;
@@ -617,7 +624,7 @@ fn try_route_detailed(
 
         let h_node = |nid: usize| -> f64 {
             let n = nodes[nid];
-            ((f64::from(n.x) - ft_x).hypot(f64::from(n.y) - ft_y) - max_cand_d).max(0.0) * 0.70
+            ((f64::from(n.x) - ft_x).hypot(f64::from(n.y) - ft_y) - max_cand_d).max(0.0) * h_weight
         };
 
         for (ai, ac) in from_cands.iter().enumerate() {
@@ -648,7 +655,7 @@ fn try_route_detailed(
             if g_cost > edge_dist[eid] {
                 continue;
             }
-            if best_g.is_finite() && f_cost > best_g + 400.0 {
+            if best_g.is_finite() && f_cost > best_g + 40.0 {
                 break;
             }
             expansions += 1;
@@ -661,16 +668,17 @@ fn try_route_detailed(
             for &next_eid in &out_edges[u] {
                 let e2 = edges[next_eid];
                 let tpen = turn_penalty(profile, &e1, &e2);
-                if let Some(bis) = target_map.get(&next_eid) {
-                    for &bi in bis {
-                        let bc = &to_cands[bi];
-                        let total = g_cost + tpen + bc.t * e2.cost + bc.snap_cost;
-                        if total < best_g {
-                            best_g = total;
-                            best_bi = bi;
-                            best_prev_e = eid;
-                            best_origin = orig;
-                            best_same = false;
+                if is_target_edge[next_eid] != 0 {
+                    for (bi, bc) in to_cands.iter().enumerate() {
+                        if bc.edge == next_eid {
+                            let total = g_cost + tpen + bc.t * e2.cost + bc.snap_cost;
+                            if total < best_g {
+                                best_g = total;
+                                best_bi = bi;
+                                best_prev_e = eid;
+                                best_origin = orig;
+                                best_same = false;
+                            }
                         }
                     }
                 }
@@ -689,6 +697,10 @@ fn try_route_detailed(
                     });
                 }
             }
+        }
+
+        for bc in &to_cands {
+            is_target_edge[bc.edge] = 0;
         }
 
         if !best_g.is_finite() || best_bi == usize::MAX || best_origin == usize::MAX {
@@ -752,7 +764,15 @@ fn try_route_detailed(
         r_max_y = r_max_y.max(y);
     }
 
+    // Indeks przestrzenny nazw ulic i torów tramwajowych (komórka 256 jednostek z14 ≈ 95 m),
+    // eliminuje skan O(N_seg * N_ways) dla tras z setkami segmentów.
     let mut candidate_ways: Vec<&NamedWay> = Vec::with_capacity(256);
+    let mut way_grid: FxHashMap<i64, Vec<usize>> =
+        FxHashMap::with_capacity_and_hasher(512, FxBuildHasher::default());
+    let mut tram_segs: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(64);
+    let mut tram_grid: FxHashMap<i64, Vec<usize>> =
+        FxHashMap::with_capacity_and_hasher(128, FxBuildHasher::default());
+
     for tile in tiles {
         let tx_min = f64::from(tile.tx * DEFAULT_EXTENT) - 180.0;
         let tx_max = f64::from((tile.tx + 1) * DEFAULT_EXTENT) + 180.0;
@@ -762,10 +782,67 @@ fn try_route_detailed(
             continue;
         }
         for w in &tile.names {
+            if w.pts.len() < 2 {
+                continue;
+            }
+            let mut wmin_x = i32::MAX;
+            let mut wmax_x = i32::MIN;
+            let mut wmin_y = i32::MAX;
+            let mut wmax_y = i32::MIN;
+            for &(px, py) in &w.pts {
+                wmin_x = wmin_x.min(px);
+                wmax_x = wmax_x.max(px);
+                wmin_y = wmin_y.min(py);
+                wmax_y = wmax_y.max(py);
+            }
+            if f64::from(wmax_x) < r_min_x - 140.0
+                || f64::from(wmin_x) > r_max_x + 140.0
+                || f64::from(wmax_y) < r_min_y - 140.0
+                || f64::from(wmin_y) > r_max_y + 140.0
+            {
+                continue;
+            }
+            let wid = candidate_ways.len();
             candidate_ways.push(w);
+            let gx0 = (wmin_x - 120) >> 8;
+            let gx1 = (wmax_x + 120) >> 8;
+            let gy0 = (wmin_y - 120) >> 8;
+            let gy1 = (wmax_y + 120) >> 8;
+            for gx in gx0..=gx1 {
+                for gy in gy0..=gy1 {
+                    let key = (i64::from(gx) << 32) | i64::from(gy as u32);
+                    way_grid.entry(key).or_default().push(wid);
+                }
+            }
+        }
+        for s in &tile.trams {
+            let x1 = f64::from(s.x1);
+            let y1 = f64::from(s.y1);
+            let x2 = f64::from(s.x2);
+            let y2 = f64::from(s.y2);
+            if x1.max(x2) < r_min_x - 32.0
+                || x1.min(x2) > r_max_x + 32.0
+                || y1.max(y2) < r_min_y - 32.0
+                || y1.min(y2) > r_max_y + 32.0
+            {
+                continue;
+            }
+            let tid = tram_segs.len();
+            tram_segs.push((x1, y1, x2, y2));
+            let gx0 = (s.x1.min(s.x2) - 24) >> 8;
+            let gx1 = (s.x1.max(s.x2) + 24) >> 8;
+            let gy0 = (s.y1.min(s.y2) - 24) >> 8;
+            let gy1 = (s.y1.max(s.y2) + 24) >> 8;
+            for gx in gx0..=gx1 {
+                for gy in gy0..=gy1 {
+                    let key = (i64::from(gx) << 32) | i64::from(gy as u32);
+                    tram_grid.entry(key).or_default().push(tid);
+                }
+            }
         }
     }
 
+    let mut local_ways: Vec<&NamedWay> = Vec::with_capacity(32);
     let mut segments: Vec<BikeSegmentMeta> = Vec::with_capacity(path_edges.len());
     for (idx, &(eid, end_node)) in path_edges.iter().enumerate() {
         let e = edges[eid];
@@ -779,8 +856,29 @@ fn try_route_detailed(
         let ux = dx / dlen;
         let uy = dy / dlen;
 
-        let street_name = match_street_name(mx, my, ux, uy, e.road_kind, &candidate_ways);
-        let tram_crossing = has_nearby_tram(p1.0, p1.1, tiles);
+        let wkey = (i64::from((mx as i32) >> 8) << 32) | i64::from(((my as i32) >> 8) as u32);
+        let street_name = if let Some(ids) = way_grid.get(&wkey) {
+            local_ways.clear();
+            for &wid in ids {
+                local_ways.push(candidate_ways[wid]);
+            }
+            match_street_name(mx, my, ux, uy, e.road_kind, &local_ways)
+        } else {
+            None
+        };
+
+        let tkey = (i64::from((p1.0 as i32) >> 8) << 32) | i64::from(((p1.1 as i32) >> 8) as u32);
+        let tram_crossing = tram_grid.get(&tkey).is_some_and(|ids| {
+            const TRAM_RADIUS_SQ: f64 = 22.0 * 22.0;
+            ids.iter().any(|&tid| {
+                let (x1, y1, x2, y2) = tram_segs[tid];
+                p1.0 >= x1.min(x2) - 24.0
+                    && p1.0 <= x1.max(x2) + 24.0
+                    && p1.1 >= y1.min(y2) - 24.0
+                    && p1.1 <= y1.max(y2) + 24.0
+                    && point_to_seg_dist_sq(p1.0, p1.1, x1, y1, x2, y2) <= TRAM_RADIUS_SQ
+            })
+        });
 
         let mut branch_angles: Vec<i16> = Vec::new();
         let mut major_crossing = false;

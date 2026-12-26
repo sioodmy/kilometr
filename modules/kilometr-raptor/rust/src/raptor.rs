@@ -8,7 +8,7 @@ use std::ops::BitXor;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 #[derive(Default)]
-struct FxHasher(u64);
+pub(crate) struct FxHasher(u64);
 
 impl Hasher for FxHasher {
     #[inline]
@@ -49,12 +49,13 @@ impl Hasher for FxHasher {
     }
 }
 
-type FxBuildHasher = BuildHasherDefault<FxHasher>;
+pub(crate) type FxBuildHasher = BuildHasherDefault<FxHasher>;
 
 const MAX_LEGS: usize = 4;
 const MAX_RS: usize = MAX_LEGS + 1;
 
 pub const NET_MAGIC: i32 = 0x5241_5031; // "RAP1"
+pub const NET_EXT_MAGIC: i32 = 0x4558_5431; // "EXT1" (opcjonalny blok: koordynaty + route_id)
 pub const QUERY_MAGIC: i32 = 0x5251_5231; // "RQR1"
 pub const ARRIVE_BY_QUERY_MAGIC: i32 = 0x5251_5232;
 pub const STATUS_NET_MISSING: i32 = -1;
@@ -65,9 +66,21 @@ pub const DEFAULT_WALK_SPEED_MPS: f64 = 1.34;
 pub const WALK_DETOUR_FACTOR: f64 = 1.15;
 pub const MAX_TRANSFER_WALK_M: i32 = 800;
 pub const TRANSFER_WALK_SLACK_SEC: i32 = 60;
+/// Dodatkowy bufor przy zmianie słupka przez skrzyżowanie (> 50 m).
+pub const TRANSFER_CROSSING_SLACK_SEC: i32 = 75;
+/// Dodatkowy bufor przy długiej przesiadce pieszej (> 250 m, wiele przejść/świateł).
+pub const TRANSFER_LONG_WALK_SLACK_SEC: i32 = 90;
+/// Czas pionowy wejścia/wyjścia ze stacji metra (schody ruchome, bramki, antresola).
+pub const SUBWAY_ACCESS_OVERHEAD_SEC: i32 = 60;
+/// Dodatkowy zapas na przesiadkę podziemną metro <-> metro (np. M1<->M2 Świętokrzyska).
+pub const SUBWAY_TO_SUBWAY_OVERHEAD_SEC: i32 = 45;
+/// Czas wyjścia z peronu kolejowego (długi skład, schody, przejście podziemne).
+pub const TRAIN_ALIGHT_OVERHEAD_SEC: i32 = 45;
 pub const MAX_REFINE_LATER_SEC: i32 = 480;
 pub const REFINE_LIMIT: usize = 48;
 pub const MIN_FOOTPATH_SEC: i32 = 45;
+/// Maksymalna szerokość paczki bezstratnego grupowania triggerów w Range RAPTOR (sekundy).
+const TRIGGER_BATCH_SPAN_SEC: i32 = 45;
 
 pub const BOARD_LATE_HALF_LIFE_SEC: f64 = 15.0 * 60.0;
 pub const ARRIVE_LATE_HALF_LIFE_SEC: f64 = 30.0 * 60.0;
@@ -119,6 +132,79 @@ fn predict_delay_for_kind(measured: i32, ahead: i32, board: bool, kind: u8) -> i
     predict_delay_sec(measured, ahead, board)
 }
 
+#[inline]
+fn footpath_slack_sec(dist_m: i32, fixed_sec: i32) -> i32 {
+    if fixed_sec > 0 || dist_m <= 50 {
+        TRANSFER_WALK_SLACK_SEC
+    } else if dist_m <= 250 {
+        TRANSFER_CROSSING_SLACK_SEC
+    } else {
+        TRANSFER_LONG_WALK_SLACK_SEC
+    }
+}
+
+/// Dodatkowy czas przesiadki wynikający z infrastruktury metra lub wyjścia z peronu PKP.
+#[inline]
+fn subway_transfer_extra(from_kind: u8, to_kind: u8) -> i32 {
+    if from_kind == KIND_SUBWAY && to_kind == KIND_SUBWAY {
+        SUBWAY_TO_SUBWAY_OVERHEAD_SEC
+    } else if from_kind == KIND_SUBWAY || to_kind == KIND_SUBWAY {
+        SUBWAY_ACCESS_OVERHEAD_SEC
+    } else if from_kind == KIND_TRAIN && to_kind != KIND_TRAIN {
+        TRAIN_ALIGHT_OVERHEAD_SEC
+    } else {
+        0
+    }
+}
+
+/// Progresywny koszt spaceru (ponad sam upływ czasu): długie spacery przesiadkowe
+/// (> 3 min marszu) bolą pasażera znacznie bardziej niż krótkie przejścia między słupkami.
+#[inline]
+fn walk_penalty_sec(walk_sec: i32, wr: f64, is_transfer: bool) -> f64 {
+    if walk_sec <= 0 {
+        return 0.0;
+    }
+    let w = walk_sec as f64;
+    let extra = (wr - 1.0).max(0.0);
+    let base = extra * w;
+    if is_transfer {
+        let excess1 = (w - 180.0).max(0.0);
+        let excess2 = (w - 360.0).max(0.0);
+        base + excess1 * 1.15 + excess2 * 1.15
+    } else if extra <= 0.001 {
+        // Brak niechęci do marszu (m.in. dojazd rowerem miejskim w bikeRouting).
+        0.0
+    } else {
+        let excess = (w - 420.0).max(0.0);
+        base + excess * 0.55
+    }
+}
+
+/// Miękka kara komfortu przesiadki: premiuje przesiadki na tym samym słupku
+/// z bezpiecznym zapasem 2.5–8 min i odradza ciasne biegi oraz długie marznięcie.
+#[inline]
+fn transfer_comfort_penalty(slack_sec: i32, walk_sec: i32, from_kind: u8, to_kind: u8) -> f64 {
+    let mut pen = 0.0;
+    if walk_sec > 0 {
+        // Zmiana słupka wymaga orientacji i często przejścia przez jezdnię.
+        pen += 22.0;
+    }
+    let comfortable_min = if to_kind == KIND_TRAIN {
+        300
+    } else if from_kind == KIND_TRAIN || from_kind == KIND_SUBWAY || to_kind == KIND_SUBWAY {
+        180
+    } else {
+        150
+    };
+    if slack_sec < comfortable_min {
+        pen += ((comfortable_min - slack_sec) as f64) * 1.15;
+    } else if slack_sec > 480 {
+        // Powyżej 8 min bezczynnego czekania na przesiadce rośnie dyskomfort.
+        pen += ((slack_sec - 480).min(1200) as f64) * 0.16;
+    }
+    pen
+}
+
 #[derive(Clone, Copy)]
 pub struct PatternMeta {
     pub stops_off: u32,
@@ -133,6 +219,8 @@ pub struct CompiledNet {
     pub n_stops: usize,
     pub fp_count: usize,
     pub fp_start: Vec<i32>,
+    /// Koniec krawędzi `fixed > 0` dla przystanku `s`; dalej leżą krawędzie posortowane po `fp_dist_m`.
+    pub fp_fixed_end: Vec<i32>,
     pub fp_to: Vec<i32>,
     pub fp_dist_m: Vec<i32>,
     pub fp_fixed_sec: Vec<i32>,
@@ -149,8 +237,94 @@ pub struct CompiledNet {
     pub all_stops: Vec<i32>,
     pub all_dep: Vec<i32>,
     pub all_arr: Vec<i32>,
+    /// Minimalny rozkładowy czas przejazdu między sąsiednimi przystankami wzorca (sekundy).
+    pub pat_min_seg: Vec<i32>,
+    /// Opcjonalne współrzędne przystanków (deg * 1e5) z bloku EXT1.
+    pub stop_lat_e5: Vec<i32>,
+    pub stop_lon_e5: Vec<i32>,
+    /// Opcjonalny numeryczny klucz linii per wzorzec (wykrywanie ponownego wsiadania w tę samą linię).
+    pub pat_route: Vec<i32>,
     fp_dur_cache: Mutex<Vec<(u64, i32, Arc<Vec<i32>>)>>,
     reversed: OnceLock<Box<CompiledNet>>,
+}
+
+/// Wylicza dolne ograniczenie czasu jazdy między przystankiem `i` a `i + 1` dla każdego wzorca.
+fn compute_pat_min_seg(
+    patterns: &[PatternMeta],
+    all_dep: &[i32],
+    all_arr: &[i32],
+    total_stops: usize,
+) -> Vec<i32> {
+    let mut min_seg = vec![0_i32; total_stops];
+    for pat in patterns {
+        let n = pat.n as usize;
+        let n_trips = pat.n_trips as usize;
+        let s_off = pat.stops_off as usize;
+        let t_off = pat.times_off as usize;
+        if n < 2 || n_trips == 0 {
+            continue;
+        }
+        for i in 0..(n - 1) {
+            let mut best = i32::MAX;
+            for j in 0..n_trips {
+                let row = t_off + j * n;
+                let d = (all_arr[row + i + 1] - all_dep[row + i]).max(0);
+                if d < best {
+                    best = d;
+                }
+            }
+            min_seg[s_off + i] = if best == i32::MAX { 0 } else { best };
+        }
+    }
+    min_seg
+}
+
+/// Sortuje krawędzie każdego przystanku: najpierw `fixed > 0`, potem rosnąco po `fp_dist_m`.
+fn sort_footpaths_by_dist(
+    fp_count: usize,
+    fp_start: &[i32],
+    fp_to: &mut [i32],
+    fp_dist_m: &mut [i32],
+    fp_fixed_sec: &mut [i32],
+) -> Vec<i32> {
+    let mut fp_fixed_end = vec![0_i32; fp_count];
+    let mut tmp: Vec<(bool, i32, i32, i32)> = Vec::new();
+    for s in 0..fp_count {
+        let a = fp_start[s] as usize;
+        let b = fp_start[s + 1] as usize;
+        let len = b - a;
+        if len == 0 {
+            fp_fixed_end[s] = a as i32;
+            continue;
+        }
+        if len == 1 {
+            fp_fixed_end[s] = if fp_fixed_sec[a] > 0 { b as i32 } else { a as i32 };
+            continue;
+        }
+        tmp.clear();
+        tmp.reserve(len);
+        for e in a..b {
+            tmp.push((fp_fixed_sec[e] > 0, fp_dist_m[e], fp_to[e], fp_fixed_sec[e]));
+        }
+        // fixed=true idzie przed fixed=false; wewnątrz non-fixed rosnąco po dystansie.
+        tmp.sort_unstable_by(|x, y| {
+            y.0.cmp(&x.0)
+                .then_with(|| x.1.cmp(&y.1))
+                .then_with(|| x.2.cmp(&y.2))
+        });
+        let mut fixed_cnt = 0_usize;
+        for (i, &(is_fixed, dist, to, fsec)) in tmp.iter().enumerate() {
+            if is_fixed {
+                fixed_cnt += 1;
+            }
+            let idx = a + i;
+            fp_to[idx] = to;
+            fp_dist_m[idx] = dist;
+            fp_fixed_sec[idx] = fsec;
+        }
+        fp_fixed_end[s] = (a + fixed_cnt) as i32;
+    }
+    fp_fixed_end
 }
 
 fn build_reverse_footpaths(
@@ -207,6 +381,13 @@ impl CompiledNet {
                     fp_fixed_sec[out] = self.fp_fixed_sec[e];
                 }
             }
+            let fp_fixed_end = sort_footpaths_by_dist(
+                self.n_stops,
+                &fp_start,
+                &mut fp_to,
+                &mut fp_dist_m,
+                &mut fp_fixed_sec,
+            );
             let (rev_fp_start, rev_fp_from, rev_fp_edge) =
                 build_reverse_footpaths(self.n_stops, self.n_stops, &fp_start, &fp_to);
             let mut all_stops = self.all_stops.clone();
@@ -223,10 +404,12 @@ impl CompiledNet {
                     all_arr[times_off + i] = -self.all_dep[times_off + len - 1 - i];
                 }
             }
+            let pat_min_seg = compute_pat_min_seg(&self.patterns, &all_dep, &all_arr, all_stops.len());
             Box::new(Self {
                 n_stops: self.n_stops,
                 fp_count: self.n_stops,
                 fp_start,
+                fp_fixed_end,
                 fp_to,
                 fp_dist_m,
                 fp_fixed_sec,
@@ -244,6 +427,10 @@ impl CompiledNet {
                 all_stops,
                 all_dep,
                 all_arr,
+                pat_min_seg,
+                stop_lat_e5: self.stop_lat_e5.clone(),
+                stop_lon_e5: self.stop_lon_e5.clone(),
+                pat_route: self.pat_route.clone(),
                 fp_dur_cache: Mutex::new(Vec::new()),
                 reversed: OnceLock::new(),
             })
@@ -323,9 +510,9 @@ impl CompiledNet {
         }
 
         let fp_start = r.read_vec(fp_count.checked_add(1)?)?;
-        let fp_to = r.read_vec(fp_total)?;
-        let fp_dist_m = r.read_vec(fp_total)?;
-        let fp_fixed_sec = r.read_vec(fp_total)?;
+        let mut fp_to = r.read_vec(fp_total)?;
+        let mut fp_dist_m = r.read_vec(fp_total)?;
+        let mut fp_fixed_sec = r.read_vec(fp_total)?;
         let sp_start = r.read_vec(sp_count.checked_add(1)?)?;
         let sp_pat = r.read_vec(sp_total)?;
         let sp_pos = r.read_vec(sp_total)?;
@@ -410,13 +597,44 @@ impl CompiledNet {
             }
         }
 
+        let mut stop_lat_e5: Vec<i32> = Vec::new();
+        let mut stop_lon_e5: Vec<i32> = Vec::new();
+        let mut pat_route: Vec<i32> = Vec::new();
+        if r.pos < bytes.len() {
+            if let Some(ext_magic) = r.next() {
+                if ext_magic == NET_EXT_MAGIC {
+                    if let (Some(lats), Some(lons), Some(routes)) = (
+                        r.read_vec(n_stops),
+                        r.read_vec(n_stops),
+                        r.read_vec(n_pat),
+                    ) {
+                        stop_lat_e5 = lats;
+                        stop_lon_e5 = lons;
+                        pat_route = routes;
+                    }
+                }
+            }
+        }
+        if pat_route.len() != n_pat {
+            pat_route = (0..n_pat as i32).collect();
+        }
+
+        let fp_fixed_end = sort_footpaths_by_dist(
+            fp_count,
+            &fp_start,
+            &mut fp_to,
+            &mut fp_dist_m,
+            &mut fp_fixed_sec,
+        );
         let (rev_fp_start, rev_fp_from, rev_fp_edge) =
             build_reverse_footpaths(n_stops, fp_count, &fp_start, &fp_to);
+        let pat_min_seg = compute_pat_min_seg(&patterns, &all_dep, &all_arr, all_stops.len());
 
         Some(Self {
             n_stops,
             fp_count,
             fp_start,
+            fp_fixed_end,
             fp_to,
             fp_dist_m,
             fp_fixed_sec,
@@ -432,6 +650,10 @@ impl CompiledNet {
             all_stops,
             all_dep,
             all_arr,
+            pat_min_seg,
+            stop_lat_e5,
+            stop_lon_e5,
+            pat_route,
             fp_dur_cache: Mutex::new(Vec::with_capacity(4)),
             reversed: OnceLock::new(),
         })
@@ -1012,6 +1234,22 @@ struct LabelMeta {
     p_d: i32,
 }
 
+#[inline]
+fn min_tau_up_to(row: &[i32; MAX_RS], k: usize) -> i32 {
+    let m1 = row[0].min(row[1]);
+    match k {
+        1 => m1,
+        2 => m1.min(row[2]),
+        3 => m1.min(row[2]).min(row[3]),
+        _ => m1.min(row[2]).min(row[3]).min(row[4]),
+    }
+}
+
+#[inline(always)]
+fn within_bound(t: i32, h: i32, bound: i32) -> bool {
+    t < INF && h < INF && (bound >= INF || t < bound - h)
+}
+
 struct RaptorScratch {
     reverse: bool,
     enabled: Vec<u8>,
@@ -1023,7 +1261,14 @@ struct RaptorScratch {
     dest_list: Vec<usize>,
     can_walk_to_dest: Vec<u8>,
     walk_to_dest_list: Vec<usize>,
-    last_dest_pos: Vec<i32>,
+    /// Najdalsza użyteczna pozycja na wzorcu `p`, gdy po rundzie zostaje `rem` rund.
+    last_useful_pos: [Vec<i32>; MAX_RS],
+    /// Dokładne rozkładowe dolne ograniczenie czasu od wysiadki na `s` do celu (z `rem` rundami).
+    h_alight: [Vec<i32>; MAX_RS],
+    /// Dokładne rozkładowe dolne ograniczenie czasu od gotowości na `s` do celu (w `rem` rundach).
+    h_board: [Vec<i32>; MAX_RS],
+    /// Dokładne dolne ograniczenie czasu od wsiadki w konkretny wzorzec `p` na pozycji `i` do celu.
+    pat_board_h: [Vec<i32>; MAX_RS],
     // Wszystkie rundy przystanku leżą w jednej linii cache (stały krok MAX_RS = 5).
     tau: Vec<[i32; MAX_RS]>,
     p_type: Vec<u8>,
@@ -1050,6 +1295,8 @@ struct RaptorScratch {
     tb_epoch: u32,
     tb_stamp: Vec<u32>,
     tb_val: Vec<i32>,
+    trigger_epoch: u32,
+    trigger_seen: Vec<u32>,
 }
 
 impl RaptorScratch {
@@ -1065,7 +1312,10 @@ impl RaptorScratch {
             dest_list: Vec::new(),
             can_walk_to_dest: Vec::new(),
             walk_to_dest_list: Vec::new(),
-            last_dest_pos: Vec::new(),
+            last_useful_pos: std::array::from_fn(|_| Vec::new()),
+            h_alight: std::array::from_fn(|_| Vec::new()),
+            h_board: std::array::from_fn(|_| Vec::new()),
+            pat_board_h: std::array::from_fn(|_| Vec::new()),
             tau: Vec::new(),
             p_type: Vec::new(),
             labels: Vec::new(),
@@ -1091,6 +1341,8 @@ impl RaptorScratch {
             tb_epoch: 0,
             tb_stamp: Vec::new(),
             tb_val: Vec::new(),
+            trigger_epoch: 0,
+            trigger_seen: Vec::new(),
         }
     }
 
@@ -1104,6 +1356,7 @@ impl RaptorScratch {
             self.access_m.resize(n_stops, 0);
             self.egress_sec.resize(n_stops, -1);
             self.egress_m.resize(n_stops, 0);
+            self.trigger_seen.resize(n_stops, 0);
         }
         self.access_sec[..n_stops].fill(-1);
         self.egress_sec[..n_stops].fill(-1);
@@ -1116,10 +1369,17 @@ impl RaptorScratch {
         }
         self.can_walk_to_dest[..n_stops].fill(0);
 
-        if self.last_dest_pos.len() < n_pat {
-            self.last_dest_pos.resize(n_pat, -1);
+        for r in 0..rs {
+            if self.last_useful_pos[r].len() < n_pat {
+                self.last_useful_pos[r].resize(n_pat, -1);
+            }
+            if self.h_alight[r].len() < n_stops {
+                self.h_alight[r].resize(n_stops, INF);
+            }
+            if self.h_board[r].len() < n_stops {
+                self.h_board[r].resize(n_stops, INF);
+            }
         }
-        self.last_dest_pos[..n_pat].fill(-1);
 
         if self.tau.len() < n_stops {
             self.tau.resize(n_stops, [INF; MAX_RS]);
@@ -1155,6 +1415,131 @@ impl RaptorScratch {
 
         if self.pos_head.len() < n_stops {
             self.pos_head.resize(n_stops, -1);
+        }
+    }
+
+    /// Liczy dokładne, bezstratne dolne ograniczenia czasu dotarcia do celu w `rem` rundach
+    /// na podstawie najkrótszych rozkładowych czasów przejazdu w sieci (raz na zapytanie).
+    fn compute_backward_bounds(
+        &mut self,
+        net: &CompiledNet,
+        fp_dur: &[i32],
+        r_max: usize,
+        min_t: i32,
+        max_walk_m: i32,
+    ) {
+        let n_stops = net.n_stops;
+        let n_pat = net.patterns.len();
+
+        // rem = 0: przystanki docelowe oraz przystanki z dojściem pieszym (walk_out) do celu.
+        self.h_alight[0][..n_stops].fill(INF);
+        for i in 0..self.dest_list.len() {
+            let d = self.dest_list[i];
+            let e_sec = self.egress_sec[d];
+            if e_sec < self.h_alight[0][d] {
+                self.h_alight[0][d] = e_sec;
+            }
+            let r_start = net.rev_fp_start[d] as usize;
+            let r_end = net.rev_fp_start[d + 1] as usize;
+            for re in r_start..r_end {
+                let edge = net.rev_fp_edge[re] as usize;
+                let w = fp_dur[edge];
+                if w < 0 {
+                    continue;
+                }
+                let end_ok =
+                    net.fp_fixed_sec[edge] > 0 || net.fp_dist_m[edge] + self.egress_m[d] <= max_walk_m;
+                if !end_ok {
+                    continue;
+                }
+                let from = net.rev_fp_from[re] as usize;
+                if self.can_walk_to_dest[from] == 0 {
+                    self.can_walk_to_dest[from] = 1;
+                    self.walk_to_dest_list.push(from);
+                }
+                let cand = w + e_sec;
+                if cand < self.h_alight[0][from] {
+                    self.h_alight[0][from] = cand;
+                }
+            }
+        }
+
+        // rem = 1..=r_max: propagacja w tył przez wzorce i footpathy.
+        let total_pat_stops = net.all_stops.len();
+        for rem in 1..=r_max {
+            self.h_board[rem][..n_stops].fill(INF);
+            self.last_useful_pos[rem - 1][..n_pat].fill(-1);
+            if self.pat_board_h[rem - 1].len() < total_pat_stops {
+                self.pat_board_h[rem - 1].resize(total_pat_stops, INF);
+            }
+            self.pat_board_h[rem - 1][..total_pat_stops].fill(INF);
+
+            for p in 0..n_pat {
+                if self.enabled[p] == 0 {
+                    continue;
+                }
+                let pat = net.patterns[p];
+                let n = pat.n as usize;
+                let s_off = pat.stops_off as usize;
+                let stops = &net.all_stops[s_off..s_off + n];
+                let min_seg = &net.pat_min_seg[s_off..s_off + n];
+                // Dla wzorców z opóźnieniem live bierzemy seg = 0, aby nigdy nie przeszacować.
+                let use_seg = !self.delays.has_delay(p);
+                let mut best = INF;
+                let mut last_pos = -1_i32;
+
+                for i in (0..n).rev() {
+                    let st = stops[i] as usize;
+                    let ha = self.h_alight[rem - 1][st];
+                    if ha < INF && last_pos < 0 {
+                        last_pos = i as i32;
+                    }
+                    self.pat_board_h[rem - 1][s_off + i] = best;
+                    if best < INF && best < self.h_board[rem][st] {
+                        self.h_board[rem][st] = best;
+                    }
+                    if ha < best {
+                        best = ha;
+                    }
+                    if i > 0 && best < INF && use_seg {
+                        best += min_seg[i - 1];
+                    }
+                }
+                self.last_useful_pos[rem - 1][p] = last_pos;
+            }
+
+            if rem < r_max {
+                for st in 0..n_stops {
+                    let prev = self.h_alight[rem - 1][st];
+                    let hb = self.h_board[rem][st];
+                    self.h_alight[rem][st] = if hb < INF {
+                        prev.min(hb + min_t)
+                    } else {
+                        prev
+                    };
+                }
+                for to in 0..n_stops {
+                    let hb = self.h_board[rem][to];
+                    if hb >= INF {
+                        continue;
+                    }
+                    let r_start = net.rev_fp_start[to] as usize;
+                    let r_end = net.rev_fp_start[to + 1] as usize;
+                    for re in r_start..r_end {
+                        let edge = net.rev_fp_edge[re] as usize;
+                        let w = fp_dur[edge];
+                        if w < 0 {
+                            continue;
+                        }
+                        let fp_slack = footpath_slack_sec(net.fp_dist_m[edge], net.fp_fixed_sec[edge]);
+                        let cand = hb + min_t.max(w + fp_slack);
+                        let from = net.rev_fp_from[re] as usize;
+                        if cand < self.h_alight[rem][from] {
+                            self.h_alight[rem][from] = cand;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1243,16 +1628,30 @@ impl RaptorScratch {
                 return true;
             }
         }
-        if legs.len() != 1 {
-            return false;
+        if legs.len() == 1 {
+            let l = &legs[0];
+            if (l.a as i32) - (l.b as i32) > 1 || net.patterns[l.p].kind == KIND_CABLE {
+                return false;
+            }
+            let origin = net.pat_stops(l.p)[l.b] as usize;
+            let total_m = self.access_m[origin] + self.egress_m[dest];
+            return total_m > 500 || self.egress_m[dest] > 350;
         }
-        let l = &legs[0];
-        if (l.a as i32) - (l.b as i32) > 1 || net.patterns[l.p].kind == KIND_CABLE {
-            return false;
+        // Odrzuć oczywiste dzielenie tej samej linii przez 1-przystankowy podjazd do pętli
+        // (np. autobus 830 1 przystanek do pętli -> przesiadka znów na 830).
+        for w in legs.windows(2) {
+            if net.pat_route[w[0].p] == net.pat_route[w[1].p] {
+                let kind = net.patterns[w[0].p].kind;
+                if kind != KIND_TRAIN && kind != KIND_SUBWAY && kind != KIND_CABLE {
+                    let s0 = (w[0].a as i32) - (w[0].b as i32);
+                    let s1 = (w[1].a as i32) - (w[1].b as i32);
+                    if s0 <= 1 || s1 <= 1 {
+                        return true;
+                    }
+                }
+            }
         }
-        let origin = net.pat_stops(l.p)[l.b] as usize;
-        let total_m = self.access_m[origin] + self.egress_m[dest];
-        total_m > 500 || self.egress_m[dest] > 350
+        false
     }
 
     #[inline]
@@ -1277,20 +1676,51 @@ impl RaptorScratch {
         net: &CompiledNet,
         km1: usize,
         s: usize,
-        is_train: bool,
+        to_kind: u8,
         min_t: i32,
         train_need: i32,
     ) -> i32 {
         let r = self.tau[s][km1];
-        if self.reverse || km1 == 0 || !is_train || train_need <= min_t {
+        if km1 == 0 {
             return r;
         }
         let id = km1 * net.n_stops + s;
+        let pt = self.p_type[id];
         let lbl = self.labels[id];
-        if self.p_type[id] == 3 {
-            return r.max(lbl.p_c + train_need.max(lbl.p_b + TRANSFER_WALK_SLACK_SEC) + self.arrival_buffer(net, km1, s));
+        let from_kind = if pt == 3 {
+            ((lbl.p_d >> 16) & 0xff) as u8
+        } else if pt == 2 {
+            net.patterns[lbl.p_a as usize].kind
+        } else {
+            return r;
+        };
+        let (orig_from, orig_to) = if self.reverse {
+            (to_kind, from_kind)
+        } else {
+            (from_kind, to_kind)
+        };
+        let sub_extra = subway_transfer_extra(orig_from, orig_to);
+        if self.reverse {
+            return if sub_extra > 0 { r + sub_extra } else { r };
         }
-        r.max(lbl.arr_at + train_need + self.arrival_buffer(net, km1, s))
+        let is_train = to_kind == KIND_TRAIN && train_need > min_t;
+        if !is_train && sub_extra == 0 {
+            return r;
+        }
+        let need = if is_train {
+            train_need
+        } else {
+            min_t + sub_extra
+        };
+        if pt == 3 {
+            let fp_slack = lbl.p_d & 0xffff;
+            return r.max(
+                lbl.p_c
+                    + need.max(lbl.p_b + fp_slack + sub_extra)
+                    + self.arrival_buffer(net, km1, s),
+            );
+        }
+        r.max(lbl.arr_at + need + self.arrival_buffer(net, km1, s))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1440,7 +1870,7 @@ impl RaptorScratch {
         &mut self,
         net: &CompiledNet,
         k: usize,
-        is_last_round: bool,
+        rem_after: usize,
         p: usize,
         start: usize,
         min_t: i32,
@@ -1450,16 +1880,22 @@ impl RaptorScratch {
         bound_val: &mut i32,
         cands: &mut Vec<ICand>,
     ) {
+        let is_last_round = rem_after == 0;
         let pat = net.patterns[p];
         let n = pat.n as usize;
-        let end_pos = if is_last_round {
-            (self.last_dest_pos[p] as usize + 1).min(n)
-        } else {
-            n
-        };
+        let last_u = self.last_useful_pos[rem_after][p];
+        if last_u < 0 {
+            return;
+        }
+        let end_pos = (last_u as usize + 1).min(n);
+        if start >= end_pos {
+            return;
+        }
         let n_trips = pat.n_trips as usize;
+        let stops_off = pat.stops_off as usize;
         let stops = net.pat_stops(p);
-        let is_train = pat.kind == KIND_TRAIN;
+        let pat_kind = pat.kind;
+        let is_train = pat_kind == KIND_TRAIN;
         let n_stops = net.n_stops;
         let kk = k * n_stops;
         let km1 = k - 1;
@@ -1476,15 +1912,14 @@ impl RaptorScratch {
 
         for i in start..end_pos {
             let s = stops[i] as usize;
+            let ph = self.pat_board_h[rem_after][stops_off + i];
             if cur >= 0 {
                 let a = if cur_delayed {
                     self.delays.arr_arena[cur_off + i]
                 } else {
                     net.all_arr[cur_off + i]
                 };
-                // Dla a >= *bound_val zachodzi arr_t >= ba oraz base_val >= bv,
-                // więc zarówno check_target, jak i poprawa etykiety zawsze odpadają.
-                if a < *bound_val {
+                if within_bound(a, self.h_alight[rem_after][s], *bound_val) {
                     if self.egress_sec[s] >= 0 {
                         self.check_target(
                             net,
@@ -1501,15 +1936,11 @@ impl RaptorScratch {
                             cands,
                         );
                     }
-                    if (!is_last_round || self.can_walk_to_dest[s] != 0) && a < *bound_val {
+                    if (!is_last_round || self.can_walk_to_dest[s] != 0)
+                        && within_bound(a, self.h_alight[rem_after][s], *bound_val)
+                    {
                         let ready = a + base_ready_add + cur_extra;
-                        let row_tau = &self.tau[s];
-                        let mut best_s = row_tau[0];
-                        for r in 1..=k {
-                            if row_tau[r] < best_s {
-                                best_s = row_tau[r];
-                            }
-                        }
+                        let best_s = min_tau_up_to(&self.tau[s], k);
                         if ready < best_s {
                             self.tau[s][k] = ready;
                             let id = kk + s;
@@ -1526,47 +1957,59 @@ impl RaptorScratch {
                                 self.improved_list[self.improved_count] = s;
                                 self.improved_count += 1;
                             }
-                            if !is_last_round {
+                            if !is_last_round
+                                && within_bound(ready, self.h_board[rem_after][s], *bound_val)
+                            {
                                 self.mark(s);
                             }
                         }
                     }
                 }
+                if fast_fifo && !within_bound(a, ph, *bound_val) {
+                    // Żaden dalszy przystanek tego kursu nie zdąży przed bound_val.
+                    cur = -1;
+                }
             }
-            if i < end_pos - 1 && self.tau[s][km1] < INF {
+            if i < end_pos - 1 && within_bound(self.tau[s][km1], ph, *bound_val) {
                 if fast_fifo {
                     if cur != 0 {
-                        let r = self.board_ready(net, km1, s, is_train, min_t, train_need);
-                        let dep = &net.all_dep[times_base..times_base + n_trips * n];
-                        if cur < 0 {
-                            if dep[(n_trips - 1) * n + i] >= r {
-                                let j = lower_bound_trips(dep, n, n_trips, i, r);
-                                if j < n_trips {
-                                    cur = j as i32;
-                                    cur_off = times_base + j * n;
-                                    cur_delayed = false;
-                                    board_pos = i;
-                                    cur_extra = if self.reverse { 0 } else { self.get_tb(net, p, j) };
+                        let r = self.board_ready(net, km1, s, pat_kind, min_t, train_need);
+                        if within_bound(r, ph, *bound_val) {
+                            let dep = &net.all_dep[times_base..times_base + n_trips * n];
+                            if cur < 0 {
+                                if dep[(n_trips - 1) * n + i] >= r {
+                                    let j = lower_bound_trips(dep, n, n_trips, i, r);
+                                    if j < n_trips
+                                        && within_bound(dep[j * n + i], ph, *bound_val)
+                                    {
+                                        cur = j as i32;
+                                        cur_off = times_base + j * n;
+                                        cur_delayed = false;
+                                        board_pos = i;
+                                        cur_extra =
+                                            if self.reverse { 0 } else { self.get_tb(net, p, j) };
+                                    }
                                 }
-                            }
-                        } else {
-                            let cur_u = cur as usize;
-                            let cur_dep = net.all_dep[cur_off + i];
-                            // Szybki test FIFO: bez binary searcha, gdy poprzedni kurs już odjechał.
-                            if r <= cur_dep && dep[(cur_u - 1) * n + i] >= r {
-                                let j = lower_bound_trips(dep, n, cur_u, i, r);
-                                if j < cur_u && dep[j * n + i] < cur_dep {
-                                    cur = j as i32;
-                                    cur_off = times_base + j * n;
-                                    cur_delayed = false;
-                                    board_pos = i;
-                                    cur_extra = if self.reverse { 0 } else { self.get_tb(net, p, j) };
+                            } else {
+                                let cur_u = cur as usize;
+                                let cur_dep = net.all_dep[cur_off + i];
+                                // Szybki test FIFO: bez binary searcha, gdy poprzedni kurs już odjechał.
+                                if r <= cur_dep && dep[(cur_u - 1) * n + i] >= r {
+                                    let j = lower_bound_trips(dep, n, cur_u, i, r);
+                                    if j < cur_u && dep[j * n + i] < cur_dep {
+                                        cur = j as i32;
+                                        cur_off = times_base + j * n;
+                                        cur_delayed = false;
+                                        board_pos = i;
+                                        cur_extra =
+                                            if self.reverse { 0 } else { self.get_tb(net, p, j) };
+                                    }
                                 }
                             }
                         }
                     }
                 } else {
-                    let r = self.board_ready(net, km1, s, is_train, min_t, train_need);
+                    let r = self.board_ready(net, km1, s, pat_kind, min_t, train_need);
                     let cur_dep = if cur >= 0 {
                         if cur_delayed {
                             self.delays.dep_arena[cur_off + i]
@@ -1608,13 +2051,15 @@ impl RaptorScratch {
         net: &CompiledNet,
         fp_dur: &[i32],
         k: usize,
-        is_last_round: bool,
+        rem_after: usize,
         min_t: i32,
         train_need: i32,
+        max_walk_m: i32,
         latest_arr: i32,
         bound_val: i32,
         cands: &mut Vec<ICand>,
     ) {
+        let is_last_round = rem_after == 0;
         let count = self.improved_count;
         if count == 0 {
             return;
@@ -1631,22 +2076,31 @@ impl RaptorScratch {
             }
             let lbl = self.labels[kk + s];
             let src = lbl.arr_at;
-            if src >= bound_val {
+            if !within_bound(src, self.h_alight[rem_after][s], bound_val) {
                 continue;
             }
             let p = lbl.p_a as usize;
-            let need = if self.reverse && net.patterns[p].kind == KIND_TRAIN { train_need } else { min_t };
+            let from_kind = net.patterns[p].kind;
+            let need = if self.reverse && from_kind == KIND_TRAIN { train_need } else { min_t };
             let src_buf = if self.reverse { 0 } else { self.get_tb(net, p, lbl.p_b as usize) };
             let src_egress = self.egress_sec[s];
             let start = net.fp_start[s] as usize;
+            let fixed_end = net.fp_fixed_end[s] as usize;
             let end = net.fp_start[s + 1] as usize;
             for e in start..end {
                 let w = fp_dur[e];
                 if w < 0 {
+                    // Część non-fixed jest posortowana rosnąco po fp_dist_m: dalej też w < 0.
+                    if e >= fixed_end {
+                        break;
+                    }
                     continue;
                 }
                 let arr_to = src + w;
-                if arr_to >= bound_val {
+                if bound_val < INF && arr_to >= bound_val {
+                    if e >= fixed_end {
+                        break;
+                    }
                     continue;
                 }
                 let to = net.fp_to[e] as usize;
@@ -1654,14 +2108,16 @@ impl RaptorScratch {
                 if is_last_round && dest_egress < 0 {
                     continue;
                 }
-                let ready = src + need.max(w + TRANSFER_WALK_SLACK_SEC) + src_buf;
-                let row_tau = &self.tau[to];
-                let mut best_s = row_tau[0];
-                for r in 1..=k {
-                    if row_tau[r] < best_s {
-                        best_s = row_tau[r];
-                    }
+                let fp_slack = footpath_slack_sec(net.fp_dist_m[e], net.fp_fixed_sec[e]);
+                let ready = src + need.max(w + fp_slack) + src_buf;
+                let can_transfer = !is_last_round
+                    && within_bound(ready, self.h_board[rem_after][to], bound_val);
+                let can_walk_out =
+                    dest_egress >= 0 && within_bound(arr_to, dest_egress, bound_val);
+                if !can_transfer && !can_walk_out {
+                    continue;
                 }
+                let best_s = min_tau_up_to(&self.tau[to], k);
                 if ready >= best_s {
                     continue;
                 }
@@ -1673,19 +2129,18 @@ impl RaptorScratch {
                     p_a: s as i32,
                     p_b: w,
                     p_c: src,
-                    p_d: 0,
+                    p_d: fp_slack | ((from_kind as i32) << 16),
                 };
-                if !is_last_round {
+                if can_transfer {
                     self.mark(to);
                 }
 
-                // Spacer zamiast wymuszonej przesiadki: cel sprawdzany jest
-                // tylko przy wysiadaniu z kursu, więc bez tego każda podróż
-                // musiała kończyć się pojazdem i przesiadka na 1 przystanek
-                // wygrywała z dojściem z buta. Gdy dojście pieszo z końca
-                // kursu trafia na przystanek pod celem, dołóż wariant
-                // „koniec pieszo”.
-                if dest_egress >= 0
+                // Spacer zamiast wymuszonej przesiadki: końcowe przejście piesze musi
+                // mieścić się łącznie w limicie marszu użytkownika (chyba że to fixed interchange).
+                let end_walk_ok =
+                    net.fp_fixed_sec[e] > 0 || net.fp_dist_m[e] + self.egress_m[to] <= max_walk_m;
+                if can_walk_out
+                    && end_walk_ok
                     && (src_egress < 0 || w + dest_egress < src_egress)
                     && arr_to + dest_egress <= latest_arr
                 {
@@ -1709,37 +2164,49 @@ impl RaptorScratch {
         net: &CompiledNet,
         fp_dur: &[i32],
         tau0: i32,
-        trigger_stops: Option<&[usize]>,
+        trigger_pairs: Option<&[(i32, usize)]>,
         r_max: usize,
         min_t: i32,
         train_need: i32,
+        max_walk_m: i32,
         latest_arr: i32,
         wr: f64,
         cands: &mut Vec<ICand>,
     ) {
-        for i in 0..self.origin_list.len() {
-            let o = self.origin_list[i];
-            let v = tau0 + self.access_sec[o];
-            if v < self.tau[o][0] {
-                self.tau[o][0] = v;
-                self.p_type[o] = 1;
-                self.labels[o].arr_at = v;
-            }
-        }
         self.mark_count = 0;
-        if let Some(triggers) = trigger_stops {
-            for &s in triggers {
-                self.mark(s);
+        if let Some(pairs) = trigger_pairs {
+            for &(t_i, o) in pairs {
+                let v = t_i + self.access_sec[o];
+                if v < self.tau[o][0] {
+                    self.tau[o][0] = v;
+                    self.p_type[o] = 1;
+                    self.labels[o].arr_at = v;
+                }
+                self.mark(o);
             }
         } else {
             for i in 0..self.origin_list.len() {
                 let o = self.origin_list[i];
+                let v = tau0 + self.access_sec[o];
+                if v < self.tau[o][0] {
+                    self.tau[o][0] = v;
+                    self.p_type[o] = 1;
+                    self.labels[o].arr_at = v;
+                }
                 self.mark(o);
             }
         }
 
         for k in 1..=r_max {
-            let is_last_round = k == r_max;
+            let rem_after = r_max - k;
+            let rem_now = rem_after + 1;
+            let km1 = k - 1;
+            let mut bound_val = self.best_val[1];
+            for r in 2..=k {
+                if self.best_val[r] < bound_val {
+                    bound_val = self.best_val[r];
+                }
+            }
             let mut q_count = 0;
             let m_count = self.mark_count;
             self.mark_count = 0;
@@ -1747,6 +2214,10 @@ impl RaptorScratch {
                 let s = self.mark_list[m];
                 self.marked[s] = 0;
                 if s >= net.sp_count {
+                    continue;
+                }
+                let tau_s = self.tau[s][km1];
+                if !within_bound(tau_s, self.h_board[rem_now][s], bound_val) {
                     continue;
                 }
                 let start = net.sp_start[s] as usize;
@@ -1757,11 +2228,9 @@ impl RaptorScratch {
                         continue;
                     }
                     let pos = net.sp_pos[e];
-                    if is_last_round {
-                        if pos >= self.last_dest_pos[p] {
-                            continue;
-                        }
-                    } else if (pos as usize) >= net.patterns[p].n as usize - 1 {
+                    let ph = self.pat_board_h[rem_after]
+                        [net.patterns[p].stops_off as usize + pos as usize];
+                    if !within_bound(tau_s, ph, bound_val) {
                         continue;
                     }
                     let qp = self.queue[p];
@@ -1777,12 +2246,6 @@ impl RaptorScratch {
             if q_count == 0 {
                 break;
             }
-            let mut bound_val = self.best_val[1];
-            for r in 2..=k {
-                if self.best_val[r] < bound_val {
-                    bound_val = self.best_val[r];
-                }
-            }
             for q in 0..q_count {
                 let p = self.queued[q];
                 let start = self.queue[p] as usize;
@@ -1790,7 +2253,7 @@ impl RaptorScratch {
                 self.scan_pattern(
                     net,
                     k,
-                    is_last_round,
+                    rem_after,
                     p,
                     start,
                     min_t,
@@ -1805,9 +2268,10 @@ impl RaptorScratch {
                 net,
                 fp_dur,
                 k,
-                is_last_round,
+                rem_after,
                 min_t,
                 train_need,
+                max_walk_m,
                 latest_arr,
                 bound_val,
                 cands,
@@ -1875,7 +2339,8 @@ impl RaptorScratch {
                     if d - acc < t0 {
                         continue;
                     }
-                    self.ref_b[off + pos] = wr * (acc as f64) - (d as f64);
+                    self.ref_b[off + pos] =
+                        (acc as f64) + walk_penalty_sec(acc, wr, false) - (d as f64);
                 }
             } else {
                 let prev = &c_legs[li - 1];
@@ -1883,11 +2348,16 @@ impl RaptorScratch {
                 let pp_n = pp.n as usize;
                 let pp_stops = net.pat_stops(prev.p);
                 let parr = self.delays.trip_arr_slice(net, prev.p, prev.j);
-                let transfer_kind = if self.reverse { pp.kind } else { pat.kind };
-                let need = if transfer_kind == KIND_TRAIN {
+                let (orig_from_kind, orig_to_kind) = if self.reverse {
+                    (pat.kind, pp.kind)
+                } else {
+                    (pp.kind, pat.kind)
+                };
+                let sub_extra = subway_transfer_extra(orig_from_kind, orig_to_kind);
+                let need = if orig_to_kind == KIND_TRAIN {
                     train_need
                 } else {
-                    min_t
+                    min_t + sub_extra
                 };
                 let extra = if self.reverse {
                     self.get_tb(net, l.p, l.j)
@@ -1913,15 +2383,20 @@ impl RaptorScratch {
                     let s = pp_stops[a] as usize;
                     let t = parr[a];
 
-                    // Direct transfer at stop s
+                    // Direct transfer at stop s (ten sam słupek)
                     let mut p_idx = self.pos_head[s];
                     let ready_direct = t + need + extra;
                     while p_idx >= 0 {
                         let pos = p_idx as usize;
-                        if dep[pos] >= ready_direct && cv < self.ref_b[off + pos] {
-                            self.ref_b[off + pos] = cv;
-                            self.ref_bf[off + pos] = a as i32;
-                            self.ref_bw[off + pos] = 0;
+                        if dep[pos] >= ready_direct {
+                            let slack = dep[pos] - t;
+                            let val_dir = cv
+                                + transfer_comfort_penalty(slack, 0, orig_from_kind, orig_to_kind);
+                            if val_dir < self.ref_b[off + pos] {
+                                self.ref_b[off + pos] = val_dir;
+                                self.ref_bf[off + pos] = a as i32;
+                                self.ref_bw[off + pos] = 0;
+                            }
                         }
                         p_idx = self.pos_next[pos];
                     }
@@ -1929,10 +2404,14 @@ impl RaptorScratch {
                     // Footpath transfers from stop s
                     if s < net.fp_count {
                         let start = net.fp_start[s] as usize;
+                        let fixed_end = net.fp_fixed_end[s] as usize;
                         let end = net.fp_start[s + 1] as usize;
                         for e in start..end {
                             let w = fp_dur[e];
                             if w < 0 {
+                                if e >= fixed_end {
+                                    break;
+                                }
                                 continue;
                             }
                             let to = net.fp_to[e] as usize;
@@ -1940,14 +2419,26 @@ impl RaptorScratch {
                             if fp_pos < 0 {
                                 continue;
                             }
-                            let ready_fp = t + need.max(w + TRANSFER_WALK_SLACK_SEC) + extra;
-                            let val_fp = cv + (wr - 1.0) * (w as f64);
+                            let fp_slack = footpath_slack_sec(net.fp_dist_m[e], net.fp_fixed_sec[e]);
+                            let ready_fp = t + need.max(w + fp_slack + sub_extra) + extra;
+                            let walk_pen = walk_penalty_sec(w, wr, true);
                             while fp_pos >= 0 {
                                 let pos = fp_pos as usize;
-                                if dep[pos] >= ready_fp && val_fp < self.ref_b[off + pos] {
-                                    self.ref_b[off + pos] = val_fp;
-                                    self.ref_bf[off + pos] = a as i32;
-                                    self.ref_bw[off + pos] = w;
+                                if dep[pos] >= ready_fp {
+                                    let slack = dep[pos] - t - w;
+                                    let val_fp = cv
+                                        + walk_pen
+                                        + transfer_comfort_penalty(
+                                            slack,
+                                            w,
+                                            orig_from_kind,
+                                            orig_to_kind,
+                                        );
+                                    if val_fp < self.ref_b[off + pos] {
+                                        self.ref_b[off + pos] = val_fp;
+                                        self.ref_bf[off + pos] = a as i32;
+                                        self.ref_bw[off + pos] = w;
+                                    }
                                 }
                                 fp_pos = self.pos_next[pos];
                             }
@@ -1985,24 +2476,49 @@ impl RaptorScratch {
         let mut best_total = f64::INFINITY;
         let mut best_a: i32 = -1;
 
-        for a in 1..lp_n {
-            let cv = self.ref_c[last_off + a];
-            if cv == f64::INFINITY {
-                continue;
-            }
-            let s = lp_stops[a] as usize;
-            let e = self.egress_sec[s];
+        if let Some((wf_stop, wsec, _wm)) = c.walk_out {
+            let e = self.egress_sec[c.dest];
             if e < 0 {
-                continue;
+                return None;
             }
-            let t = larr[a];
-            if t + e > arr_cap {
-                continue;
+            for a in 1..lp_n {
+                let cv = self.ref_c[last_off + a];
+                if cv == f64::INFINITY || lp_stops[a] as usize != wf_stop {
+                    continue;
+                }
+                let t = larr[a];
+                if t + wsec + e > arr_cap {
+                    continue;
+                }
+                let total = cv
+                    + (t as f64)
+                    + ((wsec + e) as f64)
+                    + walk_penalty_sec(wsec + e, wr, false);
+                if total < best_total - 1e-6 {
+                    best_total = total;
+                    best_a = a as i32;
+                }
             }
-            let total = cv + (t as f64) + wr * (e as f64);
-            if total < best_total - 1e-6 {
-                best_total = total;
-                best_a = a as i32;
+        } else {
+            for a in 1..lp_n {
+                let cv = self.ref_c[last_off + a];
+                if cv == f64::INFINITY {
+                    continue;
+                }
+                let s = lp_stops[a] as usize;
+                let e = self.egress_sec[s];
+                if e < 0 {
+                    continue;
+                }
+                let t = larr[a];
+                if t + e > arr_cap {
+                    continue;
+                }
+                let total = cv + (t as f64) + (e as f64) + walk_penalty_sec(e, wr, false);
+                if total < best_total - 1e-6 {
+                    best_total = total;
+                    best_a = a as i32;
+                }
             }
         }
         if best_a < 0 {
@@ -2038,8 +2554,12 @@ impl RaptorScratch {
 
         Some(ICand {
             legs,
-            dest: lp_stops[best_a as usize] as usize,
-            walk_out: None,
+            dest: if c.walk_out.is_some() {
+                c.dest
+            } else {
+                lp_stops[best_a as usize] as usize
+            },
+            walk_out: c.walk_out,
         })
     }
 }
@@ -2238,59 +2758,17 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
         }
         // Zachowaj deterministyczną kolejność przystanków startowych jak skan 0..n_stops.
         s.origin_list.sort_unstable();
-
-        // Target pruning ostatniej rundy: wyznaczamy przystanki z dojściem pieszym do celu
-        // oraz najdalszą pozycję docelową (lub sąsiadującą z celem) na każdym wzorcu.
-        for i in 0..s.dest_list.len() {
-            let d = s.dest_list[i];
-            let r_start = net.rev_fp_start[d] as usize;
-            let r_end = net.rev_fp_start[d + 1] as usize;
-            for re in r_start..r_end {
-                let edge = net.rev_fp_edge[re] as usize;
-                if fp_dur[edge] < 0 {
-                    continue;
-                }
-                let from = net.rev_fp_from[re] as usize;
-                if s.can_walk_to_dest[from] == 0 {
-                    s.can_walk_to_dest[from] = 1;
-                    s.walk_to_dest_list.push(from);
-                }
-            }
-            if d < net.sp_count {
-                let sp_s = net.sp_start[d] as usize;
-                let sp_e = net.sp_start[d + 1] as usize;
-                for e in sp_s..sp_e {
-                    let p = net.sp_pat[e] as usize;
-                    let pos = net.sp_pos[e];
-                    if pos > s.last_dest_pos[p] {
-                        s.last_dest_pos[p] = pos;
-                    }
-                }
-            }
-        }
-        for i in 0..s.walk_to_dest_list.len() {
-            let ws = s.walk_to_dest_list[i];
-            if ws < net.sp_count {
-                let sp_s = net.sp_start[ws] as usize;
-                let sp_e = net.sp_start[ws + 1] as usize;
-                for e in sp_s..sp_e {
-                    let p = net.sp_pat[e] as usize;
-                    let pos = net.sp_pos[e];
-                    if pos > s.last_dest_pos[p] {
-                        s.last_dest_pos[p] = pos;
-                    }
-                }
-            }
-        }
+        s.compute_backward_bounds(net, &fp_dur, r_max, q.min_t, q.max_transfer_walk_m);
 
         let lo = q.t0;
         let hi = q.t0 + q.window_sec;
         let mut triggers: Vec<(i32, usize)> = Vec::new();
 
         if q.window_sec > 0 {
+            let max_rem_after = r_max - 1;
             for i in 0..s.origin_list.len() {
                 let o = s.origin_list[i];
-                if o >= net.sp_count {
+                if o >= net.sp_count || s.h_board[r_max][o] >= INF {
                     continue;
                 }
                 let acc = s.access_sec[o];
@@ -2301,13 +2779,14 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
                     if s.enabled[p] == 0 {
                         continue;
                     }
-                    let pos = net.sp_pos[e] as usize;
+                    let pos = net.sp_pos[e];
+                    if pos >= s.last_useful_pos[max_rem_after][p] {
+                        continue;
+                    }
+                    let pos = pos as usize;
                     let pat = &net.patterns[p];
                     let pat_n = pat.n as usize;
                     let pat_trips = pat.n_trips as usize;
-                    if pos >= pat_n - 1 {
-                        continue;
-                    }
                     let sched_dep = net.pat_dep(p);
                     let has_d = s.delays.has_delay(p);
                     let from = lower_bound_trips(sched_dep, pat_n, pat_trips, pos, lo + acc);
@@ -2351,28 +2830,53 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
             r_max,
             q.min_t,
             q.train_need,
+            q.max_transfer_walk_m,
             q.latest_arr,
             q.wr,
             &mut cands,
         );
 
+        // Bezstratne grupowanie triggerów z unikalnych przystanków w oknie 45 s:
+        // redukuje ~2500 pojedynczych iteracji (po 1 s przez różne czasy dojścia) do ~200,
+        // zachowując dokładne `tau[o][0] = t_i + access_sec[o]` dla każdego przystanku.
+        let batch_span = if q.window_sec > 600 && triggers.len() > 64 {
+            TRIGGER_BATCH_SPAN_SEC
+        } else {
+            0
+        };
         let mut x = 0;
-        let mut group: Vec<usize> = Vec::new();
+        let mut group: Vec<(i32, usize)> = Vec::new();
         while x < triggers.len() {
-            let t = triggers[x].0;
+            let t_hi = triggers[x].0;
             group.clear();
-            while x < triggers.len() && triggers[x].0 == t {
-                group.push(triggers[x].1);
+            s.trigger_epoch = s.trigger_epoch.wrapping_add(1);
+            if s.trigger_epoch == 0 {
+                s.trigger_seen.fill(0);
+                s.trigger_epoch = 1;
+            }
+            let epoch = s.trigger_epoch;
+            while x < triggers.len() {
+                let (t_i, o_i) = triggers[x];
+                if t_hi - t_i > batch_span {
+                    break;
+                }
+                if s.trigger_seen[o_i] == epoch {
+                    break;
+                }
+                s.trigger_seen[o_i] = epoch;
+                group.push((t_i, o_i));
                 x += 1;
             }
+            let t_lo = group.last().map_or(t_hi, |&(t, _)| t);
             s.run_iteration(
                 net,
                 &fp_dur,
-                t,
+                t_lo,
                 Some(&group),
                 r_max,
                 q.min_t,
                 q.train_need,
+                q.max_transfer_walk_m,
                 q.latest_arr,
                 q.wr,
                 &mut cands,
@@ -2399,12 +2903,43 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
             let last_arr = s.delays.trip_arr_at(net, last.p, last.j, last.a);
             let dep = q.t0.max(first_dep - access);
             let arr = last_arr + walk_out_sec + egress;
-            let mut walk_sec = access + egress + walk_out_sec;
+
+            let mut walk_pen =
+                walk_penalty_sec(access, q.wr, false) + walk_penalty_sec(egress + walk_out_sec, q.wr, false);
+            let mut comfort_pen = 0.0_f64;
+            let mut same_route_pen = 0.0_f64;
+            let mut micro_leg_pen = 0.0_f64;
             let mut uncertainty = 0.0_f64;
-            for l in legs {
-                walk_sec += l.walk_in;
+
+            for li in 0..legs.len() {
+                let l = &legs[li];
                 if s.has_tb(net, l.p, l.j) {
                     uncertainty += 120.0;
+                }
+                if li > 0 {
+                    let prev = &legs[li - 1];
+                    walk_pen += walk_penalty_sec(l.walk_in, q.wr, true);
+                    let prev_arr = s.delays.trip_arr_at(net, prev.p, prev.j, prev.a);
+                    let cur_dep = s.delays.trip_dep_at(net, l.p, l.j, l.b);
+                    let slack = cur_dep - prev_arr - l.walk_in;
+                    let (orig_from, orig_to) = if s.reverse {
+                        (net.patterns[l.p].kind, net.patterns[prev.p].kind)
+                    } else {
+                        (net.patterns[prev.p].kind, net.patterns[l.p].kind)
+                    };
+                    comfort_pen += transfer_comfort_penalty(slack, l.walk_in, orig_from, orig_to);
+                    if net.pat_route[prev.p] == net.pat_route[l.p] {
+                        same_route_pen += 540.0;
+                    }
+                    // Krótka 1-przystankowa ostatnia noga naziemna z przesiadką i spacerem:
+                    // zwykle lepiej podejść pieszo z poprzedniego przystanku.
+                    if li + 1 == legs.len()
+                        && (l.a as i32) - (l.b as i32) <= 1
+                        && !matches!(net.patterns[l.p].kind, KIND_TRAIN | KIND_SUBWAY | KIND_CABLE)
+                        && (l.walk_in >= 60 || slack >= 180)
+                    {
+                        micro_leg_pen += 240.0;
+                    }
                 }
             }
             let transfers = (legs.len() - 1) as i32;
@@ -2413,9 +2948,14 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
             } else {
                 arr - q.t0
             };
+            let travel_dur = (arr - dep).max(0) as f64;
             let cost_v = (time as f64)
-                + (q.wr - 1.0) * (walk_sec as f64)
+                + walk_pen
                 + (transfers as f64) * (q.transfer_penalty_sec as f64)
+                + comfort_pen
+                + same_route_pen
+                + micro_leg_pen
+                + 0.10 * travel_dur
                 + uncertainty;
             let ci = CandInfo {
                 c,
@@ -2445,12 +2985,8 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
         let mut count = 0_i32;
 
         for ci in unique_cands {
-            // Dojście końcowe nie pasuje do refina (ten optymalizuje tylko
-            // wysiadanie z kursu), więc warianty „koniec pieszo” idą jak są.
-            let refined = if ci.c.walk_out.is_some() {
-                ci.c
-            } else {
-                s.refine(
+            let refined = s
+                .refine(
                     net,
                     &fp_dur,
                     &ci.c,
@@ -2461,8 +2997,7 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
                     q.t0,
                     q.latest_arr,
                 )
-                .unwrap_or(ci.c)
-            };
+                .unwrap_or(ci.c);
 
             let key = FullKey::from_cand(&refined);
             if !seen.insert(key) {
@@ -2959,5 +3494,322 @@ mod tests {
         let res_arr = run_on_net(&net, &arr_ok);
         assert_eq!(res_arr[0], 1);
         assert_eq!(res_arr[1 + 7 + 8 + 1], 1);
+    }
+
+    #[test]
+    fn ext1_block_and_astar_pruning_preserve_exact_solution() {
+        // S0 (51.10, 17.03) -> S1 (51.11, 17.04) -> S2 (51.12, 17.05),
+        // plus boczny ślepy odcinek S0 -> S3 (51.50, 17.50) daleko od celu.
+        let start = 8 * 3600;
+        let mut words = vec![
+            NET_MAGIC, 4, 0, 0, 2, 4, 4,
+            0, // fp_start
+            0, 2, 3, 4, 4, // sp_start: S0:[0,1], S1:[0], S2:[0], S3:[]
+            0, 1, 0, 0, // sp_pat
+            0, 0, 1, 2, // sp_pos
+            // pattern 0: tram S0->S1->S2
+            KIND_TRAM as i32, 3, 1, 0, 1, 2,
+            start, start + 300, start + 600,
+            start, start + 300, start + 600,
+            // pattern 1: bus S0->S3 (daleko od celu)
+            KIND_BUS as i32, 2, 1, 0, 3,
+            start, start + 900,
+            start, start + 900,
+        ];
+        // Trailing blok EXT1: stop_lat_e5, stop_lon_e5, pat_route
+        words.push(NET_EXT_MAGIC);
+        words.extend_from_slice(&[5_110_000, 5_111_000, 5_112_000, 5_150_000]);
+        words.extend_from_slice(&[1_703_000, 1_704_000, 1_705_000, 1_750_000]);
+        words.extend_from_slice(&[10, 20]);
+
+        let mut bytes = Vec::with_capacity(words.len() * 4);
+        for w in words {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        assert!(load_network(906, &bytes));
+        let net = registry().read().unwrap().get(906).unwrap();
+        assert_eq!(net.stop_lat_e5.len(), 4);
+        assert_eq!(net.stop_lon_e5.len(), 4);
+        assert_eq!(net.pat_route, vec![10, 20]);
+
+        let q = QueryInput {
+            arrive_by: false,
+            net_id: 906,
+            t0: start - 60,
+            window_sec: 1800,
+            max_transfers: 2,
+            min_t: 120,
+            train_need: 300,
+            trains_enabled: true,
+            cable_enabled: true,
+            allowed_mode: ALLOWED_ALL,
+            speed_mps: DEFAULT_WALK_SPEED_MPS,
+            max_transfer_walk_m: 800,
+            wr: 1.8,
+            transfer_penalty_sec: 300,
+            latest_arr: INF,
+            now_sec: None,
+            origins: vec![(0, 0, 0)],
+            destinations: vec![(2, 0, 0)],
+            delays: Vec::new(),
+            transfer_buffers: Vec::new(),
+        };
+        let res = run_on_net(&net, &q);
+        assert_eq!(res[0], 1);
+        assert_eq!(res[1 + 7 + 7], start + 600);
+
+        let mut q_arr = q;
+        q_arr.arrive_by = true;
+        q_arr.t0 = start + 600;
+        let res_arr = run_on_net(&net, &q_arr);
+        assert_eq!(res_arr[0], 1);
+        assert_eq!(res_arr[1 + 7 + 6], start);
+    }
+
+    #[test]
+    fn subway_transfer_requires_vertical_overhead_forward_and_arrive_by() {
+        // S0 -> S1 metrem (8:00..8:05), S1 -> S2 autobusem: kurs 0 o 8:07 (+120s, za mało!),
+        // kurs 1 o 8:08 (+180s = min_t 120 + SUBWAY_ACCESS_OVERHEAD_SEC 60, przechodzi).
+        let start = 8 * 3600;
+        let words = vec![
+            NET_MAGIC, 3, 0, 0, 2, 3, 4,
+            0, // fp_start
+            0, 1, 3, 4, // sp_start
+            0, 0, 1, 1, // sp_pat
+            0, 1, 0, 1, // sp_pos
+            // pattern 0: subway S0->S1
+            KIND_SUBWAY as i32, 2, 1, 0, 1,
+            start, start + 300,
+            start, start + 300,
+            // pattern 1: bus S1->S2 (8:07 i 8:08)
+            KIND_BUS as i32, 2, 2, 1, 2,
+            start + 420, start + 720, start + 480, start + 780,
+            start + 420, start + 720, start + 480, start + 780,
+        ];
+        let mut bytes = Vec::with_capacity(words.len() * 4);
+        for w in words {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        assert!(load_network(907, &bytes));
+        let net = registry().read().unwrap().get(907).unwrap();
+
+        let q = QueryInput {
+            arrive_by: false,
+            net_id: 907,
+            t0: start - 60,
+            window_sec: 1800,
+            max_transfers: 2,
+            min_t: 120,
+            train_need: 300,
+            trains_enabled: true,
+            cable_enabled: true,
+            allowed_mode: ALLOWED_ALL,
+            speed_mps: DEFAULT_WALK_SPEED_MPS,
+            max_transfer_walk_m: 800,
+            wr: 1.8,
+            transfer_penalty_sec: 300,
+            latest_arr: INF,
+            now_sec: None,
+            origins: vec![(0, 0, 0)],
+            destinations: vec![(2, 0, 0)],
+            delays: Vec::new(),
+            transfer_buffers: Vec::new(),
+        };
+        let res = run_on_net(&net, &q);
+        assert_eq!(res[0], 1);
+        // Musi ominąć kurs 8:07 i wybrać 8:08 (trip 1).
+        assert_eq!(res[1 + 7 + 8 + 1], 1);
+        assert_eq!(res[1 + 7 + 8 + 6], start + 480);
+
+        // W trybie arrive_by termin 8:12 (kurs 8:07) musi zawieść, a 8:13 (kurs 8:08) przejść.
+        let mut q_tight = q.clone();
+        q_tight.arrive_by = true;
+        q_tight.t0 = start + 720;
+        assert_eq!(run_on_net(&net, &q_tight)[0], 0);
+
+        let mut q_ok = q_tight;
+        q_ok.t0 = start + 780;
+        let res_ok = run_on_net(&net, &q_ok);
+        assert_eq!(res_ok[0], 1);
+        assert_eq!(res_ok[1 + 7 + 8 + 1], 1);
+    }
+
+    #[test]
+    fn same_line_reboard_short_leg_is_filtered() {
+        // Ta sama linia (pat_route = 42) rozbita na dwa kursy: S0->S1 (1 przystanek) i S1->S2->S3.
+        let start = 8 * 3600;
+        let mut words = vec![
+            NET_MAGIC, 4, 0, 0, 2, 4, 5,
+            0, // fp_start
+            0, 1, 3, 4, 5, // sp_start: S0:[0], S1:[0,1], S2:[1], S3:[1]
+            0, 0, 1, 1, 1, // sp_pat
+            0, 1, 0, 1, 2, // sp_pos
+            // pattern 0: bus S0->S1 (1 przystanek)
+            KIND_BUS as i32, 2, 1, 0, 1,
+            start, start + 120,
+            start, start + 120,
+            // pattern 1: ta sama linia S1->S2->S3
+            KIND_BUS as i32, 3, 1, 1, 2, 3,
+            start + 300, start + 600, start + 900,
+            start + 300, start + 600, start + 900,
+        ];
+        words.push(NET_EXT_MAGIC);
+        words.extend_from_slice(&[5_110_000, 5_110_500, 5_111_500, 5_112_500]);
+        words.extend_from_slice(&[1_703_000, 1_703_000, 1_703_000, 1_703_000]);
+        words.extend_from_slice(&[42, 42]);
+
+        let mut bytes = Vec::with_capacity(words.len() * 4);
+        for w in words {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        assert!(load_network(908, &bytes));
+        let net = registry().read().unwrap().get(908).unwrap();
+
+        let q = QueryInput {
+            arrive_by: false,
+            net_id: 908,
+            t0: start - 60,
+            window_sec: 1800,
+            max_transfers: 2,
+            min_t: 120,
+            train_need: 300,
+            trains_enabled: true,
+            cable_enabled: true,
+            allowed_mode: ALLOWED_ALL,
+            speed_mps: DEFAULT_WALK_SPEED_MPS,
+            max_transfer_walk_m: 800,
+            wr: 1.8,
+            transfer_penalty_sec: 300,
+            latest_arr: INF,
+            now_sec: None,
+            origins: vec![(0, 0, 0)],
+            destinations: vec![(3, 0, 0)],
+            delays: Vec::new(),
+            transfer_buffers: Vec::new(),
+        };
+        let res = run_on_net(&net, &q);
+        assert_eq!(res[0], 0);
+    }
+
+    #[test]
+    fn walk_out_respects_total_max_walk_m_cap() {
+        // S0->S3->S1 kurs (2 przystanki), S1->S2 footpath 600m, S2 jako destination z egress 400m.
+        // Łącznie 1000m > max_transfer_walk_m (800m): połączenie musi zostać odrzucone,
+        // a przy limicie 1100m musi przejść.
+        let start = 8 * 3600;
+        let words = vec![
+            NET_MAGIC, 4, 2, 1, 1, 4, 3,
+            0, 0, 1, // fp_start (S0:[], S1:[S2 600m])
+            2,       // fp_to
+            600,     // fp_dist_m
+            0,       // fp_fixed_sec
+            0, 1, 2, 2, 3, // sp_start: S0:[0], S1:[0], S2:[], S3:[0]
+            0, 0, 0,       // sp_pat
+            0, 2, 1,       // sp_pos
+            // pattern 0: tram S0->S3->S1
+            KIND_TRAM as i32, 3, 1, 0, 3, 1,
+            start, start + 240, start + 480,
+            start, start + 240, start + 480,
+        ];
+        let mut bytes = Vec::with_capacity(words.len() * 4);
+        for w in words {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        assert!(load_network(909, &bytes));
+        let net = registry().read().unwrap().get(909).unwrap();
+
+        let q_cap800 = QueryInput {
+            arrive_by: false,
+            net_id: 909,
+            t0: start - 60,
+            window_sec: 1800,
+            max_transfers: 2,
+            min_t: 120,
+            train_need: 300,
+            trains_enabled: true,
+            cable_enabled: true,
+            allowed_mode: ALLOWED_ALL,
+            speed_mps: DEFAULT_WALK_SPEED_MPS,
+            max_transfer_walk_m: 800,
+            wr: 1.8,
+            transfer_penalty_sec: 300,
+            latest_arr: INF,
+            now_sec: None,
+            origins: vec![(0, 0, 0)],
+            destinations: vec![(2, 340, 400)],
+            delays: Vec::new(),
+            transfer_buffers: Vec::new(),
+        };
+        assert_eq!(run_on_net(&net, &q_cap800)[0], 0);
+
+        let mut q_cap1100 = q_cap800;
+        q_cap1100.max_transfer_walk_m = 1100;
+        assert_eq!(run_on_net(&net, &q_cap1100)[0], 1);
+    }
+
+    #[test]
+    fn train_alight_overhead_enforced_forward_and_arrive_by() {
+        // S0 -> S1 pociągiem (8:00..8:10), S1 -> S2 autobusem:
+        // kurs 0 o 8:12 (+120s, za mało, bo wyjście z peronu PKP wymaga min_t + 45s = 165s),
+        // kurs 1 o 8:13 (+180s, przechodzi).
+        let start = 8 * 3600;
+        let words = vec![
+            NET_MAGIC, 3, 0, 0, 2, 3, 4,
+            0, // fp_start
+            0, 1, 3, 4, // sp_start
+            0, 0, 1, 1, // sp_pat
+            0, 1, 0, 1, // sp_pos
+            // pattern 0: train S0->S1
+            KIND_TRAIN as i32, 2, 1, 0, 1,
+            start, start + 600,
+            start, start + 600,
+            // pattern 1: bus S1->S2 (8:12 i 8:13)
+            KIND_BUS as i32, 2, 2, 1, 2,
+            start + 720, start + 1020, start + 780, start + 1080,
+            start + 720, start + 1020, start + 780, start + 1080,
+        ];
+        let mut bytes = Vec::with_capacity(words.len() * 4);
+        for w in words {
+            bytes.extend_from_slice(&w.to_le_bytes());
+        }
+        assert!(load_network(910, &bytes));
+        let net = registry().read().unwrap().get(910).unwrap();
+
+        let q = QueryInput {
+            arrive_by: false,
+            net_id: 910,
+            t0: start - 60,
+            window_sec: 1800,
+            max_transfers: 2,
+            min_t: 120,
+            train_need: 300,
+            trains_enabled: true,
+            cable_enabled: true,
+            allowed_mode: ALLOWED_ALL,
+            speed_mps: DEFAULT_WALK_SPEED_MPS,
+            max_transfer_walk_m: 800,
+            wr: 1.8,
+            transfer_penalty_sec: 300,
+            latest_arr: INF,
+            now_sec: None,
+            origins: vec![(0, 0, 0)],
+            destinations: vec![(2, 0, 0)],
+            delays: Vec::new(),
+            transfer_buffers: Vec::new(),
+        };
+        let res = run_on_net(&net, &q);
+        assert_eq!(res[0], 1);
+        assert_eq!(res[1 + 7 + 8 + 1], 1);
+
+        let mut q_tight = q.clone();
+        q_tight.arrive_by = true;
+        q_tight.t0 = start + 1020;
+        assert_eq!(run_on_net(&net, &q_tight)[0], 0);
+
+        let mut q_ok = q_tight;
+        q_ok.t0 = start + 1080;
+        let res_ok = run_on_net(&net, &q_ok);
+        assert_eq!(res_ok[0], 1);
+        assert_eq!(res_ok[1 + 7 + 8 + 1], 1);
     }
 }

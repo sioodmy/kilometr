@@ -4,6 +4,10 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::{Mutex, OnceLock};
 
+use crate::raptor::FxBuildHasher;
+
+type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher>;
+
 pub const FOOT_QUERY_MAGIC: u32 = 0x464F_4F54; // "FOOT"
 pub const RAIL_QUERY_MAGIC: u32 = 0x5241_494C; // "RAIL"
 pub const TRAM_QUERY_MAGIC: u32 = 0x5452_414D; // "TRAM"
@@ -578,24 +582,24 @@ fn classify_bike_way(
         );
 
     let mut weight: u16 = match kind {
-        ROAD_KIND_CYCLEWAY => 720,
-        ROAD_KIND_LIVING_STREET => 860,
-        ROAD_KIND_RESIDENTIAL => 930,
+        ROAD_KIND_CYCLEWAY => 740,
+        ROAD_KIND_LIVING_STREET => 840,
+        ROAD_KIND_RESIDENTIAL => 900,
         ROAD_KIND_CROSSING => 980,
         ROAD_KIND_PATH => {
             if bike_explicit_ok {
                 820
             } else if subclass == b"footway" {
-                1260
+                1460
             } else {
-                1040
+                1100
             }
         }
         ROAD_KIND_PEDESTRIAN => {
             if bike_explicit_ok {
                 920
             } else {
-                1320
+                1480
             }
         }
         ROAD_KIND_SERVICE => match service {
@@ -608,16 +612,16 @@ fn classify_bike_way(
         }
         ROAD_KIND_SECONDARY => {
             flags |= SEG_FLAG_MAJOR;
-            1280
+            1320
         }
         ROAD_KIND_PRIMARY => {
             flags |= SEG_FLAG_MAJOR;
-            1540
+            1680
         }
-        ROAD_KIND_TRACK => 1220,
+        ROAD_KIND_TRACK => 1260,
         ROAD_KIND_STEPS => {
             flags |= SEG_FLAG_STEPS;
-            if ramp { 3200 } else { 18000 }
+            if ramp { 3400 } else { 32000 }
         }
         _ => {
             if matches!(foot, b"no" | b"private") && !bike_explicit_ok {
@@ -1705,7 +1709,9 @@ fn try_route_foot_with_margin(
     min_y -= margin;
     max_y += margin;
 
-    let mut node_grid: HashMap<i64, Vec<usize>> = HashMap::with_capacity(4096);
+    let mut node_grid: FxHashMap<i64, u32> =
+        FxHashMap::with_capacity_and_hasher(4096, FxBuildHasher::default());
+    let mut grid_next: Vec<u32> = Vec::with_capacity(4096);
     let mut nodes: Vec<(i32, i32)> = Vec::with_capacity(4096);
     let mut adj: Vec<Vec<(usize, f64)>> = Vec::with_capacity(4096);
     let mut edges: Vec<(usize, usize, u16)> = Vec::with_capacity(6144);
@@ -1713,7 +1719,8 @@ fn try_route_foot_with_margin(
     fn get_or_insert_node(
         x: i32,
         y: i32,
-        node_grid: &mut HashMap<i64, Vec<usize>>,
+        node_grid: &mut FxHashMap<i64, u32>,
+        grid_next: &mut Vec<u32>,
         nodes: &mut Vec<(i32, i32)>,
         adj: &mut Vec<Vec<(usize, f64)>>,
     ) -> usize {
@@ -1722,14 +1729,17 @@ fn try_route_foot_with_margin(
         for dx in -1..=1 {
             for dy in -1..=1 {
                 let key = (i64::from(bx + dx) << 32) | i64::from((by + dy) as u32);
-                if let Some(bucket) = node_grid.get(&key) {
-                    for &id in bucket {
+                if let Some(&head) = node_grid.get(&key) {
+                    let mut cur = head;
+                    while cur != u32::MAX {
+                        let id = cur as usize;
                         let (nx, ny) = nodes[id];
                         let ddx = i64::from(nx - x);
                         let ddy = i64::from(ny - y);
                         if ddx * ddx + ddy * ddy <= 9 {
                             return id;
                         }
+                        cur = grid_next[id];
                     }
                 }
             }
@@ -1738,7 +1748,8 @@ fn try_route_foot_with_margin(
         nodes.push((x, y));
         adj.push(Vec::with_capacity(4));
         let key = (i64::from(bx) << 32) | i64::from(by as u32);
-        node_grid.entry(key).or_default().push(id);
+        let prev = node_grid.insert(key, id as u32).unwrap_or(u32::MAX);
+        grid_next.push(prev);
         id
     }
 
@@ -1758,8 +1769,8 @@ fn try_route_foot_with_margin(
             {
                 continue;
             }
-            let u = get_or_insert_node(s.x1, s.y1, &mut node_grid, &mut nodes, &mut adj);
-            let v = get_or_insert_node(s.x2, s.y2, &mut node_grid, &mut nodes, &mut adj);
+            let u = get_or_insert_node(s.x1, s.y1, &mut node_grid, &mut grid_next, &mut nodes, &mut adj);
+            let v = get_or_insert_node(s.x2, s.y2, &mut node_grid, &mut grid_next, &mut nodes, &mut adj);
             if u == v {
                 continue;
             }
@@ -2081,7 +2092,7 @@ fn turn_penalty_transit(profile: RouteProfile, e1: &HalfEdge, e2: &HalfEdge) -> 
             }
         }
         RouteProfile::Bike => {
-            if cos_a < -0.5 {
+            let mut pen = if cos_a < -0.5 {
                 65.0
             } else if cos_a < 0.35 && long_pair {
                 14.0
@@ -2089,7 +2100,19 @@ fn turn_penalty_transit(profile: RouteProfile, e1: &HalfEdge, e2: &HalfEdge) -> 
                 (0.75 - cos_a) * 6.0
             } else {
                 0.0
+            };
+            // Lewoskręt przez ruch przeciwny na ruchliwej arterii bez drogi rowerowej.
+            if (e1.flags & SEG_FLAG_MAJOR) != 0
+                && (e1.flags & SEG_FLAG_BIKE_DESIGNATED) == 0
+                && (e2.flags & SEG_FLAG_BIKE_DESIGNATED) == 0
+                && long_pair
+            {
+                let cross = e1.ux * e2.uy - e1.uy * e2.ux;
+                if cross < -0.35 {
+                    pen += 38.0;
+                }
             }
+            pen
         }
         RouteProfile::Tram => {
             if cos_a < -0.3 {
@@ -2179,7 +2202,7 @@ fn snap_radii(profile: RouteProfile) -> (f64, f64) {
 
 fn min_heuristic_weight(profile: RouteProfile) -> f64 {
     match profile {
-        RouteProfile::Bike => 0.70,
+        RouteProfile::Bike => 0.73,
         RouteProfile::Bus => 0.90,
         _ => 0.98,
     }
@@ -2206,19 +2229,24 @@ fn try_route_transit_with_margin(
     min_y -= margin;
     max_y += margin;
 
-    let mut node_grid: HashMap<i64, Vec<usize>> = HashMap::with_capacity(4096);
+    let mut node_grid: FxHashMap<i64, u32> =
+        FxHashMap::with_capacity_and_hasher(4096, FxBuildHasher::default());
+    let mut grid_next: Vec<u32> = Vec::with_capacity(4096);
     let mut nodes: Vec<TransitNode> = Vec::with_capacity(4096);
     let mut out_edges: Vec<Vec<usize>> = Vec::with_capacity(4096);
     let mut half_edges: Vec<HalfEdge> = Vec::with_capacity(8192);
-    let mut edge_dedup: HashMap<(usize, usize), usize> = HashMap::with_capacity(6144);
+    let mut edge_dedup: FxHashMap<(usize, usize), usize> =
+        FxHashMap::with_capacity_and_hasher(6144, FxBuildHasher::default());
 
+    #[allow(clippy::too_many_arguments)]
     fn get_or_insert_transit_node(
         x: i32,
         y: i32,
         layer: i8,
         brunnel: u8,
         is_endpoint: bool,
-        node_grid: &mut HashMap<i64, Vec<usize>>,
+        node_grid: &mut FxHashMap<i64, u32>,
+        grid_next: &mut Vec<u32>,
         nodes: &mut Vec<TransitNode>,
         out_edges: &mut Vec<Vec<usize>>,
     ) -> usize {
@@ -2227,24 +2255,26 @@ fn try_route_transit_with_margin(
         for dx in -1..=1 {
             for dy in -1..=1 {
                 let key = (i64::from(bx + dx) << 32) | i64::from((by + dy) as u32);
-                if let Some(bucket) = node_grid.get(&key) {
-                    for &id in bucket {
+                if let Some(&head) = node_grid.get(&key) {
+                    let mut cur = head;
+                    while cur != u32::MAX {
+                        let id = cur as usize;
                         let n = nodes[id];
                         let ddx = i64::from(n.x - x);
                         let ddy = i64::from(n.y - y);
                         let d2 = ddx * ddx + ddy * ddy;
-                        if d2 > 9 {
-                            continue;
-                        }
-                        let same_level = n.layer == layer && n.brunnel == brunnel;
-                        let abutment_join =
-                            (n.is_endpoint && is_endpoint) || (d2 <= 1 && (n.is_endpoint || is_endpoint));
-                        if same_level || abutment_join {
-                            if is_endpoint && !n.is_endpoint {
-                                nodes[id].is_endpoint = true;
+                        if d2 <= 9 {
+                            let same_level = n.layer == layer && n.brunnel == brunnel;
+                            let abutment_join = (n.is_endpoint && is_endpoint)
+                                || (d2 <= 1 && (n.is_endpoint || is_endpoint));
+                            if same_level || abutment_join {
+                                if is_endpoint && !n.is_endpoint {
+                                    nodes[id].is_endpoint = true;
+                                }
+                                return id;
                             }
-                            return id;
                         }
+                        cur = grid_next[id];
                     }
                 }
             }
@@ -2259,7 +2289,8 @@ fn try_route_transit_with_margin(
         });
         out_edges.push(Vec::with_capacity(4));
         let key = (i64::from(bx) << 32) | i64::from(by as u32);
-        node_grid.entry(key).or_default().push(id);
+        let prev = node_grid.insert(key, id as u32).unwrap_or(u32::MAX);
+        grid_next.push(prev);
         id
     }
 
@@ -2336,6 +2367,7 @@ fn try_route_transit_with_margin(
                 s.brunnel,
                 (s.flags & SEG_FLAG_P1_END) != 0,
                 &mut node_grid,
+                &mut grid_next,
                 &mut nodes,
                 &mut out_edges,
             );
@@ -2346,6 +2378,7 @@ fn try_route_transit_with_margin(
                 s.brunnel,
                 (s.flags & SEG_FLAG_P2_END) != 0,
                 &mut node_grid,
+                &mut grid_next,
                 &mut nodes,
                 &mut out_edges,
             );
@@ -2586,9 +2619,15 @@ fn try_route_transit_with_margin(
     let mut edge_dist = vec![f64::INFINITY; half_edges.len()];
     let mut edge_prev = vec![usize::MAX; half_edges.len()];
     let mut edge_origin = vec![usize::MAX; half_edges.len()];
+    let mut is_target_edge = vec![0_u8; half_edges.len()];
     let mut touched: Vec<usize> = Vec::with_capacity(1024);
     let mut heap: BinaryHeap<HeapItem> = BinaryHeap::with_capacity(1024);
     let min_w = min_heuristic_weight(profile);
+    let stop_slack = if n_stops == 2 && matches!(profile, RouteProfile::Bike | RouteProfile::Foot) {
+        120.0
+    } else {
+        700.0
+    };
 
     for step in 0..n_stops - 1 {
         let from_cands = &stop_cands[step];
@@ -2599,9 +2638,8 @@ fn try_route_transit_with_margin(
         let ft_y = f64::from(ty);
         let max_cand_d = to_cands.iter().map(|c| c.dist).fold(0.0_f64, f64::max);
 
-        let mut target_map: HashMap<usize, Vec<usize>> = HashMap::with_capacity(to_cands.len());
-        for (bi, bc) in to_cands.iter().enumerate() {
-            target_map.entry(bc.edge).or_default().push(bi);
+        for bc in to_cands {
+            is_target_edge[bc.edge] = 1;
         }
 
         let mut best_target_g = vec![f64::INFINITY; to_cands.len()];
@@ -2614,11 +2652,10 @@ fn try_route_transit_with_margin(
             if !from_dp[ai].is_finite() {
                 continue;
             }
-            if let Some(bis) = target_map.get(&ac.edge) {
+            if is_target_edge[ac.edge] != 0 {
                 let e = &half_edges[ac.edge];
-                for &bi in bis {
-                    let bc = &to_cands[bi];
-                    if bc.t >= ac.t - 1e-6 {
+                for (bi, bc) in to_cands.iter().enumerate() {
+                    if bc.edge == ac.edge && bc.t >= ac.t - 1e-6 {
                         let g = from_dp[ai] + (bc.t - ac.t).max(0.0) * e.cost;
                         if g < best_target_g[bi] {
                             best_target_g[bi] = g;
@@ -2680,7 +2717,7 @@ fn try_route_transit_with_margin(
             if g_cost > edge_dist[eid] {
                 continue;
             }
-            if min_target_g.is_finite() && f_cost > min_target_g + 700.0 {
+            if min_target_g.is_finite() && f_cost > min_target_g + stop_slack {
                 break;
             }
             expansions += 1;
@@ -2696,17 +2733,18 @@ fn try_route_transit_with_margin(
                 let e2 = half_edges[next_eid];
                 let turn_pen = turn_penalty_transit(profile, &e1, &e2);
 
-                if let Some(bis) = target_map.get(&next_eid) {
-                    for &bi in bis {
-                        let bc = &to_cands[bi];
-                        let arr_g = g_cost + turn_pen + bc.t * e2.cost;
-                        if arr_g < best_target_g[bi] {
-                            best_target_g[bi] = arr_g;
-                            best_target_prev_edge[bi] = eid;
-                            best_target_origin[bi] = orig;
-                            best_target_same_edge[bi] = false;
-                            if arr_g < min_target_g {
-                                min_target_g = arr_g;
+                if is_target_edge[next_eid] != 0 {
+                    for (bi, bc) in to_cands.iter().enumerate() {
+                        if bc.edge == next_eid {
+                            let arr_g = g_cost + turn_pen + bc.t * e2.cost;
+                            if arr_g < best_target_g[bi] {
+                                best_target_g[bi] = arr_g;
+                                best_target_prev_edge[bi] = eid;
+                                best_target_origin[bi] = orig;
+                                best_target_same_edge[bi] = false;
+                                if arr_g < min_target_g {
+                                    min_target_g = arr_g;
+                                }
                             }
                         }
                     }
@@ -2727,6 +2765,10 @@ fn try_route_transit_with_margin(
                     });
                 }
             }
+        }
+
+        for bc in to_cands {
+            is_target_edge[bc.edge] = 0;
         }
 
         if !min_target_g.is_finite() {

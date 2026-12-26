@@ -16,6 +16,7 @@ import {
   type PlanOptions,
 } from './engine';
 import { deduplicateConnections, stableConnectionId } from './connectionIdentity';
+import { classifyTransitMode } from './network';
 import { DEFAULT_COST, runRaptorAsync } from './raptor';
 import { emptyRoutingSnapshot } from './reliability';
 import { gtfsStore, type DayIndex, type LocalGtfsStore } from './store';
@@ -38,8 +39,8 @@ export const BIKE_PICKUP_OVERHEAD_SEC = 90;
 export const BIKE_DROPOFF_OVERHEAD_SEC = 60;
 /** Spokojny zapas na przesiadkę z roweru na komunikację (bez gonienia autobusu). */
 const BIKE_TO_TRANSIT_BUFFER_SEC = 180;
-/** Zapas po wyjściu z pojazdu przed dojściem do stacji rowerowej. */
-const TRANSIT_TO_BIKE_BUFFER_SEC = 60;
+/** Zapas po dojściu z pojazdu do stacji przed rozpoczęciem wypożyczania roweru. */
+const TRANSIT_TO_BIKE_BUFFER_SEC = 30;
 
 const WALK_DETOUR_FACTOR = 1.15;
 const DEFAULT_WALK_SPEED_MPS = 1.34;
@@ -469,11 +470,24 @@ export function selectDiverseHubCandidates(
     const rawStops = store.findNearestStops(st.lat, st.lon, MAX_STATION_TO_STOP_WALK_M, 5);
     const nearStops: Array<{ stopId: string; distanceM: number }> = [];
     let bestRouteCount = 0;
+    let hasTrain = false;
+    let hasSubway = false;
+    let hasTram = false;
     for (const ns of rawStops) {
       if (isFareBoundary(ns.stop.stop_name ?? '')) continue;
       nearStops.push({ stopId: ns.stop.stop_id, distanceM: ns.distanceM });
-      const routeCount = dayIndex?.stopRoutes.get(ns.stop.stop_id)?.size ?? 0;
-      if (routeCount > bestRouteCount) bestRouteCount = routeCount;
+      const routes = dayIndex?.stopRoutes.get(ns.stop.stop_id);
+      if (routes) {
+        if (routes.size > bestRouteCount) bestRouteCount = routes.size;
+        for (const rId of routes) {
+          const r = store.routes?.get(rId);
+          if (!r) continue;
+          const m = classifyTransitMode(r.route_type, r.route_short_name);
+          if (m === 'train') hasTrain = true;
+          else if (m === 'subway') hasSubway = true;
+          else if (m === 'tram') hasTram = true;
+        }
+      }
     }
     if (nearStops.length === 0) continue;
 
@@ -488,8 +502,9 @@ export function selectDiverseHubCandidates(
         : st.freeRacks <= 0
           ? 100
           : 0;
-    // Premiujemy węzły z większą liczbą linii (tramwaj, kolej, metro, częste autobusy).
-    const hubBonus = Math.min(bestRouteCount, 12) * 35;
+    // Premiujemy węzły kolejowe, metra, tramwajowe i wieloliniowe.
+    const modeBonus = (hasTrain ? 260 : 0) + (hasSubway ? 220 : 0) + (hasTram ? 80 : 0);
+    const hubBonus = Math.min(bestRouteCount, 12) * 35 + modeBonus;
     const score = detour * 0.9 - progress * 0.25 + minStopDist * 0.8 + availPen - hubBonus;
 
     byStation.set(st.id, {
@@ -811,14 +826,24 @@ export function findEgressPlanForConnection(
 function hasMeaningfulTransitPortion(conn: Connection): boolean {
   const transit = conn.legs.filter((l) => l.mode !== 'walk' && l.mode !== 'bike');
   if (transit.length === 0) return false;
-  if (transit.some((l) => l.mode === 'cable')) return true;
+  for (let i = 1; i < transit.length; i++) {
+    const prev = transit[i - 1];
+    const cur = transit[i];
+    if (prev.mode === cur.mode && prev.line && cur.line && prev.line === cur.line) {
+      return false;
+    }
+  }
+  if (transit.some((l) => l.mode === 'cable' || l.mode === 'train' || l.mode === 'subway')) {
+    return true;
+  }
   if (transit.length >= 2) return true;
   const leg = transit[0];
-  if (leg.stopsCount >= 2) return true;
   if (leg.fromLat != null && leg.fromLon != null && leg.toLat != null && leg.toLon != null) {
-    return distanceMeters(leg.fromLat, leg.fromLon, leg.toLat, leg.toLon) >= MIN_TRANSIT_LEG_STRAIGHT_M;
+    if (distanceMeters(leg.fromLat, leg.fromLon, leg.toLat, leg.toLon) < MIN_TRANSIT_LEG_STRAIGHT_M) {
+      return false;
+    }
   }
-  return false;
+  return leg.stopsCount >= 2;
 }
 
 export function attachFirstMileBikeLegs(
@@ -934,9 +959,10 @@ export function attachLastMileBikeLegs(
     ? lastTransit.scheduledArrivalSec + (lastTransit.arrivalDelaySec ?? lastTransit.delaySec ?? 0)
     : (conn.arrivalSec ?? conn.departureSec + conn.durationMin * 60) - plan.totalSec;
 
-  const walkFromStopDepSec = alightSec + TRANSIT_TO_BIKE_BUFFER_SEC;
+  // Pasażer rusza ze słupka od razu po wysiadaniu; drobny bufor idzie na wypożyczenie na stacji.
+  const walkFromStopDepSec = alightSec;
   const walkFromStopArrSec = walkFromStopDepSec + plan.walkFromStopSec;
-  const bikeDepSec = walkFromStopArrSec;
+  const bikeDepSec = walkFromStopArrSec + TRANSIT_TO_BIKE_BUFFER_SEC;
   const bikeArrSec = bikeDepSec + plan.bikeSec;
   const endSec = bikeArrSec + plan.dropoff.walkSec;
   if (arrivalMode && endSec > rawTarget + 60) return null;
@@ -1009,10 +1035,17 @@ export function attachLastMileBikeLegs(
   return updated;
 }
 
+function sumWalkMeters(conn: Connection): number {
+  let sum = 0;
+  for (const l of conn.legs) {
+    if (l.mode === 'walk') sum += l.walkM ?? 0;
+  }
+  return sum;
+}
+
 /**
- * Zostawia sensowne warianty rower + komunikacja w trybie rowerowym (bez odrzucania
- * przesiadek tylko dlatego, że nie biją najszybszego tramwaju o 3 pełne minuty),
- * jednocześnie odcinając ewidentnie nieopłacalne objazdy.
+ * Zostawia sensowne warianty rower + komunikacja w trybie rowerowym,
+ * jednocześnie odcinając ewidentnie nieopłacalne przesiadki i objazdy.
  */
 export function isMultimodalWorthShowing(
   candidate: Connection,
@@ -1025,26 +1058,51 @@ export function isMultimodalWorthShowing(
 
   const candArr = candidate.arrivalSec ?? candidate.departureSec + candidate.durationMin * 60;
   const candDurSec = Math.max(60, candArr - candidate.departureSec);
+  const candWalkM = sumWalkMeters(candidate);
+  const candTransit = candidate.legs.filter((l) => l.mode !== 'walk' && l.mode !== 'bike');
+
   let bestTransitArr = Infinity;
   let bestTransitDep = -Infinity;
   let bestTransitDurSec = Infinity;
+  let bestTransitWalkM = Infinity;
   let minTransitTransfers = Infinity;
 
   for (const t of realTransit) {
     const arr = t.arrivalSec ?? t.departureSec + t.durationMin * 60;
     const dur = Math.max(60, arr - t.departureSec);
-    if (arr < bestTransitArr) bestTransitArr = arr;
+    const wM = sumWalkMeters(t);
+    if (arr < bestTransitArr) {
+      bestTransitArr = arr;
+      bestTransitWalkM = wM;
+    }
     if (t.departureSec > bestTransitDep) bestTransitDep = t.departureSec;
     if (dur < bestTransitDurSec) bestTransitDurSec = dur;
     if (t.transfers < minTransitTransfers) minTransitTransfers = t.transfers;
   }
 
-  const pureTransitLegs = candidate.legs.filter((l) => l.mode !== 'walk' && l.mode !== 'bike').length;
-  const pureTransitTransfers = Math.max(0, pureTransitLegs - 1);
+  const pureTransitTransfers = Math.max(0, candTransit.length - 1);
   const reducesTransitTransfers = pureTransitTransfers < minTransitTransfers;
+
+  // Jeśli ta sama linia jedzie bezpośrednio bez roweru, przesiadka na rower ma sens
+  // tylko bez istotnej straty czasu (<= 3 min) albo przy wyraźnym skróceniu marszu (>= 200 m).
+  if (candTransit.length === 1 && candTransit[0].line) {
+    const line = candTransit[0].line;
+    const mode = candTransit[0].mode;
+    for (const t of realTransit) {
+      if (t.transfers !== 0) continue;
+      const tLeg = t.legs.find((l) => l.mode !== 'walk' && l.mode !== 'bike');
+      if (!tLeg || tLeg.line !== line || tLeg.mode !== mode) continue;
+      const tArr = t.arrivalSec ?? t.departureSec + t.durationMin * 60;
+      const tWalkM = sumWalkMeters(t);
+      const savesWalk = candWalkM + 200 <= tWalkM;
+      const slower = arrivalMode ? candidate.departureSec < t.departureSec - 180 : candArr > tArr + 180;
+      if (slower && !savesWalk) return false;
+    }
+  }
+
   const maxLagSec = Math.min(
-    900,
-    Math.max(reducesTransitTransfers ? 480 : 360, Math.round(bestTransitDurSec * 0.45)),
+    600,
+    Math.max(reducesTransitTransfers ? 360 : 240, Math.round(bestTransitDurSec * 0.30)),
   );
 
   if (arrivalMode) {
@@ -1053,16 +1111,41 @@ export function isMultimodalWorthShowing(
     return false;
   }
 
+  // Odrzuć wariant jednocześnie wolniejszy (> 3 min) i z dłuższym marszem niż zwykła KM.
+  const slowerThanBest = arrivalMode
+    ? candidate.departureSec < bestTransitDep - 180
+    : candArr > bestTransitArr + 180;
+  if (slowerThanBest && !reducesTransitTransfers && candWalkM > bestTransitWalkM + 120) {
+    return false;
+  }
+
   if (directBike) {
-    const directDurSec = Math.max(
-      60,
-      (directBike.arrivalSec ?? directBike.departureSec + directBike.durationMin * 60) - directBike.departureSec,
-    );
-    const muchSlowerThanDirectBike = candDurSec > directDurSec + 420;
+    const directArr = directBike.arrivalSec ?? directBike.departureSec + directBike.durationMin * 60;
+    const directDurSec = Math.max(60, directArr - directBike.departureSec);
+    // Przy krótkiej części tranzytowej (< 900 m) i dostępnym bezpośrednim rowerze przesiadka nie ma sensu.
+    if (candTransit.length === 1) {
+      const leg = candTransit[0];
+      if (
+        leg.mode !== 'train' &&
+        leg.mode !== 'subway' &&
+        leg.mode !== 'cable' &&
+        leg.fromLat != null &&
+        leg.fromLon != null &&
+        leg.toLat != null &&
+        leg.toLon != null &&
+        distanceMeters(leg.fromLat, leg.fromLon, leg.toLat, leg.toLon) < 900
+      ) {
+        return false;
+      }
+    }
     const beatsTransitSoon = arrivalMode
-      ? candidate.departureSec >= bestTransitDep - 180
-      : candArr <= bestTransitArr + 180;
-    if (muchSlowerThanDirectBike && !beatsTransitSoon) return false;
+      ? candidate.departureSec >= bestTransitDep - 120
+      : candArr <= bestTransitArr + 120;
+    const muchSlowerThanDirectBike =
+      candDurSec > directDurSec + 180 || (!arrivalMode && candArr > directArr + 240);
+    if (muchSlowerThanDirectBike && (!beatsTransitSoon || candDurSec > directDurSec + 240)) {
+      return false;
+    }
   }
 
   return true;
@@ -1207,11 +1290,30 @@ export async function planBikeConnections(
           store,
         );
 
-        const firstMileCandidates: Connection[] = [];
-        const lastMileCandidates: Connection[] = [];
+        const commonRaptorOpts = {
+          maxTransfers: Math.min(maxTransfers - 1, 1),
+          minTransferSec,
+          trainsEnabled,
+          cableEnabled,
+          trainMinTransferSec,
+          dayIndex: slices.searchIndex,
+          tripDelays: snapshot.delays,
+          transferBuffers: snapshot.transferBuffers,
+          nowSec: currentSec,
+          allowedModes: modes,
+          patternTimeOffsets: slices.patternOffsets,
+          windowSec: 2700,
+          walkSpeedMps,
+          maxTransferWalkM: maxWalkM,
+          cost: bikeRaptorCost,
+          latestArrivalSec: arrivalMode ? slices.departureSec : undefined,
+          arriveBy: arrivalMode,
+        };
+        const raptorRefSec = arrivalMode ? slices.departureSec : slices.searchStartSec;
 
-        // 2a. First-mile: rowerem na przystanek -> komunikacja do celu.
-        if (normalDestinations.length > 0) {
+        // First-mile i last-mile są niezależne: odpalamy je równolegle na tym samym wycinku.
+        const firstMileTask = (async (): Promise<Connection[]> => {
+          if (normalDestinations.length === 0 || signal?.aborted) return [];
           const { raptorOrigins, plans, hubs } = buildFirstMileBikeOrigins(
             options,
             fetched.stations,
@@ -1221,55 +1323,38 @@ export async function planBikeConnections(
             store,
             slices.searchIndex,
           );
-          if (raptorOrigins.length > 0) {
-            const raw = await runRaptorAsync(
-              store,
-              raptorOrigins,
-              normalDestinations,
-              arrivalMode ? slices.departureSec : slices.searchStartSec,
-              {
-                maxTransfers: Math.min(maxTransfers - 1, 1),
-                minTransferSec,
-                trainsEnabled,
-                cableEnabled,
-                trainMinTransferSec,
-                dayIndex: slices.searchIndex,
-                tripDelays: snapshot.delays,
-                transferBuffers: snapshot.transferBuffers,
-                nowSec: currentSec,
-                allowedModes: modes,
-                patternTimeOffsets: slices.patternOffsets,
-                windowSec: 2700,
-                walkSpeedMps,
-                maxTransferWalkM: maxWalkM,
-                cost: bikeRaptorCost,
-                latestArrivalSec: arrivalMode ? slices.departureSec : undefined,
-                arriveBy: arrivalMode,
-              },
-            );
-            const mapped = mapJourneysToConnections(
-              raw.slice(0, MAX_RAPTOR_CANDIDATES),
-              options,
-              mapCtx,
-              store,
-              true,
-            );
-            for (const c of mapped) {
-              if (!hasMeaningfulTransitPortion(c)) continue;
-              const firstTransit = c.legs.find((l) => l.mode !== 'walk');
-              if (!firstTransit) continue;
-              const plan = findAccessPlanForConnection(c, firstTransit, plans, hubs, walkSpeedMps, maxWalkM);
-              if (!plan) continue;
-              const attached = attachFirstMileBikeLegs(c, options, plan, currentSec, rawTarget, arrivalMode);
-              if (attached && isMultimodalWorthShowing(attached, transitBaseline, arrivalMode, directBike)) {
-                firstMileCandidates.push(attached);
-              }
+          if (raptorOrigins.length === 0) return [];
+          const raw = await runRaptorAsync(
+            store,
+            raptorOrigins,
+            normalDestinations,
+            raptorRefSec,
+            commonRaptorOpts,
+          );
+          const mapped = mapJourneysToConnections(
+            raw.slice(0, MAX_RAPTOR_CANDIDATES),
+            options,
+            mapCtx,
+            store,
+            true,
+          );
+          const out: Connection[] = [];
+          for (const c of mapped) {
+            if (!hasMeaningfulTransitPortion(c)) continue;
+            const firstTransit = c.legs.find((l) => l.mode !== 'walk');
+            if (!firstTransit) continue;
+            const plan = findAccessPlanForConnection(c, firstTransit, plans, hubs, walkSpeedMps, maxWalkM);
+            if (!plan) continue;
+            const attached = attachFirstMileBikeLegs(c, options, plan, currentSec, rawTarget, arrivalMode);
+            if (attached && isMultimodalWorthShowing(attached, transitBaseline, arrivalMode, directBike)) {
+              out.push(attached);
             }
           }
-        }
+          return out;
+        })();
 
-        // 2b. Last-mile: komunikacja -> przesiadka na rower do celu.
-        if (normalOrigins.length > 0 && !signal?.aborted) {
+        const lastMileTask = (async (): Promise<Connection[]> => {
+          if (normalOrigins.length === 0 || signal?.aborted) return [];
           const { raptorDestinations, plans, hubs } = buildLastMileBikeDestinations(
             options,
             fetched.stations,
@@ -1279,52 +1364,40 @@ export async function planBikeConnections(
             store,
             slices.searchIndex,
           );
-          if (raptorDestinations.length > 0) {
-            const raw = await runRaptorAsync(
-              store,
-              normalOrigins,
-              raptorDestinations,
-              arrivalMode ? slices.departureSec : slices.searchStartSec,
-              {
-                maxTransfers: Math.min(maxTransfers - 1, 1),
-                minTransferSec,
-                trainsEnabled,
-                cableEnabled,
-                trainMinTransferSec,
-                dayIndex: slices.searchIndex,
-                tripDelays: snapshot.delays,
-                transferBuffers: snapshot.transferBuffers,
-                nowSec: currentSec,
-                allowedModes: modes,
-                patternTimeOffsets: slices.patternOffsets,
-                windowSec: 2700,
-                walkSpeedMps,
-                maxTransferWalkM: maxWalkM,
-                cost: bikeRaptorCost,
-                latestArrivalSec: arrivalMode ? slices.departureSec : undefined,
-                arriveBy: arrivalMode,
-              },
-            );
-            const mapped = mapJourneysToConnections(
-              raw.slice(0, MAX_RAPTOR_CANDIDATES),
-              options,
-              mapCtx,
-              store,
-              true,
-            );
-            for (const c of mapped) {
-              if (!hasMeaningfulTransitPortion(c)) continue;
-              const lastTransit = [...c.legs].reverse().find((l) => l.mode !== 'walk');
-              if (!lastTransit) continue;
-              const plan = findEgressPlanForConnection(lastTransit, plans, hubs, walkSpeedMps, maxWalkM);
-              if (!plan) continue;
-              const attached = attachLastMileBikeLegs(c, options, plan, rawTarget, arrivalMode);
-              if (attached && isMultimodalWorthShowing(attached, transitBaseline, arrivalMode, directBike)) {
-                lastMileCandidates.push(attached);
-              }
+          if (raptorDestinations.length === 0) return [];
+          const raw = await runRaptorAsync(
+            store,
+            normalOrigins,
+            raptorDestinations,
+            raptorRefSec,
+            commonRaptorOpts,
+          );
+          const mapped = mapJourneysToConnections(
+            raw.slice(0, MAX_RAPTOR_CANDIDATES),
+            options,
+            mapCtx,
+            store,
+            true,
+          );
+          const out: Connection[] = [];
+          for (const c of mapped) {
+            if (!hasMeaningfulTransitPortion(c)) continue;
+            const lastTransit = [...c.legs].reverse().find((l) => l.mode !== 'walk');
+            if (!lastTransit) continue;
+            const plan = findEgressPlanForConnection(lastTransit, plans, hubs, walkSpeedMps, maxWalkM);
+            if (!plan) continue;
+            const attached = attachLastMileBikeLegs(c, options, plan, rawTarget, arrivalMode);
+            if (attached && isMultimodalWorthShowing(attached, transitBaseline, arrivalMode, directBike)) {
+              out.push(attached);
             }
           }
-        }
+          return out;
+        })();
+
+        const [firstMileCandidates, lastMileCandidates] = await Promise.all([
+          firstMileTask,
+          lastMileTask,
+        ]);
 
         results.push(...selectDiverseMultimodal(firstMileCandidates, arrivalMode));
         results.push(...selectDiverseMultimodal(lastMileCandidates, arrivalMode));

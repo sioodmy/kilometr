@@ -1,5 +1,17 @@
 import { DayIndex, gtfsStore, polskaStore, LocalGtfsStore } from './store';
-import { classifyTransitMode, DEFAULT_COST, isPointlessShortRide, journeyCost, mergeDayIndexes, runRaptorAsync, selectJourneys, warmupRaptorNet, type CostParams } from './raptor';
+import {
+  classifyTransitMode,
+  DEFAULT_COST,
+  isPointlessShortRide,
+  journeyCost,
+  mergeDayIndexes,
+  runRaptorAsync,
+  selectJourneys,
+  transferComfortPenaltySec,
+  walkPenaltySec,
+  warmupRaptorNet,
+  type CostParams,
+} from './raptor';
 import { AllowedTransferModes, Connection, JourneySegment, Leg, LegMode, LegStop, RawJourney, TransitModePreference } from './types';
 import type { BoardedTripOrigin, DelayConfidence } from '../../types/models';
 import { distanceMeters, secondsToTimeString, shiftWarsawDate, warsawNow } from '../../gtfs/geo';
@@ -428,7 +440,7 @@ export interface MapCtx {
   serviceDate?: string;
 }
 
-/** Stosuje wagi RAPTOR-a także na liście: czas, marsz i przesiadki.
+/** Stosuje pełne wagi kosztu (czas, progresywny marsz, komfort przesiadek) także na liście wyników.
  * Dla przyjazdu premiuje późniejsze wyjście przed terminem. */
 export function sortConnectionsByCost(
   connections: Connection[],
@@ -436,15 +448,94 @@ export function sortConnectionsByCost(
   arriveBySec?: number,
   cost: CostParams = DEFAULT_COST,
 ): Connection[] {
-  const extraWalk = Math.max(0, cost.walkReluctance - 1);
+  const speed = Math.max(0.8, walkSpeedMps);
   const costOf = (c: Connection) => {
-    let walkM = 0;
-    for (const l of c.legs) if (l.mode === 'walk') walkM += l.walkM ?? 0;
+    const arrSec = c.arrivalSec ?? c.departureSec + c.durationMin * 60;
+    const base = arriveBySec !== undefined ? arriveBySec - c.departureSec : arrSec;
+    let walkPen = 0;
+    let comfortPen = 0;
+    let sameLinePen = 0;
+    let microLegPen = 0;
+    let uncertainty = 0;
+
+    let transitTotal = 0;
+    for (let i = 0; i < c.legs.length; i++) {
+      const m = c.legs[i].mode;
+      if (m !== 'walk' && m !== 'bike') transitTotal++;
+    }
+    let transitSeen = 0;
+    let prevTransit: Leg | null = null;
+    let transferWalkSec = 0;
+
+    for (let i = 0; i < c.legs.length; i++) {
+      const leg = c.legs[i];
+      if (leg.delayConfidence === 'estimated' || leg.delayConfidence === 'untracked') {
+        uncertainty += 120;
+      }
+      if (leg.mode === 'walk') {
+        const wSec =
+          leg.walkM != null && leg.walkM > 0
+            ? (leg.walkM * WALK_DETOUR_FACTOR) / speed
+            : Math.max(0, (leg.scheduledArrivalSec ?? 0) - (leg.scheduledDepartureSec ?? 0));
+        const isTransferWalk = prevTransit !== null && transitSeen < transitTotal;
+        if (isTransferWalk) {
+          transferWalkSec += wSec;
+        } else {
+          walkPen += walkPenaltySec(wSec, cost.walkReluctance, false);
+        }
+        continue;
+      }
+      if (leg.mode === 'bike') {
+        prevTransit = null;
+        transferWalkSec = 0;
+        continue;
+      }
+      transitSeen++;
+      if (prevTransit !== null) {
+        walkPen += walkPenaltySec(transferWalkSec, cost.walkReluctance, true);
+        const prevArr =
+          prevTransit.scheduledArrivalSec != null
+            ? prevTransit.scheduledArrivalSec + (prevTransit.arrivalDelaySec ?? prevTransit.delaySec ?? 0)
+            : null;
+        const nextDep =
+          leg.scheduledDepartureSec != null
+            ? leg.scheduledDepartureSec + (leg.delaySec ?? 0)
+            : null;
+        const slack = prevArr != null && nextDep != null ? nextDep - prevArr - transferWalkSec : 180;
+        comfortPen += transferComfortPenaltySec(slack, transferWalkSec, prevTransit.mode, leg.mode);
+        if (
+          prevTransit.mode === leg.mode &&
+          prevTransit.line &&
+          leg.line &&
+          prevTransit.line === leg.line
+        ) {
+          sameLinePen += 540;
+        }
+        if (
+          transitSeen === transitTotal &&
+          leg.stopsCount <= 1 &&
+          leg.mode !== 'train' &&
+          leg.mode !== 'subway' &&
+          leg.mode !== 'cable' &&
+          (transferWalkSec >= 60 || slack >= 180)
+        ) {
+          microLegPen += 240;
+        }
+      }
+      prevTransit = leg;
+      transferWalkSec = 0;
+    }
+
+    const travelDur = Math.max(0, arrSec - c.departureSec);
     return (
-      (arriveBySec !== undefined ? arriveBySec - c.departureSec : (c.arrivalSec ?? c.departureSec + c.durationMin * 60)) +
-      (extraWalk * walkM * WALK_DETOUR_FACTOR) / walkSpeedMps +
+      base +
+      walkPen +
       c.transfers * cost.transferPenaltySec +
-      c.legs.reduce((sum, leg) => sum + (leg.delayConfidence === 'estimated' || leg.delayConfidence === 'untracked' ? 120 : 0), 0)
+      comfortPen +
+      sameLinePen +
+      microLegPen +
+      0.1 * travelDur +
+      uncertainty
     );
   };
   const costs = new Map(connections.map((c) => [c, costOf(c)]));
@@ -1585,27 +1676,31 @@ export async function planConnections(
   let tripDelays = snapshot.delays;
   let uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map(id => [id, 120]));
   const rawJourneys: RawJourney[] = [];
-  // Bez callbacka postępu łączymy cały horyzont w jeden przebieg Range RAPTOR,
-  // zachowując monotoniczne przycinanie etykiet i jednorazową budowę DelayOverlay.
-  // Z onProgress lub ciepłym wycinkiem 1h dzielimy na 0..15 min, 15..60 min i resztę.
+  // Dzielimy długie horyzonty na okna godzinne, żeby bezstratny early-exit po
+  // pierwszym oknie pomijał 2..3 h rozkładu w 90%+ dziennych zapytań.
   const timeWindows: [number, number][] = arrivalMode
     ? [[0, 3600]]
     : (() => {
-        if (!options.onProgress && loadedHorizonSec >= horizonSec) {
-          return [[0, Math.max(0, horizonSec)]];
+        const total = Math.max(0, horizonSec);
+        if (total <= 3600) {
+          if (options.onProgress && total > 900) {
+            return [
+              [0, 900],
+              [900, total - 900],
+            ];
+          }
+          return [[0, total]];
         }
         const windows: [number, number][] = [];
         if (options.onProgress) {
-          const first = Math.min(900, Math.max(0, horizonSec));
-          windows.push([0, first]);
-          if (horizonSec > 900) {
-            windows.push([900, Math.min(2700, horizonSec - 900)]);
-          }
+          windows.push([0, 900], [900, 2700]);
         } else {
-          windows.push([0, Math.min(3600, Math.max(0, horizonSec))]);
+          windows.push([0, 3600]);
         }
-        if (horizonSec > 3600) {
-          windows.push([3600, horizonSec - 3600]);
+        if (total > 7200) {
+          windows.push([3600, 3600], [7200, total - 7200]);
+        } else {
+          windows.push([3600, total - 3600]);
         }
         return windows;
       })();
