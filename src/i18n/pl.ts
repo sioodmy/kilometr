@@ -1402,7 +1402,6 @@ export const pl = {
     storageFailBody: 'Sprawdź wolne miejsce w pamięci telefonu i spróbuj ponownie.',
   },
   home: {
-    showPlannerA11y: 'Pokaż planer',
     downloadProgress: (percent: number) => `${percent}%`,
     timetableDownloading: 'Pobieranie rozkładu…',
     searchToA11y: (title: string) => `Wyszukaj połączenia do: ${title}`,
@@ -2147,10 +2146,6 @@ export const pl = {
     },
   },
   routes: {
-    expandResultsA11y: 'Pokaż więcej połączeń',
-    expandMapA11y: 'Pokaż większą mapę',
-    previousConnectionA11y: 'Poprzednie połączenie',
-    nextConnectionA11y: 'Następne połączenie',
     gpsAddress: 'Użyj aktualnej pozycji',
     destFallback: 'Cel',
     loadingConnections: 'Szukam połączeń…',

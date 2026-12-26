@@ -124,7 +124,7 @@ export type MapOutMessage =
 
 /** Komunikat aplikacja -> mapa (RouteMap -> WebView). */
 export type MapInMessage =
-  | { t: 'route'; route: MapRoute; fit?: boolean; animate?: boolean; pad?: [number, number, number, number] }
+  | { t: 'route'; route: MapRoute; fit?: boolean; pad?: [number, number, number, number] }
   | {
       t: 'geometry';
       legId: string;

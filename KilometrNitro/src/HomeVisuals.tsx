@@ -191,8 +191,8 @@ export function HomeTrackedTrip({ trip, progress, onOpen, onProtection }: {
   );
 }
 
-export function HomePlanner({ compact = false, origin, originRequestStop, customOrigin, needsOrigin, onSearch, onOrigin, onReset, sharedHeaderId }: {
-  compact?: boolean; origin: string; originRequestStop?: boolean; customOrigin: boolean; needsOrigin: boolean;
+export function HomePlanner({ origin, originRequestStop, customOrigin, needsOrigin, onSearch, onOrigin, onReset, sharedHeaderId }: {
+  origin: string; originRequestStop?: boolean; customOrigin: boolean; needsOrigin: boolean;
   onSearch: () => void; onOrigin: () => void; onReset: () => void;
   sharedHeaderId: string;
 }) {
@@ -200,13 +200,12 @@ export function HomePlanner({ compact = false, origin, originRequestStop, custom
   const stop = describeRequestStop(origin, originRequestStop);
   const title = formatStopTitle(stop.name);
   const originLabel = needsOrigin ? s.home.pickStart : s.home.startFrom(title);
-  const layout = compact ? { height: PLANNER_DESTINATION_HEIGHT, flexShrink: 0 } : plannerCardLayout;
   return (
     <View>
-      <SharedElement id={sharedHeaderId} layout={layout}>
-        <View layout={{ ...layout, padding: compact ? 0 : PLANNER_CARD_PADDING, gap: PLANNER_FIELD_GAP }}
+      <SharedElement id={sharedHeaderId} layout={plannerCardLayout}>
+        <View layout={{ ...plannerCardLayout, padding: PLANNER_CARD_PADDING, gap: PLANNER_FIELD_GAP }}
           style={{ ...plannerCardShape, background: scheme.surfaceContainer }}>
-          {!compact && <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center' }}>
             <Pressable label={[needsOrigin ? s.home.pickStart : customOrigin
               ? s.home.startCustomA11y(title) : s.home.startGpsA11y(title), stop.onRequest && s.suggestion.requestStop].filter(Boolean).join(' ')} onPress={onOrigin}
               layout={{ flex: 1, minWidth: 0, height: PLANNER_ORIGIN_HEIGHT, flexDirection: 'row', alignItems: 'center',
@@ -231,17 +230,17 @@ export function HomePlanner({ compact = false, origin, originRequestStop, custom
                 </View>
               </Pressable>
             )}
-          </View>}
+          </View>
           <Pressable label={s.home.searchA11y} onPress={onSearch} haptic="light"
             layout={{ height: PLANNER_DESTINATION_HEIGHT, flexDirection: 'row', alignItems: 'center', gap: 12,
               paddingLeft: 15, paddingRight: 12, paddingVertical: 10 }}
-            style={{ background: scheme.primary, cornerRadius: 21, cornerCurve: 'continuous' }}>
-            <Icon name="search" size={22} color={scheme.onPrimary} />
+            style={{ background: scheme.primaryContainer, cornerRadius: 21, cornerCurve: 'continuous' }}>
+            <Icon name="search" size={22} color={scheme.onPrimaryContainer} />
             <Text fontSize={20} fontWeight="bold" numberOfLines={1} layout={{ flex: 1, minWidth: 0 }}
-              color={scheme.onPrimary}>{s.home.searchLabel}</Text>
+              color={scheme.onPrimaryContainer}>{s.home.searchLabel}</Text>
             <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-              style={{ background: scheme.onPrimary, cornerRadius: shape.full }}>
-              <Icon name="arrow-forward" size={20} color={scheme.primary} />
+              style={{ background: scheme.primary, cornerRadius: shape.full }}>
+              <Icon name="arrow-forward" size={20} color={scheme.onPrimary} />
             </View>
           </Pressable>
         </View>

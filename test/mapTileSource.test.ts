@@ -102,51 +102,6 @@ test('buildLiveVehiclesMapDocument pomija ciężkie elementy przed pierwszym mal
   }
 });
 
-test('panel domowy dopasowuje kadr mapy live i wstrzymuje animację po zasłonięciu', () => {
-  const html = buildLiveVehiclesMapDocument({
-    center: null, vehicles: [], stops: [], selectedId: null, selectedStopId: null, userPos: null,
-  });
-  const camera: { duration: number; padding: { bottom: number } }[] = [];
-  let send: ((event: { data: unknown }) => void) | undefined;
-  let nextFrame = 0;
-  const canceled: number[] = [];
-  const container = { clientHeight: 640, querySelector: () => null };
-  class MapStub {
-    keyboard = { disable() {} };
-    addControl() {}
-    getBearing() { return 0; }
-    getContainer() { return container; }
-    on() {}
-    easeTo(options: (typeof camera)[number]) { camera.push(options); }
-  }
-  const sandbox = {
-    document: {
-      body: { appendChild() {} },
-      createElement: () => ({ setAttribute() {}, firstChild: { style: {} }, getContext: () => ({}) }),
-    },
-    maplibregl: { Map: MapStub, AttributionControl: class {} },
-    window: {
-      addEventListener(type: string, handler: typeof send) { if (type === 'message') send = handler; },
-    },
-    requestAnimationFrame: () => ++nextFrame,
-    cancelAnimationFrame: (frame: number) => canceled.push(frame),
-  };
-  for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
-    new Script(script).runInNewContext(sandbox);
-  }
-  assert.ok(send);
-  send({ data: { t: 'pad', bottom: 320 } });
-  assert.equal(camera.length, 0);
-  send({ data: { t: 'pad', bottom: 700, adjustCamera: true, animate: false } });
-  assert.equal(camera[0].padding.bottom, 639);
-  assert.equal(camera[0].duration, 0);
-  send({ data: { t: 'active', active: true } });
-  send({ data: { t: 'active', active: false } });
-  assert.deepEqual(canceled, [1]);
-  send({ data: { t: 'active', active: true } });
-  assert.equal(nextFrame, 2);
-});
-
 test('liveTracker publishUnmatchedPreview natychmiast udostępnia pojazdy bez zanieczyszczania tripDelays', () => {
   liveTracker.reset();
   let notifications = 0;
