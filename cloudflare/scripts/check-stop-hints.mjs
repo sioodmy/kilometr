@@ -39,6 +39,30 @@ function normalizeName(value) {
     .replace(/^_+|_+$/g, '');
 }
 
+function parseCsvLine(line) {
+  const out = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur);
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
 async function fetchWroclawStops() {
   const res = await fetch('https://open-data.cui.wroclaw.pl/hdb/download/136/', {
     headers: { 'User-Agent': 'KilometrTimetableBot/1.0' },
@@ -54,11 +78,11 @@ async function fetchWroclawStops() {
     const stops = [];
 
     for (const line of lines) {
-      const parts = line.split(',');
+      const parts = parseCsvLine(line.replace(/\r$/, ''));
       if (parts.length < 5) continue;
       const stopId = parts[0].trim();
-      const stopCode = parts[1].replace(/\"/g, '').trim();
-      const stopName = parts[2].replace(/\"/g, '').trim();
+      const stopCode = parts[1].trim();
+      const stopName = parts[2].trim();
       const lat = parseFloat(parts[3]);
       const lon = parseFloat(parts[4]);
 
@@ -216,4 +240,7 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+main().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

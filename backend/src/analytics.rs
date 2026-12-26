@@ -238,22 +238,7 @@ impl AnalyticsEngine {
                 bucket.last_recorded_min.insert(dedup_key, current_min);
 
                 let (cell_lat, cell_lon) = cell_coords(v.lat, v.lon);
-                let raw_hub = v
-                    .current_stop
-                    .as_deref()
-                    .or(v.next_stop.as_deref())
-                    .or_else(|| v.upcoming_stops.first().map(|s| s.name.as_str()));
-                let (hub_key, hub_name) = match raw_hub {
-                    Some(name) => {
-                        let norm = normalize_hub_name(name);
-                        if norm.len() >= 2 {
-                            (Some(norm), Some(name.trim().to_string()))
-                        } else {
-                            (None, None)
-                        }
-                    }
-                    None => (None, None),
-                };
+                let (hub_key, hub_name) = hub_from_vehicle(v);
 
                 new_samples.push(WindowSample {
                     ts_sec: now_sec,
@@ -284,15 +269,15 @@ impl AnalyticsEngine {
                         VehicleMotionState {
                             anchor_lat: v.lat,
                             anchor_lon: v.lon,
-                            stationary_since_ms: v.timestamp_ms,
-                            last_seen_ms: v.timestamp_ms,
+                            stationary_since_ms: now_ms,
+                            last_seen_ms: now_ms,
                         },
                     );
                     let moved = distance_meters_approx(entry.anchor_lat, entry.anchor_lon, v.lat, v.lon);
                     if moved >= STATIONARY_RADIUS_M {
                         entry.anchor_lat = v.lat;
                         entry.anchor_lon = v.lon;
-                        entry.stationary_since_ms = v.timestamp_ms;
+                        entry.stationary_since_ms = now_ms;
                     }
                     entry.last_seen_ms = now_ms;
                 }
@@ -584,35 +569,27 @@ impl AnalyticsEngine {
                     *cell.lines.entry(v.line.to_ascii_uppercase()).or_insert(0) += 1;
                 }
 
-                let raw_hub = v
-                    .current_stop
-                    .as_deref()
-                    .or(v.next_stop.as_deref())
-                    .or_else(|| v.upcoming_stops.first().map(|s| s.name.as_str()));
-                if let Some(hname) = raw_hub {
-                    let hkey = normalize_hub_name(hname);
-                    if hkey.len() >= 2 {
-                        let vote = cell
-                            .hub_votes
-                            .entry(hkey.clone())
-                            .or_insert_with(|| (hname.trim().to_string(), 0));
-                        vote.1 += 1;
+                if let (Some(hkey), Some(hname)) = hub_from_vehicle(v) {
+                    let vote = cell
+                        .hub_votes
+                        .entry(hkey.clone())
+                        .or_insert_with(|| (hname.clone(), 0));
+                    vote.1 += 1;
 
-                        let hub = hubs.entry(hkey).or_insert_with(|| HubAcc {
-                            name: hname.trim().to_string(),
-                            sum_lat: 0.0,
-                            sum_lon: 0.0,
-                            delays: Vec::new(),
-                            delayed_count: 0,
-                            lines: HashMap::new(),
-                        });
-                        hub.sum_lat += v.lat;
-                        hub.sum_lon += v.lon;
-                        hub.delays.push(pos_delay);
-                        if delay >= LATE_THRESHOLD_SEC {
-                            hub.delayed_count += 1;
-                            *hub.lines.entry(v.line.to_ascii_uppercase()).or_insert(0) += 1;
-                        }
+                    let hub = hubs.entry(hkey).or_insert_with(|| HubAcc {
+                        name: hname,
+                        sum_lat: 0.0,
+                        sum_lon: 0.0,
+                        delays: Vec::new(),
+                        delayed_count: 0,
+                        lines: HashMap::new(),
+                    });
+                    hub.sum_lat += v.lat;
+                    hub.sum_lon += v.lon;
+                    hub.delays.push(pos_delay);
+                    if delay >= LATE_THRESHOLD_SEC {
+                        hub.delayed_count += 1;
+                        *hub.lines.entry(v.line.to_ascii_uppercase()).or_insert(0) += 1;
                     }
                 }
             }
@@ -656,7 +633,7 @@ impl AnalyticsEngine {
             if n == 0 {
                 continue;
             }
-            let avg = (acc.delays.iter().map(|&d| d as f64).sum::<f64>() / n as f64).round() as i32;
+            let avg = rounded_mean(&acc.delays);
             acc.delays.sort_unstable();
             let max_d = *acc.delays.last().unwrap_or(&0);
             let p90 = percentile_sorted(&acc.delays, 0.90);
@@ -679,9 +656,7 @@ impl AnalyticsEngine {
                 continue;
             }
 
-            let mut top_lines: Vec<(String, u32)> = acc.lines.into_iter().collect();
-            top_lines.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            let top_lines: Vec<String> = top_lines.into_iter().take(5).map(|(l, _)| l).collect();
+            let top_lines = top_line_names(acc.lines, 5);
 
             let hub_name = acc
                 .hub_votes
@@ -726,7 +701,7 @@ impl AnalyticsEngine {
             if n == 0 {
                 continue;
             }
-            let avg = (acc.delays.iter().map(|&d| d as f64).sum::<f64>() / n as f64).round() as i32;
+            let avg = rounded_mean(&acc.delays);
             acc.delays.sort_unstable();
             let max_d = *acc.delays.last().unwrap_or(&0);
             let p90 = percentile_sorted(&acc.delays, 0.90);
@@ -742,8 +717,7 @@ impl AnalyticsEngine {
                 .map(|p| p.shrunk_delay_sec().round() as i32);
             let delta = typical.map(|t| avg - t);
 
-            let mut top_lines: Vec<(String, u32)> = acc.lines.into_iter().collect();
-            top_lines.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            let top_lines = top_line_names(acc.lines, 6);
 
             hub_list.push(HubDelaySummary {
                 id: format!("hub:{hkey}"),
@@ -756,7 +730,7 @@ impl AnalyticsEngine {
                 vehicle_count: n,
                 delayed_count: acc.delayed_count,
                 severity: severity.to_string(),
-                top_lines: top_lines.into_iter().take(6).map(|(l, _)| l).collect(),
+                top_lines,
                 typical_delay_sec: typical,
                 delta_vs_typical_sec: delta,
             });
@@ -770,12 +744,7 @@ impl AnalyticsEngine {
         hub_list.truncate(24);
 
         all_delays.sort_unstable();
-        let city_avg = if all_delays.is_empty() {
-            0
-        } else {
-            (all_delays.iter().map(|&d| d as f64).sum::<f64>() / all_delays.len() as f64).round()
-                as i32
-        };
+        let city_avg = rounded_mean(&all_delays);
         let city_p90 = percentile_sorted(&all_delays, 0.90);
         let hottest_hub = hub_list.first().map(|h| h.name.clone());
 
@@ -834,14 +803,12 @@ impl AnalyticsEngine {
                     active_vehicles: 0,
                 });
                 entry.active_vehicles += 1;
-                if let Some(d) = v.delay_sec {
-                    entry.current.push(d.max(0));
-                }
             }
         }
 
         if let Some(win) = self.windows.get(city) {
-            for s in win.iter() {
+            // Od najnowszych probek, zeby limit 40 obcinal stare, a nie najswiezsze.
+            for s in win.iter().rev() {
                 if let Some(f) = filter_lines {
                     if !f.contains(&s.line) {
                         continue;
@@ -889,7 +856,7 @@ impl AnalyticsEngine {
             acc.current.sort_unstable();
             let curr_n = acc.current.len();
             let avg = if curr_n > 0 {
-                (acc.current.iter().map(|&d| d as f64).sum::<f64>() / curr_n as f64).round() as i32
+                rounded_mean(&acc.current)
             } else {
                 typical.unwrap_or(0)
             };
@@ -1044,11 +1011,7 @@ impl AnalyticsEngine {
             };
         }
         let heatmap = self.query_heatmap(&req.city, None, now_ms);
-        let hubs_by_key: HashMap<String, &HubDelaySummary> = heatmap
-            .hubs
-            .iter()
-            .map(|h| (h.id.trim_start_matches("hub:").to_string(), h))
-            .collect();
+        let hubs_by_key = index_hubs_by_key(&heatmap.hubs);
 
         let mut results = Vec::with_capacity(req.legs.len());
         for leg in &req.legs {
@@ -1113,6 +1076,11 @@ impl AnalyticsEngine {
             .as_deref()
             .map(|l| l.trim().to_ascii_uppercase())
             .filter(|l| !l.is_empty());
+        let train_number = leg
+            .train_number
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty());
 
         // 2. Bezposrednie dopasowanie konkretnego pojazdu GPS (miejskie + kolej regionalna).
         let mut peer_delays: Vec<(i32, f64)> = Vec::new();
@@ -1136,10 +1104,12 @@ impl AnalyticsEngine {
                 }
                 let matches_line = v.line.to_ascii_uppercase() == *want_line
                     || (leg.mode == "train"
-                        && leg
-                            .train_number
-                            .as_deref()
-                            .map(|n| n.eq_ignore_ascii_case(v.brigade.as_deref().unwrap_or("")))
+                        && train_number
+                            .map(|n| {
+                                n.eq_ignore_ascii_case(
+                                    v.brigade.as_deref().map(str::trim).unwrap_or(""),
+                                )
+                            })
                             .unwrap_or(false));
                 if !matches_line {
                     continue;
@@ -1186,9 +1156,9 @@ impl AnalyticsEngine {
                 }
                 // Dodatkowe dopasowanie po numerze pociagu dla kolei regionalnej.
                 if leg.mode == "train" {
-                    if let (Some(tn), Some(br)) = (leg.train_number.as_deref(), v.brigade.as_deref())
-                    {
-                        if tn.eq_ignore_ascii_case(br) {
+                    if let (Some(tn), Some(br)) = (train_number, v.brigade.as_deref()) {
+                        let br = br.trim();
+                        if !br.is_empty() && tn.eq_ignore_ascii_case(br) {
                             score += 500;
                         }
                     }
@@ -1550,20 +1520,9 @@ impl AnalyticsEngine {
                     probe.bus_stalled += 1;
                 }
             }
-            let raw_hub = v
-                .current_stop
-                .as_deref()
-                .or(v.next_stop.as_deref())
-                .or_else(|| v.upcoming_stops.first().map(|s| s.name.as_str()));
-            if let Some(name) = raw_hub {
-                let hkey = normalize_hub_name(name);
-                if hkey.len() >= 2 {
-                    let e = probe
-                        .hub_votes
-                        .entry(hkey)
-                        .or_insert_with(|| (name.trim().to_string(), 0));
-                    e.1 += 1;
-                }
+            if let (Some(hkey), Some(hname)) = hub_from_vehicle(v) {
+                let e = probe.hub_votes.entry(hkey).or_insert_with(|| (hname, 0));
+                e.1 += 1;
             }
         }
 
@@ -1573,8 +1532,7 @@ impl AnalyticsEngine {
                 continue;
             }
             p.delays.sort_unstable();
-            let avg =
-                (p.delays.iter().map(|&d| d as f64).sum::<f64>() / p.count as f64).round() as i32;
+            let avg = rounded_mean(&p.delays);
             let max_d = *p.delays.last().unwrap_or(&0);
             let best_hub = p
                 .hub_votes
@@ -1641,9 +1599,7 @@ impl AnalyticsEngine {
             let id = format!("jam:{city}:{kind}:{clat}:{clon}");
             detected_ids.insert(id.clone());
 
-            let mut lines: Vec<(String, u32)> = p.lines.into_iter().collect();
-            lines.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            let line_list: Vec<String> = lines.into_iter().take(8).map(|(l, _)| l).collect();
+            let line_list = top_line_names(p.lines, 8);
 
             let location_name = best_hub
                 .map(|(_, name)| name)
@@ -1806,11 +1762,7 @@ impl AnalyticsEngine {
 
         // Sprawdzamy tez biezace dane live dla linii i wezlow na trasie.
         let heatmap = self.query_heatmap(&req.city, None, now_ms);
-        let hubs_by_key: HashMap<String, &HubDelaySummary> = heatmap
-            .hubs
-            .iter()
-            .map(|h| (h.id.trim_start_matches("hub:").to_string(), h))
-            .collect();
+        let hubs_by_key = index_hubs_by_key(&heatmap.hubs);
 
         let mut hotspot: Option<RouteHotspotInsight> = None;
         for leg in &transit_legs {
@@ -1856,7 +1808,7 @@ impl AnalyticsEngine {
             else {
                 continue;
             };
-            let margin = dep - arr;
+            let margin = wrapped_time_delta(dep, arr);
             if margin < 0 || margin > 1800 {
                 continue;
             }
@@ -2091,15 +2043,18 @@ fn empty_route_insights(
     }
 }
 
+fn day_type_from_weekday(weekday: Weekday) -> &'static str {
+    match weekday {
+        Weekday::Saturday => "saturday",
+        Weekday::Sunday => "sunday",
+        _ => "weekday",
+    }
+}
+
 fn day_type_for_date_or_now(date_opt: Option<&str>, now_ms: i64) -> String {
     if let Some(raw) = date_opt {
         if let Ok(date) = raw.trim().parse::<jiff::civil::Date>() {
-            return match date.weekday() {
-                Weekday::Saturday => "saturday",
-                Weekday::Sunday => "sunday",
-                _ => "weekday",
-            }
-            .to_string();
+            return day_type_from_weekday(date.weekday()).to_string();
         }
     }
     warsaw_time_bucket(now_ms).0
@@ -2123,11 +2078,7 @@ fn distance_meters_approx(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
 
 pub fn warsaw_time_bucket(now_ms: i64) -> (String, u8) {
     let dt = warsaw_datetime(now_ms);
-    let day_type = match dt.weekday() {
-        Weekday::Saturday => "saturday",
-        Weekday::Sunday => "sunday",
-        _ => "weekday",
-    };
+    let day_type = day_type_from_weekday(dt.weekday());
     (day_type.to_string(), dt.hour() as u8)
 }
 
@@ -2379,6 +2330,44 @@ fn lookup_hub_delay(
     max_found
 }
 
+fn hub_from_vehicle(v: &VehicleSnapshot) -> (Option<String>, Option<String>) {
+    let raw = v
+        .current_stop
+        .as_deref()
+        .or(v.next_stop.as_deref())
+        .or_else(|| v.upcoming_stops.first().map(|s| s.name.as_str()));
+    match raw {
+        Some(name) => {
+            let norm = normalize_hub_name(name);
+            if norm.len() >= 2 {
+                (Some(norm), Some(name.trim().to_string()))
+            } else {
+                (None, None)
+            }
+        }
+        None => (None, None),
+    }
+}
+
+fn rounded_mean(values: &[i32]) -> i32 {
+    if values.is_empty() {
+        return 0;
+    }
+    (values.iter().map(|&d| d as f64).sum::<f64>() / values.len() as f64).round() as i32
+}
+
+fn top_line_names(lines: HashMap<String, u32>, limit: usize) -> Vec<String> {
+    let mut lines: Vec<(String, u32)> = lines.into_iter().collect();
+    lines.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    lines.into_iter().take(limit).map(|(l, _)| l).collect()
+}
+
+fn index_hubs_by_key(hubs: &[HubDelaySummary]) -> HashMap<String, &HubDelaySummary> {
+    hubs.iter()
+        .map(|h| (h.id.trim_start_matches("hub:").to_string(), h))
+        .collect()
+}
+
 fn wrapped_time_diff(a: i32, b: i32) -> i32 {
     let a = a.rem_euclid(86_400);
     let b = b.rem_euclid(86_400);
@@ -2386,8 +2375,24 @@ fn wrapped_time_diff(a: i32, b: i32) -> i32 {
     direct.min(86_400 - direct)
 }
 
+fn wrapped_time_delta(a: i32, b: i32) -> i32 {
+    let delta = (a - b).rem_euclid(86_400);
+    if delta > 43_200 {
+        delta - 86_400
+    } else {
+        delta
+    }
+}
+
 fn parse_iso_sec_of_day(iso: &str) -> Option<i32> {
-    let time_part = iso.split('T').nth(1).unwrap_or(iso);
+    let trimmed = iso.trim();
+    if let Ok(ts) = trimmed.parse::<jiff::Timestamp>() {
+        let dt = ts
+            .in_tz("Europe/Warsaw")
+            .unwrap_or_else(|_| ts.to_zoned_datetime(jiff::tz::TimeZone::UTC));
+        return Some(dt.hour() as i32 * 3600 + dt.minute() as i32 * 60 + dt.second() as i32);
+    }
+    let time_part = trimmed.split('T').nth(1).unwrap_or(trimmed);
     let clean = time_part
         .split(['+', '-', 'Z'])
         .next()
@@ -2478,6 +2483,19 @@ mod tests {
         assert_eq!(canonical_plk_trip_id("pl:PLK_IC_123_LEG1"), "PLK_IC_123");
         assert_eq!(canonical_plk_trip_id("KD:T:2026:69558"), "PLK_KD_2026_69558");
         assert_eq!(canonical_plk_trip_id("KML:PLK_KML_99"), "PLK_KML_99");
+    }
+
+    #[test]
+    fn parse_iso_converts_timezone_to_warsaw_and_handles_midnight_margin() {
+        assert_eq!(parse_iso_sec_of_day("2026-01-15T11:00:00Z"), Some(12 * 3600));
+        assert_eq!(parse_iso_sec_of_day("2026-07-15T10:00:00Z"), Some(12 * 3600));
+        assert_eq!(
+            parse_iso_sec_of_day("2026-01-15T13:00:00+02:00"),
+            Some(12 * 3600)
+        );
+        assert_eq!(parse_iso_sec_of_day("12:34:56"), Some(12 * 3600 + 34 * 60 + 56));
+        assert_eq!(wrapped_time_delta(120, 23 * 3600 + 55 * 60), 420);
+        assert_eq!(wrapped_time_delta(13 * 3600 + 300, 13 * 3600 + 600), -300);
     }
 
     #[test]

@@ -1,6 +1,5 @@
-//! Silnik śledzenia pojazdów na żywo (`liveTracker`), dopasowania pociągów KD
-//! (`zbiorkom.ts`), dopasowania pojazdu do geometrii odcinka na mapie (`liveVehicle.ts`)
-//! oraz operacji geometrycznych na poliliniach (`routeGeometry.ts`).
+//! Silnik śledzenia pojazdów na żywo (`liveTracker`) oraz dopasowania pociągów KD
+//! (`zbiorkom.ts`).
 
 use std::collections::HashMap;
 use std::f64::consts::PI;
@@ -93,81 +92,6 @@ pub fn cumulative_distances(coords: &[(f64, f64)]) -> Vec<f64> {
             + distance_meters(coords[i - 1].0, coords[i - 1].1, coords[i].0, coords[i].1);
     }
     out
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct RoutePointProjection {
-    pub progress: f64,
-    pub distance_along_m: f64,
-    pub offset_m: f64,
-    pub lat: f64,
-    pub lon: f64,
-}
-
-pub fn project_route_point_with_cum(
-    coords: &[(f64, f64)],
-    cum: &[f64],
-    lat: f64,
-    lon: f64,
-) -> Option<RoutePointProjection> {
-    if coords.len() < 2 || cum.len() != coords.len() {
-        return None;
-    }
-    let total = *cum.last().unwrap_or(&0.0);
-    if total <= 0.0 {
-        return None;
-    }
-    let proj = project_point_to_polyline(lat, lon, coords);
-    let seg_len = cum[proj.segment_index + 1] - cum[proj.segment_index];
-    let distance_along_m = cum[proj.segment_index] + proj.segment_progress * seg_len;
-    let progress = (distance_along_m / total).clamp(0.0, 1.0);
-    Some(RoutePointProjection {
-        progress,
-        distance_along_m,
-        offset_m: proj.distance_meters,
-        lat: proj.closest_lat,
-        lon: proj.closest_lon,
-    })
-}
-
-pub fn interpolate_route_with_cum(
-    coords: &[(f64, f64)],
-    cum: &[f64],
-    progress: f64,
-) -> Option<(f64, f64)> {
-    if coords.is_empty() || cum.len() != coords.len() {
-        return None;
-    }
-    if coords.len() == 1 || progress <= 0.0 {
-        return Some(coords[0]);
-    }
-    if progress >= 1.0 {
-        return Some(*coords.last().unwrap());
-    }
-    let total = *cum.last().unwrap_or(&0.0);
-    if total <= 0.0 {
-        return Some(coords[0]);
-    }
-    let target = progress * total;
-    let mut lo = 0usize;
-    let mut hi = cum.len() - 1;
-    while lo + 1 < hi {
-        let mid = (lo + hi) >> 1;
-        if cum[mid] <= target {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    let span = cum[lo + 1] - cum[lo];
-    let t = if span > 0.0 {
-        (target - cum[lo]) / span
-    } else {
-        0.0
-    };
-    let (lat1, lon1) = coords[lo];
-    let (lat2, lon2) = coords[lo + 1];
-    Some((lat1 + (lat2 - lat1) * t, lon1 + (lon2 - lon1) * t))
 }
 
 // ============================================================================
@@ -384,10 +308,41 @@ impl LiveScheduleIndex {
                         if dist > 200.0 {
                             continue;
                         }
-                        let next = trip.fallback_stops[(i + 1).min(st_len - 1)];
-                        let score = row.score(motion, trip, delay, dist, (next.1, next.2), &trip.fallback_names[(i + 1).min(st_len - 1)], next.3);
+                        let next_fb_idx = (i + 1).min(st_len - 1);
+                        let (next_stop_idx, next_coords, next_name, next_dep) = if i == 0
+                            && pattern.valid_stop_indices.len() >= 2
+                            && pattern.coords.len() >= 2
+                            && pattern.stop_names.len() >= 2
+                            && trip.valid_dep.len() >= 2
+                            && trip.valid_arr.len() >= 2
+                            && stop_idx == pattern.valid_stop_indices[0]
+                        {
+                            // Gdy wzorzec ma polilinię, TS przycina fallback_stops do krańców,
+                            // więc fallback_stops[1] może być ostatnim przystankiem zamiast drugiego.
+                            let dep = if trip.valid_dep[1] != i32::MIN {
+                                trip.valid_dep[1]
+                            } else if trip.valid_arr[1] != i32::MIN {
+                                trip.valid_arr[1]
+                            } else {
+                                trip.fallback_stops[next_fb_idx].3
+                            };
+                            (
+                                pattern.valid_stop_indices[1],
+                                pattern.coords[1],
+                                pattern.stop_names[1].as_str(),
+                                dep,
+                            )
+                        } else {
+                            let next = trip.fallback_stops[next_fb_idx];
+                            (
+                                next.0,
+                                (next.1, next.2),
+                                trip.fallback_names[next_fb_idx].as_str(),
+                                next.3,
+                            )
+                        };
+                        let score = row.score(motion, trip, delay, dist, next_coords, next_name, next_dep);
                         if score.is_finite() && best.map_or(true, |b| score < b.4) {
-                            let next_stop_idx = trip.fallback_stops[(i + 1).min(st_len - 1)].0;
                             best = Some((trip.trip_idx, delay, stop_idx, next_stop_idx, score));
                         }
                     }
@@ -463,192 +418,7 @@ fn live_schedule() -> &'static RwLock<LiveScheduleIndex> {
     LIVE_SCHEDULE.get_or_init(|| RwLock::new(LiveScheduleIndex::default()))
 }
 
-// ============================================================================
-// Dopasowanie pojazdu do odcinka trasy na mapie (`liveVehicle.ts`: `matchVehicleToLeg`)
-// ============================================================================
-
-const LEG_MAX_CORRIDOR_M: f64 = 220.0;
-const LEG_MIN_PROGRESS: f64 = -0.02;
-const LEG_MAX_PROGRESS: f64 = 1.02;
-const LEG_MAX_EARLY_SEC: f64 = 240.0;
-const LEG_MAX_LATE_SEC: f64 = 1500.0;
-const TRIP_MATCH_BONUS: f64 = 0.45;
-const SWITCH_TOLERANCE: f64 = 2.0;
-const DAY_SEC: f64 = 86_400.0;
-
-pub struct LegCandidateVehicle {
-    pub orig_idx: u32,
-    pub vehicle_id: String,
-    pub lat: f64,
-    pub lon: f64,
-    pub matched_trip_id: String,
-}
-
-pub struct LegVehicleMatchOut {
-    pub orig_idx: u32,
-    pub progress: f64,
-    pub snapped_lat: f64,
-    pub snapped_lon: f64,
-    pub offset_m: f64,
-    pub score: f64,
-}
-
-fn build_leg_schedule(
-    coords: &[(f64, f64)],
-    cum: &[f64],
-    stops: &[(f64, f64)],
-    dep_sec: f64,
-    arr_sec: f64,
-) -> Vec<(f64, f64)> {
-    let mut duration = arr_sec - dep_sec;
-    if duration < 0.0 {
-        duration += DAY_SEC;
-    }
-    if stops.len() < 2 || duration <= 0.0 {
-        return Vec::new();
-    }
-    let mut pts: Vec<(f64, f64)> = Vec::with_capacity(stops.len());
-    let n_minus_1 = (stops.len() - 1) as f64;
-    for (i, &(s_lat, s_lon)) in stops.iter().enumerate() {
-        if !s_lat.is_finite() || !s_lon.is_finite() {
-            continue;
-        }
-        if let Some(proj) = project_route_point_with_cum(coords, cum, s_lat, s_lon) {
-            let frac = (i as f64) / n_minus_1;
-            pts.push((proj.progress, dep_sec + duration * frac));
-        }
-    }
-    pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    let mut monotonic: Vec<(f64, f64)> = Vec::with_capacity(pts.len());
-    for p in pts {
-        if monotonic
-            .last()
-            .map_or(true, |prev| p.0 > prev.0 + 0.001)
-        {
-            monotonic.push(p);
-        }
-    }
-    monotonic
-}
-
-fn expected_time_at(schedule: &[(f64, f64)], progress: f64, dep_sec: f64, arr_sec: f64) -> f64 {
-    if schedule.len() < 2 {
-        let mut duration = arr_sec - dep_sec;
-        if duration < 0.0 {
-            duration += DAY_SEC;
-        }
-        return dep_sec + progress.clamp(0.0, 1.0) * duration;
-    }
-    if progress <= schedule[0].0 {
-        return schedule[0].1;
-    }
-    let last = schedule[schedule.len() - 1];
-    if progress >= last.0 {
-        return last.1;
-    }
-    for i in 1..schedule.len() {
-        let prev = schedule[i - 1];
-        let cur = schedule[i];
-        if progress <= cur.0 {
-            let span = cur.0 - prev.0;
-            let t = if span > 0.0 {
-                (progress - prev.0) / span
-            } else {
-                0.0
-            };
-            return prev.1 + t * (cur.1 - prev.1);
-        }
-    }
-    last.1
-}
-
-pub fn match_vehicle_to_leg(
-    coords: &[(f64, f64)],
-    leg_stops: &[(f64, f64)],
-    dep_sec: f64,
-    arr_sec: f64,
-    leg_trip_id: &str,
-    now_sec: f64,
-    prefer_vehicle_id: &str,
-    candidates: &[LegCandidateVehicle],
-) -> Option<LegVehicleMatchOut> {
-    if coords.len() < 2 || candidates.is_empty() {
-        return None;
-    }
-    let cum = cumulative_distances(coords);
-    let schedule = build_leg_schedule(coords, &cum, leg_stops, dep_sec, arr_sec);
-
-    let mut valid: Vec<(usize, LegVehicleMatchOut)> = Vec::new();
-    for (ci, v) in candidates.iter().enumerate() {
-        let proj = match project_route_point_with_cum(coords, &cum, v.lat, v.lon) {
-            Some(p) => p,
-            None => continue,
-        };
-        if proj.offset_m > LEG_MAX_CORRIDOR_M {
-            continue;
-        }
-        if proj.progress < LEG_MIN_PROGRESS || proj.progress > LEG_MAX_PROGRESS {
-            continue;
-        }
-        let expected_sec = expected_time_at(&schedule, proj.progress, dep_sec, arr_sec);
-        let mut delay = now_sec - expected_sec;
-        if delay < -DAY_SEC * 0.5 {
-            delay += DAY_SEC;
-        }
-        if delay > DAY_SEC * 0.5 {
-            delay -= DAY_SEC;
-        }
-        if delay < -LEG_MAX_EARLY_SEC || delay > LEG_MAX_LATE_SEC {
-            continue;
-        }
-
-        let trip_match = !leg_trip_id.is_empty() && v.matched_trip_id == leg_trip_id;
-        let raw = delay.abs() / 60.0 + proj.offset_m / 200.0;
-        let score = if trip_match {
-            raw * TRIP_MATCH_BONUS
-        } else {
-            raw
-        };
-
-        valid.push((
-            ci,
-            LegVehicleMatchOut {
-                orig_idx: v.orig_idx,
-                progress: proj.progress,
-                snapped_lat: proj.lat,
-                snapped_lon: proj.lon,
-                offset_m: proj.offset_m,
-                score,
-            },
-        ));
-    }
-
-    if valid.is_empty() {
-        return None;
-    }
-
-    valid.sort_by(|a, b| {
-        a.1.score
-            .partial_cmp(&b.1.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-
-    if !prefer_vehicle_id.is_empty() {
-        if let Some(pos) = valid
-            .iter()
-            .position(|(ci, _)| candidates[*ci].vehicle_id == prefer_vehicle_id)
-        {
-            if valid[pos].1.score <= valid[0].1.score + SWITCH_TOLERANCE {
-                return Some(valid.swap_remove(pos).1);
-            }
-        }
-    }
-
-    Some(valid.swap_remove(0).1)
-}
-
-// ============================================================================
-// Binarny protokół wywołań (opcodes 20..24)
+// Binarny protokół wywołań (opcodes 22, 25, 26)
 // ============================================================================
 
 #[inline]
@@ -925,149 +695,6 @@ pub fn handle_match_zb_kd_cmd(payload: &[u8]) -> Vec<u8> {
             out.push(0);
             write_u32(&mut out, 0);
         }
-    }
-    out
-}
-
-/// Cmd 23: `matchVehicleToLeg` (`src/services/liveVehicle.ts`).
-/// Wejście:
-/// `[dep_sec: f64, arr_sec: f64, now_sec: f64, leg_trip_id: str, prefer_veh_id: str, coord_count: u32, (lat: f64, lon: f64)*, stop_count: u16, (lat: f64, lon: f64)*, cand_count: u32, (orig_idx: u32, veh_id: str, lat: f64, lon: f64, matched_trip_id: str)*]`
-/// Wyjście:
-/// `[matched: u8, orig_idx: u32, progress: f64, snapped_lat: f64, snapped_lon: f64, offset_m: f64, score: f64]`
-pub fn handle_match_vehicle_to_leg_cmd(payload: &[u8]) -> Vec<u8> {
-    if payload.len() < 24 {
-        return Vec::new();
-    }
-    let mut off = 0usize;
-    let dep_sec = read_f64(payload, &mut off);
-    let arr_sec = read_f64(payload, &mut off);
-    let now_sec = read_f64(payload, &mut off);
-    let leg_trip_id = read_str(payload, &mut off).to_string();
-    let prefer_veh_id = read_str(payload, &mut off).to_string();
-
-    let coord_count = read_u32(payload, &mut off) as usize;
-    let mut coords = Vec::with_capacity(coord_count);
-    for _ in 0..coord_count {
-        coords.push((read_f64(payload, &mut off), read_f64(payload, &mut off)));
-    }
-
-    let stop_count = read_u16(payload, &mut off) as usize;
-    let mut leg_stops = Vec::with_capacity(stop_count);
-    for _ in 0..stop_count {
-        leg_stops.push((read_f64(payload, &mut off), read_f64(payload, &mut off)));
-    }
-
-    let cand_count = read_u32(payload, &mut off) as usize;
-    let mut candidates = Vec::with_capacity(cand_count);
-    for _ in 0..cand_count {
-        let orig_idx = read_u32(payload, &mut off);
-        let vehicle_id = read_str(payload, &mut off).to_string();
-        let lat = read_f64(payload, &mut off);
-        let lon = read_f64(payload, &mut off);
-        let matched_trip_id = read_str(payload, &mut off).to_string();
-        candidates.push(LegCandidateVehicle {
-            orig_idx,
-            vehicle_id,
-            lat,
-            lon,
-            matched_trip_id,
-        });
-    }
-
-    let mut out = Vec::with_capacity(45);
-    match match_vehicle_to_leg(
-        &coords,
-        &leg_stops,
-        dep_sec,
-        arr_sec,
-        &leg_trip_id,
-        now_sec,
-        &prefer_veh_id,
-        &candidates,
-    ) {
-        Some(res) => {
-            out.push(1);
-            write_u32(&mut out, res.orig_idx);
-            write_f64(&mut out, res.progress);
-            write_f64(&mut out, res.snapped_lat);
-            write_f64(&mut out, res.snapped_lon);
-            write_f64(&mut out, res.offset_m);
-            write_f64(&mut out, res.score);
-        }
-        None => {
-            out.push(0);
-        }
-    }
-    out
-}
-
-/// Cmd 24: Operacje na poliliniach (`routeGeometry.ts`: `projectPointToPolyline`, `projectRoutePoint`, `interpolateRoute`).
-/// - `subcmd 0`: `projectPointToPolyline(lat, lon, coords)` -> `[dist_m: f64, closest_lat: f64, closest_lon: f64, seg_idx: u32, seg_prog: f64]`
-/// - `subcmd 1`: `projectRoutePoint(lat, lon, coords)` -> `[ok: u8, progress: f64, dist_along_m: f64, offset_m: f64, lat: f64, lon: f64]`
-/// - `subcmd 2`: `interpolateRoute(progress, coords)` -> `[ok: u8, lat: f64, lon: f64]`
-pub fn handle_route_geometry_cmd(payload: &[u8]) -> Vec<u8> {
-    if payload.is_empty() {
-        return Vec::new();
-    }
-    let mut off = 0usize;
-    let subcmd = payload[off];
-    off += 1;
-    let mut out = Vec::new();
-    match subcmd {
-        0 => {
-            let lat = read_f64(payload, &mut off);
-            let lon = read_f64(payload, &mut off);
-            let n = read_u32(payload, &mut off) as usize;
-            let mut coords = Vec::with_capacity(n);
-            for _ in 0..n {
-                coords.push((read_f64(payload, &mut off), read_f64(payload, &mut off)));
-            }
-            let p = project_point_to_polyline(lat, lon, &coords);
-            write_f64(&mut out, p.distance_meters);
-            write_f64(&mut out, p.closest_lat);
-            write_f64(&mut out, p.closest_lon);
-            write_u32(&mut out, p.segment_index as u32);
-            write_f64(&mut out, p.segment_progress);
-        }
-        1 => {
-            let lat = read_f64(payload, &mut off);
-            let lon = read_f64(payload, &mut off);
-            let n = read_u32(payload, &mut off) as usize;
-            let mut coords = Vec::with_capacity(n);
-            for _ in 0..n {
-                coords.push((read_f64(payload, &mut off), read_f64(payload, &mut off)));
-            }
-            let cum = cumulative_distances(&coords);
-            match project_route_point_with_cum(&coords, &cum, lat, lon) {
-                Some(r) => {
-                    out.push(1);
-                    write_f64(&mut out, r.progress);
-                    write_f64(&mut out, r.distance_along_m);
-                    write_f64(&mut out, r.offset_m);
-                    write_f64(&mut out, r.lat);
-                    write_f64(&mut out, r.lon);
-                }
-                None => out.push(0),
-            }
-        }
-        2 => {
-            let progress = read_f64(payload, &mut off);
-            let n = read_u32(payload, &mut off) as usize;
-            let mut coords = Vec::with_capacity(n);
-            for _ in 0..n {
-                coords.push((read_f64(payload, &mut off), read_f64(payload, &mut off)));
-            }
-            let cum = cumulative_distances(&coords);
-            match interpolate_route_with_cum(&coords, &cum, progress) {
-                Some((lat, lon)) => {
-                    out.push(1);
-                    write_f64(&mut out, lat);
-                    write_f64(&mut out, lon);
-                }
-                None => out.push(0),
-            }
-        }
-        _ => {}
     }
     out
 }

@@ -152,11 +152,9 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "wymaga lokalnego modelu w /tmp"]
     fn runs_real_wilga_wasm_when_present_in_tmp() {
         let path = std::path::Path::new("/tmp/kilometr-wilga-r2-030/wilga_pl.wasm");
-        if !path.exists() {
-            return;
-        }
         let bytes = std::fs::read(path).expect("odczyt wilga_pl.wasm");
         load_frontend(&bytes).expect("ładowanie wilga_pl.wasm z SIMD128");
         let norm = call_frontend("normalize", "Za 200 m skręć w prawo za Orlenem.")

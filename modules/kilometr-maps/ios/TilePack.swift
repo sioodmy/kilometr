@@ -7,15 +7,41 @@ public struct PackedTile {
 }
 
 public enum OfflineFiles {
+  private static let cacheLock = NSLock()
+  private static var cacheSignature: [String] = []
+  private static var cachePacks: [TilePack] = []
+
   public static var maps: URL {
     FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("maps", isDirectory: true)
   }
 
+  private static func loadPacks() -> [TilePack] {
+    let files = (try? FileManager.default.contentsOfDirectory(
+      at: maps,
+      includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey]
+    )) ?? []
+    let urls = files
+      .filter { $0.lastPathComponent.hasSuffix("-tiles.ktp") }
+      .sorted { $0.path < $1.path }
+    let signature = urls.map { url -> String in
+      let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+      let size = values?.fileSize ?? 0
+      let stamp = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+      return "\(url.lastPathComponent):\(size):\(stamp)"
+    }
+    cacheLock.lock()
+    defer { cacheLock.unlock() }
+    if signature != cacheSignature {
+      cacheSignature = signature
+      cachePacks = urls.compactMap(TilePack.init)
+    }
+    return cachePacks
+  }
+
   public static func tile(z: Int, x: Int, y: Int) -> PackedTile? {
-    let files = (try? FileManager.default.contentsOfDirectory(at: maps, includingPropertiesForKeys: nil)) ?? []
-    for url in files.filter({ $0.lastPathComponent.hasSuffix("-tiles.ktp") }).sorted(by: { $0.path < $1.path }) {
-      if let tile = try? TilePack.read(url, z: z, x: x, y: y) { return tile }
+    for pack in loadPacks() {
+      if let tile = try? pack.read(z: z, x: x, y: y) { return tile }
     }
     return nil
   }
@@ -79,28 +105,59 @@ public enum OfflineFiles {
   }
 }
 
-enum TilePack {
-  static func read(_ url: URL, z: Int, x: Int, y: Int) throws -> PackedTile? {
-    let file = try FileHandle(forReadingFrom: url)
-    defer { try? file.close() }
-    let size = try file.seekToEnd()
-    try file.seek(toOffset: 0)
-    guard let header = try file.read(upToCount: 32), header.count == 32,
-          header.prefix(4) == Data("KMTP".utf8) else { return nil }
-    let version = number(header, 4, 4)
-    let count = number(header, 8, 4)
-    guard (version == 1 || version == 2), count <= (size - 32) / 18 else { return nil }
+final class TilePack {
+  private let file: FileHandle
+  private let size: UInt64
+  private let version: UInt64
+  private let count: UInt64
+  private let lock = NSLock()
+
+  init?(_ url: URL) {
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    do {
+      let fileSize = try handle.seekToEnd()
+      try handle.seek(toOffset: 0)
+      guard let header = try handle.read(upToCount: 32), header.count == 32,
+            header.prefix(4) == Data("KMTP".utf8) else {
+        try? handle.close()
+        return nil
+      }
+      let parsedVersion = Self.number(header, 4, 4)
+      let parsedCount = Self.number(header, 8, 4)
+      guard fileSize >= 32,
+            (parsedVersion == 1 || parsedVersion == 2),
+            parsedCount <= (fileSize - 32) / 18 else {
+        try? handle.close()
+        return nil
+      }
+      file = handle
+      size = fileSize
+      version = parsedVersion
+      count = parsedCount
+    } catch {
+      try? handle.close()
+      return nil
+    }
+  }
+
+  deinit {
+    try? file.close()
+  }
+
+  func read(z: Int, x: Int, y: Int) throws -> PackedTile? {
+    lock.lock()
+    defer { lock.unlock() }
     var lo = 0
     var hi = Int(count) - 1
     while lo <= hi {
       let mid = (lo + hi) / 2
       try file.seek(toOffset: UInt64(32 + mid * 18))
       guard let entry = try file.read(upToCount: 18), entry.count == 18 else { return nil }
-      let key = [Int(number(entry, 12, 1)), Int(number(entry, 13, 2)), Int(number(entry, 15, 2))]
+      let key = [Int(Self.number(entry, 12, 1)), Int(Self.number(entry, 13, 2)), Int(Self.number(entry, 15, 2))]
       let target = [z, x, y]
       if key == target {
-        let offset = number(entry, 0, 8)
-        let length = number(entry, 8, 4)
+        let offset = Self.number(entry, 0, 8)
+        let length = Self.number(entry, 8, 4)
         guard offset >= 32 + count * 18, offset <= size, length <= size - offset,
               length > 0, length <= 32 * 1024 * 1024 else { return nil }
         try file.seek(toOffset: offset)

@@ -57,16 +57,12 @@ const HANDLED_LIMIT = 32;
 
 const handledResponses = new Set<string>();
 
-function rememberHandledResponse(
-  key: string,
-  pool = handledResponses,
-  limit = HANDLED_LIMIT,
-): boolean {
-  if (pool.has(key)) return false;
-  pool.add(key);
-  if (pool.size > limit) {
-    const oldest = pool.values().next().value;
-    if (oldest !== undefined) pool.delete(oldest);
+function rememberHandledResponse(key: string): boolean {
+  if (handledResponses.has(key)) return false;
+  handledResponses.add(key);
+  if (handledResponses.size > HANDLED_LIMIT) {
+    const oldest = handledResponses.values().next().value;
+    if (oldest !== undefined) handledResponses.delete(oldest);
   }
   return true;
 }

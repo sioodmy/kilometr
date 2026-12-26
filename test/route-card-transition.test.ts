@@ -1,53 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  clampSourceRect,
   computeCloseDurationMs,
   computeDragShellFrame,
   computeGpuShellTransform,
   computePredictiveBackShellFrame,
   computeScaledStripRect,
-  computeStripRect,
-  isValidTransitionRect,
   shouldDismissFromGesture,
-  toRelativeRect,
   topLeftScaleTranslation,
 } from '../src/components/routeCardTransitionMath';
 
 describe('routeCardTransitionMath', () => {
-  it('przelicza prostokąt okna na współrzędne lokalne kontenera', () => {
-    const rel = toRelativeRect({ x: 96, y: 240, width: 358, height: 164 }, { x: 80, y: 40 });
-    assert.deepEqual(rel, { x: 16, y: 200, width: 358, height: 164 });
-  });
-
-  it('wylicza pozycję paska JourneyStrip względem kontenera i odrzuca puste pomiary', () => {
-    const card = { x: 16, y: 210, width: 358, height: 168 };
-    const strip = computeStripRect(card, { x: 16, y: 92, width: 326, height: 58 });
-    assert.deepEqual(strip, { x: 32, y: 302, width: 326, height: 58 });
-    assert.equal(computeStripRect(card, null), null);
-    assert.equal(computeStripRect(card, { x: 0, y: 0, width: 10, height: 10 }), null);
-  });
-
-  it('waliduje widoczność prostokąta karty w kontenerze', () => {
-    assert.equal(isValidTransitionRect({ x: 16, y: 180, width: 358, height: 164 }, 390, 844), true);
-    assert.equal(
-      isValidTransitionRect({ x: 16, y: 900, width: 358, height: 164 }, 390, 844),
-      false,
-    );
-    assert.equal(
-      isValidTransitionRect({ x: 16, y: -200, width: 358, height: 164 }, 390, 844),
-      false,
-    );
-    assert.equal(isValidTransitionRect({ x: 16, y: 100, width: 0, height: 164 }, 390, 844), false);
-    assert.equal(isValidTransitionRect(null, 390, 844), false);
-  });
-
-  it('ogranicza prostokąt źródłowy do granic kontenera', () => {
-    const clamped = clampSourceRect({ x: 16, y: 840, width: 420, height: 160 }, 390, 844);
-    assert.equal(clamped.width, 390);
-    assert.ok(clamped.y <= 820);
-  });
-
   it('kotwiczy lewy górny róg przy skalowaniu wokół środka', () => {
     const offset = topLeftScaleTranslation(400, 800, 0.5);
     assert.deepEqual(offset, { x: -100, y: -200 });

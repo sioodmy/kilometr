@@ -3,8 +3,12 @@ internal import NitroUIRenderer
 internal import UIKit
 
 private final class LogoCanvas: UIView {
-  var ink = UIColor.black
-  var badge = UIColor.clear
+  var ink = UIColor.black {
+    didSet { if !oldValue.isEqual(ink) { rebuild(animated: false) } }
+  }
+  var badge = UIColor.clear {
+    didSet { if !oldValue.isEqual(badge) { rebuild(animated: false) } }
+  }
   private let drawing = CALayer()
 
   override init(frame: CGRect) {
@@ -24,6 +28,10 @@ private final class LogoCanvas: UIView {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
+    rebuild(animated: true)
+  }
+
+  private func rebuild(animated: Bool) {
     drawing.sublayers = nil
     guard window != nil else { return }
     func add(_ path: UIBezierPath, _ start: Double, _ duration: Double, fill: UIColor? = nil, width: CGFloat = 80) {
@@ -35,7 +43,7 @@ private final class LogoCanvas: UIView {
       shape.lineCap = .round
       shape.lineJoin = .round
       drawing.addSublayer(shape)
-      guard !UIAccessibility.isReduceMotionEnabled else { return }
+      guard animated, !UIAccessibility.isReduceMotionEnabled else { return }
       let animation = CABasicAnimation(keyPath: fill == nil ? "strokeEnd" : "opacity")
       animation.fromValue = 0
       animation.toValue = 1

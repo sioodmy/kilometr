@@ -855,6 +855,15 @@ impl QueryInput {
         let n_origins = usize::try_from(r.next()?).ok()?;
         let n_destinations = usize::try_from(r.next()?).ok()?;
         let n_delays = usize::try_from(r.next()?).ok()?;
+        // Każdy wpis (origin, destination, delay) zajmuje dokładnie 3 słowa (12 bajtów).
+        let remaining = bytes.len().saturating_sub(r.pos);
+        let needed_bytes = n_origins
+            .checked_add(n_destinations)?
+            .checked_add(n_delays)?
+            .checked_mul(12)?;
+        if needed_bytes > remaining {
+            return None;
+        }
 
         let mut origins = Vec::with_capacity(n_origins);
         for _ in 0..n_origins {
@@ -1701,7 +1710,11 @@ impl RaptorScratch {
         };
         let sub_extra = subway_transfer_extra(orig_from, orig_to);
         if self.reverse {
-            return if sub_extra > 0 { r + sub_extra } else { r };
+            // W trybie reverse tau dla kursu kolejowego zawiera już train_need (zamiast min_t).
+            if sub_extra == 0 || (from_kind == KIND_TRAIN && train_need > min_t) {
+                return r;
+            }
+            return r + sub_extra;
         }
         let is_train = to_kind == KIND_TRAIN && train_need > min_t;
         if !is_train && sub_extra == 0 {
@@ -3083,21 +3096,30 @@ mod tests {
         // S0..S4 along a single tram line; S3->S4 takes 400s on tram vs ~343s walk.
         // With walkReluctance >= 1.8, refine must keep riding to S4.
         let mut net_words = vec![
-            NET_MAGIC, 5, // n_stops
+            NET_MAGIC,
+            5, // n_stops
             5, // fp_count
             2, // fp_total (S3<->S4)
             1, // n_pat
             5, // sp_count
             5, // sp_total
             // fp_start (6)
-            0, 0, 0, 0, 1, 2, // fp_to (2): S3->S4, S4->S3
-            4, 3, // fp_dist_m (2)
-            400, 400, // fp_fixed_sec (2)
-            0, 0, // sp_start (6)
-            0, 1, 2, 3, 4, 5, // sp_pat (5)
-            0, 0, 0, 0, 0, // sp_pos (5)
-            0, 1, 2, 3, 4, // pattern 0: tram, 5 stops, 1 trip
-            0, 5, 1, // stops
+            0, 0, 0, 0, 1, 2,
+            // fp_to (2): S3->S4, S4->S3
+            4, 3,
+            // fp_dist_m (2)
+            400, 400,
+            // fp_fixed_sec (2)
+            0, 0,
+            // sp_start (6)
+            0, 1, 2, 3, 4, 5,
+            // sp_pat (5)
+            0, 0, 0, 0, 0,
+            // sp_pos (5)
+            0, 1, 2, 3, 4,
+            // pattern 0: tram, 5 stops, 1 trip
+            0, 5, 1,
+            // stops
             0, 1, 2, 3, 4,
         ];
         let start = 8 * 3600;

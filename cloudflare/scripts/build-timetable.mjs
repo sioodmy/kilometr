@@ -144,7 +144,7 @@ const CITY_ARG = [...args].map((a) => /^--city=(.+)$/.exec(a)?.[1]).find(Boolean
  * mkuran.pl to CC0 1.0, ODT (data/api.odt.org.pl) to otwarte dane
  * samorządowe, kasznia.net udostępnia zrzuty publicznie.
  */
-const NEW_CITY_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
+const BOT_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 const NEW_CITY_FEEDS = {
   bydgoszcz: { key: 'zdmikp', label: 'ZDMiKP', url: 'https://mkuran.pl/gtfs/bydgoszcz.zip' },
   torun: { key: 'mzk', label: 'MZK', url: 'https://mkuran.pl/gtfs/torun.zip' },
@@ -316,7 +316,6 @@ const DB_R2_PATH = `${CITY}/db/kilometr-gtfs.db.gz`;
 const MPK_CATALOGUE = 'https://api.open-data.cui.wroclaw.pl/od2/6/';
 const MPK_DOWNLOAD_BASE = 'https://open-data.cui.wroclaw.pl/hdb/download';
 const MPK_FALLBACK_URL = 'https://open-data.cui.wroclaw.pl/hdb/download/136/';
-const MPK_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /** Statyczne feedy ZTP Kraków (A: autobusy, T: tramwaje, M: pozostałe). */
 const ZTP_FEEDS = [
@@ -324,7 +323,6 @@ const ZTP_FEEDS = [
   { prefix: 'T', url: 'https://gtfs.ztp.krakow.pl/GTFS_KRK_T.zip' },
   { prefix: 'M', url: 'https://gtfs.ztp.krakow.pl/GTFS_KRK_M.zip' },
 ];
-const ZTP_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * Koleje Małopolskie: własny publiczny GTFS (SKA + reszta kolei
@@ -333,7 +331,6 @@ const ZTP_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@ki
  * ("33142 HUBAL"), trasy w bazie grupujemy po numerze jak kursy KD.
  */
 const KML_GTFS_URL = 'https://kolejemalopolskie.com.pl/rozklady_jazdy/kml-ska-gtfs.zip';
-const KML_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * Warszawa: jeden statyczny ZIP WTP (tramwaje + autobusy + metro M1/M2
@@ -344,7 +341,6 @@ const KML_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@ki
  * siedzi wyłącznie w calendar_dates.txt (feed nie ma calendar.txt).
  */
 const WAW_GTFS_URL = 'https://mkuran.pl/gtfs/warsaw.zip';
-const WAW_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * GZM: ZTM publikuje eksporty dzienne (CKAN, URL-e rotowane codziennie),
@@ -353,7 +349,6 @@ const WAW_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@ki
  * Dataset: otwartedane.metropoliagzm.pl, „GTFS wersja rozszerzona”.
  */
 const GZM_CKAN_PACKAGE = 'https://otwartedane.metropoliagzm.pl/api/3/action/package_show?id=317435cc-0075-4d10-b8ef-6e9b0010e90a';
-const GZM_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * Koleje Śląskie: publiczny roczny GTFS (bez klucza). Pociągi grupujemy
@@ -361,7 +356,6 @@ const GZM_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@ki
  * KS) to goły numer, a dopasowanie weryfikują nazwy/czasy postojów.
  */
 const KS_GTFS_URL = 'https://koleje-ks.pl/gtfs/2025-2026.zip';
-const KS_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * Gminy członkowskie GZM (oficjalna lista 41, gzmetropolia.pl/metropolia).
@@ -416,10 +410,8 @@ const GZM_ENVELOPE = { minLat: 49.7, maxLat: 50.75, minLon: 18.05, maxLon: 19.95
  * Mazowsza to martwa waga), ale z pełną geometrią (da się jechać za miasto).
  */
 const KM_GTFS_URL = 'https://mkuran.pl/gtfs/polish_trains.zip';
-const KM_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 /** WKD w całości (jedna linia, cały feed to 55 tys. wierszy). */
 const WKD_GTFS_URL = 'https://mkuran.pl/gtfs/wkd.zip';
-const WKD_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 /**
  * Obwiednia Warszawy z zapasem: KM wyjeżdża daleko poza miasto (Modlin,
  * Mińsk, Żyrardów). Kurs łapiemy, gdy ma choć jeden postój w obwiedni.
@@ -444,7 +436,6 @@ const ZBIORKOM_GTFS = 'https://api.zbiorkom.live/api6-open';
  */
 const POZNAN_GTFS_URL = `${ZBIORKOM_GTFS}/poznan/gtfs/default`;
 const POZNAN_GTFS_UPSTREAM = 'https://www.ztm.poznan.pl/pl/dla-deweloperow/getGTFSFile';
-const POZNAN_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * Koleje Wielkopolskie: własny publiczny GTFS (linie PKM1–PKM5 + reszta
@@ -454,7 +445,6 @@ const POZNAN_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev
  * (da się jechać za miasto). Numer pociągu siedzi w trip_short_name.
  */
 const KW_GTFS_URL = `${ZBIORKOM_GTFS}/pkp/gtfs/KW`;
-const KW_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 /** Obwiednia aglomeracji: kurs KW łapiemy, gdy ma choć jeden postój w środku. */
 const POZ_ENVELOPE = { minLat: 52.1, maxLat: 52.65, minLon: 16.5, maxLon: 17.4 };
 
@@ -468,7 +458,6 @@ const TRICITY_GDA_GTFS_URL = `${ZBIORKOM_GTFS}/tricity/gtfs/default`;
 const TRICITY_GDA_GTFS_UPSTREAM = 'https://ckan.multimediagdansk.pl/dataset/c24aa637-3619-4dc2-a171-a23eec8f2172/resource/30e783e4-2bec-4a7d-bb22-ee3e3b26ca96/download/gtfsgoogle.zip';
 const TRICITY_GDY_GTFS_URL = `${ZBIORKOM_GTFS}/tricity/gtfs/GDYNIA`;
 const TRICITY_GDY_GTFS_UPSTREAM = 'http://api.zdiz.gdynia.pl/pt/gtfs.zip';
-const TRICITY_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * SKM Trójmiasto: oficjalny GTFS od PKP SKM (wszystkie kursy to SKM,
@@ -479,7 +468,6 @@ const TRICITY_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: de
  */
 const SKMT_GTFS_URL = 'https://www.skm.pkp.pl/gtfs-mi-kpd.zip';
 const SKMT_GTFS_UPSTREAM = 'https://bip.skm.pkp.pl/c60/rozklad-jazdy';
-const SKMT_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 /** Obwiednia Trójmiasta z zapasem: kurs SKM łapiemy, gdy ma postój w środku. */
 const TRI_ENVELOPE = { minLat: 54.05, maxLat: 54.7, minLon: 18.1, maxLon: 19.05 };
 
@@ -492,7 +480,6 @@ const TRI_ENVELOPE = { minLat: 54.05, maxLat: 54.7, minLon: 18.1, maxLon: 19.05 
  */
 const LODZ_GTFS_URL = `${ZBIORKOM_GTFS}/lodz/gtfs/default`;
 const LODZ_GTFS_UPSTREAM = 'https://otwarte.miasto.lodz.pl/wp-content/uploads/2025/06/GTFS.zip';
-const LODZ_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * Łódzka Kolej Aglomeracyjna: własny publiczny GTFS (linie Ł/ŁP/ŁS + ZKA
@@ -503,7 +490,6 @@ const LODZ_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@k
  * trip_short_name przed "/" (np. "11572" z "11572/3").
  */
 const LKA_GTFS_URL = `${ZBIORKOM_GTFS}/pkp/gtfs/LKA`;
-const LKA_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 /** Obwiednia aglomeracji: kurs ŁKA łapiemy, gdy ma choć jeden postój w środku. */
 const LODZ_ENVELOPE = { minLat: 51.5, maxLat: 52.0, minLon: 19.0, maxLon: 19.9 };
 
@@ -514,7 +500,6 @@ const LODZ_ENVELOPE = { minLat: 51.5, maxLat: 52.0, minLon: 19.0, maxLon: 19.9 }
  * więc fingerprint i skip buildu działają wprost na źródle.
  */
 const SZCZECIN_GTFS_URL = 'https://www.zditm.szczecin.pl/storage/gtfs/gtfs.zip';
-const SZCZECIN_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * Kielce: dzienny eksport ZTM (ten sam autor co feed WTP/KM/WKD). Serwer
@@ -522,7 +507,6 @@ const SZCZECIN_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: d
  * działają wprost na źródle, bez mirroru.
  */
 const KIELCE_GTFS_URL = 'https://mkuran.pl/gtfs/kielce.zip';
-const KIELCE_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * Olsztyn: feed ZDZiT (tramwaje 1–5 + autobusy + nocne N01/N02). Oficjalna
@@ -531,7 +515,6 @@ const KIELCE_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev
  * skip buildu działa wprost (ten sam powód co przy Poznaniu i Łodzi).
  */
 const OLSZTYN_GTFS_URL = `${ZBIORKOM_GTFS}/olsztyn/gtfs/default`;
-const OLSZTYN_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * Białystok: statyczny zrzut BKM (autobusy + linie J i nocne N).
@@ -543,7 +526,6 @@ const OLSZTYN_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: de
  */
 const BIALYSTOK_GTFS_URL = `${ZBIORKOM_GTFS}/bialystok/gtfs/default`;
 const BIALYSTOK_GTFS_UPSTREAM = 'http://komunikacja.bialystok.pl/cms/File/download/gtfs/google_transit.zip';
-const BIALYSTOK_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * Opole: statyczny zrzut MZK (autobusy dzienne + nocne N1–N2 i szkolne
@@ -552,7 +534,6 @@ const BIALYSTOK_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: 
  * (Last-Modified/ETag, odświeżane codziennie).
  */
 const OPOLE_GTFS_URL = `${ZBIORKOM_GTFS}/opole/gtfs/default`;
-const OPOLE_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * Rzeszów: statyczny zrzut ZTM (autobusy + nocne N1–N3 + PT).
@@ -562,7 +543,6 @@ const OPOLE_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@
  */
 const RZESZOW_GTFS_URL = `${ZBIORKOM_GTFS}/rzeszow/gtfs/default`;
 const RZESZOW_GTFS_UPSTREAM = 'https://mkuran.pl/gtfs/rzeszow.zip';
-const RZESZOW_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 /**
  * Lublin: statyczny zrzut ZDiTM (autobusy + trolejbusy 150–162 jako
@@ -573,7 +553,6 @@ const RZESZOW_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: de
  */
 const LUBLIN_GTFS_URL = `${ZBIORKOM_GTFS}/lublin/gtfs/default`;
 const LUBLIN_GTFS_UPSTREAM = 'https://mkuran.pl/gtfs/lublin.zip';
-const LUBLIN_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 
 /**
@@ -585,7 +564,6 @@ const LUBLIN_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev
  */
 const RADOM_GTFS_URL = 'https://mkuran.pl/gtfs/radom.zip';
 const RADOM_GTFS_MIRROR = `${ZBIORKOM_GTFS}/radom/gtfs/default`;
-const RADOM_UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilometr.local)' };
 
 
 const PDP_BASE = process.env.PDP_BASE_URL || 'https://pdp-api.plk-sa.pl';
@@ -1166,7 +1144,7 @@ async function discoverMpk() {
             const t = setTimeout(() => ctrl.abort(), 8000);
             let filename = '';
             try {
-              const head = await fetch(url, { method: 'HEAD', headers: MPK_UA, signal: ctrl.signal });
+              const head = await fetch(url, { method: 'HEAD', headers: BOT_UA, signal: ctrl.signal });
               const disp = head.headers.get('content-disposition') || '';
               const mm = /filename="?([^"]+)"?/.exec(disp);
               filename = mm ? mm[1] : '';
@@ -1202,7 +1180,7 @@ async function discoverMpk() {
 async function discoverGzmExports() {
   // CKAN bywa chwilowo niedostępny z runnerów (fetch failed, 5xx), a to
   // jedyne źródło URL-i eksportów. Bez retry cały build GZM pada.
-  const pkg = await fetchJson(GZM_CKAN_PACKAGE, { Accept: 'application/json', ...GZM_UA }, 30000, 3);
+  const pkg = await fetchJson(GZM_CKAN_PACKAGE, { Accept: 'application/json', ...BOT_UA }, 30000, 3);
   const resources = Array.isArray(pkg?.result?.resources) ? pkg.result.resources : [];
   const zips = resources
     .filter((r) => (r.format || '').toUpperCase() === 'ZIP' || /\.zip$/i.test(r.name || ''))
@@ -1523,8 +1501,9 @@ function streamTripBlocks(path, onBlock) {
     if (!line.trim()) return;
     if (header === null) {
       if (line.startsWith('\ufeff')) line = line.slice(1);
-      if (line.startsWith('trip_id,')) {
-        header = line.split(',');
+      const cols = line.split(',').map((col) => col.trim());
+      if (cols.includes('trip_id') && cols.includes('stop_id')) {
+        header = cols;
         ti = header.indexOf('trip_id');
         si = header.indexOf('stop_id');
         ai = header.indexOf('arrival_time');
@@ -2299,7 +2278,7 @@ function importGdaCompact(db, txtDir, counts, cityStops, cityStopIds) {
   streamTripBlocks(stPath, (tid, rows) => {
     const o = occ.get(tid);
     if (!o) return;
-    absorb(o, rows.map((r) => [P(r[0]), r[1], r[2], r[3]]));
+    absorb(o, rows.map((r) => [P(r[0]), ...r.slice(1)]));
   });
   log(`GDA: kursy po scaleniu=${kept.size}`);
 
@@ -2660,7 +2639,7 @@ async function main() {
   let kaliszFingerprint = '';
   if (CITY === 'krakow') {
     for (const f of ZTP_FEEDS) {
-      gtfsSources.push({ label: `ZTP-${f.prefix}`, url: f.url, prefix: `KRK:${f.prefix}`, headers: ZTP_UA });
+      gtfsSources.push({ label: `ZTP-${f.prefix}`, url: f.url, prefix: `KRK:${f.prefix}`, headers: BOT_UA });
     }
     const ztpVersions = [];
     for (const s of gtfsSources) {
@@ -2668,71 +2647,71 @@ async function main() {
       ztpVersions.push(`${s.label}=${s.version || '?'}`);
     }
     ztpFingerprint = ztpVersions.join('|');
-    kmlVersion = await headVersion(KML_GTFS_URL, KML_UA);
+    kmlVersion = await headVersion(KML_GTFS_URL, BOT_UA);
     log('ZTP:', ztpFingerprint, '| KMŁ:', kmlVersion || '?');
   } else if (CITY === 'warszawa') {
-    gtfsSources = [{ label: 'WTP', url: WAW_GTFS_URL, prefix: '', headers: WAW_UA }];
-    wawFingerprint = await headVersion(WAW_GTFS_URL, WAW_UA);
-    kmVersion = await headVersion(KM_GTFS_URL, KM_UA);
-    wkdVersion = await headVersion(WKD_GTFS_URL, WKD_UA);
+    gtfsSources = [{ label: 'WTP', url: WAW_GTFS_URL, prefix: '', headers: BOT_UA }];
+    wawFingerprint = await headVersion(WAW_GTFS_URL, BOT_UA);
+    kmVersion = await headVersion(KM_GTFS_URL, BOT_UA);
+    wkdVersion = await headVersion(WKD_GTFS_URL, BOT_UA);
     log('WTP:', wawFingerprint || '?', '| KM:', kmVersion || '?', '| WKD:', wkdVersion || '?');
   } else if (CITY === 'poznan') {
-    gtfsSources = [{ label: 'ZTM', url: POZNAN_GTFS_URL, fallback: POZNAN_GTFS_UPSTREAM, prefix: '', headers: POZNAN_UA }];
-    poznanFingerprint = await headVersionWithFallback(POZNAN_GTFS_URL, POZNAN_GTFS_UPSTREAM, POZNAN_UA);
-    kwVersion = await headVersion(KW_GTFS_URL, KW_UA);
+    gtfsSources = [{ label: 'ZTM', url: POZNAN_GTFS_URL, fallback: POZNAN_GTFS_UPSTREAM, prefix: '', headers: BOT_UA }];
+    poznanFingerprint = await headVersionWithFallback(POZNAN_GTFS_URL, POZNAN_GTFS_UPSTREAM, BOT_UA);
+    kwVersion = await headVersion(KW_GTFS_URL, BOT_UA);
     log('ZTM:', poznanFingerprint || '?', '| KW:', kwVersion || '?', '| upstream:', POZNAN_GTFS_UPSTREAM);
   } else if (CITY === 'trojmiasto') {
     // Dwa feedy miejskie mergujemy prefiksami GDA/GDY (ten sam wzorzec co
     // feedy ZTP Krakowa): id są dziś rozłączne, ale formaty ewoluują.
     gtfsSources = [
-      { label: 'ZTM-Gdansk', url: TRICITY_GDA_GTFS_URL, fallback: TRICITY_GDA_GTFS_UPSTREAM, prefix: 'GDA', headers: TRICITY_UA },
-      { label: 'ZKM-Gdynia', url: TRICITY_GDY_GTFS_URL, fallback: TRICITY_GDY_GTFS_UPSTREAM, prefix: 'GDY', headers: TRICITY_UA },
+      { label: 'ZTM-Gdansk', url: TRICITY_GDA_GTFS_URL, fallback: TRICITY_GDA_GTFS_UPSTREAM, prefix: 'GDA', headers: BOT_UA },
+      { label: 'ZKM-Gdynia', url: TRICITY_GDY_GTFS_URL, fallback: TRICITY_GDY_GTFS_UPSTREAM, prefix: 'GDY', headers: BOT_UA },
     ];
-    gdaFingerprint = await headVersionWithFallback(TRICITY_GDA_GTFS_URL, TRICITY_GDA_GTFS_UPSTREAM, TRICITY_UA);
-    gdyFingerprint = await headVersionWithFallback(TRICITY_GDY_GTFS_URL, TRICITY_GDY_GTFS_UPSTREAM, TRICITY_UA);
-    skmtVersion = await headVersion(SKMT_GTFS_URL, SKMT_UA);
+    gdaFingerprint = await headVersionWithFallback(TRICITY_GDA_GTFS_URL, TRICITY_GDA_GTFS_UPSTREAM, BOT_UA);
+    gdyFingerprint = await headVersionWithFallback(TRICITY_GDY_GTFS_URL, TRICITY_GDY_GTFS_UPSTREAM, BOT_UA);
+    skmtVersion = await headVersion(SKMT_GTFS_URL, BOT_UA);
     log('GDA:', gdaFingerprint || '?', '| GDY:', gdyFingerprint || '?', '| SKMT:', skmtVersion || '?');
   } else if (CITY === 'lodz') {
-    gtfsSources = [{ label: 'ZDiT', url: LODZ_GTFS_URL, fallback: LODZ_GTFS_UPSTREAM, prefix: '', headers: LODZ_UA }];
-    lodzFingerprint = await headVersionWithFallback(LODZ_GTFS_URL, LODZ_GTFS_UPSTREAM, LODZ_UA);
-    lkaVersion = await headVersion(LKA_GTFS_URL, LKA_UA);
+    gtfsSources = [{ label: 'ZDiT', url: LODZ_GTFS_URL, fallback: LODZ_GTFS_UPSTREAM, prefix: '', headers: BOT_UA }];
+    lodzFingerprint = await headVersionWithFallback(LODZ_GTFS_URL, LODZ_GTFS_UPSTREAM, BOT_UA);
+    lkaVersion = await headVersion(LKA_GTFS_URL, BOT_UA);
     log('ZDiT:', lodzFingerprint || '?', '| ŁKA:', lkaVersion || '?', '| upstream:', LODZ_GTFS_UPSTREAM);
   } else if (CITY === 'szczecin') {
-    gtfsSources = [{ label: 'ZDiTM', url: SZCZECIN_GTFS_URL, prefix: '', headers: SZCZECIN_UA }];
-    szczecinFingerprint = await headVersion(SZCZECIN_GTFS_URL, SZCZECIN_UA);
+    gtfsSources = [{ label: 'ZDiTM', url: SZCZECIN_GTFS_URL, prefix: '', headers: BOT_UA }];
+    szczecinFingerprint = await headVersion(SZCZECIN_GTFS_URL, BOT_UA);
     log('ZDiTM:', szczecinFingerprint || '?');
   } else if (CITY === 'kielce') {
-    gtfsSources = [{ label: 'ZTM', url: KIELCE_GTFS_URL, prefix: '', headers: KIELCE_UA }];
-    kielceFingerprint = await headVersion(KIELCE_GTFS_URL, KIELCE_UA);
+    gtfsSources = [{ label: 'ZTM', url: KIELCE_GTFS_URL, prefix: '', headers: BOT_UA }];
+    kielceFingerprint = await headVersion(KIELCE_GTFS_URL, BOT_UA);
     log('ZTM:', kielceFingerprint || '?');
   } else if (CITY === 'olsztyn') {
-    gtfsSources = [{ label: 'ZDZiT', url: OLSZTYN_GTFS_URL, prefix: '', headers: OLSZTYN_UA }];
-    olsztynFingerprint = await headVersion(OLSZTYN_GTFS_URL, OLSZTYN_UA);
+    gtfsSources = [{ label: 'ZDZiT', url: OLSZTYN_GTFS_URL, prefix: '', headers: BOT_UA }];
+    olsztynFingerprint = await headVersion(OLSZTYN_GTFS_URL, BOT_UA);
     log('ZDZiT:', olsztynFingerprint || '?');
   } else if (CITY === 'bialystok') {
-    gtfsSources = [{ label: 'BKM', url: BIALYSTOK_GTFS_URL, fallback: BIALYSTOK_GTFS_UPSTREAM, prefix: '', headers: BIALYSTOK_UA }];
-    bialystokFingerprint = await headVersionWithFallback(BIALYSTOK_GTFS_URL, BIALYSTOK_GTFS_UPSTREAM, BIALYSTOK_UA);
+    gtfsSources = [{ label: 'BKM', url: BIALYSTOK_GTFS_URL, fallback: BIALYSTOK_GTFS_UPSTREAM, prefix: '', headers: BOT_UA }];
+    bialystokFingerprint = await headVersionWithFallback(BIALYSTOK_GTFS_URL, BIALYSTOK_GTFS_UPSTREAM, BOT_UA);
     log('BKM:', bialystokFingerprint || '?', '| upstream:', BIALYSTOK_GTFS_UPSTREAM);
   } else if (CITY === 'opole') {
-    gtfsSources = [{ label: 'MZK', url: OPOLE_GTFS_URL, prefix: '', headers: OPOLE_UA }];
-    opoleFingerprint = await headVersion(OPOLE_GTFS_URL, OPOLE_UA);
+    gtfsSources = [{ label: 'MZK', url: OPOLE_GTFS_URL, prefix: '', headers: BOT_UA }];
+    opoleFingerprint = await headVersion(OPOLE_GTFS_URL, BOT_UA);
     log('MZK:', opoleFingerprint || '?');
   } else if (CITY === 'rzeszow') {
-    gtfsSources = [{ label: 'ZTM', url: RZESZOW_GTFS_URL, fallback: RZESZOW_GTFS_UPSTREAM, prefix: '', headers: RZESZOW_UA }];
-    rzeszowFingerprint = await headVersionWithFallback(RZESZOW_GTFS_URL, RZESZOW_GTFS_UPSTREAM, RZESZOW_UA);
+    gtfsSources = [{ label: 'ZTM', url: RZESZOW_GTFS_URL, fallback: RZESZOW_GTFS_UPSTREAM, prefix: '', headers: BOT_UA }];
+    rzeszowFingerprint = await headVersionWithFallback(RZESZOW_GTFS_URL, RZESZOW_GTFS_UPSTREAM, BOT_UA);
     log('ZTM:', rzeszowFingerprint || '?', '| upstream:', RZESZOW_GTFS_UPSTREAM);
   } else if (CITY === 'lublin') {
-    gtfsSources = [{ label: 'ZDiTM', url: LUBLIN_GTFS_URL, fallback: LUBLIN_GTFS_UPSTREAM, prefix: '', headers: LUBLIN_UA }];
-    lublinFingerprint = await headVersionWithFallback(LUBLIN_GTFS_URL, LUBLIN_GTFS_UPSTREAM, LUBLIN_UA);
+    gtfsSources = [{ label: 'ZDiTM', url: LUBLIN_GTFS_URL, fallback: LUBLIN_GTFS_UPSTREAM, prefix: '', headers: BOT_UA }];
+    lublinFingerprint = await headVersionWithFallback(LUBLIN_GTFS_URL, LUBLIN_GTFS_UPSTREAM, BOT_UA);
     log('ZDiTM:', lublinFingerprint || '?', '| upstream:', LUBLIN_GTFS_UPSTREAM);
   } else if (CITY === 'radom') {
-    gtfsSources = [{ label: 'MZDiK', url: RADOM_GTFS_URL, prefix: '', headers: RADOM_UA }];
-    radomFingerprint = await headVersion(RADOM_GTFS_URL, RADOM_UA);
+    gtfsSources = [{ label: 'MZDiK', url: RADOM_GTFS_URL, prefix: '', headers: BOT_UA }];
+    radomFingerprint = await headVersion(RADOM_GTFS_URL, BOT_UA);
     log('MZDiK:', radomFingerprint || '?');
   } else if (NEW_CITY_FEEDS[CITY]) {
     const f = NEW_CITY_FEEDS[CITY];
-    gtfsSources = [{ label: f.label, url: f.url, prefix: '', headers: NEW_CITY_UA }];
-    newCityFingerprint = await headVersion(f.url, NEW_CITY_UA);
+    gtfsSources = [{ label: f.label, url: f.url, prefix: '', headers: BOT_UA }];
+    newCityFingerprint = await headVersion(f.url, BOT_UA);
     log(`${f.label}: ${newCityFingerprint || '?'}`);
   } else if (KP_CITY_FEEDS[CITY]) {
     const f = KP_CITY_FEEDS[CITY];
@@ -2741,7 +2720,7 @@ async function main() {
     log(`${f.label} (${f.prefix}): ${kpFingerprint || '?'}`);
   } else if (CITY === 'kalisz') {
     for (const f of KALISZ_FEEDS) {
-      gtfsSources.push({ label: f.label, url: f.url, prefix: `KAL:${f.prefix}`, headers: NEW_CITY_UA });
+      gtfsSources.push({ label: f.label, url: f.url, prefix: `KAL:${f.prefix}`, headers: BOT_UA });
     }
     const versions = [];
     for (const s of gtfsSources) {
@@ -2757,10 +2736,10 @@ async function main() {
     const exports = await discoverGzmExports();
     if (exports.length === 0) throw new Error('CKAN ZTM: brak eksportów ZIP, przerywam (nie nadpisuję R2 pustką).');
     for (const e of exports) {
-      gtfsSources.push({ label: e.label, url: e.url, prefix: e.prefix, headers: GZM_UA, version: e.lastModified });
+      gtfsSources.push({ label: e.label, url: e.url, prefix: e.prefix, headers: BOT_UA, version: e.lastModified });
     }
     gtmFingerprint = exports.map((e) => `${e.name}|${e.lastModified}`).join(';');
-    ksVersion = await headVersion(KS_GTFS_URL, KS_UA);
+    ksVersion = await headVersion(KS_GTFS_URL, BOT_UA);
     log(`ZTM: ${exports.length} eksportów dziennych | KŚ:`, ksVersion || '?');
     try {
       icprVersion = await pdpDataVersion();
@@ -2790,13 +2769,13 @@ async function main() {
       }
     }
     log('KD schedulesVersion:', kdVersion);
-    gtfsSources = [{ label: 'MPK', url: mpk.url, prefix: '', headers: MPK_UA, version: mpk.effectiveDate }];
+    gtfsSources = [{ label: 'MPK', url: mpk.url, prefix: '', headers: BOT_UA, version: mpk.effectiveDate }];
     for (const [ui, up] of (mpk.upcoming || []).entries()) {
       gtfsSources.push({
         label: `MPK-NEXT-${ui + 1}`,
         url: up.url,
         prefix: `NEXT${ui + 1}`,
-        headers: MPK_UA,
+        headers: BOT_UA,
         version: up.effectiveDate,
       });
     }
@@ -3140,7 +3119,7 @@ async function main() {
     try {
       log(`pobieranie poprzedniego MPK${mpk.previous.filename ? ` (${mpk.previous.filename})` : ''}…`);
       const prevZipPath = join(work, 'gtfs-prev.zip');
-      const prevFeed = await fetchFeed({ url: mpk.previous.url, headers: MPK_UA });
+      const prevFeed = await fetchFeed({ url: mpk.previous.url, headers: BOT_UA });
       writeFileSync(prevZipPath, prevFeed.buf);
       const prevDir = join(work, 'gtfs-prev');
       mkdirSync(prevDir, { recursive: true });
@@ -3529,7 +3508,7 @@ async function main() {
   if (CITY === 'krakow') {
     const zipPath = join(work, 'kml.zip');
     log('pobieranie ZIP KMŁ…');
-    const zipBuf = await fetchBuffer(KML_GTFS_URL, KML_UA, 180000);
+    const zipBuf = await fetchBuffer(KML_GTFS_URL, BOT_UA, 180000);
     writeFileSync(zipPath, zipBuf);
     log('ZIP KMŁ:', (zipBuf.length / 1048576).toFixed(1), 'MB');
     const txtDir = join(work, 'kml');
@@ -3596,8 +3575,8 @@ async function main() {
           trainOf.set(num, { routeId, name: trainName });
           counts.routes++;
           counts.kmlRoutes++;
-          insCal.run(PR(sid), 0, 0, 0, 0, 0, 0, 0, '', '');
         }
+        insCal.run(PR(sid), 0, 0, 0, 0, 0, 0, 0, '', '');
         insTrip.run(PR(tid), routeId, PR(sid), headsign, Number(c[idx.direction_id]) || 0, (c[idx.shape_id] || '').trim());
         counts.trips++;
         counts.kmlTrips++;
@@ -3660,7 +3639,7 @@ async function main() {
   if (CITY === 'gzm') {
     const zipPath = join(work, 'ks.zip');
     log('pobieranie ZIP KŚ…');
-    const zipBuf = await fetchBuffer(KS_GTFS_URL, KS_UA, 180000);
+    const zipBuf = await fetchBuffer(KS_GTFS_URL, BOT_UA, 180000);
     writeFileSync(zipPath, zipBuf);
     log('ZIP KŚ:', (zipBuf.length / 1048576).toFixed(1), 'MB');
     const txtDir = join(work, 'ks');
@@ -3964,6 +3943,40 @@ async function main() {
     log(`PR: stations=${perCc.PR.stations} routes=${perCc.PR.routes} trips=${perCc.PR.trips} stopTimes=${perCc.PR.stopTimes}`);
   }
 
+  const fetchAndImportRailFeed = async ({
+    slug, tag, url, prefix, agency, touchEnvelope, envelope, titleCase, trainNum, version, upstream,
+  }) => {
+    const zipPath = join(work, `${slug}.zip`);
+    log(`pobieranie ZIP ${tag}…`);
+    const buf = await fetchBuffer(url, BOT_UA, 180000);
+    writeFileSync(zipPath, buf);
+    log(`ZIP ${tag}:`, (buf.length / 1048576).toFixed(1), 'MB');
+    const dir = join(work, slug);
+    mkdirSync(dir, { recursive: true });
+    try {
+      execFileSync('unzip', ['-o', '-j', zipPath, ...NEEDED, '-d', dir], { stdio: 'pipe' });
+    } catch (e) {
+      warn(`unzip dla ${tag} zwrócił błąd (kontynuuję, zweryfikuję pliki):`, String((e && e.message) || e).slice(0, 160));
+    }
+    const stat = importStaticRailFeed(db, {
+      tag, dir, prefix, agency, touchEnvelope,
+      ...(envelope ? { envelope } : {}),
+      ...(titleCase ? { titleCase } : {}),
+      trainNum, counts, railGeo,
+    });
+    return {
+      stat,
+      info: {
+        kind: 'gtfs-zip',
+        url,
+        ...(upstream ? { upstream } : {}),
+        version: version || null,
+        ...stat,
+      },
+    };
+  };
+  const firstTokenTrainNum = (c, idx) => ((c[idx.trip_short_name] || '').trim().split(/\s/)[0] || '').split('/')[0].trim();
+
   // 6a4. KM + WKD ze statycznych feedów (tylko Warszawa, bez klucza PDP).
   // KM: ogólno-polski feed PLK (polish_trains.zip, agencja KM), filtrowany do
   // kursów dotykających Warszawy. WKD: własny feed (cała jedna linia).
@@ -3971,47 +3984,21 @@ async function main() {
   // wzorzec co KMŁ/KŚ). SKA jeździ z GTFS WTP i przesiadek nie potrzebuje
   // (te same przystanki co miasto).
   if (CITY === 'warszawa') {
-    const kmZipPath = join(work, 'km.zip');
-    log('pobieranie ZIP KM…');
-    const kmBuf = await fetchBuffer(KM_GTFS_URL, KM_UA, 180000);
-    writeFileSync(kmZipPath, kmBuf);
-    log('ZIP KM:', (kmBuf.length / 1048576).toFixed(1), 'MB');
-    const kmDir = join(work, 'km');
-    mkdirSync(kmDir, { recursive: true });
-    try {
-      execFileSync('unzip', ['-o', '-j', kmZipPath, ...NEEDED, '-d', kmDir], { stdio: 'pipe' });
-    } catch (e) {
-      warn('unzip dla KM zwrócił błąd (kontynuuję, zweryfikuję pliki):', String((e && e.message) || e).slice(0, 160));
-    }
-    const kmStat = importStaticRailFeed(db, {
-      tag: 'KM', dir: kmDir, prefix: 'KM', agency: 'KM', touchEnvelope: true,
-      trainNum: (c, idx) => ((c[idx.trip_short_name] || '').trim().split(/\s/)[0] || '').split('/')[0].trim(),
-      counts, railGeo,
+    const km = await fetchAndImportRailFeed({
+      slug: 'km', tag: 'KM', url: KM_GTFS_URL, prefix: 'KM', agency: 'KM',
+      touchEnvelope: true, trainNum: firstTokenTrainNum, version: kmVersion,
     });
-    counts.kmStations = kmStat.stations; counts.kmRoutes = kmStat.routes;
-    counts.kmTrips = kmStat.trips; counts.kmStopTimes = kmStat.stopTimes;
-    kmInfo = { kind: 'gtfs-zip', url: KM_GTFS_URL, version: kmVersion || null, ...kmStat };
+    counts.kmStations = km.stat.stations; counts.kmRoutes = km.stat.routes;
+    counts.kmTrips = km.stat.trips; counts.kmStopTimes = km.stat.stopTimes;
+    kmInfo = km.info;
 
-    const wkdZipPath = join(work, 'wkd.zip');
-    log('pobieranie ZIP WKD…');
-    const wkdBuf = await fetchBuffer(WKD_GTFS_URL, WKD_UA, 180000);
-    writeFileSync(wkdZipPath, wkdBuf);
-    log('ZIP WKD:', (wkdBuf.length / 1048576).toFixed(1), 'MB');
-    const wkdDir = join(work, 'wkd');
-    mkdirSync(wkdDir, { recursive: true });
-    try {
-      execFileSync('unzip', ['-o', '-j', wkdZipPath, ...NEEDED, '-d', wkdDir], { stdio: 'pipe' });
-    } catch (e) {
-      warn('unzip dla WKD zwrócił błąd (kontynuuję, zweryfikuję pliki):', String((e && e.message) || e).slice(0, 160));
-    }
-    const wkdStat = importStaticRailFeed(db, {
-      tag: 'WKD', dir: wkdDir, prefix: 'WKD', agency: null, touchEnvelope: false,
-      trainNum: (c, idx) => (c[idx.trip_short_name] || '').trim(),
-      counts, railGeo,
+    const wkd = await fetchAndImportRailFeed({
+      slug: 'wkd', tag: 'WKD', url: WKD_GTFS_URL, prefix: 'WKD', agency: null,
+      touchEnvelope: false, trainNum: (c, idx) => (c[idx.trip_short_name] || '').trim(), version: wkdVersion,
     });
-    counts.wkdStations = wkdStat.stations; counts.wkdRoutes = wkdStat.routes;
-    counts.wkdTrips = wkdStat.trips; counts.wkdStopTimes = wkdStat.stopTimes;
-    wkdInfo = { kind: 'gtfs-zip', url: WKD_GTFS_URL, version: wkdVersion || null, ...wkdStat };
+    counts.wkdStations = wkd.stat.stations; counts.wkdRoutes = wkd.stat.routes;
+    counts.wkdTrips = wkd.stat.trips; counts.wkdStopTimes = wkd.stat.stopTimes;
+    wkdInfo = wkd.info;
   }
 
   // 6a5. Koleje Wielkopolskie ze statycznego GTFS (tylko Poznań, bez klucza).
@@ -4020,27 +4007,13 @@ async function main() {
   // w trip_short_name (goła liczba, np. "70272"), a brygada z live (zbiorkom,
   // agencja KW) to ten sam numer. ZKA (route_type 3) jedzie jako autobus.
   if (CITY === 'poznan') {
-    const kwZipPath = join(work, 'kw.zip');
-    log('pobieranie ZIP KW…');
-    const kwBuf = await fetchBuffer(KW_GTFS_URL, KW_UA, 180000);
-    writeFileSync(kwZipPath, kwBuf);
-    log('ZIP KW:', (kwBuf.length / 1048576).toFixed(1), 'MB');
-    const kwDir = join(work, 'kw');
-    mkdirSync(kwDir, { recursive: true });
-    try {
-      execFileSync('unzip', ['-o', '-j', kwZipPath, ...NEEDED, '-d', kwDir], { stdio: 'pipe' });
-    } catch (e) {
-      warn('unzip dla KW zwrócił błąd (kontynuuję, zweryfikuję pliki):', String((e && e.message) || e).slice(0, 160));
-    }
-    const kwStat = importStaticRailFeed(db, {
-      tag: 'KW', dir: kwDir, prefix: 'KW', agency: 'KW', touchEnvelope: true,
-      envelope: POZ_ENVELOPE,
-      trainNum: (c, idx) => ((c[idx.trip_short_name] || '').trim().split(/\s/)[0] || '').split('/')[0].trim(),
-      counts, railGeo,
+    const kw = await fetchAndImportRailFeed({
+      slug: 'kw', tag: 'KW', url: KW_GTFS_URL, prefix: 'KW', agency: 'KW',
+      touchEnvelope: true, envelope: POZ_ENVELOPE, trainNum: firstTokenTrainNum, version: kwVersion,
     });
-    counts.kwStations = kwStat.stations; counts.kwRoutes = kwStat.routes;
-    counts.kwTrips = kwStat.trips; counts.kwStopTimes = kwStat.stopTimes;
-    kwInfo = { kind: 'gtfs-zip', url: KW_GTFS_URL, version: kwVersion || null, ...kwStat };
+    counts.kwStations = kw.stat.stations; counts.kwRoutes = kw.stat.routes;
+    counts.kwTrips = kw.stat.trips; counts.kwStopTimes = kw.stat.stopTimes;
+    kwInfo = kw.info;
   }
 
   // 6a6. SKM ze statycznego GTFS (tylko Trójmiasto, bez klucza).
@@ -4050,27 +4023,14 @@ async function main() {
   // to ten sam numer. Cały feed to jeden przewoźnik (SKMTr), a routes.txt
   // nie ma kolumny agency_id, więc filtr agencji jest wyłączony jak w WKD.
   if (CITY === 'trojmiasto') {
-    const skmtZipPath = join(work, 'skmt.zip');
-    log('pobieranie ZIP SKM…');
-    const skmtBuf = await fetchBuffer(SKMT_GTFS_URL, SKMT_UA, 180000);
-    writeFileSync(skmtZipPath, skmtBuf);
-    log('ZIP SKM:', (skmtBuf.length / 1048576).toFixed(1), 'MB');
-    const skmtDir = join(work, 'skmt');
-    mkdirSync(skmtDir, { recursive: true });
-    try {
-      execFileSync('unzip', ['-o', '-j', skmtZipPath, ...NEEDED, '-d', skmtDir], { stdio: 'pipe' });
-    } catch (e) {
-      warn('unzip dla SKM zwrócił błąd (kontynuuję, zweryfikuję pliki):', String((e && e.message) || e).slice(0, 160));
-    }
-    const skmtStat = importStaticRailFeed(db, {
-      tag: 'SKMT', dir: skmtDir, prefix: 'SKMT', agency: null, touchEnvelope: true,
-      envelope: TRI_ENVELOPE, titleCase: true,
-      trainNum: (c, idx) => ((c[idx.trip_short_name] || '').trim().split(/\s/)[0] || '').split('/')[0].trim(),
-      counts, railGeo,
+    const skmt = await fetchAndImportRailFeed({
+      slug: 'skmt', tag: 'SKM', url: SKMT_GTFS_URL, upstream: SKMT_GTFS_UPSTREAM,
+      prefix: 'SKMT', agency: null, touchEnvelope: true, envelope: TRI_ENVELOPE,
+      titleCase: true, trainNum: firstTokenTrainNum, version: skmtVersion,
     });
-    counts.skmtStations = skmtStat.stations; counts.skmtRoutes = skmtStat.routes;
-    counts.skmtTrips = skmtStat.trips; counts.skmtStopTimes = skmtStat.stopTimes;
-    skmtInfo = { kind: 'gtfs-zip', url: SKMT_GTFS_URL, upstream: SKMT_GTFS_UPSTREAM, version: skmtVersion || null, ...skmtStat };
+    counts.skmtStations = skmt.stat.stations; counts.skmtRoutes = skmt.stat.routes;
+    counts.skmtTrips = skmt.stat.trips; counts.skmtStopTimes = skmt.stat.stopTimes;
+    skmtInfo = skmt.info;
   }
 
   // 6a7. Łódzka Kolej Aglomeracyjna ze statycznego GTFS (tylko Łódź, bez klucza).
@@ -4081,27 +4041,13 @@ async function main() {
   // (zbiorkom, agencja LKA) to ten sam numer. ZKA (route_type 3) jedzie jako
   // autobus.
   if (CITY === 'lodz') {
-    const lkaZipPath = join(work, 'lka.zip');
-    log('pobieranie ZIP ŁKA…');
-    const lkaBuf = await fetchBuffer(LKA_GTFS_URL, LKA_UA, 180000);
-    writeFileSync(lkaZipPath, lkaBuf);
-    log('ZIP ŁKA:', (lkaBuf.length / 1048576).toFixed(1), 'MB');
-    const lkaDir = join(work, 'lka');
-    mkdirSync(lkaDir, { recursive: true });
-    try {
-      execFileSync('unzip', ['-o', '-j', lkaZipPath, ...NEEDED, '-d', lkaDir], { stdio: 'pipe' });
-    } catch (e) {
-      warn('unzip dla ŁKA zwrócił błąd (kontynuuję, zweryfikuję pliki):', String((e && e.message) || e).slice(0, 160));
-    }
-    const lkaStat = importStaticRailFeed(db, {
-      tag: 'ŁKA', dir: lkaDir, prefix: 'LKA', agency: 'LKA', touchEnvelope: true,
-      envelope: LODZ_ENVELOPE,
-      trainNum: (c, idx) => ((c[idx.trip_short_name] || '').trim().split(/\s/)[0] || '').split('/')[0].trim(),
-      counts, railGeo,
+    const lka = await fetchAndImportRailFeed({
+      slug: 'lka', tag: 'ŁKA', url: LKA_GTFS_URL, prefix: 'LKA', agency: 'LKA',
+      touchEnvelope: true, envelope: LODZ_ENVELOPE, trainNum: firstTokenTrainNum, version: lkaVersion,
     });
-    counts.lkaStations = lkaStat.stations; counts.lkaRoutes = lkaStat.routes;
-    counts.lkaTrips = lkaStat.trips; counts.lkaStopTimes = lkaStat.stopTimes;
-    lkaInfo = { kind: 'gtfs-zip', url: LKA_GTFS_URL, version: lkaVersion || null, ...lkaStat };
+    counts.lkaStations = lka.stat.stations; counts.lkaRoutes = lka.stat.routes;
+    counts.lkaTrips = lka.stat.trips; counts.lkaStopTimes = lka.stat.stopTimes;
+    lkaInfo = lka.info;
   }
 
   // 6b. Przesiadki miasto<->kolej. Stacja kolejowa to nie słupek przy torach:
@@ -4225,302 +4171,112 @@ async function main() {
     }
   }
 
-  // 6f. Twarda bramka, Warszawa: baza bez metra, SKA, KM albo WKD
-  // (albo bez przesiadek na kolej) nie nadpisuje R2. Metro i SKA jadą
-  // z GTFS WTP, więc liczymy je wprost z tabel (route_type 1 i 2 spoza PDP).
+  // 6f-6q. Twarde bramki jakości per miasto: bez wymaganego minimum baza nie nadpisuje R2.
+  const countSql = (sql) => db.prepare(sql).get()?.n ?? 0;
+  const assertCityGate = (label, checks, summary) => {
+    const problems = checks.filter(([failed]) => failed).map(([, msg]) => msg);
+    if (problems.length > 0) {
+      rmSync(work, { recursive: true, force: true });
+      throw new Error(`${label} (${problems.join(', ')}): nie publikuję bazy.`);
+    }
+    if (summary) log(summary);
+  };
+
   if (CITY === 'warszawa' && !ALLOW_MPK_ONLY) {
-    const problems = [];
-    let wtpMetroTrips = 0;
-    let wtpSkmTrips = 0;
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 1').get();
-      wtpMetroTrips = row?.n ?? 0;
-    } catch {}
-    try {
-      const row = db.prepare("SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 2 AND r.route_id NOT LIKE 'KM:%' AND r.route_id NOT LIKE 'WKD:%'").get();
-      wtpSkmTrips = row?.n ?? 0;
-    } catch {}
-    if (wtpMetroTrips === 0) problems.push('0 kursów metra M1/M2 (frequencies nie rozwinęły się?)');
-    if (wtpSkmTrips === 0) problems.push('0 kursów SKA z GTFS WTP');
-    if (counts.kmStations === 0) problems.push('0 stacji KM');
-    if (counts.kmTrips === 0) problems.push('0 kursów KM');
-    if (counts.wkdStations === 0) problems.push('0 stacji WKD');
-    if (counts.wkdTrips === 0) problems.push('0 kursów WKD');
-    if (interchangeCount === 0) problems.push('0 przesiadek kolej<->WTP');
-    if (problems.length > 0) {
-      rmSync(work, { recursive: true, force: true });
-      throw new Error(`niepełna Warszawa (${problems.join(', ')}): nie publikuję bazy.`);
-    }
-    log(`WAW: metro kursów=${wtpMetroTrips} SKA kursów=${wtpSkmTrips}`);
-  }
-
-  // 6g. Twarda bramka, Poznań: baza bez pełnych Kolei Wielkopolskich
-  // albo bez przesiadek na nie nie nadpisuje R2. Tramwaje (route_type 0)
-  // jadą z GTFS ZTM, więc liczymy je wprost z tabeli.
-  if (CITY === 'poznan') {
-    const problems = [];
-    let ztmTramTrips = 0;
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 0').get();
-      ztmTramTrips = row?.n ?? 0;
-    } catch {}
-    if (ztmTramTrips === 0) problems.push('0 kursów tramwajów ZTM');
-    if (counts.kwStations === 0) problems.push('0 stacji KW');
-    if (counts.kwRoutes === 0) problems.push('0 tras KW');
-    if (counts.kwTrips === 0) problems.push('0 kursów KW');
-    if (interchangeCount === 0) problems.push('0 przesiadek KW<->ZTM');
-    if (problems.length > 0) {
-      rmSync(work, { recursive: true, force: true });
-      throw new Error(`niepełny Poznań (${problems.join(', ')}): nie publikuję bazy.`);
-    }
-    log(`POZNAN: kursów tramwajów ZTM=${ztmTramTrips}`);
-  }
-
-  // 6h. Twarda bramka, Trójmiasto: baza bez Gdańska, Gdyni albo SKM
-  // (albo bez przesiadek na SKM) nie nadpisuje R2. Tramwaje (route_type 0
-  // z prefiksem GDA:) i trolejbusy (route_type 11 z prefiksem GDY:) liczymy
-  // wprost z tabel.
-  if (CITY === 'trojmiasto') {
-    const problems = [];
-    let gdaTramTrips = 0;
-    let gdyTrolleyTrips = 0;
-    let gdyTrips = 0;
-    try {
-      const row = db.prepare("SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 0 AND r.route_id LIKE 'GDA:%'").get();
-      gdaTramTrips = row?.n ?? 0;
-    } catch {}
-    try {
-      const row = db.prepare("SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 11 AND r.route_id LIKE 'GDY:%'").get();
-      gdyTrolleyTrips = row?.n ?? 0;
-    } catch {}
-    try {
-      const row = db.prepare("SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.route_id LIKE 'GDY:%'").get();
-      gdyTrips = row?.n ?? 0;
-    } catch {}
-    if (gdaTramTrips === 0) problems.push('0 kursów tramwajów ZTM Gdańsk');
-    if (gdyTrips === 0) problems.push('0 kursów ZKM Gdynia');
-    if (gdyTrolleyTrips === 0) problems.push('0 kursów trolejbusów ZKM Gdynia');
-    if (counts.skmtStations === 0) problems.push('0 stacji SKM');
-    if (counts.skmtRoutes === 0) problems.push('0 tras SKM');
-    if (counts.skmtTrips === 0) problems.push('0 kursów SKM');
-    if (interchangeCount === 0) problems.push('0 przesiadek SKM<->ZTM/ZKM');
-    // Niezmiennik: każdy kurs wskazuje serwis obecny w calendar (GDY nie ma
-    // calendar.txt, więc build dokłada wiersz-placeholder z calendar_dates).
-    let orphanServices = 0;
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM trips t LEFT JOIN calendar c ON c.service_id = t.service_id WHERE c.service_id IS NULL').get();
-      orphanServices = row?.n ?? 0;
-    } catch {}
-    if (orphanServices > 0) problems.push(`${orphanServices} kursów z serwisem spoza calendar`);
-    if (problems.length > 0) {
-      rmSync(work, { recursive: true, force: true });
-      throw new Error(`niepełne Trójmiasto (${problems.join(', ')}): nie publikuję bazy.`);
-    }
-    log(`TROJMIASTO: kursów tramwajów GDA=${gdaTramTrips} trolejbusów GDY=${gdyTrolleyTrips} (całe GDY=${gdyTrips})`);
-  }
-
-  // 6i. Twarda bramka, Łódź: baza bez pełnej ŁKA albo bez przesiadek
-  // na nią nie nadpisuje R2. Tramwaje (route_type 0) jadą z GTFS ZDiT,
-  // więc liczymy je wprost z tabeli jak w Poznaniu.
-  if (CITY === 'lodz') {
-    const problems = [];
-    let zditTramTrips = 0;
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 0').get();
-      zditTramTrips = row?.n ?? 0;
-    } catch {}
-    if (zditTramTrips === 0) problems.push('0 kursów tramwajów ZDiT');
-    if (counts.lkaStations === 0) problems.push('0 stacji ŁKA');
-    if (counts.lkaRoutes === 0) problems.push('0 tras ŁKA');
-    if (counts.lkaTrips === 0) problems.push('0 kursów ŁKA');
-    if (interchangeCount === 0) problems.push('0 przesiadek ŁKA<->ZDiT');
-    if (problems.length > 0) {
-      rmSync(work, { recursive: true, force: true });
-      throw new Error(`niepełna Łódź (${problems.join(', ')}): nie publikuję bazy.`);
-    }
-    log(`LODZ: kursów tramwajów ZDiT=${zditTramTrips}`);
-  }
-
-  // 6j. Twarda bramka, Szczecin: baza bez tramwajów ZDiTM nie nadpisuje R2.
-  // Kolei nie ma wcale (SKM Szczecin nie ma publicznego GTFS), więc bramka
-  // nie wymaga ani stacji, ani przesiadek kolejowych. Tramwaje (route_type 0)
-  // liczymy wprost z tabeli jak w Poznaniu i Łodzi.
-  if (CITY === 'szczecin') {
-    const problems = [];
-    let zditmTramTrips = 0;
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 0').get();
-      zditmTramTrips = row?.n ?? 0;
-    } catch {}
-    if (zditmTramTrips === 0) problems.push('0 kursów tramwajów ZDiTM');
-    if (problems.length > 0) {
-      rmSync(work, { recursive: true, force: true });
-      throw new Error(`niepełny Szczecin (${problems.join(', ')}): nie publikuję bazy.`);
-    }
-    log(`SZCZECIN: kursów tramwajów ZDiTM=${zditmTramTrips}`);
-  }
-
-  // 6k. Twarda bramka, Kielce: baza bez autobusów ZTM nie nadpisuje R2.
-  // Kolei nie ma wcale, więc bramka nie wymaga ani stacji, ani przesiadek.
-  // Kielce nie mają tramwajów (cały GTFS to route_type 3), więc liczymy
-  // kursy autobusowe i liczbę linii (feed niesie ich ponad 50).
-  if (CITY === 'kielce') {
-    const problems = [];
-    let ztmBusTrips = 0;
-    let ztmRoutes = 0;
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 3').get();
-      ztmBusTrips = row?.n ?? 0;
-    } catch {}
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM routes').get();
-      ztmRoutes = row?.n ?? 0;
-    } catch {}
-    if (ztmBusTrips === 0) problems.push('0 kursów autobusów ZTM');
-    if (ztmRoutes < 30) problems.push(`${ztmRoutes} linii ZTM (feed niesie ponad 50)`);
-    if (problems.length > 0) {
-      rmSync(work, { recursive: true, force: true });
-      throw new Error(`niepełne Kielce (${problems.join(', ')}): nie publikuję bazy.`);
-    }
-    log(`KIELCE: kursów autobusów ZTM=${ztmBusTrips} linii=${ztmRoutes}`);
-  }
-
-  // 6l. Twarda bramka, Olsztyn: baza bez tramwajów ZDZiT nie nadpisuje R2.
-  // Kolei nie ma wcale (region nie ma publicznego GTFS kolejowego), więc
-  // bramka nie wymaga ani stacji, ani przesiadek kolejowych. Tramwaje
-  // (route_type 0) liczymy wprost z tabeli jak w Szczecinie.
-  if (CITY === 'olsztyn') {
-    const problems = [];
-    let zdzitTramTrips = 0;
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 0').get();
-      zdzitTramTrips = row?.n ?? 0;
-    } catch {}
-    if (zdzitTramTrips === 0) problems.push('0 kursów tramwajów ZDZiT');
-    let orphanServices = 0;
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM trips t LEFT JOIN calendar c ON c.service_id = t.service_id WHERE c.service_id IS NULL').get();
-      orphanServices = row?.n ?? 0;
-    } catch {}
-    if (orphanServices > 0) problems.push(`${orphanServices} kursów z serwisem spoza calendar`);
-    if (problems.length > 0) {
-      rmSync(work, { recursive: true, force: true });
-      throw new Error(`niepełny Olsztyn (${problems.join(', ')}): nie publikuję bazy.`);
-    }
-    log(`OLSZTYN: kursów tramwajów ZDZiT=${zdzitTramTrips}`);
-  }
-
-  // 6m. Twarda bramka, Białystok: baza bez autobusów BKM nie nadpisuje R2.
-  // Kolei nie ma wcale (POLREGIO nie ma publicznego GTFS), więc bramka
-  // nie wymaga ani stacji, ani przesiadek kolejowych. Białystok to miasto
-  // w pełni autobusowe (cały feed to route_type 3), więc liczymy kursy
-  // autobusów i liczbę linii. Sezonowych J/N nie wymuszamy twardo:
-  // poza semestrem ich brak to poprawny stan.
-  if (CITY === 'bialystok') {
-    const problems = [];
-    let bkmBusTrips = 0;
-    let bkmRoutes = 0;
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 3').get();
-      bkmBusTrips = row?.n ?? 0;
-    } catch {}
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM routes').get();
-      bkmRoutes = row?.n ?? 0;
-    } catch {}
-    if (bkmBusTrips === 0) problems.push('0 kursów autobusów BKM');
-    if (bkmRoutes === 0) problems.push('0 linii BKM');
-    if (problems.length > 0) {
-      rmSync(work, { recursive: true, force: true });
-      throw new Error(`niepełny Białystok (${problems.join(', ')}): nie publikuję bazy.`);
-    }
-    log(`BIALYSTOK: linii BKM=${bkmRoutes} kursów autobusów BKM=${bkmBusTrips}`);
-  }
-
-  // 6n. Twarda bramka, Opole: baza bez autobusów MZK nie nadpisuje R2.
-  // Kolei nie ma wcale (żaden publiczny GTFS nie kryje Opola), a tramwajów
-  // nie ma w ogóle (cała sieć MZK to route_type 3), więc bramka liczy kursy
-  // autobusowe wprost z tabeli.
-  if (CITY === 'opole') {
-    const problems = [];
-    let mzkBusTrips = 0;
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 3').get();
-      mzkBusTrips = row?.n ?? 0;
-    } catch {}
-    if (mzkBusTrips === 0) problems.push('0 kursów autobusów MZK');
-    if (problems.length > 0) {
-      rmSync(work, { recursive: true, force: true });
-      throw new Error(`niepełne Opole (${problems.join(', ')}): nie publikuję bazy.`);
-    }
-    log(`OPOLE: kursów autobusów MZK=${mzkBusTrips}`);
-  }
-
-  // 6o. Twarda bramka, Rzeszów: baza bez autobusów ZTM nie nadpisuje R2.
-  // Kolei nie ma wcale (brak publicznego GTFS i feedu live w bboxie), więc
-  // bramka nie wymaga ani stacji, ani przesiadek kolejowych. Cały GTFS to
-  // route_type 3, więc liczymy kursy autobusów wprost z tabeli.
-  if (CITY === 'rzeszow') {
-    const problems = [];
-    let ztmBusTrips = 0;
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 3').get();
-      ztmBusTrips = row?.n ?? 0;
-    } catch {}
-    if (ztmBusTrips === 0) problems.push('0 kursów autobusów ZTM');
-    if (problems.length > 0) {
-      rmSync(work, { recursive: true, force: true });
-      throw new Error(`niepełny Rzeszów (${problems.join(', ')}): nie publikuję bazy.`);
-    }
-    log(`RZESZOW: kursów autobusów ZTM=${ztmBusTrips}`);
-  }
-
-  // 6k. Twarda bramka, Lublin: baza bez autobusów albo bez trolejbusów
-  // ZDiTM nie nadpisuje R2. Kolei nie ma wcale (POLREGIO/IC nie mają
-  // publicznego GTFS w zakresie budowy), więc bramka nie wymaga ani
-  // stacji, ani przesiadek kolejowych. Trolejbusy (route_type 11)
-  // liczymy wprost z tabeli jak tramwaje w Poznaniu, Łodzi i Szczecinie.
-  if (CITY === 'lublin') {
-    const problems = [];
-    let zditmBusTrips = 0;
-    let zditmTrolleyTrips = 0;
-    try {
-      const bus = db.prepare('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 3').get();
-      zditmBusTrips = bus?.n ?? 0;
-      const tro = db.prepare('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 11').get();
-      zditmTrolleyTrips = tro?.n ?? 0;
-    } catch {}
-    if (zditmBusTrips === 0) problems.push('0 kursów autobusów ZDiTM');
-    if (zditmTrolleyTrips === 0) problems.push('0 kursów trolejbusów ZDiTM');
-    if (problems.length > 0) {
-      rmSync(work, { recursive: true, force: true });
-      throw new Error(`niepełny Lublin (${problems.join(', ')}): nie publikuję bazy.`);
-    }
-    log(`LUBLIN: kursów autobusów ZDiTM=${zditmBusTrips} trolejbusów=${zditmTrolleyTrips}`);
-  }
-
-  // 6q. Twarda bramka, Radom: baza bez autobusów MZDiK nie nadpisuje R2.
-  // Kolei nie ma wcale (Radom nie ma publicznego GTFS kolejowego), więc jak
-  // w Szczecinie bramka nie wymaga przesiadek. Cały feed to busy (route_type
-  // 3), liczymy je wprost z tabeli.
-  if (CITY === 'radom') {
-    const problems = [];
-    let mzdikTrips = 0;
-    let mzdikServices = 0;
-    try {
-      const row = db.prepare('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 3').get();
-      mzdikTrips = row?.n ?? 0;
-    } catch {}
-    try {
-      mzdikServices = db.prepare('SELECT COUNT(*) AS n FROM calendar_dates').get()?.n ?? 0;
-    } catch {}
-    if (mzdikTrips === 0) problems.push('0 kursów autobusów MZDiK');
-    if (mzdikServices === 0) problems.push('0 dat w calendar_dates (plik zgubiony?)');
-    if (problems.length > 0) {
-      rmSync(work, { recursive: true, force: true });
-      throw new Error(`niepełny Radom (${problems.join(', ')}): nie publikuję bazy.`);
-    }
-    log(`RADOM: kursów autobusów MZDiK=${mzdikTrips} (dat w kalendarzu=${mzdikServices})`);
+    const wtpMetroTrips = countSql('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 1');
+    const wtpSkmTrips = countSql("SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 2 AND r.route_id NOT LIKE 'KM:%' AND r.route_id NOT LIKE 'WKD:%'");
+    assertCityGate('niepełna Warszawa', [
+      [wtpMetroTrips === 0, '0 kursów metra M1/M2 (frequencies nie rozwinęły się?)'],
+      [wtpSkmTrips === 0, '0 kursów SKA z GTFS WTP'],
+      [counts.kmStations === 0, '0 stacji KM'],
+      [counts.kmTrips === 0, '0 kursów KM'],
+      [counts.wkdStations === 0, '0 stacji WKD'],
+      [counts.wkdTrips === 0, '0 kursów WKD'],
+      [interchangeCount === 0, '0 przesiadek kolej<->WTP'],
+    ], `WAW: metro kursów=${wtpMetroTrips} SKA kursów=${wtpSkmTrips}`);
+  } else if (CITY === 'poznan') {
+    const ztmTramTrips = countSql('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 0');
+    assertCityGate('niepełny Poznań', [
+      [ztmTramTrips === 0, '0 kursów tramwajów ZTM'],
+      [counts.kwStations === 0, '0 stacji KW'],
+      [counts.kwRoutes === 0, '0 tras KW'],
+      [counts.kwTrips === 0, '0 kursów KW'],
+      [interchangeCount === 0, '0 przesiadek KW<->ZTM'],
+    ], `POZNAN: kursów tramwajów ZTM=${ztmTramTrips}`);
+  } else if (CITY === 'trojmiasto') {
+    const gdaTramTrips = countSql("SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 0 AND r.route_id LIKE 'GDA:%'");
+    const gdyTrolleyTrips = countSql("SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 11 AND r.route_id LIKE 'GDY:%'");
+    const gdyTrips = countSql("SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.route_id LIKE 'GDY:%'");
+    const orphanServices = countSql('SELECT COUNT(*) AS n FROM trips t LEFT JOIN calendar c ON c.service_id = t.service_id WHERE c.service_id IS NULL');
+    assertCityGate('niepełne Trójmiasto', [
+      [gdaTramTrips === 0, '0 kursów tramwajów ZTM Gdańsk'],
+      [gdyTrips === 0, '0 kursów ZKM Gdynia'],
+      [gdyTrolleyTrips === 0, '0 kursów trolejbusów ZKM Gdynia'],
+      [counts.skmtStations === 0, '0 stacji SKM'],
+      [counts.skmtRoutes === 0, '0 tras SKM'],
+      [counts.skmtTrips === 0, '0 kursów SKM'],
+      [interchangeCount === 0, '0 przesiadek SKM<->ZTM/ZKM'],
+      [orphanServices > 0, `${orphanServices} kursów z serwisem spoza calendar`],
+    ], `TROJMIASTO: kursów tramwajów GDA=${gdaTramTrips} trolejbusów GDY=${gdyTrolleyTrips} (całe GDY=${gdyTrips})`);
+  } else if (CITY === 'lodz') {
+    const zditTramTrips = countSql('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 0');
+    assertCityGate('niepełna Łódź', [
+      [zditTramTrips === 0, '0 kursów tramwajów ZDiT'],
+      [counts.lkaStations === 0, '0 stacji ŁKA'],
+      [counts.lkaRoutes === 0, '0 tras ŁKA'],
+      [counts.lkaTrips === 0, '0 kursów ŁKA'],
+      [interchangeCount === 0, '0 przesiadek ŁKA<->ZDiT'],
+    ], `LODZ: kursów tramwajów ZDiT=${zditTramTrips}`);
+  } else if (CITY === 'szczecin') {
+    const zditmTramTrips = countSql('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 0');
+    assertCityGate('niepełny Szczecin', [
+      [zditmTramTrips === 0, '0 kursów tramwajów ZDiTM'],
+    ], `SZCZECIN: kursów tramwajów ZDiTM=${zditmTramTrips}`);
+  } else if (CITY === 'kielce') {
+    const ztmBusTrips = countSql('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 3');
+    const ztmRoutes = countSql('SELECT COUNT(*) AS n FROM routes');
+    assertCityGate('niepełne Kielce', [
+      [ztmBusTrips === 0, '0 kursów autobusów ZTM'],
+      [ztmRoutes < 30, `${ztmRoutes} linii ZTM (feed niesie ponad 50)`],
+    ], `KIELCE: kursów autobusów ZTM=${ztmBusTrips} linii=${ztmRoutes}`);
+  } else if (CITY === 'olsztyn') {
+    const zdzitTramTrips = countSql('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 0');
+    const orphanServices = countSql('SELECT COUNT(*) AS n FROM trips t LEFT JOIN calendar c ON c.service_id = t.service_id WHERE c.service_id IS NULL');
+    assertCityGate('niepełny Olsztyn', [
+      [zdzitTramTrips === 0, '0 kursów tramwajów ZDZiT'],
+      [orphanServices > 0, `${orphanServices} kursów z serwisem spoza calendar`],
+    ], `OLSZTYN: kursów tramwajów ZDZiT=${zdzitTramTrips}`);
+  } else if (CITY === 'bialystok') {
+    const bkmBusTrips = countSql('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 3');
+    const bkmRoutes = countSql('SELECT COUNT(*) AS n FROM routes');
+    assertCityGate('niepełny Białystok', [
+      [bkmBusTrips === 0, '0 kursów autobusów BKM'],
+      [bkmRoutes === 0, '0 linii BKM'],
+    ], `BIALYSTOK: linii BKM=${bkmRoutes} kursów autobusów BKM=${bkmBusTrips}`);
+  } else if (CITY === 'opole') {
+    const mzkBusTrips = countSql('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 3');
+    assertCityGate('niepełne Opole', [
+      [mzkBusTrips === 0, '0 kursów autobusów MZK'],
+    ], `OPOLE: kursów autobusów MZK=${mzkBusTrips}`);
+  } else if (CITY === 'rzeszow') {
+    const ztmBusTrips = countSql('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 3');
+    assertCityGate('niepełny Rzeszów', [
+      [ztmBusTrips === 0, '0 kursów autobusów ZTM'],
+    ], `RZESZOW: kursów autobusów ZTM=${ztmBusTrips}`);
+  } else if (CITY === 'lublin') {
+    const zditmBusTrips = countSql('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 3');
+    const zditmTrolleyTrips = countSql('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 11');
+    assertCityGate('niepełny Lublin', [
+      [zditmBusTrips === 0, '0 kursów autobusów ZDiTM'],
+      [zditmTrolleyTrips === 0, '0 kursów trolejbusów ZDiTM'],
+    ], `LUBLIN: kursów autobusów ZDiTM=${zditmBusTrips} trolejbusów=${zditmTrolleyTrips}`);
+  } else if (CITY === 'radom') {
+    const mzdikTrips = countSql('SELECT COUNT(*) AS n FROM trips t JOIN routes r ON r.route_id = t.route_id WHERE r.type = 3');
+    const mzdikServices = countSql('SELECT COUNT(*) AS n FROM calendar_dates');
+    assertCityGate('niepełny Radom', [
+      [mzdikTrips === 0, '0 kursów autobusów MZDiK'],
+      [mzdikServices === 0, '0 dat w calendar_dates (plik zgubiony?)'],
+    ], `RADOM: kursów autobusów MZDiK=${mzdikTrips} (dat w kalendarzu=${mzdikServices})`);
   }
 
 

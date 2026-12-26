@@ -67,8 +67,8 @@ object LocationAccessInitializer : NitroActivityInitializer {
     val promise = Promise<String>()
     pending = promise
     try {
-      context.getSharedPreferences("kilometr-permissions", Context.MODE_PRIVATE).edit().putBoolean("location", true).apply()
       activeLauncher.launch(permissions)
+      context.getSharedPreferences("kilometr-permissions", Context.MODE_PRIVATE).edit().putBoolean("location", true).apply()
     } catch (error: RuntimeException) {
       pending = null
       promise.reject(error)

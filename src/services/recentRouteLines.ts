@@ -52,11 +52,11 @@ async function writeStamps(stamps: LineStamp, cityId?: CityId): Promise<void> {
   await kvSet(stampsKey(cityId), JSON.stringify(Object.fromEntries(entries)));
 }
 
-/** Dopisz linie z właśnie sprawdzonej listy połączeń. */
-async function rememberRouteLines(
-  lines: string[],
+export async function rememberLinesFromConnections(
+  list: Connection[],
   seenAt: number = Date.now(),
 ): Promise<void> {
+  const lines = linesFromConnections(list);
   if (lines.length === 0) return;
   const stamps = await readStamps();
   for (const raw of lines) {
@@ -65,13 +65,6 @@ async function rememberRouteLines(
     stamps[line] = Math.max(stamps[line] ?? 0, seenAt);
   }
   await writeStamps(stamps);
-}
-
-export async function rememberLinesFromConnections(
-  list: Connection[],
-  seenAt: number = Date.now(),
-): Promise<void> {
-  await rememberRouteLines(linesFromConnections(list), seenAt);
 }
 
 /** Uzupełnij pamięć z zapisanych tras (w oknie 2 tygodni). */

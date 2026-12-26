@@ -142,14 +142,6 @@ export function RouteFilterSheet({
     onToggleLiveOnly();
   };
 
-  const handleResetPress = () => {
-    onReset();
-  };
-
-  const handleDonePress = () => {
-    requestClose();
-  };
-
   const getModeLabel = (mode: LegMode) => {
     switch (mode) {
       case 'tram':
@@ -255,7 +247,7 @@ export function RouteFilterSheet({
                 exiting={reduceMotion ? undefined : FadeOut.duration(100)}
               >
                 <SpringPressable
-                  onPress={handleResetPress}
+                  onPress={onReset}
                   scaleDelta={0.04}
                   haptic="selection"
                   style={styles.resetBtn}
@@ -352,7 +344,7 @@ export function RouteFilterSheet({
 
         <View style={styles.footer}>
           <SpringPressable
-            onPress={handleDonePress}
+            onPress={requestClose}
             scaleDelta={0.02}
             haptic="light"
             style={styles.doneBtn}

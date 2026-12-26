@@ -549,13 +549,6 @@ export function sortConnectionsByCost(
 }
 
 /**
- * Mapowanie RawJourney → Connection (legi, flagi live, czasy finalne).
- * Bez opcji "na piechotę" - tę dokłada wywołujący na samym końcu.
- * Używane i dla emisji progresywnych (po każdym oknie), i dla wyniku finalnego.
- */
-/** Łączy bezpośrednio sąsiadujące odcinki piesze w jeden. */
-
-/**
  * Dla odcinków pieszych dochodzących do stacji metra warszawskiego lub z niej wychodzących
  * przypina współrzędne i dystans do najbardziej optymalnego wejścia/wyjścia.
  * Przesiadki podziemne między liniami metra na tej samej stacji (np. Świętokrzyska M1<->M2)
@@ -1160,7 +1153,7 @@ async function planFromBoardedTrip(
 
   await liveTracker.ensureFresh();
   const snapshot =
-    dayOffsetSec === 0
+    dayOffsetSec === 0 && !store.cityId
       ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets)
       : emptyRoutingSnapshot();
 

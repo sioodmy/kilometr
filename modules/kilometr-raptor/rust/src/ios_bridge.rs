@@ -17,19 +17,22 @@ fn call(op: i32, a: i32, b: i32, data: Vec<u8>) -> Vec<u8> {
             .name("kilometr-raptor".into())
             .spawn(move || {
                 for req in rx {
-                    let result = match req.op {
-                        0 => vec![u8::from(crate::raptor::has_network(req.a))],
-                        1 => vec![u8::from(crate::raptor::load_network(req.a, &req.data))],
-                        2 => { crate::raptor::drop_network(req.a); Vec::new() }
-                        3 => { crate::raptor::clear_networks(); Vec::new() }
-                        4 => crate::raptor::execute_query_bytes(&req.data),
-                        5 => vec![u8::from(crate::foot_router::has_foot_tile(req.a, req.b))],
-                        6 => vec![u8::from(crate::foot_router::load_foot_tile(req.a, req.b, &req.data))],
-                        7 => { crate::foot_router::clear_foot_tiles(); Vec::new() }
-                        8 => crate::foot_router::execute_foot_route_bytes(&req.data),
-                        9 => crate::dispatch_invoke(req.a, &req.data),
-                        _ => Vec::new(),
-                    };
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        match req.op {
+                            0 => vec![u8::from(crate::raptor::has_network(req.a))],
+                            1 => vec![u8::from(crate::raptor::load_network(req.a, &req.data))],
+                            2 => { crate::raptor::drop_network(req.a); Vec::new() }
+                            3 => { crate::raptor::clear_networks(); Vec::new() }
+                            4 => crate::raptor::execute_query_bytes(&req.data),
+                            5 => vec![u8::from(crate::foot_router::has_foot_tile(req.a, req.b))],
+                            6 => vec![u8::from(crate::foot_router::load_foot_tile(req.a, req.b, &req.data))],
+                            7 => { crate::foot_router::clear_foot_tiles(); Vec::new() }
+                            8 => crate::foot_router::execute_foot_route_bytes(&req.data),
+                            9 => crate::dispatch_invoke(req.a, &req.data),
+                            _ => Vec::new(),
+                        }
+                    }))
+                    .unwrap_or_default();
                     let _ = req.reply.send(result);
                 }
             })

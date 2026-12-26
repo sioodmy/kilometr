@@ -1628,9 +1628,9 @@ export const uk: Strings = {
     backupImportA11y: 'Імпортувати дані з файлу',
     backupEmpty: 'Поки що немає чого зберігати.',
     backupCurrent: (places: number, routes: number, trips: number) =>
-      `${places} ${isOne(places) ? 'місце' : isFew(places) ? `${places} місця` : `${places} місць`} • ` +
-      `${routes} ${isOne(routes) ? 'збережена траса' : isFew(routes) ? `${routes} збережені траси` : `${routes} збережених трас`} • ` +
-      `${trips} ${isOne(trips) ? 'поїздка' : isFew(trips) ? `${trips} поїздки` : `${trips} поїздок`}`,
+      `${places} ${isOne(places) ? 'місце' : isFew(places) ? 'місця' : 'місць'} • ` +
+      `${routes} ${isOne(routes) ? 'збережена траса' : isFew(routes) ? 'збережені траси' : 'збережених трас'} • ` +
+      `${trips} ${isOne(trips) ? 'поїздка' : isFew(trips) ? 'поїздки' : 'поїздок'}`,
     backupExportDoneTitle: 'Готово',
     backupExportDoneBody: (path: string) => `Файл збережено в ${path}`,
     backupExportFailTitle: 'Не вдалося зберегти файл',

@@ -1,4 +1,6 @@
 import type { Connection } from '../types/models';
+import { warsawNow } from '../gtfs/geo';
+import { sharedTimeMs } from '../sharing/progress';
 import { computeLegTimeline } from './notifications/tripProgress';
 
 /** Okno ważności dzwonka (180 s), zgodne z androidowym RINGING_WINDOW_MS. */
@@ -33,9 +35,7 @@ export function departureAlarmTiming(connection: Connection, leadMin: number, no
   const timeline = computeLegTimeline(connection, now);
   const boarding = timeline.find((entry) => entry.leg.mode !== 'walk');
   if (!boarding || !Number.isFinite(connection.departureSec)) return null;
-  const start = new Date(now);
-  start.setHours(0, 0, connection.departureSec, 0);
-  const journeyAt = start.getTime();
+  const journeyAt = sharedTimeMs(warsawNow(now).isoDate, connection.departureSec);
   return {
     at: journeyAt - leadMin * 60_000,
     journeyAt,

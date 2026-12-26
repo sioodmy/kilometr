@@ -31,8 +31,6 @@ pub fn dispatch_invoke(cmd: i32, payload: &[u8]) -> Vec<u8> {
         25 => live::handle_live_load_schedule_cmd(payload),
         26 => live::handle_live_match_batch_cmd(payload),
         22 => live::handle_match_zb_kd_cmd(payload),
-        23 => live::handle_match_vehicle_to_leg_cmd(payload),
-        24 => live::handle_route_geometry_cmd(payload),
         30 => trip_engine::handle_vehicle_position_cmd(payload),
         31 => trip_engine::handle_plan_match_cmd(payload),
         32 => trip_engine::handle_turn_maneuver_cmd(payload),

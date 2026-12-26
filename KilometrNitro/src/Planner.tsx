@@ -4,7 +4,6 @@ import { Keyboard, ScrollView, ScrollViewContent, Text, TextInput, View, useRoot
 import { type CityId } from '../../src/cities';
 import { defaultLocationForCity } from '../../src/config';
 import { secondsToTimeString } from '../../src/gtfs/geo';
-import { describeRequestStop } from '../../src/gtfs/requestStop';
 import { useLegAlternatives, type LegSwapSlotState, type SwapDirection } from '../../src/hooks/useLegAlternatives';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { isLegNearUserForNav } from '../../src/services/bikeNavigation/eligibility';
@@ -182,85 +181,6 @@ export function SearchField({
         onChange('');
         input.current?.focus();
       }} />}
-    </View>
-  );
-}
-
-type SearchState = {
-  items: Suggestion[];
-  status: 'loading' | 'ready' | 'failed';
-};
-
-function LocationPicker({
-  label, selected, onSelect, scope, cityId, autoFocus,
-}: {
-  label: string;
-  selected: Suggestion | undefined;
-  onSelect: (item: Suggestion | undefined) => void;
-  scope: string;
-  cityId: CityId;
-  autoFocus?: boolean;
-}) {
-  const s = useStrings();
-  const [query, setQuery] = useState('');
-  const targetCity = searchCityScope(query, cityId);
-  const targetReady = useSearchCityReady(query, cityId);
-  const [state, setState] = useState<SearchState>({ items: [], status: 'loading' });
-  useEffect(() => {
-    if (selected) return;
-    let active = true;
-    const search = query.trim();
-    setState({ items: [], status: 'loading' });
-    const update = (items: Suggestion[]) => {
-      if (active) setState({ items, status: 'ready' });
-    };
-    void (search ? SearchService.search(search, undefined, scope, (items) => {
-      if (items.length) update(items);
-    }) : SearchService.recent())
-      .then(update)
-      .catch(() => { if (active) setState({ items: [], status: 'failed' }); });
-    return () => {
-      active = false;
-      SearchService.cancel(scope);
-    };
-  }, [cityId, query, scope, selected, targetReady]);
-
-  if (selected) {
-    return <Action icon="location-on" title={selected.title} detail={selected.address} onPress={() => onSelect(undefined)} />;
-  }
-  const trimmed = query.trim();
-  return (
-    <View layout={{ gap: 8 }}>
-      <SearchField label={label} value={query} onChange={setQuery} autoFocus={autoFocus} />
-      {targetCity && state.items.length === 0 && <CityTimetableDownload key={targetCity} cityId={targetCity} onlyMissing />}
-      {state.status !== 'loading' && state.items.length === 0 && (
-        <View layout={{ paddingHorizontal: 22, paddingVertical: 28, gap: 12, alignItems: 'center', borderWidth: 0.5 }}
-          style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
-          <View layout={{ width: 56, height: 56, alignItems: 'center', justifyContent: 'center' }}
-            style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-            <Icon name="search" size={26} color={scheme.onPrimaryContainer} />
-          </View>
-          <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" textAlign="center" color={scheme.onSurface}>
-            {state.status === 'failed' ? s.search.errorTitle : trimmed ? s.search.noResultsFor(trimmed) : s.search.emptyTitle}
-          </Text>
-          <Text fontSize={type.bodyMedium.fontSize} lineHeight={20} textAlign="center" color={scheme.onSurfaceVariant}>
-            {state.status === 'failed' ? s.search.errorHint : trimmed ? s.search.noResultsHint(targetCity ?? cityId) : s.search.emptyHint}
-          </Text>
-        </View>
-      )}
-      {!trimmed && state.items.length > 0 &&
-        <Text fontSize={type.labelLarge.fontSize} color={scheme.onSurfaceVariant}>{s.home.historyTitle}</Text>}
-      {state.items.slice(0, 20).map((item) => {
-        const stop = item.kind === 'stop' ? describeRequestStop(item.title, item.requestStop)
-          : { name: item.title, onRequest: false };
-        const icon = stop.onRequest ? 'front-hand'
-          : item.kind === 'stop' ? 'directions-bus' : item.kind === 'history' ? 'history' : 'location-on';
-        return <Action key={item.id} icon={icon} title={stop.name}
-          detail={stop.onRequest ? s.suggestion.requestStop : item.address} onPress={() => {
-            void SearchService.recordRecent(item).catch(() => undefined);
-            onSelect(item);
-          }} />;
-      })}
     </View>
   );
 }
@@ -874,27 +794,6 @@ function HomeEmpty({ icon, title, body }: { icon: IconName; title: string; body:
         <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}>{title}</Text>
         <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{body}</Text>
       </View>
-    </View>
-  );
-}
-
-export function PlannerSearch() {
-  const { params: { field } } = useKilometrRoute<'PlannerSearch'>();
-  const navigation = useKilometrNavigation();
-  const s = useStrings();
-  const city = useActiveCityId();
-  return (
-    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader title={field === 'from' ? s.search.fromPrefix : s.home.searchLabel} back={navigation.goBack} />
-      <Page horizontal={14} gap={10}>
-        <LocationPicker label={field === 'from' ? s.home.searchPlaceholderFrom : s.search.defaultPlaceholder(s.city.name(city))}
-          cityId={city} scope={`nitro-${field}`} selected={undefined} autoFocus onSelect={(place) => {
-            if (place) navigation.popTo('Planner', { selection: { field, place } });
-          }} />
-        {field === 'from' && <Action icon="my-location" title={s.routes.gpsAddress}
-          onPress={() => navigation.popTo('Planner', { selection: { field: 'from', gps: true } })} />}
-        <Action icon="departure-board" title={s.lineTimetable.title} onPress={() => navigation.push('Lines')} />
-      </Page>
     </View>
   );
 }
@@ -1563,19 +1462,41 @@ export function ConnectionDetails() {
   const pendingLiveRefresh = useRef(false);
   const base = useMemo(() => [swapped ?? selected], [selected, swapped]);
   const [live] = useRailLiveConnections(base, delays, focused);
-  const isTracked = trip && (trip.id === selected.id || trip.id === swapped?.id);
-  const baseConnection = isTracked ? trip.connection : live ?? base[0];
+  const liveOrSelected = live ?? base[0];
+  const appliedConnection = useMemo(
+    () => (appliedAccess ? prependStationAccessToConnection(liveOrSelected, appliedAccess.connection) : liveOrSelected),
+    [appliedAccess, liveOrSelected],
+  );
+  const trackedAlias = useRef<string | null>(null);
+  const matchesTrip = (id: string | undefined) => Boolean(
+    trip && id && normalizeConnectionId(trip.id) === normalizeConnectionId(id),
+  );
+  const directlyTracked = matchesTrip(selected.id) || matchesTrip(swapped?.id) || matchesTrip(appliedConnection.id);
+  useEffect(() => {
+    if (!trip) {
+      trackedAlias.current = null;
+      return;
+    }
+    if (directlyTracked) {
+      trackedAlias.current = trip.id;
+    } else if (trackedAlias.current &&
+      normalizeConnectionId(trackedAlias.current) !== normalizeConnectionId(trip.id)) {
+      trackedAlias.current = null;
+    }
+  }, [directlyTracked, trip]);
+  const aliasedTracked = Boolean(trip && trackedAlias.current &&
+    normalizeConnectionId(trackedAlias.current) === normalizeConnectionId(trip.id));
+  const isTracked = directlyTracked || aliasedTracked;
+  const trackedConnection = isTracked && trip ? trip.connection : undefined;
+  const baseConnection = trackedConnection ?? liveOrSelected;
   const hasTrain = baseConnection.legs.some(isTrainLeg);
   const hasActiveLeg = baseConnection.legs.some((leg) => leg.mode === 'bike' || leg.mode === 'walk');
   const { location, state: gpsState } = useCurrentLocation(focused && (hasActiveLeg || hasTrain));
   const smartAccessTarget = useMemo(
-    () => (isTracked ? null : shouldOfferStationAccess(baseConnection, location)),
-    [baseConnection, isTracked, location],
+    () => (isTracked ? null : shouldOfferStationAccess(liveOrSelected, location)),
+    [isTracked, liveOrSelected, location],
   );
-  const connection = useMemo(
-    () => (appliedAccess && !isTracked ? prependStationAccessToConnection(baseConnection, appliedAccess.connection) : baseConnection),
-    [appliedAccess, baseConnection, isTracked],
-  );
+  const connection = trackedConnection ?? appliedConnection;
   const showTicket = connection.legs.some(isTrainLeg);
   const showProtection = hasTransfer(connection) && !(trip?.sharedJourney && (isTracked || trip.id === connection.id));
   const railTicket = useRailTicket(ticketConnection ?? (showTicket ? connection : undefined));
@@ -1708,10 +1629,13 @@ export function ConnectionDetails() {
         return;
       }
       if (pinned) {
-        if (isTracked && getTrackedTripSync()?.id === trip.id) await stopTracking();
+        if (isTracked && normalizeConnectionId(getTrackedTripSync()?.id ?? '') === normalizeConnectionId(trip?.id ?? '')) {
+          await stopTracking();
+        }
         haptic('light');
       } else if (await ensureNotificationPermission()) {
         await startConnectionTracking(connection);
+        trackedAlias.current = connection.id;
         haptic('success');
       } else {
         setPinError('notification');
@@ -1949,7 +1873,7 @@ export function ConnectionDetails() {
                   <TicketTile connection={connection} ticket={railTicket.ticket} onPress={() => setTicketConnection(connection)} />
                 </View>}
                 {showProtection && <View layout={{ flex: 1, minWidth: 0 }}>
-                  <TripTracking guard connection={connection} trackedId={isTracked ? trip.id : undefined} />
+                  <TripTracking guard connection={connection} trackedId={isTracked ? trip?.id : undefined} />
                 </View>}
               </View>
             </Reveal>
@@ -2068,59 +1992,4 @@ function SavedTripCard({ item, active, sharedPrefix = 'saved' }: { item: SavedRo
     onPress={() => nav.push('Connection', { connection: item.connection, sharedId })}
     departurePill={preview && preview.leaveBy >= now - 30_000 && preview.boardingAt <= now + 3 * 3600_000
       ? { previews: [preview], active } : undefined} />;
-}
-
-export function SavedTrips() {
-  const s = useStrings();
-  const nav = useKilometrNavigation();
-  const [items, setItems] = useState<SavedRoute[]>([]);
-  const [active, setActive] = useState(false);
-  const openImported = useCallback((ticket: AttachedRailTicket) => {
-    nav.push('TicketJourney', { ticket });
-  }, [nav]);
-  const railTickets = useStandaloneTickets(openImported);
-  const refreshRailTickets = railTickets.refresh;
-  useFocusEffect(useCallback(() => {
-    setActive(true);
-    return () => setActive(false);
-  }, []));
-  useEffect(() => {
-    const refresh = () => {
-      void RoutingService.getSavedRoutes().then(setItems).catch(() => undefined);
-      refreshRailTickets();
-    };
-    refresh();
-    return nav.addListener('focus', refresh);
-  }, [nav, refreshRailTickets]);
-  return (
-    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader plain title={s.home.tabSaved} back={nav.goBack} />
-      <Page horizontal={14} gap={10}>
-        <Reveal key="saved-add-ticket" y={8}>
-          <AddRailTicketButton
-            busy={railTickets.busy}
-            error={railTickets.error}
-            prominent={railTickets.tickets.length === 0 && items.length === 0}
-            onPress={() => { void railTickets.importTicket(); }}
-          />
-        </Reveal>
-        {railTickets.tickets.map((ticket, index) => (
-          <Reveal key={ticket.id} index={index} y={10}>
-            <RailTicketCard
-              ticket={ticket}
-              onPress={() => nav.push('TicketJourney', { ticket })}
-            />
-          </Reveal>
-        ))}
-        {!items.length && !railTickets.tickets.length && (
-          <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
-        )}
-        {items.map((item, index) => (
-          <Reveal key={item.id} index={index + railTickets.tickets.length} y={12}>
-            <SavedTripCard item={item} active={active} sharedPrefix="saved-list" />
-          </Reveal>
-        ))}
-      </Page>
-    </View>
-  );
 }

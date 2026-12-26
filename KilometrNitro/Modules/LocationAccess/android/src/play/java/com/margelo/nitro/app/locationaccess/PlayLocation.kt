@@ -11,6 +11,7 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import java.util.concurrent.atomic.AtomicBoolean
 
 internal object PlayLocation {
   @SuppressLint("MissingPermission")
@@ -23,15 +24,20 @@ internal object PlayLocation {
       .setMinUpdateDistanceMeters(distanceM.toFloat().coerceAtLeast(0f))
       .setWaitForAccurateLocation(false)
       .build()
+    val stopped = AtomicBoolean(false)
     val callback = object : LocationCallback() {
       override fun onLocationResult(result: LocationResult) {
+        if (stopped.get()) return
         result.lastLocation?.let { listener(it) }
       }
     }
     client.lastLocation.addOnSuccessListener { location ->
-      if (location != null) listener(location)
+      if (!stopped.get() && location != null) listener(location)
     }
     client.requestLocationUpdates(request, callback, Looper.getMainLooper())
-    return { client.removeLocationUpdates(callback) }
+    return {
+      stopped.set(true)
+      client.removeLocationUpdates(callback)
+    }
   }
 }

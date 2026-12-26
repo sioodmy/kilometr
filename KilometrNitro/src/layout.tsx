@@ -1,4 +1,4 @@
-import type { ComponentProps, ComponentRef, ReactNode, Ref } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { ActionControl } from 'app-systempreferences';
 import {
   ScrollView,
@@ -41,7 +41,7 @@ export function SheetHandle() {
   );
 }
 
-export function Page({ children, standalone = false, horizontal = 16, gap = 14, top = 10, bottom, onScroll, scrollRef, contentRef,
+export function Page({ children, standalone = false, horizontal = 16, gap = 14, top = 10, bottom, onScroll, contentRef,
   showsVerticalScrollIndicator }: {
   children: ReactNode;
   standalone?: boolean;
@@ -50,7 +50,6 @@ export function Page({ children, standalone = false, horizontal = 16, gap = 14, 
   top?: number;
   bottom?: number;
   onScroll?: (event: ScrollEvent) => void;
-  scrollRef?: Ref<ComponentRef<typeof ScrollView>>;
   contentRef?: ComponentProps<typeof ScrollViewContent>['ref'];
   showsVerticalScrollIndicator?: boolean;
 }) {
@@ -58,7 +57,7 @@ export function Page({ children, standalone = false, horizontal = 16, gap = 14, 
   const insets = useSafeAreaInsets();
   const keyboard = useKeyboardInset();
   return (
-    <ScrollView ref={scrollRef} onScroll={onScroll} layout={{ flex: 1 }} style={{ background: scheme.surface }}
+    <ScrollView onScroll={onScroll} layout={{ flex: 1 }} style={{ background: scheme.surface }}
       showsVerticalScrollIndicator={showsVerticalScrollIndicator}
       contentInsetAdjustmentBehavior="never">
       <ScrollViewContent ref={contentRef}

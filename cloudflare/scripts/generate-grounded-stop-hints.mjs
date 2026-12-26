@@ -283,7 +283,7 @@ async function loadGtfsCity(city) {
         continue;
       }
       if (!line) continue;
-      const parts = line.split(',');
+      const parts = parseCsvLine(line);
       const trip = parts[iTrip];
       const sid = parts[iStop];
       const mode = tripMode.get(trip);

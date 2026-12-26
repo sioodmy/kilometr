@@ -132,6 +132,7 @@ export function BikeNav() {
   const [liveDelayMin, setLiveDelayMin] = useState<number | null>(null);
   const [wilga, setWilga] = useState<WilgaEngineState>(() => getWilgaState());
   const [snap, setSnap] = useState<BikeNavSnapshot | null>(null);
+  const [clockMs, setClockMs] = useState(() => Date.now());
 
   const trackerRef = useRef<BikeNavigationTracker | null>(null);
   const lastFixByTracker = useRef<{ tracker: BikeNavigationTracker; timestamp: number } | null>(null);
@@ -188,6 +189,13 @@ export function BikeNav() {
   }, []));
 
   useEffect(() => subscribeWilgaState(setWilga), []);
+
+  useEffect(() => {
+    if (!focused) return;
+    setClockMs(Date.now());
+    const timer = setInterval(() => setClockMs(Date.now()), 15_000);
+    return () => clearInterval(timer);
+  }, [focused]);
 
   useEffect(() => {
     if (focused && voiceEnabled) void ensureWilgaReady();
@@ -644,7 +652,7 @@ export function BikeNav() {
 
   const paceInfo = useMemo(() => {
     if (!isWalk || !expectedDepartureMs || arrived || !snap) return null;
-    const nowMs = Date.now();
+    const nowMs = clockMs;
     const depInMin = Math.ceil((expectedDepartureMs - nowMs) / 60_000);
     if (expectedDepartureMs < nowMs - 30_000) {
       return { text: s.bike.navPaceMissed, urgent: true };
@@ -653,7 +661,7 @@ export function BikeNav() {
     return slackMin >= 1
       ? { text: s.bike.navPaceOk(slackMin), urgent: false }
       : { text: s.bike.navPaceTight(Math.max(0, depInMin)), urgent: true };
-  }, [arrived, expectedDepartureMs, isWalk, remainingSec, s.bike, snap]);
+  }, [arrived, clockMs, expectedDepartureMs, isWalk, remainingSec, s.bike, snap]);
 
   const destination = isWalk ? walkMeta.toName : dropoffMeta.name;
   const arrivedText = isWalk
