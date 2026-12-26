@@ -3,7 +3,7 @@ import { useNavigation, useRoute, type StackNavigationProp } from 'nitro-ui-navi
 import type { Connection, Leg, LegMode, RouteQuery, SavedPlaceIcon, Suggestion } from '../../src/types/models';
 import type { MpkNewsItem } from '../../src/services/mpkNews';
 import type { LiveMapDisruptionMarker } from '../../src/services/liveMapDisruptions';
-import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
+import type { ConnectionGroup, ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
 import type { AttachedRailTicket } from '../../src/services/ticketStorage';
 import { isLegNavigable } from '../../src/services/bikeNavigation/eligibility';
 import { computeLegTimeline } from '../../src/services/notifications/tripProgress';
@@ -13,8 +13,13 @@ export type Routes = {
   City: { onboarding: boolean };
   OnboardingPermissions: undefined;
   Planner: { selection?: PlannerSelection; openSearch?: number } | undefined;
-  Connections: RouteQuery & { sharedHeaderId?: string };
-  Connection: { connection: Connection; options?: ConnectionGroupOption[]; sharedId?: string };
+  Connections: RouteQuery & { sharedHeaderId?: string; mapGroup?: string };
+  Connection: {
+    connection: Connection;
+    options?: ConnectionGroupOption[];
+    sharedId?: string;
+    browse?: { resultsKey: string; groups: Pick<ConnectionGroup, 'key' | 'primary' | 'options'>[]; initialIndex: number };
+  };
   DepartureAlarm: { connection: Connection };
   RailTicket: { connection: Connection };
   TicketJourney: { ticket: AttachedRailTicket };
@@ -30,7 +35,7 @@ export type Routes = {
   };
   News: { sharedId?: string } | undefined;
   Article: { item: MpkNewsItem; fromMap?: boolean };
-  TripMap: { connection: Connection; stageId?: string; sharedId?: string };
+  TripMap: { connection: Connection; stageId?: string; sharedId?: string; fromResults?: boolean };
   Guide: { connection: Connection };
   BikeNav: {
     leg: Leg;

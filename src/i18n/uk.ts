@@ -1405,6 +1405,7 @@ export const uk: Strings = {
     storageFailBody: 'Перевірте вільне місце в пам’яті телефона та спробуйте ще раз.',
   },
   home: {
+    showPlannerA11y: 'Показати планувальник поїздок',
     downloadProgress: (percent: number) => `${percent}%`,
     timetableDownloading: 'Завантаження розкладу…',
     searchToA11y: (title: string) => `Знайти сполучення до: ${title}`,
@@ -2158,6 +2159,10 @@ export const uk: Strings = {
     },
   },
   routes: {
+    expandResultsA11y: 'Показати більше сполучень',
+    expandMapA11y: 'Збільшити карту',
+    previousConnectionA11y: 'Попереднє сполучення',
+    nextConnectionA11y: 'Наступне сполучення',
     gpsAddress: 'Використати поточну позицію',
     destFallback: 'Ціль',
     loadingConnections: 'Шукаю сполучення…',

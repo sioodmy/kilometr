@@ -984,6 +984,7 @@ export const de: Strings = {
     storageFailBody: 'Prüfe den freien Speicher auf dem Telefon und versuche es erneut.',
   },
   home: {
+    showPlannerA11y: 'Routenplaner anzeigen',
     downloadProgress: (percent: number) => `${percent}%`,
     timetableDownloading: 'Fahrplan wird heruntergeladen…',
     searchToA11y: (title: string) => `Verbindungen suchen nach: ${title}`,
@@ -1679,6 +1680,10 @@ export const de: Strings = {
     },
   },
   routes: {
+    expandResultsA11y: 'Mehr Verbindungen anzeigen',
+    expandMapA11y: 'Karte vergrößern',
+    previousConnectionA11y: 'Vorherige Verbindung',
+    nextConnectionA11y: 'Nächste Verbindung',
     gpsAddress: 'Aktuelle Position verwenden',
     destFallback: 'Ziel',
     loadingConnections: 'Verbindungen werden gesucht…',
