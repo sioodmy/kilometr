@@ -306,12 +306,10 @@ export function RailTicketJourney() {
         {/* Karta biletu (boarding pass) */}
         <Reveal y={8}>
           <View
-            layout={{ borderWidth: 1, overflow: 'hidden' }}
+            layout={{ overflow: 'hidden' }}
             style={{
               background: scheme.surfaceContainerHigh,
-              borderColor: departed ? scheme.outlineVariant : scheme.primary,
               cornerRadius: 26,
-              cornerCurve: 'continuous',
             }}
           >
             <View

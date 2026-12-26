@@ -4,6 +4,7 @@ import { Linking } from 'nitro-links';
 import type { CityId } from '../../src/cities';
 import { getLocaleSync } from '../../src/i18n';
 import { useActiveCityId } from '../../src/services/cityStore';
+import { inferDisruptionScope } from '../../src/services/disruptionMatching';
 import { buildLiveMapDisruptions } from '../../src/services/liveMapDisruptions';
 import {
   fetchArticle, fetchCityNews, formatNewsDate, getCachedNews, loadNewsCache, markNewsSeen, normalizeArticleUrl,
@@ -31,8 +32,21 @@ function noticeSection(item: MpkNewsItem, now: number): NoticeSection {
   const alert = item.disruption;
   if (alert?.is_resolved || (alert?.valid_to && Date.parse(alert.valid_to) < now)) return 'ended';
   if (alert?.valid_from && Date.parse(alert.valid_from) > now) return 'planned';
+  if (alert?.free_transit?.active || inferDisruptionScope(alert, item.lines.length) === 'citywide') return 'city';
   if (item.urgent) return 'urgent';
   return item.source === 'city' ? 'city' : 'changes';
+}
+
+function stopActionLabel(action: string, news: Strings['news']): string {
+  switch (action) {
+    case 'omitted': return news.stopActionOmitted;
+    case 'relocated': return news.stopActionRelocated;
+    case 'temporary': return news.stopActionTemporary;
+    case 'board_opposite': return news.stopActionOpposite;
+    case 'restored': return news.detail.stopRestored;
+    case 'transfer': return news.detail.transferAtLabel;
+    default: return news.stopActionOmitted;
+  }
 }
 
 function noticeSource(item: MpkNewsItem, city: CityId, strings: Strings) {
@@ -465,10 +479,69 @@ export function Article() {
           </View>
         )}
 
+        {disruption?.free_transit?.active && (
+          <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 11, padding: 14 }}
+            style={{ background: scheme.primaryContainer, cornerRadius: shape.large }}>
+            <Icon name="confirmation-number" size={21} color={scheme.onPrimaryContainer} />
+            <View layout={{ flex: 1, gap: 4 }}>
+              <Text fontSize={14} fontWeight="bold" color={scheme.onPrimaryContainer}>{s.freeTransitTitle}</Text>
+              <Text fontSize={14.5} lineHeight={21} color={scheme.onPrimaryContainer}>{disruption.free_transit.summary}</Text>
+            </View>
+          </View>
+        )}
+
         {disruption?.ticket_honoring?.active && (
           <View layout={{ gap: 6 }}>
             <Text fontSize={17} fontWeight="bold" color={scheme.onSurface}>{s.detail.ticketHonoring}</Text>
             <Text fontSize={14} lineHeight={21} color={scheme.onSurfaceVariant}>{disruption.ticket_honoring.summary}</Text>
+          </View>
+        )}
+
+        {disruption?.stops && disruption.stops.length > 0 && (
+          <View layout={{ gap: 8 }}>
+            <Text fontSize={17} fontWeight="bold" color={scheme.onSurface}>{s.stopsSectionTitle}</Text>
+            <View style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.large }}
+              layout={{ paddingHorizontal: 13 }}>
+              {disruption.stops.map((stop, index) => {
+                const actionText = stop.action === 'replaced_by' && stop.replaced_by
+                  ? s.stopActionReplacedBy(formatStopTitle(stop.replaced_by))
+                  : stopActionLabel(stop.action, s);
+                const heading = [
+                  formatStopTitle(stop.name),
+                  stop.platform_code ? s.stopPlatformBadge(stop.platform_code) : undefined,
+                ].filter(Boolean).join(' · ');
+                const replaced = stop.replaced_by && stop.action !== 'replaced_by'
+                  ? s.stopActionReplacedBy(formatStopTitle(stop.replaced_by))
+                  : undefined;
+                const actionColor = stop.action === 'omitted' || stop.action === 'replaced_by'
+                  ? scheme.warning
+                  : stop.action === 'restored'
+                    ? scheme.success
+                    : scheme.primary;
+                return (
+                  <View key={`${stop.name}:${stop.platform_code ?? ''}:${index}`}>
+                    {index > 0 && <Divider />}
+                    <View layout={{ gap: 4, paddingVertical: 11 }}>
+                      <View layout={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
+                        <Text fontSize={14.5} lineHeight={20} fontWeight="bold" color={scheme.onSurface} layout={{ flex: 1, minWidth: 0 }}>
+                          {heading}
+                        </Text>
+                        <Text fontSize={12.5} fontWeight="semibold" color={actionColor} layout={{ flexShrink: 1 }}>
+                          {actionText}
+                        </Text>
+                      </View>
+                      {!!stop.details && (
+                        <Text fontSize={13.5} lineHeight={19} color={scheme.onSurfaceVariant}>{stop.details}</Text>
+                      )}
+                      {!!replaced && (
+                        <Text fontSize={13} fontWeight="semibold" color={scheme.onSurface}>{replaced}</Text>
+                      )}
+                      {stop.lines.length > 0 && <NoticeLines lines={stop.lines} limit={6} />}
+                    </View>
+                  </View>
+                );
+              })}
+            </View>
           </View>
         )}
 

@@ -223,3 +223,80 @@ test('wykrywa tryb tramwajowy korytarza i dobiera najblizsze slupki bez zygzakow
   assert.equal(markers[0].mode, 'tram');
   assert.deepEqual(markers[0].corridorCoords[0], [17.0394, 51.1082]);
 });
+
+test('pomija komunikaty citywide i starsze komunikaty ogólnowiejskie (>20 linii bez korytarza i przystanków)', () => {
+  const now = Date.parse('2026-11-15T12:00:00Z');
+  const explicitCitywide = makeItem({
+    scope: 'citywide',
+    corridor: null,
+    stops: [],
+    all_lines: ['1', '2'],
+  });
+  assert.equal(isDisruptionActiveForMap(explicitCitywide.disruption, now), false);
+
+  const manyLines = Array.from({ length: 25 }, (_, i) => String(i + 1));
+  const legacyCitywide = makeItem({
+    scope: undefined,
+    corridor: null,
+    stops: [],
+    all_lines: manyLines,
+  });
+  assert.equal(isDisruptionActiveForMap(legacyCitywide.disruption, now), false);
+});
+
+test('stawia marker dla warszawskiego alertu z stops + stop_coords i respektuje platform_code', () => {
+  const now = Date.parse('2026-11-15T12:00:00Z');
+  const wawStore = new LocalGtfsStore();
+  wawStore.isLoaded = true;
+  wawStore.stops.set('mal_01', {
+    stop_id: 'mal_01',
+    stop_code: '01',
+    stop_name: 'Małcużyńskiego',
+    stop_lat: 52.1401,
+    stop_lon: 21.0501,
+    normalized_name: 'malcuzynskiego',
+  });
+  wawStore.stops.set('mal_02', {
+    stop_id: 'mal_02',
+    stop_code: '02',
+    stop_name: 'Małcużyńskiego',
+    stop_lat: 52.1419,
+    stop_lon: 21.0529,
+    normalized_name: 'malcuzynskiego',
+  });
+
+  const item = makeItem(
+    {
+      scope: 'stop',
+      already_in_gtfs: true,
+      corridor: null,
+      all_lines: ['166'],
+      stops: [
+        {
+          name: 'Małcużyńskiego',
+          platform_code: '02',
+          action: 'omitted',
+          lines: ['166'],
+          details: 'Słupek czasowo wyłączony.',
+        },
+      ],
+      stop_coords: {
+        'Małcużyńskiego 02': { stop_id: 'mal_02', lat: 52.1419, lon: 21.0529 },
+      },
+    },
+    'waw1',
+  );
+
+  const markers = buildLiveMapDisruptions([item], wawStore, null, now);
+  assert.equal(markers.length, 1);
+  assert.equal(markers[0].scope, 'stop');
+  assert.equal(markers[0].alreadyInGtfs, true);
+  assert.equal(markers[0].lat, 52.1419);
+  assert.equal(markers[0].lon, 21.0529);
+  assert.equal(markers[0].affectedStops.length, 1);
+
+  const fallbackMarkers = buildLiveMapDisruptions([item], new LocalGtfsStore(), null, now);
+  assert.equal(fallbackMarkers.length, 1);
+  assert.equal(fallbackMarkers[0].lat, 52.1419);
+  assert.equal(fallbackMarkers[0].lon, 21.0529);
+});

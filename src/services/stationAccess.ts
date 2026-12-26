@@ -6,6 +6,7 @@ import {
   warsawNow,
 } from '../gtfs/geo';
 import type { Connection, LatLon, Leg, LegMode } from '../types/models';
+import { fetchBikeStationsForArea } from './bikeShare';
 import { getActiveCityIdSync } from './cityStore';
 import {
   findNearestNationalStations,
@@ -15,6 +16,12 @@ import {
 } from './gtfsDatabase';
 import { nationalTimetableReady } from './nationalTimetable';
 import { isTrainLeg } from './railIdentity';
+import {
+  BIKE_DROPOFF_OVERHEAD_SEC,
+  BIKE_PICKUP_OVERHEAD_SEC,
+  buildDirectBikeConnection,
+  estimateBikeRideMetrics,
+} from './routing/bikeRouting';
 import { stableConnectionId } from './routing/connectionIdentity';
 import { planConnections, SAME_POINT_M, type PlanOptions } from './routing/engine';
 import { getCityRoutingStore, gtfsStore, polskaStore } from './routing/store';
@@ -46,6 +53,7 @@ export interface StationAccessOption {
   safety: StationAccessSafety;
   recommended: boolean;
   walkOnly: boolean;
+  bikeOnly?: boolean;
 }
 
 export type StationAccessResult =
@@ -102,8 +110,12 @@ export interface SmartStationAccessTarget {
 const AT_STATION_RADIUS_M = 380;
 /** Powyżej tej odległości dojazd miejski/aglomeracyjny z bieżącej pozycji nie ma sensu. */
 const MAX_ACCESS_DISTANCE_M = 80_000;
-/** Maksymalny dystans dla zaproponowania czystego spaceru pieszo. */
-const MAX_WALK_ACCESS_M = 1800;
+/** Maksymalny czas dojścia pieszo albo dojazdu rowerem miejskim na dworzec (poniżej 30 minut). */
+const MAX_DIRECT_ACCESS_SEC = 30 * 60;
+/** Minimalna odległość w linii prostej, od której opłaca się wypożyczyć rower miejski. */
+const MIN_BIKE_ACCESS_M = 550;
+/** Górny limit trasy rowerowej dla wariantu < 30 min (ok. 6,7 km po drodze przy 13,3 km/h). */
+const MAX_BIKE_ACCESS_ROAD_M = 7000;
 const WALK_DETOUR_FACTOR = 1.15;
 const MIN_BUFFER_SEC = 5 * 60;
 const COMFORT_BUFFER_TARGET_SEC = 18 * 60;
@@ -431,7 +443,7 @@ export function selectStationAccessOptions(
   nowSec?: number,
 ): StationAccessOption[] {
   const seen = new Set<string>();
-  const valid: Array<{ conn: Connection; bufferMin: number; walkOnly: boolean }> = [];
+  const valid: Array<{ conn: Connection; bufferMin: number; walkOnly: boolean; bikeOnly: boolean }> = [];
 
   for (const conn of candidates) {
     if (!conn.legs.length) continue;
@@ -450,15 +462,26 @@ export function selectStationAccessOptions(
     seen.add(key);
 
     const walkOnly = conn.legs.every((l) => l.mode === 'walk');
+    const bikeOnly =
+      !walkOnly && conn.legs.every((l) => l.mode === 'walk' || l.mode === 'bike');
     const bufferMin = Math.floor(bufferSec / 60);
-    valid.push({ conn, bufferMin, walkOnly });
+    valid.push({ conn, bufferMin, walkOnly, bikeOnly });
   }
 
   if (valid.length === 0) return [];
 
-  // Usuń zdominowane duplikaty przyjeżdżające o tej samej minucie (wybierz późniejsze wyjście / mniej przesiadek).
+  // Zachowaj osobno najlepszy wariant pieszy i rowerowy (< 30 min), żeby komunikacja miejska ich nie wyparła.
+  const bestWalk = valid
+    .filter((item) => item.walkOnly && item.conn.durationMin < 30)
+    .sort((a, b) => Math.abs(a.bufferMin - OPTIMAL_BUFFER_MIN) - Math.abs(b.bufferMin - OPTIMAL_BUFFER_MIN))[0];
+  const bestBike = valid
+    .filter((item) => item.bikeOnly && item.conn.durationMin < 30)
+    .sort((a, b) => Math.abs(a.bufferMin - OPTIMAL_BUFFER_MIN) - Math.abs(b.bufferMin - OPTIMAL_BUFFER_MIN))[0];
+
+  // Usuń zdominowane duplikaty komunikacji miejskiej przyjeżdżające o tej samej minucie.
   const byArrivalBucket = new Map<number, (typeof valid)[number]>();
   for (const item of valid) {
+    if (item.walkOnly || item.bikeOnly) continue;
     const bucket = Math.round(item.bufferMin / 3);
     const prev = byArrivalBucket.get(bucket);
     if (
@@ -470,18 +493,25 @@ export function selectStationAccessOptions(
     }
   }
 
-  const diverse = Array.from(byArrivalBucket.values())
+  const transitDiverse = Array.from(byArrivalBucket.values())
     .sort((a, b) => a.conn.departureSec - b.conn.departureSec)
     .slice(-MAX_OPTIONS);
 
-  // Polecany wariant: najbliżej 15 min zapasu (preferując bezpieczne >= 10 min i mniej przesiadek).
+  const diverse = [
+    ...transitDiverse,
+    ...(bestBike ? [bestBike] : []),
+    ...(bestWalk ? [bestWalk] : []),
+  ].sort((a, b) => a.conn.departureSec - b.conn.departureSec);
+
+  // Polecany wariant: najbliżej 15 min zapasu (preferując bezpieczne >= 10 min, mniej przesiadek i rozsądny czas).
   let bestIdx = 0;
   let bestScore = Infinity;
   for (let i = 0; i < diverse.length; i++) {
     const item = diverse[i];
     const penaltyTight = item.bufferMin < 10 ? 25 : 0;
+    const penaltyLongWalk = item.walkOnly && item.conn.durationMin > 15 ? 20 : 0;
     const dist = Math.abs(item.bufferMin - OPTIMAL_BUFFER_MIN);
-    const score = dist + penaltyTight + item.conn.transfers * 4 + item.conn.durationMin * 0.1;
+    const score = dist + penaltyTight + penaltyLongWalk + item.conn.transfers * 4 + item.conn.durationMin * 0.1;
     if (score < bestScore) {
       bestScore = score;
       bestIdx = i;
@@ -495,6 +525,7 @@ export function selectStationAccessOptions(
     safety: classifyAccessSafety(item.bufferMin),
     recommended: index === bestIdx,
     walkOnly: item.walkOnly,
+    bikeOnly: item.bikeOnly || undefined,
   }));
 }
 
@@ -570,6 +601,17 @@ export async function planStationAccess(params: {
     modes: 'all',
   };
 
+  const walkSpeed = Math.max(0.8, Math.min(2.0, walkSpeedMps));
+  const estBike = estimateBikeRideMetrics(distanceM);
+  const estBikeTotalSec = estBike.rideSec + BIKE_PICKUP_OVERHEAD_SEC + BIKE_DROPOFF_OVERHEAD_SEC;
+  const shouldCheckBike =
+    distanceM >= MIN_BIKE_ACCESS_M &&
+    estBike.roadM <= MAX_BIKE_ACCESS_ROAD_M &&
+    estBikeTotalSec < MAX_DIRECT_ACCESS_SEC;
+  const bikeTask = shouldCheckBike
+    ? fetchBikeStationsForArea(origin.lat, origin.lon, station.lat, station.lon).catch(() => null)
+    : Promise.resolve(null);
+
   const rawCandidates: Connection[] = [];
 
   if (targetCity) {
@@ -622,13 +664,19 @@ export async function planStationAccess(params: {
     } catch {}
   }
 
-  // Czysty spacer pieszo, jeśli użytkownik jest w zasięgu krótkiego marszu.
-  if (distanceM <= MAX_WALK_ACCESS_M) {
-    const walkSpeed = Math.max(0.8, Math.min(2.0, walkSpeedMps));
-    const walkSec = Math.max(120, Math.round((distanceM * WALK_DETOUR_FACTOR) / walkSpeed));
-    const walkArriveSec = effectiveDepartSec - Math.max(minBufferSec, 12 * 60);
-    const walkDepartSec = walkArriveSec - walkSec;
-    if (walkDepartSec >= nowSec - 60) {
+  const isToday = shift === null || shift === 0;
+  const preferredBufferSec = Math.max(minBufferSec, 12 * 60);
+
+  // Dojście pieszo, jeśli droga trwa poniżej 30 minut.
+  const walkSec = Math.max(120, Math.round((distanceM * WALK_DETOUR_FACTOR) / walkSpeed));
+  if (walkSec < MAX_DIRECT_ACCESS_SEC) {
+    let walkArriveSec = effectiveDepartSec - preferredBufferSec;
+    let walkDepartSec = walkArriveSec - walkSec;
+    if (isToday && walkDepartSec < nowSec - 60) {
+      walkArriveSec = effectiveDepartSec - minBufferSec;
+      walkDepartSec = walkArriveSec - walkSec;
+    }
+    if (!isToday || walkDepartSec >= nowSec - 60) {
       const walkConn: Connection = {
         id: `walk-access-${station.stopId ?? station.name}`,
         serviceDate,
@@ -667,7 +715,40 @@ export async function planStationAccess(params: {
     }
   }
 
-  const isToday = shift === null || shift === 0;
+  // Dojazd rowerem miejskim, jeśli stacje są dostępne i cała trasa trwa poniżej 30 minut.
+  const bikeFetched = await bikeTask;
+  if (bikeFetched && bikeFetched.status === 'ok' && bikeFetched.stations.length > 0) {
+    const bikeLimitM = Math.max(settings.maxBikeM ?? 5000, MAX_BIKE_ACCESS_ROAD_M);
+    const bikeOptions: PlanOptions = { ...baseOptions, maxBikeM: bikeLimitM };
+    let bikeConn = buildDirectBikeConnection(
+      bikeOptions,
+      bikeFetched.stations,
+      effectiveDepartSec - preferredBufferSec,
+      true,
+      nowSec,
+      walkSpeed,
+      settings.maxWalkM ?? 800,
+      serviceDate,
+      bikeLimitM,
+    );
+    if (bikeConn && isToday && bikeConn.departureSec < nowSec - 60) {
+      bikeConn = buildDirectBikeConnection(
+        bikeOptions,
+        bikeFetched.stations,
+        effectiveDepartSec - minBufferSec,
+        true,
+        nowSec,
+        walkSpeed,
+        settings.maxWalkM ?? 800,
+        serviceDate,
+        bikeLimitM,
+      );
+    }
+    if (bikeConn && bikeConn.durationMin < 30 && (!isToday || bikeConn.departureSec >= nowSec - 60)) {
+      rawCandidates.push(bikeConn);
+    }
+  }
+
   const options = selectStationAccessOptions(
     rawCandidates,
     effectiveDepartSec,

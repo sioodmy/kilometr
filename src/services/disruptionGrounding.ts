@@ -21,8 +21,47 @@ export interface GroundedStop {
   stop_id: string;
   /** Kanoniczna stop_name z GTFS. */
   name: string;
+  platform_code?: string | null;
   lat: number;
   lon: number;
+}
+
+const PLATFORM_SUFFIX_RE = /\s+(0[1-9]|[1-9]\d)([a-z]?)$/i;
+const STOP_ID_PLATFORM_RE = /(?:^|[_:\-\s])(0[1-9]|[1-9]\d)([a-z]?)$/i;
+
+/** Normalizuje numer słupka do porównań (np. "02" -> "2", "01t" -> "1t"). */
+export function normalizePlatformCode(code: string): string {
+  const clean = code.trim().toLowerCase();
+  if (!clean) return '';
+  return clean.replace(/^0+(?=\d)/, '');
+}
+
+/**
+ * Rozdziela nazwę przystanku i kod słupka z jawnego pola lub sufiksu nazwy.
+ * Ignoruje 4-cyfrowe lata i liczby wewnątrz nazw (np. "Bitwy Warszawskiej 1920 r.", "3 Maja").
+ */
+export function parseStopNameAndPlatform(
+  raw: string,
+  explicitPlatform?: string | null,
+): { baseName: string; platformCode: string | null } {
+  const trimmed = (raw ?? '').trim().replace(/\s+/g, ' ');
+  const explicit = explicitPlatform?.trim() || null;
+  if (!trimmed) return { baseName: '', platformCode: explicit };
+
+  const m = trimmed.match(PLATFORM_SUFFIX_RE);
+  if (m && m.index != null && m.index > 0) {
+    const extracted = `${m[1]}${m[2] ?? ''}`;
+    const base = trimmed.slice(0, m.index).trim();
+    if (explicit) {
+      return {
+        baseName:
+          normalizePlatformCode(extracted) === normalizePlatformCode(explicit) ? base : trimmed,
+        platformCode: explicit,
+      };
+    }
+    return { baseName: base, platformCode: extracted };
+  }
+  return { baseName: trimmed, platformCode: explicit };
 }
 
 /** Linia uziemiona: oznaczenie z komunikatu -> route_id. */
@@ -209,23 +248,105 @@ function ensureStopIndex(store: LocalGtfsStore): StopIndex {
 /** Próg fuzzyMatchBatch (0..100): exact=100, startsWith=90, no-space=98. */
 const FUZZY_THRESHOLD = 80;
 
-function groundStopName(raw: string, index: StopIndex, store: LocalGtfsStore): GroundedStop | null {
+type StoreStopValue = LocalGtfsStore['stops'] extends Map<string, infer V> ? V : never;
+
+function codeEquals(candidate: string | null | undefined, targetRaw: string, targetNorm: string): boolean {
+  const clean = (candidate ?? '').trim().toLowerCase();
+  if (!clean) return false;
+  return clean === targetRaw || normalizePlatformCode(clean) === targetNorm;
+}
+
+function getExplicitStopPlatform(stop: StoreStopValue): string | null {
+  const val = (stop as { platform_code?: string | null }).platform_code;
+  return typeof val === 'string' && val.trim() ? val.trim() : null;
+}
+
+function pickPlatformCandidate(
+  candidates: readonly string[],
+  store: LocalGtfsStore,
+  platformCode: string,
+): string {
+  const targetRaw = platformCode.trim().toLowerCase();
+  const targetNorm = normalizePlatformCode(platformCode);
+  if (!targetRaw || candidates.length <= 1) return candidates[0];
+
+  // Najpierw sprawdzamy jawne pola i sufiks nazwy, dopiero potem końcówkę stop_id.
+  for (const id of candidates) {
+    const stop = store.stops.get(id);
+    if (!stop) continue;
+    if (codeEquals(stop.stop_code, targetRaw, targetNorm)) return id;
+    if (codeEquals(getExplicitStopPlatform(stop), targetRaw, targetNorm)) return id;
+    const suffix = parseStopNameAndPlatform(stop.stop_name).platformCode;
+    if (codeEquals(suffix, targetRaw, targetNorm)) return id;
+  }
+  for (const id of candidates) {
+    const idMatch = id.match(STOP_ID_PLATFORM_RE);
+    if (idMatch && codeEquals(`${idMatch[1]}${idMatch[2] ?? ''}`, targetRaw, targetNorm)) {
+      return id;
+    }
+  }
+  return candidates[0];
+}
+
+function groundStopName(
+  raw: string,
+  index: StopIndex,
+  store: LocalGtfsStore,
+  platformCode?: string | null,
+): GroundedStop | null {
   const query = normalizePolish(raw);
   if (!query) return null;
 
+  const explicitPlat = platformCode?.trim() || null;
+  const cacheKey = `${query}\u0000${explicitPlat?.toLowerCase() ?? ''}`;
   const hits = ensureStopQueryCache(store);
-  const hit = hits.get(query);
+  const hit = hits.get(cacheKey);
   if (hit !== undefined) {
     return hit;
   }
 
+  const parsed = parseStopNameAndPlatform(raw, explicitPlat);
+  const effectivePlatform = parsed.platformCode;
+  const baseNorm = normalizePolish(parsed.baseName);
+
   let stopId: string | null = null;
 
-  const exact = index.byName.get(query);
-  if (exact && exact.length > 0) {
-    stopId = exact[0];
-  } else {
-    const scores = fuzzyMatchBatch(query, index.names);
+  // 1. Pełna nazwa (np. GTFS Warszawy/GZM trzyma "Małcużyńskiego 02" w stop_name).
+  const exactFull = index.byName.get(query);
+  if (exactFull && exactFull.length > 0) {
+    stopId = effectivePlatform
+      ? pickPlatformCandidate(exactFull, store, effectivePlatform)
+      : exactFull[0];
+  }
+
+  // 2. Jawne platform_code doklejone do baseName (gdy GTFS ma "Małcużyńskiego 02", a LLM rozdzielił pola).
+  if (!stopId && effectivePlatform && baseNorm) {
+    const variants = [effectivePlatform, normalizePlatformCode(effectivePlatform)];
+    for (const v of variants) {
+      if (!v) continue;
+      const combined = normalizePolish(`${parsed.baseName} ${v}`);
+      const exactCombined = index.byName.get(combined);
+      if (exactCombined && exactCombined.length > 0) {
+        stopId = pickPlatformCandidate(exactCombined, store, effectivePlatform);
+        break;
+      }
+    }
+  }
+
+  // 3. Sama nazwa bazowa z wyborem właściwego słupka po kodzie.
+  if (!stopId && baseNorm && baseNorm !== query) {
+    const exactBase = index.byName.get(baseNorm);
+    if (exactBase && exactBase.length > 0) {
+      stopId = effectivePlatform
+        ? pickPlatformCandidate(exactBase, store, effectivePlatform)
+        : exactBase[0];
+    }
+  }
+
+  // 4. Dopasowanie rozmyte jako ostateczny fallback.
+  if (!stopId) {
+    const fuzzyQuery = baseNorm || query;
+    const scores = fuzzyMatchBatch(fuzzyQuery, index.names);
     let bestScore = 0;
     let bestIdx = -1;
     for (let i = 0; i < scores.length; i++) {
@@ -235,42 +356,54 @@ function groundStopName(raw: string, index: StopIndex, store: LocalGtfsStore): G
       }
     }
     if (bestIdx >= 0 && bestScore >= FUZZY_THRESHOLD) {
-      stopId = index.ids[bestIdx];
+      const candidates = index.byName.get(index.names[bestIdx]);
+      if (candidates && candidates.length > 0 && effectivePlatform) {
+        stopId = pickPlatformCandidate(candidates, store, effectivePlatform);
+      } else {
+        stopId = index.ids[bestIdx];
+      }
     }
   }
 
   if (!stopId) {
-    hits.set(query, null);
+    hits.set(cacheKey, null);
     return null;
   }
   const stop = store.stops.get(stopId);
   if (!stop) {
-    hits.set(query, null);
+    hits.set(cacheKey, null);
     return null;
   }
+  const resolvedPlatform =
+    effectivePlatform ??
+    parseStopNameAndPlatform(stop.stop_name).platformCode ??
+    getExplicitStopPlatform(stop);
   const value: GroundedStop = {
     raw,
     stop_id: stopId,
     name: stop.stop_name,
+    ...(resolvedPlatform ? { platform_code: resolvedPlatform } : {}),
     lat: stop.stop_lat,
     lon: stop.stop_lon,
   };
   if (hits.size > QUERY_CACHE_MAX) hits.clear();
-  hits.set(query, value);
+  hits.set(cacheKey, value);
   return value;
 }
-/** Synchroniczne dopasowanie pojedynczej nazwy przystanku do załadowanego sklepu GTFS. */
+
+/** Synchroniczne dopasowanie pojedynczej nazwy przystanku (opcjonalnie konkretnego słupka) do GTFS. */
 export function resolveGroundedStopSync(
   raw: string,
   store: LocalGtfsStore = gtfsStore,
+  platformCode?: string | null,
 ): GroundedStop | null {
   if (!raw || store.stops.size === 0) return null;
-  return groundStopName(raw, ensureStopIndex(store), store);
+  return groundStopName(raw, ensureStopIndex(store), store, platformCode);
 }
 
 /**
  * Dopasowuje alert do GTFS. Zwraca puste listy, gdy sklep nie jest gotowy
- * (baza w imporcie) - alerty są dodatkiem, nie mogą blokować trasy.
+ * (baza w imporcie): alerty są dodatkiem, nie mogą blokować trasy.
  */
 export async function groundDisruption(alert: DisruptionAlert): Promise<GroundedDisruption> {
   const cached = groundCache.get(alert);
@@ -317,40 +450,46 @@ export async function groundDisruption(alert: DisruptionAlert): Promise<Grounded
     if (route_ids.length > 0) lines.push({ line, route_ids });
   }
 
-  const rawStops = new Set<string>();
+  const rawStops = new Map<string, { name: string; platformCode: string | null }>();
+  const addRawStop = (name?: string | null, platformCode?: string | null) => {
+    if (!name) return;
+    const plat = platformCode?.trim() || null;
+    const key = `${name}\u0000${plat?.toLowerCase() ?? ''}`;
+    if (!rawStops.has(key)) rawStops.set(key, { name, platformCode: plat });
+  };
   if (alert.corridor) {
-    if (alert.corridor.from_stop) rawStops.add(alert.corridor.from_stop);
-    if (alert.corridor.to_stop) rawStops.add(alert.corridor.to_stop);
-    for (const n of alert.corridor.stops ?? []) if (n) rawStops.add(n);
+    addRawStop(alert.corridor.from_stop);
+    addRawStop(alert.corridor.to_stop);
+    for (const n of alert.corridor.stops ?? []) addRawStop(n);
   }
   for (const st of alert.stops ?? []) {
-    if (st.name) rawStops.add(st.name);
-    if (st.replaced_by) rawStops.add(st.replaced_by);
+    addRawStop(st.name, st.platform_code);
+    addRawStop(st.replaced_by);
   }
   for (const lc of alert.line_changes ?? []) {
-    if (lc.from_stop) rawStops.add(lc.from_stop);
-    if (lc.to_stop) rawStops.add(lc.to_stop);
-    for (const n of lc.via ?? []) if (n) rawStops.add(n);
-    for (const n of lc.omitted_stops ?? []) if (n) rawStops.add(n);
-    for (const n of lc.temporary_stops ?? []) if (n) rawStops.add(n);
-    for (const n of lc.transfer_stops ?? []) if (n) rawStops.add(n);
+    addRawStop(lc.from_stop);
+    addRawStop(lc.to_stop);
+    for (const n of lc.via ?? []) addRawStop(n);
+    for (const n of lc.omitted_stops ?? []) addRawStop(n);
+    for (const n of lc.temporary_stops ?? []) addRawStop(n);
+    for (const n of lc.transfer_stops ?? []) addRawStop(n);
   }
   for (const imp of alert.impacted_lines ?? []) {
-    for (const n of imp.omitted_stops ?? []) if (n) rawStops.add(n);
-    for (const n of imp.temporary_stops ?? []) if (n) rawStops.add(n);
+    for (const n of imp.omitted_stops ?? []) addRawStop(n);
+    for (const n of imp.temporary_stops ?? []) addRawStop(n);
   }
   for (const tl of alert.temporary_lines ?? []) {
-    for (const n of tl.via ?? []) if (n) rawStops.add(n);
+    for (const n of tl.via ?? []) addRawStop(n);
   }
 
   const stops: GroundedStop[] = [];
   let sliceStart = performance.now();
-  for (const name of rawStops) {
+  for (const entry of rawStops.values()) {
     if (performance.now() - sliceStart >= getUiYieldBudgetMs()) {
       await yieldToUiFrame();
       sliceStart = performance.now();
     }
-    const grounded = groundStopName(name, index, gtfsStore);
+    const grounded = groundStopName(entry.name, index, gtfsStore, entry.platformCode);
     if (grounded) stops.push(grounded);
   }
 

@@ -369,6 +369,7 @@ describe('nawigacja piesza: kwalifikacja, wskazówki i powiadomienia live', () =
     };
     const conn: Connection = {
       id: 'conn-walk-tram',
+      serviceDate: '2026-12-26',
       departAt: '10:00',
       arriveAt: '10:15',
       departInMin: 0,
