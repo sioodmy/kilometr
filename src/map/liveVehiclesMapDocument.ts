@@ -120,6 +120,7 @@ export type LiveMapInMessage =
       lat: number;
       lon: number;
       zoom?: number;
+      animate?: boolean;
     }
   | {
       t: 'disruptions';
@@ -157,7 +158,10 @@ export type LiveMapInMessage =
   | {
       t: 'pad';
       bottom: number;
-    };
+      adjustCamera?: boolean;
+      animate?: boolean;
+    }
+  | { t: 'active'; active: boolean };
 
 export type LiveMapOutMessage =
   | { t: 'ready' }
@@ -1085,9 +1089,10 @@ const runtime = [
   '  return frame.animating;',
   '}',
   '',
+  'var motionActive = true;',
   'function tickMotion() {',
   '  rafId = null;',
-  '  if (!map || !styleReady || isMapMoving) return;',
+  '  if (!map || !styleReady || isMapMoving || !motionActive) return;',
   '  var now = Date.now();',
   '  var zoom = map.getZoom ? map.getZoom() : 13;',
   '  var minStep = zoom < 12.2 ? 180 : zoom < 13.4 ? 95 : lastRenderedCount > 120 ? 80 : 50;',
@@ -1103,7 +1108,7 @@ const runtime = [
   '}',
   '',
   'function ensureMotionLoop() {',
-  '  if (rafId != null || isMapMoving) return;',
+  '  if (rafId != null || isMapMoving || !motionActive) return;',
   '  rafId = requestAnimationFrame(tickMotion);',
   '}',
   '',
@@ -1815,7 +1820,7 @@ const runtime = [
   '      map.easeTo({',
   '        center: [msg.lon, msg.lat],',
   '        zoom: typeof msg.zoom === "number" ? msg.zoom : Math.max(map.getZoom(), 14.5),',
-  '        duration: 380,',
+  '        duration: msg.animate === false ? 0 : 380,',
   '      });',
   '    }',
   '    return;',
@@ -1851,6 +1856,16 @@ const runtime = [
   '  }',
   '  if (msg.t === "pad") {',
   '    setBottomOffset(msg.bottom || 0);',
+  '    if (map && msg.adjustCamera) {',
+  '      var padding = { top: 0, right: 0, bottom: Math.max(0, Math.min(bottomPadPx, map.getContainer().clientHeight - 1)), left: 0 };',
+  '      map.easeTo({ padding: padding, duration: msg.animate ? 320 : 0 });',
+  '    }',
+  '    return;',
+  '  }',
+  '  if (msg.t === "active") {',
+  '    motionActive = msg.active !== false;',
+  '    if (motionActive) ensureMotionLoop();',
+  '    else if (rafId != null) { cancelAnimationFrame(rafId); rafId = null; }',
   '    return;',
   '  }',
   '}',

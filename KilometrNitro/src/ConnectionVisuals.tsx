@@ -95,14 +95,13 @@ export function ScreenHeader({ title, subtitle, back, children, plain = false, l
   );
 }
 
-export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, onFilters, onBack, loading = false, directOnly = false, onToggleDirect, bikeMode = false, bikeLoading = false, onToggleBike, sharedHeaderId }: {
+export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, onFilters, loading = false, directOnly = false, onToggleDirect, bikeMode = false, bikeLoading = false, onToggleBike, sharedHeaderId }: {
   query: RouteQuery;
   filterCount: number;
   onEdit: (field: 'from' | 'to') => void;
   onReverse: () => void;
   onTime: () => void;
   onFilters: () => void;
-  onBack?: () => void;
   loading?: boolean;
   directOnly?: boolean;
   onToggleDirect?: () => void;
@@ -191,29 +190,22 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
   );
   return (
     <View layout={{ gap: PLANNER_TOOLBAR_GAP }}>
-      <View layout={{ height: PLANNER_TOOLBAR_HEIGHT, flexShrink: 0, flexDirection: 'row', gap: 5 }}>
-          {onBack && (
-            <Pressable label={s.map.backA11y} onPress={onBack}
-              layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-              style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
-              <Icon name="arrow-back" size={21} color={scheme.onSurface} />
-            </Pressable>
-          )}
-          <RouteChip icon={query.arriveBySec === undefined ? 'schedule' : 'flag'}
-            title={timeSec === undefined ? time : secondsToTimeString(timeSec)}
-            label={s.routesBar.timeA11y(time)} onPress={onTime} active={timeSec !== undefined} weight={1.2} />
-          {onToggleDirect && (
-            <RouteChip title={s.routesFilters.transfersDirect}
-              label={s.routesFilters.transfersDirect} onPress={onToggleDirect} active={directOnly} weight={1.6} />
-          )}
-          <RouteChip icon="tune" title={s.routesFilters.filterButton} label={s.routesFilters.filterA11y}
-            onPress={onFilters} active={filterCount > 0} count={filterCount} />
-          {onToggleBike && (
-            <RouteChip icon="directions-bike" title={s.routesBar.bikePill}
-              label={s.routesBar.bikeA11y} onPress={onToggleBike} active={bikeMode} tone="tertiary" loading={bikeLoading} />
-          )}
-      </View>
       {sharedHeaderId ? <SharedElement id={sharedHeaderId} layout={plannerCardLayout}>{header}</SharedElement> : header}
+      <View layout={{ height: PLANNER_TOOLBAR_HEIGHT, flexShrink: 0, flexDirection: 'row', gap: 5 }}>
+        <RouteChip icon={query.arriveBySec === undefined ? 'schedule' : 'flag'}
+          title={timeSec === undefined ? time : secondsToTimeString(timeSec)}
+          label={s.routesBar.timeA11y(time)} onPress={onTime} active={timeSec !== undefined} weight={1.2} />
+        {onToggleDirect && (
+          <RouteChip title={s.routesFilters.transfersDirect}
+            label={s.routesFilters.transfersDirect} onPress={onToggleDirect} active={directOnly} weight={1.6} />
+        )}
+        <RouteChip icon="tune" title={s.routesFilters.filterButton} label={s.routesFilters.filterA11y}
+          onPress={onFilters} active={filterCount > 0} count={filterCount} />
+        {onToggleBike && (
+          <RouteChip icon="directions-bike" title={s.routesBar.bikePill}
+            label={s.routesBar.bikeA11y} onPress={onToggleBike} active={bikeMode} tone="tertiary" loading={bikeLoading} />
+        )}
+      </View>
     </View>
   );
 }
@@ -462,15 +454,15 @@ function DelayPill({ minutes, estimated = false }: { minutes: number; estimated?
   );
 }
 
-function JourneyTimes({ departure, arrival, duration, departureDelay, arrivalDelay, departureLabel, large }: {
+function JourneyTimes({ departure, arrival, duration, departureDelay, arrivalDelay, departureLabel, large, highlighted = false }: {
   departure: string; arrival: string; duration: number;
-  departureDelay?: number; arrivalDelay?: number; departureLabel?: string; large?: boolean;
+  departureDelay?: number; arrivalDelay?: number; departureLabel?: string; large?: boolean; highlighted?: boolean;
 }) {
   const s = useStrings();
   const size = large ? 30 : 27;
-  const time = (value: string, label?: string, delay?: number) => (
+  const time = (value: string, label?: string, delay?: number, accent = false) => (
     <View layout={{ gap: 1, alignItems: 'flex-start' }}>
-      <Text fontSize={size} lineHeight={size + 5} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{value}</Text>
+      <Text fontSize={size} lineHeight={size + 5} fontWeight="bold" numberOfLines={1} color={accent ? scheme.primary : scheme.onSurface}>{value}</Text>
       {delay ? <DelayPill minutes={delay} /> : label && (
         <Text fontSize={11.5} lineHeight={15} numberOfLines={1} color={scheme.onSurfaceVariant}>{label}</Text>
       )}
@@ -479,14 +471,13 @@ function JourneyTimes({ departure, arrival, duration, departureDelay, arrivalDel
   return (
     <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 9 }}>
-        {time(departure, departureLabel ?? (large ? s.routeDetails.vehicleDeparture : undefined), departureDelay)}
+        {time(departure, departureLabel ?? (large ? s.routeDetails.vehicleDeparture : undefined), departureDelay, highlighted || large)}
         <View layout={{ marginTop: 6 }}><Icon name="arrow-forward" size={20} color={scheme.primary} /></View>
         {time(arrival, large ? s.routeDetails.arrival : undefined, arrivalDelay)}
       </View>
-      <View layout={{ paddingHorizontal: 10, paddingVertical: 6, marginTop: 2 }}
-        style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-        <Text fontSize={13.5} fontWeight="bold" color={scheme.onSurface}>{s.common.durMin(duration)}</Text>
-      </View>
+      <Text fontSize={14} fontWeight="semibold" layout={{ marginTop: 8 }} color={scheme.onSurfaceVariant}>
+        {s.common.durMin(duration)}
+      </Text>
     </View>
   );
 }
@@ -515,12 +506,13 @@ function DepartureCountdown({ label, departing }: { label: string; departing: bo
 }
 
 export function ConnectionCard({
-  connection, onPress, alternatives, onSelect, onPreview, departurePill, sharedId, tracked = false, now,
+  connection, onPress, alternatives, onSelect, onPreview, departurePill, sharedId, tracked = false, highlighted = false, now,
 }: {
   onPreview?: (phase: string) => void;
   departurePill?: { previews: readonly DeparturePreview[]; active: boolean };
   sharedId?: string;
   tracked?: boolean;
+  highlighted?: boolean;
   now?: number;
   connection: Connection; onPress: () => void; alternatives?: ConnectionGroupOption[]; onSelect?: (value: Connection) => void;
 }) {
@@ -559,31 +551,35 @@ export function ConnectionCard({
   const firstStop = transit[0]?.fromStop ? formatStopTitle(transit[0].fromStop) : undefined;
   const lastStop = last?.toStop ? formatStopTitle(last.toStop) : undefined;
   const transferSummary = walkOnly ? s.connection.walkLeg : s.connection.transfers(connection.transfers);
-  const contextRight = !walkOnly && transfers.length ? [transferSummary, ...transfers].join(' · ')
+  const transferContext = transfers.length ? [transferSummary, ...transfers].join(' · ') : transferSummary;
+  const contextRight = !walkOnly && transfers.length ? transferContext
     : connection.boarded && lastStop
       ? `${transferSummary} · ${s.connection.exitStopLabel(lastStop)}`
       : firstStop ? `${transferSummary} · ${s.connection.fromStopLabel(firstStop)}` : transferSummary;
-  const card = (
-    <View layout={{ borderWidth: tracked ? 1.5 : 0, overflow: 'hidden' }}
+  const times = <JourneyTimes departure={departure} arrival={connection.arriveAt} duration={connection.durationMin}
+    departureDelay={departureDelay} arrivalDelay={delayAtArrival} highlighted={highlighted}
+    departureLabel={connection.boarded ? s.connection.boardedBadge : walkOnly ? s.leg.walkStep : undefined} />;
+  return (
+    <View layout={{ borderWidth: tracked || highlighted ? 1 : 0, overflow: 'hidden' }}
       style={{
-        background: scheme.surfaceContainer,
-        borderColor: tracked ? scheme.primary : undefined,
+        background: highlighted ? scheme.secondaryContainer : scheme.surfaceContainer,
+        borderColor: tracked ? scheme.primary : highlighted ? scheme.outlineVariant : undefined,
         cornerRadius: 24,
         cornerCurve: 'continuous',
       }}>
       <View layout={{ padding: 14, gap: 8 }}>
-        <JourneyTimes departure={departure} arrival={connection.arriveAt} duration={connection.durationMin}
-          departureDelay={departureDelay} arrivalDelay={arrivalDelay}
-          departureLabel={connection.boarded ? s.connection.boardedBadge : walkOnly ? s.leg.walkStep : undefined} />
+        {sharedId ? <SharedElement id={sharedId}>{times}</SharedElement> : times}
+        <JourneyStrip connection={connection} insights={insights} compact />
         {!walkOnly && (
           <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 7 }}>
             {departurePill ? <DeparturePill {...departurePill} fallback={departureStatus} /> : departureStatus}
             {risk && <Icon name="warning" size={14} color={risk.level === 'critical' ? scheme.error : scheme.warning} />}
             {longWalk && <Icon name="directions-walk" size={14} color={scheme.warning} />}
-            <Text fontSize={12.5} numberOfLines={1} color={scheme.onSurfaceVariant}>{transferSummary}</Text>
+            <Text fontSize={12.5} numberOfLines={1} layout={{ minWidth: 0, flexShrink: 1 }} color={scheme.onSurfaceVariant}>
+              {transferContext}
+            </Text>
           </View>
         )}
-        <JourneyStrip connection={connection} insights={insights} compact />
         {notice && <Text fontSize={12} fontWeight="semibold" color={scheme.error}>{notice}</Text>}
         <Pressable label={[departure, connection.arriveAt, s.common.durMin(connection.durationMin), contextRight,
           countdown ?? departedLabel, boardingAccess, delayDescription(s, departureDelay), delayDescription(s, arrivalDelay),
@@ -610,7 +606,6 @@ export function ConnectionCard({
       )}
     </View>
   );
-  return sharedId ? <SharedElement id={sharedId}>{card}</SharedElement> : card;
 }
 
 export function ConnectionVariants({ options, selectedId, onSelect, compact = false }: {
@@ -710,13 +705,13 @@ export function ConnectionSummary({ connection, compact = false, sharedId }: {
   const fromLabel = formatStopTitle(connection.boarded ? connection.fromTitle : first?.fromStop ?? connection.fromTitle);
   const toLabel = formatStopTitle(connection.toTitle);
   const bodyPop = useValuePop(`${connection.id}:${departure}:${connection.arriveAt}`, 'y', 1);
-  const summary = (
-    <View
-      style={{ background: scheme.surfaceContainer, cornerRadius: 24, cornerCurve: 'continuous' }}>
+  const times = <JourneyTimes large departure={departure} arrival={connection.arriveAt} duration={connection.durationMin}
+    departureDelay={departureDelay} arrivalDelay={arrivalDelay}
+    departureLabel={connection.boarded ? s.connection.boardedBadge : undefined} />;
+  return (
+    <View style={{ background: scheme.surfaceContainer, cornerRadius: 24, cornerCurve: 'continuous' }}>
       <View ref={bodyPop} layout={{ padding: 16, gap: 8 }}>
-        <JourneyTimes large departure={departure} arrival={connection.arriveAt} duration={connection.durationMin}
-          departureDelay={departureDelay} arrivalDelay={arrivalDelay}
-          departureLabel={connection.boarded ? s.connection.boardedBadge : undefined} />
+        {sharedId ? <SharedElement id={sharedId}>{times}</SharedElement> : times}
         <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
           {countdown && !connection.boarded && <Text fontSize={13.5} fontWeight="bold" color={scheme.primary}>{countdown}</Text>}
           <Text fontSize={13} color={scheme.onSurfaceVariant}>{transfers}</Text>
@@ -734,7 +729,6 @@ export function ConnectionSummary({ connection, compact = false, sharedId }: {
       </View>
     </View>
   );
-  return sharedId ? <SharedElement id={sharedId}>{summary}</SharedElement> : summary;
 }
 
 const LEG_TIME_WIDTH = 64;
