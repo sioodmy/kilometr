@@ -8,6 +8,8 @@ import { STOP_HINTS_POZNAN } from '../src/data/stopHintsPoznan';
 import { STOP_HINTS_WARSZAWA } from '../src/data/stopHintsWarszawa';
 import { STOP_HINTS_KRAKOW } from '../src/data/stopHintsKrakow';
 import { STOP_HINTS_GZM } from '../src/data/stopHintsGzm';
+import { STOP_HINTS_TROJMIASTO } from '../src/data/stopHintsTrojmiasto';
+import { STOP_HINTS_LODZ } from '../src/data/stopHintsLodz';
 import type { StopHintsDataset } from '../src/types/stopHints';
 
 test('resolveStopHint: prevents bare 2-digit stop_code collisions (Dolna 02 / Pl. Na Rozdrożu 06 regression)', () => {
@@ -170,13 +172,15 @@ test('resolveStopHint: Krakow, Warszawa and GZM matching for municipal transit',
   assert.match(hintGzm, /Katowicką/i);
 });
 
-test('All 5 bundled datasets obey schemaVersion 2, zero collision keys, zero duplicated pole prefix', () => {
+test('All 7 bundled datasets obey schemaVersion 2/3, zero collision keys, zero duplicated pole prefix', () => {
   const allDatasets = [
     STOP_HINTS_WARSZAWA,
     STOP_HINTS_WROCLAW,
     STOP_HINTS_KRAKOW,
     STOP_HINTS_POZNAN,
     STOP_HINTS_GZM,
+    STOP_HINTS_TROJMIASTO,
+    STOP_HINTS_LODZ,
   ];
   for (const ds of allDatasets) {
     const expectedSchema = ds.city === 'warszawa' ? 3 : 2;
@@ -319,4 +323,27 @@ test('resolveStopHint: Wroclaw 5/6-digit pole code mapping and GZM case-insensit
   // GZM: wielka litera T w kodzie słupka dopasowana do klucza z małym t
   const gzmUpper = resolveStopHint(STOP_HINTS_GZM, '2469011-00301T', '9999', 'Katowice Rynek Teatr Śląski', 'tram');
   assert.ok(gzmUpper);
+});
+
+test('resolveStopHint: Trojmiasto (GDA/GDY prefixes) and Lodz (geohash & 4-digit pole)', () => {
+  const gdanskOliwa = resolveStopHint(STOP_HINTS_TROJMIASTO, '202', 'GDA:202', 'Oliwa 03', 'tram');
+  assert.ok(gdanskOliwa);
+  assert.match(gdanskOliwa, /Grunwaldzkiej/i);
+
+  const gdyniaMaja = resolveStopHint(STOP_HINTS_TROJMIASTO, '5.20', 'GDY:35200', '3 Maja 01', 'bus');
+  assert.ok(gdyniaMaja);
+  assert.match(gdyniaMaja, /3 Maja/i);
+
+  const lodzById = resolveStopHint(
+    STOP_HINTS_LODZ,
+    undefined,
+    'piotrkowska-centrum2094-gb3hl',
+    'Piotrkowska Centrum 2094',
+    'tram',
+  );
+  assert.ok(lodzById);
+  assert.match(lodzById, /Mickiewicza/i);
+
+  const lodzByName = resolveStopHint(STOP_HINTS_LODZ, undefined, undefined, 'Piotrkowska Centrum 2094', 'tram');
+  assert.equal(lodzByName, lodzById);
 });
