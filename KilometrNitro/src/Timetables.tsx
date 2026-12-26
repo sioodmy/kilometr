@@ -1,9 +1,12 @@
 import { parseFareBoundary } from '../../src/gtfs/fareBoundary';
 import { warsawNow } from '../../src/gtfs/geo';
 import { useFocusEffect } from './platform/focus';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getLocaleSync } from '../../src/i18n/locale';
+import { useActiveCityId } from '../../src/services/cityStore';
+import { matchDisruptionsToStop } from '../../src/services/disruptionMatching';
+import { getCachedNews, loadNewsCache, subscribeNewsCache, type MpkNewsItem } from '../../src/services/mpkNews';
 import {
   countPhysicalLineStops, findNextDeparture, findTripSegment, firstPhysicalStopIndex, lastPhysicalStopIndex, timetableClock,
   formatTimetableDateCompact, groupDeparturesByHour, physicalStopOrdinal, stepPhysicalStopIndex, loadLineTimetable, searchTransitLines, selectInitialPattern,
@@ -327,17 +330,52 @@ export function LineTimetable() {
   );
 }
 
+function stopActionLabel(action: string, news: ReturnType<typeof useStrings>['news']): string {
+  switch (action) {
+    case 'omitted': return news.stopActionOmitted;
+    case 'relocated': return news.stopActionRelocated;
+    case 'temporary': return news.stopActionTemporary;
+    case 'board_opposite': return news.stopActionOpposite;
+    case 'restored': return news.detail.stopRestored;
+    case 'transfer': return news.detail.transferAtLabel;
+    default: return news.stopActionOmitted;
+  }
+}
+
 export function Departures() {
   const s = useStrings();
   const t = s.lineTimetable;
+  const city = useActiveCityId();
   const navigation = useKilometrNavigation();
   const insets = useSafeAreaInsets();
   const { params } = useKilometrRoute<'Departures'>();
   const { pattern, date, mode, line, fullscreen } = params;
   const [index, setIndex] = useState(params.index);
+  const [news, setNews] = useState<MpkNewsItem[]>(() => getCachedNews() ?? []);
+  useEffect(() => {
+    let active = true;
+    const apply = (items: MpkNewsItem[] | null) => {
+      if (active && items) setNews(items);
+    };
+    apply(getCachedNews());
+    void loadNewsCache(city).then(apply).catch(() => undefined);
+    const unsub = subscribeNewsCache(() => apply(getCachedNews()));
+    return () => { active = false; unsub(); };
+  }, [city]);
   const stop = pattern.stops[index];
   const today = date === timetableToday();
   const now = useTimetableClock(today);
+  const nowMs = useMemo(() => {
+    if (today) return Date.now();
+    const match = date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!match) return Date.now();
+    return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12, 0, 0).getTime();
+  }, [date, today]);
+  const stopDisruptions = useMemo(() => matchDisruptionsToStop(
+    news,
+    { stop_id: stop.id, stop_name: stop.name, stop_code: stop.code },
+    { line, nowMs },
+  ), [line, news, nowMs, stop.code, stop.id, stop.name]);
   const next = stepPhysicalStopIndex(pattern.stops, index, 1);
   const previous = stepPhysicalStopIndex(pattern.stops, index, -1);
   const terminal = next < 0;
@@ -381,6 +419,36 @@ export function Departures() {
       </View>
       <ScrollView key={index} layout={{ flex: 1 }} isNestedScrollingEnabled contentInsetAdjustmentBehavior="never">
         <ScrollViewContent layout={{ paddingHorizontal: 14, paddingBottom: insets.bottom + 24, gap: 14 }}>
+          {stopDisruptions.length > 0 && (
+            <View layout={{ gap: 8 }}>
+              {stopDisruptions.slice(0, 3).map((hit, hitIndex) => {
+                const urgent = hit.isEmergency || hit.severity === 'blocking' || hit.severity === 'major';
+                const bg = urgent ? scheme.warningContainer : scheme.secondaryContainer;
+                const fg = urgent ? scheme.onWarningContainer : scheme.onSecondaryContainer;
+                const heading = [
+                  stopActionLabel(hit.action, s.news),
+                  hit.platformCode ? s.news.stopPlatformBadge(hit.platformCode) : undefined,
+                ].filter(Boolean).join(' · ');
+                const detail = hit.details || hit.item.disruption?.headline || hit.item.title;
+                const replaced = hit.replacedBy ? s.news.stopActionReplacedBy(hit.replacedBy) : undefined;
+                return (
+                  <Pressable key={`${hit.item.id}:${hit.platformCode ?? ''}:${hitIndex}`}
+                    label={[heading, detail, replaced].filter(Boolean).join('. ')}
+                    onPress={() => navigation.push('Article', { item: hit.item })}
+                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 14, paddingVertical: 11 }}
+                    style={{ background: bg, cornerRadius: shape.large }}>
+                    <Icon name={urgent ? 'warning' : 'info'} size={20} color={fg} />
+                    <View layout={{ flex: 1, minWidth: 0, gap: 3 }}>
+                      <Text fontSize={13.5} fontWeight="bold" color={fg} numberOfLines={1}>{heading}</Text>
+                      {!!detail && <Text fontSize={13} lineHeight={18} color={fg} numberOfLines={3}>{detail}</Text>}
+                      {!!replaced && <Text fontSize={12.5} fontWeight="semibold" color={fg}>{replaced}</Text>}
+                    </View>
+                    <Icon name="chevron-right" size={18} color={fg} />
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
           {terminal ? <View layout={{ padding: 16, gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: 24 }}>
             <Text fontSize={16} fontWeight="bold" color={scheme.onSurface}>{t.terminal}</Text>
             <Text color={scheme.onSurfaceVariant}>{t.terminalHint}</Text>
