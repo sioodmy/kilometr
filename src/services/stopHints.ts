@@ -46,6 +46,11 @@ function shouldReplaceDataset(
   const nextSchema = next.schemaVersion ?? 1;
   if (nextSchema < curSchema) return false;
   if (nextSchema > curSchema) return true;
+  const curEntrancesCount = current.metroEntrances?.length ?? 0;
+  // Nie pozwalamy zdalnej kopii bez wejść metra skasować lokalnych wejść w tej samej wersji schematu.
+  if (curEntrancesCount > 0 && nextEntrancesCount === 0) {
+    return false;
+  }
   if (current.generatedAt && next.generatedAt && next.generatedAt < current.generatedAt) {
     return false;
   }

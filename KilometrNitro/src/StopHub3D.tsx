@@ -30,6 +30,8 @@ import {
 import { shape, type } from '../../src/theme/material';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { scheme } from '../../src/theme/scheme';
+import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
+import { RouteLineBadge } from './ConnectionVisuals';
 import { Button } from './Controls';
 import { IconButton } from './layout';
 import { Icon, modeIcons } from './icons';
@@ -359,6 +361,16 @@ export function StopHub3D() {
   const displayHint = viewingOtherStop
     ? activeStop?.hint
     : (params.stopHint || activeStop?.hint);
+  const badgeLine =
+    displayLine ??
+    (displayMode === 'subway' ? activeStop?.lines.find((line) => /^M[1-4]$/i.test(line)) : undefined);
+  const subwayBadge = displayMode === 'subway'
+    ? resolveLineBadgeIdentity({
+        mode: 'subway',
+        line: badgeLine,
+        cityId: params.cityId,
+      })
+    : null;
 
   const distanceM = useMemo(() => {
     if (!userInBounds || !location || !activeStop) return null;
@@ -461,8 +473,8 @@ export function StopHub3D() {
           boxShadow: [controlShadow] }}>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <View layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}
-            style={{ background: scheme.primaryContainer, cornerRadius: 13, cornerCurve: 'continuous' }}>
-            <Icon name={modeIcons[displayMode]} size={21} color={scheme.onPrimaryContainer} />
+            style={{ background: subwayBadge?.bg ?? scheme.primaryContainer, cornerRadius: 13, cornerCurve: 'continuous' }}>
+            <Icon name={modeIcons[displayMode]} size={21} color={subwayBadge?.fg ?? scheme.onPrimaryContainer} />
           </View>
           <Text fontSize={18} lineHeight={23} fontWeight="bold" color={scheme.onSurface}
             layout={{ flex: 1, minWidth: 0 }} numberOfLines={2}>
@@ -470,20 +482,15 @@ export function StopHub3D() {
           </Text>
         </View>
 
-        {(displayPole || displayLine || distanceM != null) && (
+        {(displayPole || badgeLine || distanceM != null) && (
           <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+            {badgeLine && (
+              <RouteLineBadge leg={{ mode: displayMode, line: badgeLine }} compact cityId={params.cityId} />
+            )}
             {displayPole && (
               <View layout={{ paddingHorizontal: 8, paddingVertical: 4 }}
                 style={{ background: scheme.secondaryContainer, cornerRadius: 8 }}>
                 <Text fontSize={12.5} fontWeight="bold" color={scheme.onSecondaryContainer}>{displayPole}</Text>
-              </View>
-            )}
-            {displayLine && (
-              <View layout={{ paddingHorizontal: 8, paddingVertical: 4 }}
-                style={{ background: scheme.primaryContainer, cornerRadius: 8 }}>
-                <Text fontSize={12.5} fontWeight="bold" color={scheme.onPrimaryContainer}>
-                  {s.lineTimetable.line(displayLine)}
-                </Text>
               </View>
             )}
             {distanceM != null && (
