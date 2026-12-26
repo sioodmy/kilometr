@@ -219,4 +219,82 @@ describe('Dojazd na dworzec (stationAccess)', () => {
     assert.equal(isTicketDeparted(ticket, new Date('2026-12-27T12:00:00+01:00')), false);
     assert.equal(isTicketDeparted(ticket, new Date('2026-12-27T14:30:00+01:00')), true);
   });
+
+  it('zachowuje dojście pieszo i rower miejski poniżej 30 min obok komunikacji miejskiej', () => {
+    const trainDepart = 13 * 3600 + 47 * 60;
+    const transit1 = makeAccessConnection(12 * 3600 + 40 * 60, 13 * 3600 + 5 * 60, 'M2');
+    const transit2 = makeAccessConnection(12 * 3600 + 50 * 60, 13 * 3600 + 15 * 60, '808');
+    const transit3 = makeAccessConnection(13 * 3600 + 0 * 60, 13 * 3600 + 25 * 60, '716');
+    const transit4 = makeAccessConnection(13 * 3600 + 10 * 60, 13 * 3600 + 35 * 60, 'M4');
+    const walkShort: Connection = {
+      id: 'walk-short',
+      serviceDate: '2026-12-27',
+      fromTitle: 'Start',
+      toTitle: 'Katowice',
+      departInMin: 20,
+      departureSec: 13 * 3600 + 10 * 60,
+      arrivalSec: 13 * 3600 + 35 * 60,
+      departAt: '13:10',
+      arriveAt: '13:35',
+      durationMin: 25,
+      transfers: 0,
+      delayMin: 0,
+      live: false,
+      legs: [{
+        id: 'w1',
+        mode: 'walk',
+        fromStop: 'Start',
+        toStop: 'Katowice',
+        departAt: '13:10',
+        arriveAt: '13:35',
+        stopsCount: 0,
+        walkM: 1700,
+        live: false,
+      }],
+    };
+    const walkTooLong: Connection = {
+      ...walkShort,
+      id: 'walk-long',
+      departureSec: 13 * 3600 + 0 * 60,
+      departAt: '13:00',
+      durationMin: 35,
+    };
+    const bikeShort: Connection = {
+      id: 'bike-short',
+      serviceDate: '2026-12-27',
+      fromTitle: 'Start',
+      toTitle: 'Katowice',
+      departInMin: 25,
+      departureSec: 13 * 3600 + 21 * 60,
+      arrivalSec: 13 * 3600 + 35 * 60,
+      departAt: '13:21',
+      arriveAt: '13:35',
+      durationMin: 14,
+      transfers: 0,
+      delayMin: 0,
+      live: false,
+      legs: [{
+        id: 'b1',
+        mode: 'bike',
+        line: 'Metrorower',
+        bikeSystemName: 'Metrorower',
+        bikeSystemColor: '#F5C400',
+        fromStop: 'Stacja A',
+        toStop: 'Stacja B',
+        departAt: '13:21',
+        arriveAt: '13:35',
+        stopsCount: 0,
+        walkM: 2200,
+        live: false,
+      }],
+    };
+
+    const options = selectStationAccessOptions(
+      [transit1, transit2, transit3, transit4, walkShort, walkTooLong, bikeShort],
+      trainDepart,
+    );
+    assert.ok(options.some((o) => o.walkOnly && o.connection.id === 'walk-short'));
+    assert.ok(!options.some((o) => o.connection.id === 'walk-long'));
+    assert.ok(options.some((o) => o.bikeOnly && o.connection.id === 'bike-short'));
+  });
 });

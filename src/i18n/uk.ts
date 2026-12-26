@@ -3102,6 +3102,7 @@ export const uk: Strings = {
     accessArriveStation: (time: string) => `На вокзалі о ${time}`,
     accessLeaveAt: (time: string) => `Вихід о ${time}`,
     accessWalkOnly: (min: number) => `Пішки (${min} хв)`,
+    accessBikeOnly: (min: number) => `Міський велосипед (${min} хв)`,
     accessOpenFullRoute: 'Відкрити повний маршрут',
     accessOpenTrainOnly: 'Відкрити лише поїзд',
     accessAtStationTitle: 'Ви вже біля вокзалу',

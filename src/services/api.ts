@@ -452,12 +452,18 @@ export const RoutingService: IRoutingService = {
     transitBaseline: Connection[],
     signal?: AbortSignal,
   ) {
-    if (needsIntercity(query) || query.boardedTrip) {
+    if (query.boardedTrip) {
       return { connections: [], status: 'none' as const };
+    }
+    const options = toPlanOptions(query);
+    if (needsIntercity(query)) {
+      const { planIntercityBikeConnections } = await import('./routing/intercityBike');
+      const result = await planIntercityBikeConnections(options, transitBaseline, signal);
+      for (const c of result.connections) rememberRecent(c);
+      return result;
     }
     const { planBikeConnections } = await import('./routing/bikeRouting');
     const scope = scopedRouteCities(query);
-    const options = toPlanOptions(query);
     let result;
     if (scope?.from) {
       const { hasCityDb } = await import('./gtfsDatabase');
