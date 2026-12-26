@@ -20,7 +20,7 @@ const listeners = new Set<(id: CityId) => void>();
  *  zamykałyby bazę pod zapytaniami tej drugiej i mieszały dane miast. */
 let switchQueue: Promise<unknown> = Promise.resolve();
 
-export type CitySwitchSource = 'manual' | 'auto';
+type CitySwitchSource = 'manual' | 'auto';
 
 export interface SetActiveCityOptions {
   source?: CitySwitchSource;

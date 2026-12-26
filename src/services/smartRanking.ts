@@ -41,15 +41,15 @@ export interface TripDestinationInput {
 }
 
 /** Starty w tym promieniu to to samo miejsce (dom → praca vs rynk → praca). */
-export const CLUSTER_RADIUS_M = 1600;
+const CLUSTER_RADIUS_M = 1600;
 /** Nie proponujemy celu, w którym użytkownik stoi. */
-export const EXCLUSION_RADIUS_M = 250;
+const EXCLUSION_RADIUS_M = 250;
 /** Dwa różne id tego samego budynku (wyszukiwarka vs przypięte miejsce). */
 const SAME_PLACE_RADIUS_M = 150;
 /** Promień, w którym przypięte miejsce uznajemy za „to, gdzie jestem". */
 const CONTEXT_PLACE_RADIUS_M = 350;
 /** Dwa zapisy tej samej pary w tym oknie to jedno sprawdzenie, nie dwa. */
-export const REPEAT_GAP_MS = 5 * 60 * 1000;
+const REPEAT_GAP_MS = 5 * 60 * 1000;
 /** Czas dojazdu, gdy nikt go nie zmierzył (np. przypięte miejsce). */
 export const FALLBACK_TRIP_MIN = 18;
 

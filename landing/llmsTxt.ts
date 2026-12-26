@@ -2,7 +2,6 @@ import { COVERAGE_CITIES } from './src/coverageData';
 import { COFFEE_URL, GITHUB_URL, IPA_URL, PLAY_STORE_URL } from './src/data';
 
 const SITE_URL = 'https://kilometr.app';
-const WEB_APP_URL = 'https://web.kilometr.app';
 
 export function buildLlmsTxt(): string {
   const cityCount = COVERAGE_CITIES.length;
@@ -22,7 +21,6 @@ export function buildLlmsTxt(): string {
     '## Pages and App',
     '',
     `- [Landing Page](${SITE_URL}/): Overview, supported cities map, screenshots, and download links.`,
-    `- [Web PWA](${WEB_APP_URL}/): Browser version of the Kilometr trip planner.`,
     `- [iOS Installation Guide](${SITE_URL}/#ios): Instructions for sideloading the unsigned IPA via Sideloadly.`,
     `- [Privacy Policy](${SITE_URL}/#polityka): Local data storage, optional location usage, and external service requests.`,
     '',

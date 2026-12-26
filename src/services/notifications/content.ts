@@ -4,7 +4,9 @@ import type { Connection } from '../../types/models';
 import { clockFromMs, formatDistance, parseClock } from './format';
 import { computeLegTimeline, computeTripProgress } from './tripProgress';
 import type {
+  LiveNavGuidance,
   LivePlan,
+  LivePlanNav,
   LivePlanPhaseCopy,
   LivePlanSegment,
   LivePlanState,
@@ -12,6 +14,26 @@ import type {
   TripProgress,
   TrackedTrip,
 } from './types';
+
+function toAndroidLivePlanNav(g: LiveNavGuidance): LivePlanNav {
+  const title = g.distanceText ? `${g.distanceText} · ${g.instruction}` : g.instruction;
+  const text = [g.hint, g.nextText].filter(Boolean).join(' · ') || g.subText || '';
+  return {
+    mode: g.mode,
+    maneuver: g.maneuver,
+    distanceText: g.distanceText,
+    shortChip: g.shortChip,
+    title: title.slice(0, 140),
+    text: text.slice(0, 180),
+    subText: (g.subText ?? '').slice(0, 140),
+    accentColor: g.accentColor,
+    progressPermille:
+      g.progress != null && Number.isFinite(g.progress)
+        ? Math.max(0, Math.min(1000, Math.round(g.progress * 1000)))
+        : undefined,
+    activePhases: g.activePhases,
+  };
+}
 
 // Tekst powiadomienia - warstwa czysta.
 //
@@ -63,6 +85,25 @@ export interface TripCopy {
  * zostało. Nigdzie nie ma czasu względnego („za 4 min”), bo zamarzałby po
  * zamknięciu aplikacji.
  */
+function formatDelayLabel(p: TripProgress, n: Strings['notification']): string {
+  const gps = p.gpsDelayMin != null && Number.isFinite(p.gpsDelayMin) ? Math.round(p.gpsDelayMin) : null;
+  const pkp =
+    p.reportedDelayMin != null && Number.isFinite(p.reportedDelayMin)
+      ? Math.round(p.reportedDelayMin)
+      : null;
+  if (p.lineMode === 'train' && gps != null && pkp != null && (Math.abs(gps) >= 2 || Math.abs(pkp) >= 2)) {
+    if (Math.abs(gps - pkp) >= 1) return `${n.delaySourceGps(gps)} · ${n.delaySourcePkp(pkp)}`;
+    return n.delaySourceGps(gps);
+  }
+  if (p.lineMode === 'train' && p.delaySource === 'gps' && gps != null && Math.abs(gps) >= 2) {
+    return n.delaySourceGps(gps);
+  }
+  if (p.lineMode === 'train' && p.delaySource === 'feed' && pkp != null && Math.abs(pkp) >= 2) {
+    return n.delaySourcePkp(pkp);
+  }
+  return p.delayMin >= 2 ? n.delayLate(p.delayMin) : p.delayMin <= -2 ? n.delayEarly(p.delayMin) : '';
+}
+
 export function buildPhaseCopy(
   p: TripProgress,
   conn: Connection,
@@ -96,8 +137,7 @@ export function buildPhaseCopy(
         : n.stops(p.stopsLeft)
       : '';
   const transfers = p.transfers > 0 ? n.transfers(p.transfers) : '';
-  const delay =
-    p.delayMin >= 2 ? n.delayLate(p.delayMin) : p.delayMin <= -2 ? n.delayEarly(p.delayMin) : '';
+  const delay = formatDelayLabel(p, n);
   const position =
     p.vehicleTracked && p.vehicleLabel
       ? p.vehicleLabel
@@ -236,7 +276,7 @@ export function buildTripCopy(
     // „na miejscu 14:25" w trzech miejscach wygląda jak błąd.
     body: join(
       platformText(p, n),
-      p.delayMin >= 2 ? n.delayLate(p.delayMin) : '',
+      formatDelayLabel(p, n),
       p.vehicleLabel ?? '',
     ),
   };
@@ -295,8 +335,12 @@ export interface BuildPlanOptions {
   transferAlertsEnabled?: boolean;
   /** GPS pasażera w trasie: serwis raportuje pomiary do JS (opóźnienie z przejazdów stacji). */
   gpsOnboardEnabled?: boolean;
+  /** GPS dla automatycznych wskazówek na odcinku pieszym lub rowerowym. */
+  gpsWalkNavEnabled?: boolean;
   /** Dołączony bilet kolejowy: przycisk „Bilet" pod powiadomieniem. */
   hasTicket?: boolean;
+  /** Aktywna wskazówka zakręt po zakręcie (pieszo/rower) dla Live Update. */
+  navGuidance?: LiveNavGuidance | null;
 }
 
 export const ARRIVED_LINGER_MS = 3 * 60 * 1000;
@@ -381,13 +425,19 @@ export function buildLivePlan(
     countdownAtMs,
     countdownDown,
     delayMin: Math.round(p.delayMin),
-    stopAfterMs: options.stopAfterMs ?? endAtMs + ARRIVED_LINGER_MS,
+    stopAfterMs:
+      options.stopAfterMs ??
+      (p.arrivalDeferredByGps
+        ? Math.max(endAtMs, p.computedAt + 10 * 60_000) + ARRIVED_LINGER_MS
+        : endAtMs + ARRIVED_LINGER_MS),
     segments: buildSegments(timeline, startAtMs, endAtMs),
     states: buildStates(p, conn, s, shared),
     alightAlertsEnabled: !shared && (options.alightAlertsEnabled ?? true),
     gpsOnboardEnabled: !shared && (options.gpsOnboardEnabled ?? true),
+    gpsWalkNavEnabled: !shared && (options.gpsWalkNavEnabled ?? false),
     transferProtectionEnabled: trip.protectionEnabled ?? false,
     transferAlertsEnabled: !shared && (options.transferAlertsEnabled ?? true),
+    ...(options.navGuidance && !shared ? { nav: toAndroidLivePlanNav(options.navGuidance) } : {}),
     copy: buildPhaseCopy(p, conn, s, shared),
     // Po przyjeździe „Zakończ" nie ma już czego kończyć - przycisk zmienia się
     // na potwierdzenie. Plan i tak przychodzi na każdą zmianę fazy, więc etykieta

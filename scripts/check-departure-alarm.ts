@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict';
 import type { Connection } from '../src/types/models';
+import { sharedTimeMs } from '../src/sharing/progress';
 import {
   departureAlarmTiming,
   isDepartureAlarmActive,
   RING_WINDOW_MS,
 } from '../src/services/departureAlarmPlan';
 
-const day = new Date(2026, 9, 19, 12, 0);
-const at = (h: number, m: number, offset = 0) => new Date(2026, 9, 19 + offset, h, m).getTime();
+const serviceDate = (offset = 0) =>
+  new Date(Date.UTC(2026, 9, 19 + offset)).toISOString().slice(0, 10);
+const at = (h: number, m: number, offset = 0) =>
+  sharedTimeMs(serviceDate(offset), h * 3600 + m * 60);
+const day = new Date(at(12, 0));
 const connection: Connection = {
   id: 'alarm-trip', fromTitle: 'Dom', toTitle: 'Dworzec',
   departInMin: 25, departureSec: 12 * 3600 + 25 * 60, departAt: '12:25', arriveAt: '13:00',

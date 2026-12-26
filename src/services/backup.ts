@@ -23,7 +23,6 @@ import {
 import type { SavedPlace, SavedRoute } from '../types/models';
 import type { TripHistoryItem } from './smartRanking';
 import { CITIES, cityKey, type CityId } from '../cities';
-import { notifyBackupApplied } from './backupEvents';
 import { mergeJourneyLogs, readJourneyLog, saveJourneyLog } from './userStats';
 import {
   BACKUP_EXTENSION,
@@ -34,7 +33,6 @@ import {
   parseBackupFile,
   type BackupCounts,
   type BackupData,
-  type BackupParseFailure,
   type BackupParseResult,
 } from './backupFormat';
 
@@ -362,7 +360,6 @@ export async function applyBackup(data: BackupData): Promise<BackupCounts> {
   }
   if (data.locale) await setLocaleSetting(data.locale);
 
-  notifyBackupApplied();
 
   // Licznik pokazuje stan telefonu po scaleniu (wszystkie kubełki), nie tylko
   // to, co było w kopercie. Kopia z samego Krakowa nie zeruje wrocławskich
@@ -382,4 +379,4 @@ export async function applyBackup(data: BackupData): Promise<BackupCounts> {
   });
 }
 
-export type { BackupCounts, BackupData, BackupParseFailure, BackupParseResult };
+export type { BackupCounts, BackupData,  BackupParseResult };

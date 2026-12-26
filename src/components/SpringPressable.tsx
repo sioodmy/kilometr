@@ -43,7 +43,7 @@ export const SpringPressable = memo(function SpringPressable({
   const reducedMotion = useReducedMotion();
 
   const animStyle = useAnimatedStyle(() => ({
-    // Safari wyznacza cel kliknięcia po dotyku, więc nie zmniejszamy obszaru przycisku w PWA.
+    // Safari wyznacza cel kliknięcia po dotyku, więc na webie nie zmniejszamy obszaru przycisku.
     transform:
       Platform.OS === 'web' || reducedMotion ? [] : [{ scale: 1 - press.value * scaleDelta }],
     opacity: 1 - press.value * opacityDelta,

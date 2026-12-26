@@ -99,22 +99,3 @@ export function useStrings(): Strings {
   useEffect(() => subscribeLocale(() => setRevision((v) => v + 1)), []);
   return getLocaleDict(getLocaleSync());
 }
-
-/** Wybór języka do ekranu Ustawień. */
-export function useLocaleSetting(): {
-  setting: LocaleSetting;
-  locale: Locale;
-  setSetting: (s: LocaleSetting) => void;
-} {
-  const [setting, setSettingState] = useState(getLocaleSettingSync());
-  const [locale, setLocale] = useState(getLocaleSync());
-  useEffect(
-    () =>
-      subscribeLocale(() => {
-        setSettingState(getLocaleSettingSync());
-        setLocale(getLocaleSync());
-      }),
-    [],
-  );
-  return { setting, locale, setSetting: (s) => void setLocaleSetting(s) };
-}

@@ -395,14 +395,18 @@ function matchPositions(
     const nextDate = new Date(nextStop.scheduledArrival);
     const nextSec = warsawNow(nextDate).sec;
     let best: { trip: CandidateTrip; diff: number } | null = null;
+    const maxDiffSec = 3 * 3600;
     for (const trip of list) {
+      let tripBestDiff = Infinity;
       for (const stop of trip.stops) {
         if (stop.normName !== nextKey) continue;
         const stopSec = (((stop.arrSec || stop.depSec) % 86400) + 86400) % 86400;
         const directDiff = Math.abs(stopSec - nextSec);
         const diff = Math.min(directDiff, 86400 - directDiff);
-        if (!best || diff < best.diff) best = { trip, diff };
-        break;
+        if (diff < tripBestDiff) tripBestDiff = diff;
+      }
+      if (tripBestDiff <= maxDiffSec && (!best || tripBestDiff < best.diff)) {
+        best = { trip, diff: tripBestDiff };
       }
     }
     if (!best) continue;

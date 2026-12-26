@@ -1,12 +1,4 @@
-// ─── Backend-ready domain models ──────────────────────────────────────────────
-// UI screens ONLY depend on these types + `src/services/types.ts` interfaces.
-// Future backend swap guide:
-//  - Suggestions  → Nominatim / Photon (`q`, `lat/lon`, `addressdetails=1`)
-//                   + local GTFS stops.txt for `kind: 'stop'`
-//  - Connections  → OpenTripPlanner 2 / Navitia over Wrocław GTFS + GTFS-RT
-//                   (`delayMin`, `live` come from TripUpdates feed)
-//  - SavedPlace   → AsyncStorage now, Supabase `saved_places` table later
-//  - SmartHistory → frequency table `(fromId, toId, count, lastUsedAt)`
+// Modele domenowe aplikacji. Ekrany UI zależą wyłącznie od tych typów i kontraktów w `src/services/types.ts`.
 
 export type LatLon = { lat: number; lon: number };
 

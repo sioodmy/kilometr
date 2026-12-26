@@ -1,8 +1,14 @@
 import { distanceMeters, normalizePolish } from '../gtfs/geo';
 import { getLocaleSync, tr } from '../i18n/locale';
-import { resolveGroundedStopSync } from './disruptionGrounding';
+import { normalizePlatformCode, resolveGroundedStopSync } from './disruptionGrounding';
+import { inferDisruptionScope } from './disruptionMatching';
 import type { TransitLocalMode } from './footRouter';
-import type { DisruptionAlert, DisruptionStopCoord, MpkNewsItem } from './mpkNews';
+import type {
+  DisruptionAlert,
+  DisruptionScope,
+  DisruptionStopCoord,
+  MpkNewsItem,
+} from './mpkNews';
 import type { DayIndex, LocalGtfsStore } from './routing/store';
 
 interface LiveMapDisruptionStopPoint {
@@ -19,6 +25,8 @@ export interface LiveMapDisruptionMarker {
   shortLabel: string;
   severity: DisruptionAlert['severity'];
   disruptionType: DisruptionAlert['disruption_type'];
+  scope?: DisruptionScope;
+  alreadyInGtfs?: boolean;
   isEmergency: boolean;
   lat: number;
   lon: number;
@@ -57,6 +65,16 @@ export function isDisruptionActiveForMap(
   if (alert.is_transit_alert === false) return false;
   if (alert.is_resolved === true) return false;
   if (alert.disruption_type === 'fare' && !alert.corridor && (alert.stops?.length ?? 0) === 0) {
+    return false;
+  }
+  // Komunikaty ogólnowiejskie (np. rozkład świąteczny dla wielu linii) nie mają
+  // pojedynczego miejsca na mapie i nie mogą wisieć na przypadkowym przystanku.
+  if (alert.scope === 'citywide') return false;
+  if (
+    (alert.all_lines?.length ?? 0) > 20 &&
+    !alert.corridor &&
+    (alert.stops?.length ?? 0) === 0
+  ) {
     return false;
   }
   // Zaplanowane utrudnienia (np. remont od przyszłego tygodnia) nie są jeszcze
@@ -146,13 +164,28 @@ function resolvePoint(
   store: LocalGtfsStore | null | undefined,
   coordLookup: Map<string, DisruptionStopCoord>,
   exactCoords?: Record<string, DisruptionStopCoord>,
+  platformCode?: string | null,
 ): ResolvedPoint | null {
   if (!rawName || rawName === 'both') return null;
 
   if (store && store.stops.size > 0) {
-    const grounded = resolveGroundedStopSync(rawName, store);
+    const grounded = resolveGroundedStopSync(rawName, store, platformCode);
     if (grounded && Number.isFinite(grounded.lat) && Number.isFinite(grounded.lon)) {
       return { name: grounded.name, lat: grounded.lat, lon: grounded.lon };
+    }
+  }
+
+  const plat = platformCode?.trim() || null;
+  if (plat) {
+    const withPlat = `${rawName} ${plat}`;
+    const directPlat = exactCoords?.[withPlat];
+    if (directPlat && Number.isFinite(directPlat.lat) && Number.isFinite(directPlat.lon)) {
+      return { name: withPlat, lat: directPlat.lat, lon: directPlat.lon };
+    }
+    const normPlat = normalizePolish(withPlat);
+    const byNormPlat = coordLookup.get(normPlat);
+    if (byNormPlat && Number.isFinite(byNormPlat.lat) && Number.isFinite(byNormPlat.lon)) {
+      return { name: withPlat, lat: byNormPlat.lat, lon: byNormPlat.lon };
     }
   }
 
@@ -501,17 +534,24 @@ export function buildLiveMapDisruptions(
     // Zbierz wszystkie przystanki dotknięte utrudnieniem
     const affectedStops: LiveMapDisruptionStopPoint[] = [];
     const seenStopKeys = new Set<string>();
-    const addStop = (pt: ResolvedPoint | null, action?: string) => {
+    const addStop = (pt: ResolvedPoint | null, action?: string, platformCode?: string | null) => {
       if (!pt) return;
-      const key = normalizePolish(pt.name);
-      if (!key || seenStopKeys.has(key)) return;
+      const baseKey = normalizePolish(pt.name);
+      if (!baseKey) return;
+      const platKey = platformCode ? normalizePlatformCode(platformCode) : '';
+      const key = platKey ? `${baseKey}\u0000${platKey}` : baseKey;
+      if (seenStopKeys.has(key)) return;
       seenStopKeys.add(key);
       affectedStops.push({ name: pt.name, lat: pt.lat, lon: pt.lon, action });
     };
 
     for (const pt of corridorPoints) addStop(pt);
     for (const st of alert.stops ?? []) {
-      addStop(resolvePoint(st.name, store, coordLookup, alert.stop_coords), st.action);
+      addStop(
+        resolvePoint(st.name, store, coordLookup, alert.stop_coords, st.platform_code),
+        st.action,
+        st.platform_code,
+      );
     }
     if (alert.corridor?.from_stop) {
       addStop(resolvePoint(alert.corridor.from_stop, store, coordLookup, alert.stop_coords));
@@ -563,6 +603,8 @@ export function buildLiveMapDisruptions(
       shortLabel: resolveDisruptionMapLabel(alert),
       severity: alert.severity,
       disruptionType: alert.disruption_type,
+      scope: inferDisruptionScope(alert, item.lines.length),
+      alreadyInGtfs: alert.already_in_gtfs,
       isEmergency: alert.is_emergency,
       lat: anchor.lat,
       lon: anchor.lon,

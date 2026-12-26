@@ -4,25 +4,47 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 use std::sync::{Mutex, OnceLock};
 
+use crate::raptor::FxBuildHasher;
+
+type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher>;
+
 pub const FOOT_QUERY_MAGIC: u32 = 0x464F_4F54; // "FOOT"
 pub const RAIL_QUERY_MAGIC: u32 = 0x5241_494C; // "RAIL"
 pub const TRAM_QUERY_MAGIC: u32 = 0x5452_414D; // "TRAM"
 pub const SUBW_QUERY_MAGIC: u32 = 0x5355_4257; // "SUBW"
 pub const BUS_QUERY_MAGIC: u32 = 0x4255_5320; // "BUS "
+pub const BIKE_QUERY_MAGIC: u32 = 0x4249_4B45; // "BIKE"
 
-const TILE_ZOOM: u32 = 14;
-const DEFAULT_EXTENT: i32 = 4096;
+pub(crate) const TILE_ZOOM: u32 = 14;
+pub(crate) const DEFAULT_EXTENT: i32 = 4096;
 const MAX_CACHED_TILES: usize = 128;
 
-const BRUNNEL_SURFACE: u8 = 0;
-const BRUNNEL_BRIDGE: u8 = 1;
-const BRUNNEL_TUNNEL: u8 = 2;
+pub(crate) const BRUNNEL_SURFACE: u8 = 0;
+pub(crate) const BRUNNEL_BRIDGE: u8 = 1;
+pub(crate) const BRUNNEL_TUNNEL: u8 = 2;
 
-const SEG_FLAG_RESTRICTED: u8 = 1 << 0;
-const SEG_FLAG_P1_END: u8 = 1 << 1;
-const SEG_FLAG_P2_END: u8 = 1 << 2;
-const SEG_FLAG_MAJOR: u8 = 1 << 3;
-const SEG_FLAG_BUSWAY: u8 = 1 << 4;
+pub(crate) const SEG_FLAG_RESTRICTED: u8 = 1 << 0;
+pub(crate) const SEG_FLAG_P1_END: u8 = 1 << 1;
+pub(crate) const SEG_FLAG_P2_END: u8 = 1 << 2;
+pub(crate) const SEG_FLAG_MAJOR: u8 = 1 << 3;
+pub(crate) const SEG_FLAG_BUSWAY: u8 = 1 << 4;
+pub(crate) const SEG_FLAG_UNPAVED: u8 = 1 << 5;
+pub(crate) const SEG_FLAG_BIKE_DESIGNATED: u8 = 1 << 6;
+pub(crate) const SEG_FLAG_STEPS: u8 = 1 << 7;
+
+pub(crate) const ROAD_KIND_UNKNOWN: u8 = 0;
+pub(crate) const ROAD_KIND_CYCLEWAY: u8 = 1;
+pub(crate) const ROAD_KIND_LIVING_STREET: u8 = 2;
+pub(crate) const ROAD_KIND_RESIDENTIAL: u8 = 3;
+pub(crate) const ROAD_KIND_PATH: u8 = 4;
+pub(crate) const ROAD_KIND_PEDESTRIAN: u8 = 5;
+pub(crate) const ROAD_KIND_TERTIARY: u8 = 6;
+pub(crate) const ROAD_KIND_SECONDARY: u8 = 7;
+pub(crate) const ROAD_KIND_PRIMARY: u8 = 8;
+pub(crate) const ROAD_KIND_SERVICE: u8 = 9;
+pub(crate) const ROAD_KIND_TRACK: u8 = 10;
+pub(crate) const ROAD_KIND_STEPS: u8 = 11;
+pub(crate) const ROAD_KIND_CROSSING: u8 = 12;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RouteProfile {
@@ -31,6 +53,7 @@ pub enum RouteProfile {
     Tram,
     Subway,
     Bus,
+    Bike,
 }
 
 #[derive(Clone, Copy)]
@@ -44,6 +67,7 @@ struct RawSeg {
     brunnel: u8,
     oneway: i8,
     flags: u8,
+    road_kind: u8,
     is_connector: bool,
 }
 
@@ -58,21 +82,51 @@ pub struct SplitSeg {
     pub brunnel: u8,
     pub oneway: i8,
     pub flags: u8,
+    pub road_kind: u8,
 }
 
-struct CachedFootTile {
-    tx: i32,
-    ty: i32,
-    segs: Vec<SplitSeg>,
-    rails: Vec<SplitSeg>,
-    trams: Vec<SplitSeg>,
-    subways: Vec<SplitSeg>,
-    buses: Vec<SplitSeg>,
+#[derive(Clone)]
+pub(crate) struct NamedWay {
+    pub name: String,
+    pub road_kind: u8,
+    pub pts: Vec<(i32, i32)>,
+}
+
+#[derive(Clone)]
+pub(crate) struct MvtPoi {
+    pub name: String,
+    pub class: String,
+    pub subclass: String,
+    pub rank: i32,
+    pub gx: i32,
+    pub gy: i32,
+}
+
+#[derive(Clone)]
+pub(crate) struct NamedSpot {
+    pub name: String,
+    pub gx: i32,
+    pub gy: i32,
+}
+
+pub(crate) struct CachedFootTile {
+    pub tx: i32,
+    pub ty: i32,
+    pub segs: Vec<SplitSeg>,
+    pub rails: Vec<SplitSeg>,
+    pub trams: Vec<SplitSeg>,
+    pub subways: Vec<SplitSeg>,
+    pub buses: Vec<SplitSeg>,
+    pub bikes: Vec<SplitSeg>,
+    pub names: Vec<NamedWay>,
+    pub pois: Vec<MvtPoi>,
+    pub waters: Vec<NamedSpot>,
+    pub parks: Vec<NamedSpot>,
 }
 
 static FOOT_TILES: OnceLock<Mutex<Vec<CachedFootTile>>> = OnceLock::new();
 
-fn tile_registry() -> &'static Mutex<Vec<CachedFootTile>> {
+pub(crate) fn tile_registry() -> &'static Mutex<Vec<CachedFootTile>> {
     FOOT_TILES.get_or_init(|| Mutex::new(Vec::with_capacity(32)))
 }
 
@@ -99,6 +153,7 @@ pub fn load_foot_tile(tx: i32, ty: i32, mvt_bytes: &[u8]) -> bool {
     let trams = pre_split_tile_segments(tx, ty, &parsed.tram, false);
     let subways = pre_split_tile_segments(tx, ty, &parsed.subway, false);
     let buses = pre_split_tile_segments(tx, ty, &parsed.bus, true);
+    let bikes = pre_split_tile_segments(tx, ty, &parsed.bike, true);
 
     let Ok(mut guard) = tile_registry().lock() else {
         return false;
@@ -110,6 +165,11 @@ pub fn load_foot_tile(tx: i32, ty: i32, mvt_bytes: &[u8]) -> bool {
         entry.trams = trams;
         entry.subways = subways;
         entry.buses = buses;
+        entry.bikes = bikes;
+        entry.names = parsed.names;
+        entry.pois = parsed.pois;
+        entry.waters = parsed.waters;
+        entry.parks = parsed.parks;
         guard.push(entry);
         return true;
     }
@@ -124,6 +184,11 @@ pub fn load_foot_tile(tx: i32, ty: i32, mvt_bytes: &[u8]) -> bool {
         trams,
         subways,
         buses,
+        bikes,
+        names: parsed.names,
+        pois: parsed.pois,
+        waters: parsed.waters,
+        parks: parsed.parks,
     });
     true
 }
@@ -223,35 +288,6 @@ fn parse_mvt_value(buf: &[u8]) -> MvtVal<'_> {
         }
     }
     MvtVal::Other
-}
-
-fn is_layer_named(layer_buf: &[u8], target: &[u8]) -> bool {
-    let mut pos = 0;
-    while pos < layer_buf.len() {
-        let Some((tag, p1)) = read_varint(layer_buf, pos) else {
-            return false;
-        };
-        pos = p1;
-        let field = tag >> 3;
-        let wire = tag & 7;
-        if field == 1 && wire == 2 {
-            let Some((len, p2)) = read_varint(layer_buf, pos) else {
-                return false;
-            };
-            let Ok(l) = usize::try_from(len) else {
-                return false;
-            };
-            let Some(end) = p2.checked_add(l) else {
-                return false;
-            };
-            return end <= layer_buf.len() && &layer_buf[p2..end] == target;
-        }
-        let Some(next) = skip_field(layer_buf, wire, pos) else {
-            return false;
-        };
-        pos = next;
-    }
-    false
 }
 
 fn brunnel_code(brunnel: &[u8]) -> u8 {
@@ -452,6 +488,159 @@ fn classify_bus_way(
     Some((weight, flags))
 }
 
+fn road_kind_from_tags(class: &[u8], subclass: &[u8], bicycle: &[u8]) -> u8 {
+    if subclass == b"cycleway" || bicycle == b"designated" {
+        return ROAD_KIND_CYCLEWAY;
+    }
+    match class {
+        b"path" => match subclass {
+            b"steps" => ROAD_KIND_STEPS,
+            b"crossing" => ROAD_KIND_CROSSING,
+            b"pedestrian" => ROAD_KIND_PEDESTRIAN,
+            b"living_street" => ROAD_KIND_LIVING_STREET,
+            _ => ROAD_KIND_PATH,
+        },
+        b"living_street" => ROAD_KIND_LIVING_STREET,
+        b"pedestrian" | b"footway" => ROAD_KIND_PEDESTRIAN,
+        b"minor" | b"residential" | b"unclassified" => ROAD_KIND_RESIDENTIAL,
+        b"tertiary" | b"tertiary_link" => ROAD_KIND_TERTIARY,
+        b"secondary" | b"secondary_link" => ROAD_KIND_SECONDARY,
+        b"primary" | b"primary_link" => ROAD_KIND_PRIMARY,
+        b"service" => ROAD_KIND_SERVICE,
+        b"track" => ROAD_KIND_TRACK,
+        _ => ROAD_KIND_UNKNOWN,
+    }
+}
+
+/// Klasyfikacja segmentu dla roweru miejskiego: preferuje drogi rowerowe i spokojne ulice,
+/// unika arterii bez infrastruktury, szutrów oraz schodów.
+#[allow(clippy::too_many_arguments)]
+fn classify_bike_way(
+    class: &[u8],
+    subclass: &[u8],
+    bicycle: &[u8],
+    foot: &[u8],
+    access: &[u8],
+    service: &[u8],
+    surface: &[u8],
+    brunnel: &[u8],
+    ramp: bool,
+) -> Option<(u16, u8, u8, bool)> {
+    if class.ends_with(b"_construction") {
+        return None;
+    }
+    if matches!(
+        class,
+        b"rail"
+            | b"transit"
+            | b"motorway"
+            | b"motorway_link"
+            | b"trunk"
+            | b"trunk_link"
+            | b"aerialway"
+            | b"ferry"
+            | b"pier"
+            | b"bridge"
+            | b"raceway"
+            | b"busway"
+    ) {
+        return None;
+    }
+    if matches!(bicycle, b"no" | b"private") {
+        return None;
+    }
+    let bike_explicit_ok = matches!(
+        bicycle,
+        b"designated" | b"yes" | b"permissive" | b"official"
+    );
+    if matches!(
+        access,
+        b"no" | b"private" | b"customers" | b"delivery" | b"military"
+    ) && !bike_explicit_ok
+    {
+        return None;
+    }
+    if matches!(service, b"driveway" | b"emergency_access") && !bike_explicit_ok {
+        return None;
+    }
+
+    let unpaved = surface == b"unpaved";
+    let mut flags: u8 = 0;
+    if unpaved {
+        flags |= SEG_FLAG_UNPAVED;
+    }
+    if subclass == b"cycleway" || bicycle == b"designated" {
+        flags |= SEG_FLAG_BIKE_DESIGNATED;
+    }
+
+    let kind = road_kind_from_tags(class, subclass, bicycle);
+    let is_connector = ramp
+        || !brunnel.is_empty()
+        || matches!(
+            subclass,
+            b"cycleway" | b"crossing" | b"footway" | b"pedestrian" | b"steps"
+        );
+
+    let mut weight: u16 = match kind {
+        ROAD_KIND_CYCLEWAY => 740,
+        ROAD_KIND_LIVING_STREET => 840,
+        ROAD_KIND_RESIDENTIAL => 900,
+        ROAD_KIND_CROSSING => 980,
+        ROAD_KIND_PATH => {
+            if bike_explicit_ok {
+                820
+            } else if subclass == b"footway" {
+                1460
+            } else {
+                1100
+            }
+        }
+        ROAD_KIND_PEDESTRIAN => {
+            if bike_explicit_ok {
+                920
+            } else {
+                1480
+            }
+        }
+        ROAD_KIND_SERVICE => match service {
+            b"parking_aisle" => 1360,
+            _ => 1040,
+        },
+        ROAD_KIND_TERTIARY => {
+            flags |= SEG_FLAG_MAJOR;
+            1060
+        }
+        ROAD_KIND_SECONDARY => {
+            flags |= SEG_FLAG_MAJOR;
+            1320
+        }
+        ROAD_KIND_PRIMARY => {
+            flags |= SEG_FLAG_MAJOR;
+            1680
+        }
+        ROAD_KIND_TRACK => 1260,
+        ROAD_KIND_STEPS => {
+            flags |= SEG_FLAG_STEPS;
+            if ramp { 3400 } else { 32000 }
+        }
+        _ => {
+            if matches!(foot, b"no" | b"private") && !bike_explicit_ok {
+                return None;
+            }
+            1150
+        }
+    };
+
+    if bicycle == b"dismount" {
+        flags |= SEG_FLAG_STEPS;
+        weight = weight.saturating_add(900);
+    }
+    if unpaved {
+        weight = weight.saturating_add(320);
+    }
+    Some((weight, flags, kind, is_connector))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_ring_segments(
     ring: &[(i32, i32)],
@@ -461,6 +650,7 @@ fn emit_ring_segments(
     brunnel: u8,
     oneway: i8,
     base_flags: u8,
+    road_kind: u8,
     is_connector: bool,
     allow_polygon_chords: bool,
     out: &mut Vec<RawSeg>,
@@ -492,6 +682,7 @@ fn emit_ring_segments(
             brunnel,
             oneway,
             flags,
+            road_kind,
             is_connector,
         });
     }
@@ -531,6 +722,7 @@ fn emit_ring_segments(
                             brunnel,
                             oneway: 0,
                             flags: base_flags | SEG_FLAG_P1_END | SEG_FLAG_P2_END,
+                            road_kind,
                             is_connector: true,
                         });
                     }
@@ -546,6 +738,90 @@ struct ParsedTileLayers {
     tram: Vec<RawSeg>,
     subway: Vec<RawSeg>,
     bus: Vec<RawSeg>,
+    bike: Vec<RawSeg>,
+    names: Vec<NamedWay>,
+    pois: Vec<MvtPoi>,
+    waters: Vec<NamedSpot>,
+    parks: Vec<NamedSpot>,
+}
+
+fn layer_name_bytes(layer_buf: &[u8]) -> Option<&[u8]> {
+    let mut pos = 0;
+    while pos < layer_buf.len() {
+        let (tag, p1) = read_varint(layer_buf, pos)?;
+        pos = p1;
+        let field = tag >> 3;
+        let wire = tag & 7;
+        if field == 1 && wire == 2 {
+            let (len, p2) = read_varint(layer_buf, pos)?;
+            let l = usize::try_from(len).ok()?;
+            let end = p2.checked_add(l)?;
+            return (end <= layer_buf.len()).then(|| &layer_buf[p2..end]);
+        }
+        pos = skip_field(layer_buf, wire, pos)?;
+    }
+    None
+}
+
+fn is_useful_landmark_poi(class: &[u8], subclass: &[u8]) -> bool {
+    matches!(
+        class,
+        b"fuel"
+            | b"grocery"
+            | b"shop"
+            | b"fast_food"
+            | b"cafe"
+            | b"restaurant"
+            | b"pharmacy"
+            | b"hospital"
+            | b"place_of_worship"
+            | b"park"
+            | b"railway"
+            | b"bus"
+            | b"museum"
+            | b"theatre"
+            | b"cinema"
+            | b"library"
+            | b"college"
+            | b"school"
+            | b"stadium"
+            | b"town_hall"
+            | b"post"
+            | b"bank"
+            | b"lodging"
+            | b"attraction"
+            | b"monument"
+            | b"castle"
+            | b"garden"
+            | b"zoo"
+    ) || matches!(
+        subclass,
+        b"fuel"
+            | b"supermarket"
+            | b"convenience"
+            | b"mall"
+            | b"department_store"
+            | b"pharmacy"
+            | b"chemist"
+            | b"station"
+            | b"subway"
+            | b"tram_stop"
+            | b"church"
+            | b"cathedral"
+            | b"park"
+            | b"university"
+            | b"cinema"
+            | b"theatre"
+            | b"museum"
+            | b"hotel"
+            | b"fast_food"
+            | b"cafe"
+            | b"restaurant"
+            | b"hospital"
+            | b"post_office"
+            | b"stadium"
+            | b"marketplace"
+    )
 }
 
 fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTileLayers {
@@ -555,6 +831,11 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
         tram: Vec::with_capacity(256),
         subway: Vec::with_capacity(64),
         bus: Vec::with_capacity(2048),
+        bike: Vec::with_capacity(4096),
+        names: Vec::with_capacity(256),
+        pois: Vec::with_capacity(512),
+        waters: Vec::with_capacity(16),
+        parks: Vec::with_capacity(16),
     };
     let mut pos = 0;
 
@@ -581,9 +862,17 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
             let layer_buf = &mvt_bytes[p2..end];
             pos = end;
 
-            if !is_layer_named(layer_buf, b"transportation") {
+            let Some(layer_name) = layer_name_bytes(layer_buf) else {
                 continue;
-            }
+            };
+            let layer_kind: u8 = match layer_name {
+                b"transportation" => 1,
+                b"transportation_name" => 2,
+                b"poi" => 3,
+                b"water_name" => 4,
+                b"park" => 5,
+                _ => continue,
+            };
 
             let mut extent = DEFAULT_EXTENT;
             let mut keys: Vec<&[u8]> = Vec::with_capacity(24);
@@ -642,6 +931,16 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
 
             let base_gx = tx * DEFAULT_EXTENT;
             let base_gy = ty * DEFAULT_EXTENT;
+            let to_global = |lx: i32, ly: i32| -> (i32, i32) {
+                if extent == DEFAULT_EXTENT {
+                    (base_gx + lx, base_gy + ly)
+                } else {
+                    (
+                        base_gx + (lx * DEFAULT_EXTENT) / extent,
+                        base_gy + (ly * DEFAULT_EXTENT) / extent,
+                    )
+                }
+            };
             let mut ring_buf: Vec<(i32, i32)> = Vec::with_capacity(64);
 
             for feat in feats {
@@ -694,6 +993,135 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
                     }
                 }
 
+                if layer_kind != 1 {
+                    let mut class: &[u8] = &[];
+                    let mut subclass: &[u8] = &[];
+                    let mut name_raw: &[u8] = &[];
+                    let mut name_pl: &[u8] = &[];
+                    let mut rank_val: i32 = 100;
+
+                    let mut tp = 0;
+                    while tp < tags_slice.len() {
+                        let Some((k_idx, tp1)) = read_varint(tags_slice, tp) else {
+                            break;
+                        };
+                        let Some((v_idx, tp2)) = read_varint(tags_slice, tp1) else {
+                            break;
+                        };
+                        tp = tp2;
+                        let Some(&k_name) = keys.get(k_idx as usize) else {
+                            continue;
+                        };
+                        let Some(&v_val) = vals.get(v_idx as usize) else {
+                            continue;
+                        };
+                        match (k_name, v_val) {
+                            (b"class", MvtVal::Str(s)) => class = s,
+                            (b"subclass", MvtVal::Str(s)) => subclass = s,
+                            (b"name", MvtVal::Str(s)) => name_raw = s,
+                            (b"name:pl", MvtVal::Str(s)) => name_pl = s,
+                            (b"rank", MvtVal::Int(n)) => {
+                                rank_val = n.clamp(0, 10000) as i32;
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    let chosen_name = if !name_pl.is_empty() { name_pl } else { name_raw };
+                    let Ok(name_str) = std::str::from_utf8(chosen_name) else {
+                        continue;
+                    };
+                    let trimmed = name_str.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+
+                    if layer_kind == 3 && !is_useful_landmark_poi(class, subclass) {
+                        continue;
+                    }
+
+                    let mut cx = 0_i32;
+                    let mut cy = 0_i32;
+                    let mut gp = 0;
+                    ring_buf.clear();
+                    while gp < geom_slice.len() {
+                        let Some((cmd_int, gp1)) = read_varint(geom_slice, gp) else {
+                            break;
+                        };
+                        gp = gp1;
+                        let cmd = (cmd_int & 7) as u32;
+                        let count = (cmd_int >> 3) as usize;
+                        if cmd == 1 || cmd == 2 {
+                            for _ in 0..count {
+                                let Some((dx, gp2)) = read_varint(geom_slice, gp) else {
+                                    gp = geom_slice.len();
+                                    break;
+                                };
+                                let Some((dy, gp3)) = read_varint(geom_slice, gp2) else {
+                                    gp = geom_slice.len();
+                                    break;
+                                };
+                                gp = gp3;
+                                cx += unzigzag32(dx as u32);
+                                cy += unzigzag32(dy as u32);
+                                ring_buf.push(to_global(cx, cy));
+                            }
+                        } else if cmd == 7 {
+                            continue;
+                        } else {
+                            break;
+                        }
+                    }
+                    if ring_buf.is_empty() {
+                        continue;
+                    }
+
+                    match layer_kind {
+                        2 if gtype == 2 && ring_buf.len() >= 2 => {
+                            let rk = road_kind_from_tags(class, subclass, b"");
+                            parsed.names.push(NamedWay {
+                                name: trimmed.to_owned(),
+                                road_kind: rk,
+                                pts: ring_buf.clone(),
+                            });
+                        }
+                        3 => {
+                            let (gx, gy) = ring_buf[0];
+                            let cls_str = std::str::from_utf8(class).unwrap_or("").to_owned();
+                            let sub_str = std::str::from_utf8(subclass).unwrap_or("").to_owned();
+                            parsed.pois.push(MvtPoi {
+                                name: trimmed.to_owned(),
+                                class: cls_str,
+                                subclass: sub_str,
+                                rank: rank_val,
+                                gx,
+                                gy,
+                            });
+                        }
+                        4 | 5 => {
+                            let mut sx = 0_i64;
+                            let mut sy = 0_i64;
+                            for &(x, y) in &ring_buf {
+                                sx += i64::from(x);
+                                sy += i64::from(y);
+                            }
+                            let n = ring_buf.len() as i64;
+                            let spot = NamedSpot {
+                                name: trimmed.to_owned(),
+                                gx: (sx / n) as i32,
+                                gy: (sy / n) as i32,
+                            };
+                            if layer_kind == 4 {
+                                parsed.waters.push(spot);
+                            } else {
+                                parsed.parks.push(spot);
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+
                 if gtype != 2 && gtype != 3 {
                     continue;
                 }
@@ -701,8 +1129,10 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
                 let mut class: &[u8] = &[];
                 let mut subclass: &[u8] = &[];
                 let mut foot: &[u8] = &[];
+                let mut bicycle: &[u8] = &[];
                 let mut access: &[u8] = &[];
                 let mut service: &[u8] = &[];
+                let mut surface: &[u8] = &[];
                 let mut brunnel: &[u8] = &[];
                 let mut layer_val: i8 = 0;
                 let mut oneway_val: i8 = 0;
@@ -727,8 +1157,10 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
                         (b"class", MvtVal::Str(s)) => class = s,
                         (b"subclass", MvtVal::Str(s)) => subclass = s,
                         (b"foot", MvtVal::Str(s)) => foot = s,
+                        (b"bicycle", MvtVal::Str(s)) => bicycle = s,
                         (b"access", MvtVal::Str(s)) => access = s,
                         (b"service", MvtVal::Str(s)) => service = s,
+                        (b"surface", MvtVal::Str(s)) => surface = s,
                         (b"brunnel", MvtVal::Str(s)) => brunnel = s,
                         (b"layer", MvtVal::Int(n)) => {
                             layer_val = n.clamp(-10, 10) as i8;
@@ -755,6 +1187,9 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
 
                 let foot_cls =
                     classify_pedestrian_way(class, subclass, foot, access, service, brunnel, ramp);
+                let bike_cls = classify_bike_way(
+                    class, subclass, bicycle, foot, access, service, surface, brunnel, ramp,
+                );
                 let rail_cls = if gtype == 2 {
                     classify_rail_way(class, subclass, service)
                 } else {
@@ -777,6 +1212,7 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
                 };
 
                 if foot_cls.is_none()
+                    && bike_cls.is_none()
                     && rail_cls.is_none()
                     && tram_cls.is_none()
                     && subway_cls.is_none()
@@ -791,17 +1227,6 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
                 let mut gp = 0;
                 ring_buf.clear();
 
-                let to_global = |lx: i32, ly: i32| -> (i32, i32) {
-                    if extent == DEFAULT_EXTENT {
-                        (base_gx + lx, base_gy + ly)
-                    } else {
-                        (
-                            base_gx + (lx * DEFAULT_EXTENT) / extent,
-                            base_gy + (ly * DEFAULT_EXTENT) / extent,
-                        )
-                    }
-                };
-
                 let flush_ring = |ring: &[(i32, i32)], parsed: &mut ParsedTileLayers| {
                     if ring.len() < 2 {
                         return;
@@ -815,9 +1240,35 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
                             br_code,
                             0,
                             0,
+                            ROAD_KIND_UNKNOWN,
                             is_conn,
                             true,
                             &mut parsed.foot,
+                        );
+                    }
+                    if let Some((w, flags, kind, is_conn)) = bike_cls {
+                        // Wydzielone drogi rowerowe i ścieżki traktujemy jako dwukierunkowe,
+                        // chyba że na jezdni obowiązuje kierunkowość ruchu drogowego.
+                        let bike_oneway = if matches!(
+                            kind,
+                            ROAD_KIND_CYCLEWAY | ROAD_KIND_PATH | ROAD_KIND_PEDESTRIAN | ROAD_KIND_CROSSING
+                        ) {
+                            0
+                        } else {
+                            oneway_val
+                        };
+                        emit_ring_segments(
+                            ring,
+                            gtype,
+                            w,
+                            layer_val,
+                            br_code,
+                            bike_oneway,
+                            flags,
+                            kind,
+                            is_conn,
+                            true,
+                            &mut parsed.bike,
                         );
                     }
                     if let Some((w, flags)) = rail_cls {
@@ -829,6 +1280,7 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
                             br_code,
                             oneway_val,
                             flags,
+                            ROAD_KIND_UNKNOWN,
                             false,
                             false,
                             &mut parsed.rail,
@@ -843,6 +1295,7 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
                             br_code,
                             oneway_val,
                             flags,
+                            ROAD_KIND_UNKNOWN,
                             false,
                             false,
                             &mut parsed.tram,
@@ -857,6 +1310,7 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
                             br_code,
                             oneway_val,
                             flags,
+                            ROAD_KIND_UNKNOWN,
                             false,
                             false,
                             &mut parsed.subway,
@@ -871,6 +1325,7 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
                             br_code,
                             oneway_val,
                             flags,
+                            ROAD_KIND_UNKNOWN,
                             false,
                             false,
                             &mut parsed.bus,
@@ -1133,6 +1588,7 @@ fn pre_split_tile_segments(
                 brunnel: s.brunnel,
                 oneway: s.oneway,
                 flags: s.flags,
+                road_kind: s.road_kind,
             });
             continue;
         }
@@ -1167,6 +1623,7 @@ fn pre_split_tile_segments(
                 brunnel: s.brunnel,
                 oneway: s.oneway,
                 flags,
+                road_kind: s.road_kind,
             });
         }
     }
@@ -1252,7 +1709,9 @@ fn try_route_foot_with_margin(
     min_y -= margin;
     max_y += margin;
 
-    let mut node_grid: HashMap<i64, Vec<usize>> = HashMap::with_capacity(4096);
+    let mut node_grid: FxHashMap<i64, u32> =
+        FxHashMap::with_capacity_and_hasher(4096, FxBuildHasher::default());
+    let mut grid_next: Vec<u32> = Vec::with_capacity(4096);
     let mut nodes: Vec<(i32, i32)> = Vec::with_capacity(4096);
     let mut adj: Vec<Vec<(usize, f64)>> = Vec::with_capacity(4096);
     let mut edges: Vec<(usize, usize, u16)> = Vec::with_capacity(6144);
@@ -1260,7 +1719,8 @@ fn try_route_foot_with_margin(
     fn get_or_insert_node(
         x: i32,
         y: i32,
-        node_grid: &mut HashMap<i64, Vec<usize>>,
+        node_grid: &mut FxHashMap<i64, u32>,
+        grid_next: &mut Vec<u32>,
         nodes: &mut Vec<(i32, i32)>,
         adj: &mut Vec<Vec<(usize, f64)>>,
     ) -> usize {
@@ -1269,14 +1729,17 @@ fn try_route_foot_with_margin(
         for dx in -1..=1 {
             for dy in -1..=1 {
                 let key = (i64::from(bx + dx) << 32) | i64::from((by + dy) as u32);
-                if let Some(bucket) = node_grid.get(&key) {
-                    for &id in bucket {
+                if let Some(&head) = node_grid.get(&key) {
+                    let mut cur = head;
+                    while cur != u32::MAX {
+                        let id = cur as usize;
                         let (nx, ny) = nodes[id];
                         let ddx = i64::from(nx - x);
                         let ddy = i64::from(ny - y);
                         if ddx * ddx + ddy * ddy <= 9 {
                             return id;
                         }
+                        cur = grid_next[id];
                     }
                 }
             }
@@ -1285,7 +1748,8 @@ fn try_route_foot_with_margin(
         nodes.push((x, y));
         adj.push(Vec::with_capacity(4));
         let key = (i64::from(bx) << 32) | i64::from(by as u32);
-        node_grid.entry(key).or_default().push(id);
+        let prev = node_grid.insert(key, id as u32).unwrap_or(u32::MAX);
+        grid_next.push(prev);
         id
     }
 
@@ -1305,8 +1769,8 @@ fn try_route_foot_with_margin(
             {
                 continue;
             }
-            let u = get_or_insert_node(s.x1, s.y1, &mut node_grid, &mut nodes, &mut adj);
-            let v = get_or_insert_node(s.x2, s.y2, &mut node_grid, &mut nodes, &mut adj);
+            let u = get_or_insert_node(s.x1, s.y1, &mut node_grid, &mut grid_next, &mut nodes, &mut adj);
+            let v = get_or_insert_node(s.x2, s.y2, &mut node_grid, &mut grid_next, &mut nodes, &mut adj);
             if u == v {
                 continue;
             }
@@ -1607,6 +2071,7 @@ fn turn_penalty_transit(profile: RouteProfile, e1: &HalfEdge, e2: &HalfEdge) -> 
             RouteProfile::Bus => 2200.0,
             RouteProfile::Tram => 4500.0,
             RouteProfile::Rail | RouteProfile::Subway => 12000.0,
+            RouteProfile::Bike => 320.0,
             RouteProfile::Foot => 40.0,
         };
     }
@@ -1625,6 +2090,29 @@ fn turn_penalty_transit(profile: RouteProfile, e1: &HalfEdge, e2: &HalfEdge) -> 
             } else {
                 0.0
             }
+        }
+        RouteProfile::Bike => {
+            let mut pen = if cos_a < -0.5 {
+                65.0
+            } else if cos_a < 0.35 && long_pair {
+                14.0
+            } else if cos_a < 0.75 {
+                (0.75 - cos_a) * 6.0
+            } else {
+                0.0
+            };
+            // Lewoskręt przez ruch przeciwny na ruchliwej arterii bez drogi rowerowej.
+            if (e1.flags & SEG_FLAG_MAJOR) != 0
+                && (e1.flags & SEG_FLAG_BIKE_DESIGNATED) == 0
+                && (e2.flags & SEG_FLAG_BIKE_DESIGNATED) == 0
+                && long_pair
+            {
+                let cross = e1.ux * e2.uy - e1.uy * e2.ux;
+                if cross < -0.35 {
+                    pen += 38.0;
+                }
+            }
+            pen
         }
         RouteProfile::Tram => {
             if cos_a < -0.3 {
@@ -1673,6 +2161,21 @@ fn snap_bias_for_edge(profile: RouteProfile, e: &HalfEdge) -> f64 {
             }
             bias
         }
+        RouteProfile::Bike => {
+            let mut bias = if (e.flags & SEG_FLAG_BIKE_DESIGNATED) != 0 {
+                0.0
+            } else if (e.flags & SEG_FLAG_STEPS) != 0 {
+                80.0
+            } else if e.weight_milli <= 1050 {
+                4.0
+            } else {
+                14.0
+            };
+            if e.is_reverse_oneway {
+                bias += 28.0;
+            }
+            bias
+        }
         RouteProfile::Tram | RouteProfile::Rail | RouteProfile::Subway => {
             if e.weight_milli <= 1150 {
                 0.0
@@ -1689,6 +2192,7 @@ fn snap_bias_for_edge(profile: RouteProfile, e: &HalfEdge) -> f64 {
 fn snap_radii(profile: RouteProfile) -> (f64, f64) {
     match profile {
         RouteProfile::Bus => (280.0, 560.0),
+        RouteProfile::Bike => (320.0, 720.0),
         RouteProfile::Tram => (220.0, 460.0),
         RouteProfile::Subway => (480.0, 820.0),
         RouteProfile::Rail => (560.0, 920.0),
@@ -1698,6 +2202,7 @@ fn snap_radii(profile: RouteProfile) -> (f64, f64) {
 
 fn min_heuristic_weight(profile: RouteProfile) -> f64 {
     match profile {
+        RouteProfile::Bike => 0.73,
         RouteProfile::Bus => 0.90,
         _ => 0.98,
     }
@@ -1724,19 +2229,24 @@ fn try_route_transit_with_margin(
     min_y -= margin;
     max_y += margin;
 
-    let mut node_grid: HashMap<i64, Vec<usize>> = HashMap::with_capacity(4096);
+    let mut node_grid: FxHashMap<i64, u32> =
+        FxHashMap::with_capacity_and_hasher(4096, FxBuildHasher::default());
+    let mut grid_next: Vec<u32> = Vec::with_capacity(4096);
     let mut nodes: Vec<TransitNode> = Vec::with_capacity(4096);
     let mut out_edges: Vec<Vec<usize>> = Vec::with_capacity(4096);
     let mut half_edges: Vec<HalfEdge> = Vec::with_capacity(8192);
-    let mut edge_dedup: HashMap<(usize, usize), usize> = HashMap::with_capacity(6144);
+    let mut edge_dedup: FxHashMap<(usize, usize), usize> =
+        FxHashMap::with_capacity_and_hasher(6144, FxBuildHasher::default());
 
+    #[allow(clippy::too_many_arguments)]
     fn get_or_insert_transit_node(
         x: i32,
         y: i32,
         layer: i8,
         brunnel: u8,
         is_endpoint: bool,
-        node_grid: &mut HashMap<i64, Vec<usize>>,
+        node_grid: &mut FxHashMap<i64, u32>,
+        grid_next: &mut Vec<u32>,
         nodes: &mut Vec<TransitNode>,
         out_edges: &mut Vec<Vec<usize>>,
     ) -> usize {
@@ -1745,24 +2255,26 @@ fn try_route_transit_with_margin(
         for dx in -1..=1 {
             for dy in -1..=1 {
                 let key = (i64::from(bx + dx) << 32) | i64::from((by + dy) as u32);
-                if let Some(bucket) = node_grid.get(&key) {
-                    for &id in bucket {
+                if let Some(&head) = node_grid.get(&key) {
+                    let mut cur = head;
+                    while cur != u32::MAX {
+                        let id = cur as usize;
                         let n = nodes[id];
                         let ddx = i64::from(n.x - x);
                         let ddy = i64::from(n.y - y);
                         let d2 = ddx * ddx + ddy * ddy;
-                        if d2 > 9 {
-                            continue;
-                        }
-                        let same_level = n.layer == layer && n.brunnel == brunnel;
-                        let abutment_join =
-                            (n.is_endpoint && is_endpoint) || (d2 <= 1 && (n.is_endpoint || is_endpoint));
-                        if same_level || abutment_join {
-                            if is_endpoint && !n.is_endpoint {
-                                nodes[id].is_endpoint = true;
+                        if d2 <= 9 {
+                            let same_level = n.layer == layer && n.brunnel == brunnel;
+                            let abutment_join = (n.is_endpoint && is_endpoint)
+                                || (d2 <= 1 && (n.is_endpoint || is_endpoint));
+                            if same_level || abutment_join {
+                                if is_endpoint && !n.is_endpoint {
+                                    nodes[id].is_endpoint = true;
+                                }
+                                return id;
                             }
-                            return id;
                         }
+                        cur = grid_next[id];
                     }
                 }
             }
@@ -1777,7 +2289,8 @@ fn try_route_transit_with_margin(
         });
         out_edges.push(Vec::with_capacity(4));
         let key = (i64::from(bx) << 32) | i64::from(by as u32);
-        node_grid.entry(key).or_default().push(id);
+        let prev = node_grid.insert(key, id as u32).unwrap_or(u32::MAX);
+        grid_next.push(prev);
         id
     }
 
@@ -1802,6 +2315,11 @@ fn try_route_transit_with_margin(
                 RouteProfile::Tram => {
                     c *= 2.0;
                 }
+                RouteProfile::Bike => {
+                    // Jazda pod prąd na jezdni jednokierunkowej jest silnie karana,
+                    // dzięki czemu trasa trzyma się przepisowego kierunku jazdy.
+                    c *= 4.2;
+                }
                 _ => {}
             }
         }
@@ -1825,6 +2343,7 @@ fn try_route_transit_with_margin(
             RouteProfile::Tram => &tile.trams,
             RouteProfile::Subway => &tile.subways,
             RouteProfile::Bus => &tile.buses,
+            RouteProfile::Bike => &tile.bikes,
             RouteProfile::Foot => &tile.segs,
         };
         for s in segs {
@@ -1848,6 +2367,7 @@ fn try_route_transit_with_margin(
                 s.brunnel,
                 (s.flags & SEG_FLAG_P1_END) != 0,
                 &mut node_grid,
+                &mut grid_next,
                 &mut nodes,
                 &mut out_edges,
             );
@@ -1858,6 +2378,7 @@ fn try_route_transit_with_margin(
                 s.brunnel,
                 (s.flags & SEG_FLAG_P2_END) != 0,
                 &mut node_grid,
+                &mut grid_next,
                 &mut nodes,
                 &mut out_edges,
             );
@@ -2098,9 +2619,15 @@ fn try_route_transit_with_margin(
     let mut edge_dist = vec![f64::INFINITY; half_edges.len()];
     let mut edge_prev = vec![usize::MAX; half_edges.len()];
     let mut edge_origin = vec![usize::MAX; half_edges.len()];
+    let mut is_target_edge = vec![0_u8; half_edges.len()];
     let mut touched: Vec<usize> = Vec::with_capacity(1024);
     let mut heap: BinaryHeap<HeapItem> = BinaryHeap::with_capacity(1024);
     let min_w = min_heuristic_weight(profile);
+    let stop_slack = if n_stops == 2 && matches!(profile, RouteProfile::Bike | RouteProfile::Foot) {
+        120.0
+    } else {
+        700.0
+    };
 
     for step in 0..n_stops - 1 {
         let from_cands = &stop_cands[step];
@@ -2111,9 +2638,8 @@ fn try_route_transit_with_margin(
         let ft_y = f64::from(ty);
         let max_cand_d = to_cands.iter().map(|c| c.dist).fold(0.0_f64, f64::max);
 
-        let mut target_map: HashMap<usize, Vec<usize>> = HashMap::with_capacity(to_cands.len());
-        for (bi, bc) in to_cands.iter().enumerate() {
-            target_map.entry(bc.edge).or_default().push(bi);
+        for bc in to_cands {
+            is_target_edge[bc.edge] = 1;
         }
 
         let mut best_target_g = vec![f64::INFINITY; to_cands.len()];
@@ -2126,11 +2652,10 @@ fn try_route_transit_with_margin(
             if !from_dp[ai].is_finite() {
                 continue;
             }
-            if let Some(bis) = target_map.get(&ac.edge) {
+            if is_target_edge[ac.edge] != 0 {
                 let e = &half_edges[ac.edge];
-                for &bi in bis {
-                    let bc = &to_cands[bi];
-                    if bc.t >= ac.t - 1e-6 {
+                for (bi, bc) in to_cands.iter().enumerate() {
+                    if bc.edge == ac.edge && bc.t >= ac.t - 1e-6 {
                         let g = from_dp[ai] + (bc.t - ac.t).max(0.0) * e.cost;
                         if g < best_target_g[bi] {
                             best_target_g[bi] = g;
@@ -2192,7 +2717,7 @@ fn try_route_transit_with_margin(
             if g_cost > edge_dist[eid] {
                 continue;
             }
-            if min_target_g.is_finite() && f_cost > min_target_g + 700.0 {
+            if min_target_g.is_finite() && f_cost > min_target_g + stop_slack {
                 break;
             }
             expansions += 1;
@@ -2208,17 +2733,18 @@ fn try_route_transit_with_margin(
                 let e2 = half_edges[next_eid];
                 let turn_pen = turn_penalty_transit(profile, &e1, &e2);
 
-                if let Some(bis) = target_map.get(&next_eid) {
-                    for &bi in bis {
-                        let bc = &to_cands[bi];
-                        let arr_g = g_cost + turn_pen + bc.t * e2.cost;
-                        if arr_g < best_target_g[bi] {
-                            best_target_g[bi] = arr_g;
-                            best_target_prev_edge[bi] = eid;
-                            best_target_origin[bi] = orig;
-                            best_target_same_edge[bi] = false;
-                            if arr_g < min_target_g {
-                                min_target_g = arr_g;
+                if is_target_edge[next_eid] != 0 {
+                    for (bi, bc) in to_cands.iter().enumerate() {
+                        if bc.edge == next_eid {
+                            let arr_g = g_cost + turn_pen + bc.t * e2.cost;
+                            if arr_g < best_target_g[bi] {
+                                best_target_g[bi] = arr_g;
+                                best_target_prev_edge[bi] = eid;
+                                best_target_origin[bi] = orig;
+                                best_target_same_edge[bi] = false;
+                                if arr_g < min_target_g {
+                                    min_target_g = arr_g;
+                                }
                             }
                         }
                     }
@@ -2239,6 +2765,10 @@ fn try_route_transit_with_margin(
                     });
                 }
             }
+        }
+
+        for bc in to_cands {
+            is_target_edge[bc.edge] = 0;
         }
 
         if !min_target_g.is_finite() {
@@ -2324,7 +2854,7 @@ fn try_route_transit_with_margin(
             RouteProfile::Bus => (crow * 3.1 + 1100.0).max(2000.0),
             RouteProfile::Tram => (crow * 3.4 + 1000.0).max(1800.0),
             RouteProfile::Rail | RouteProfile::Subway => (crow * 3.6 + 1500.0).max(2600.0),
-            RouteProfile::Foot => f64::INFINITY,
+            RouteProfile::Bike | RouteProfile::Foot => f64::INFINITY,
         };
         if crow > 60.0 && path_len > max_allowed {
             return None;
@@ -2527,6 +3057,7 @@ pub fn execute_foot_route_bytes(req: &[u8]) -> Vec<u8> {
         TRAM_QUERY_MAGIC => RouteProfile::Tram,
         SUBW_QUERY_MAGIC => RouteProfile::Subway,
         BUS_QUERY_MAGIC => RouteProfile::Bus,
+        BIKE_QUERY_MAGIC => RouteProfile::Bike,
         _ => return encode_status(-2),
     };
     let count = u32::from_le_bytes([req[4], req[5], req[6], req[7]]) as usize;
@@ -2757,6 +3288,11 @@ mod tests {
             trams: pre_split_tile_segments(tx, ty, &parsed.tram, false),
             subways: pre_split_tile_segments(tx, ty, &parsed.subway, false),
             buses: pre_split_tile_segments(tx, ty, &parsed.bus, true),
+            bikes: pre_split_tile_segments(tx, ty, &parsed.bike, true),
+            names: parsed.names,
+            pois: parsed.pois,
+            waters: parsed.waters,
+            parks: parsed.parks,
         }
     }
 

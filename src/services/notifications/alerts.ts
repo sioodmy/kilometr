@@ -10,7 +10,9 @@ import { clockFromMs } from './format';
 import type { NotificationPreferences, TripProgress, TrackedTrip } from './types';
 
 const ALERT_IDS_KEY = 'kilometr.alertIds.v1';
-const DELAY_ALERT_STEP_MIN = 3;
+const DELAY_ALERT_STEP_MIN = 5;
+const DELAY_ALERT_COOLDOWN_MS = 10 * 60_000;
+const DELAY_ALERT_URGENT_JUMP_MIN = 15;
 let alertQueue: Promise<unknown> = Promise.resolve();
 
 function enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -63,10 +65,14 @@ export function scheduleIOSTripAlerts(
       s,
       !!trip.sharedJourney,
     );
-    alerts.push({
-      id: `kilometr.alert.ios.${trip.id}.arrived`,
-      at: p.arriveAtMs, title: arrived.title, body: arrived.subtitle, kind: 'arrived',
-    });
+    // Dla pociągów nie planujemy sztywnego lokalnego alertu przyjazdu po rozkładzie,
+    // bo przy opóźnieniu potrafi zadzwonić daleko od stacji.
+    if (p.lineMode !== 'train') {
+      alerts.push({
+        id: `kilometr.alert.ios.${trip.id}.arrived`,
+        at: p.arriveAtMs, title: arrived.title, body: arrived.subtitle, kind: 'arrived',
+      });
+    }
     const future = alerts.filter((alert) => alert.at > now).slice(0, 60);
     const ids = await readAlertIds();
     const wanted = new Set(future.map((alert) => alert.id));
@@ -142,12 +148,32 @@ export function sendDisruptionAlert(
     const s = tr();
     const n = s.notification;
     const id = `kilometr.alert.disruption.${trip.id}`;
-    const title = n.delayTitle(p.line, s.common.durMin(Math.max(1, Math.round(p.departInSec / 60))));
-    const body = [
-      p.leg ? n.stopHere(p.leg.fromStop) : null,
-      n.newDeparture(p.departAt),
-      p.delayMin >= 2 ? n.delayLate(p.delayMin) : '',
-    ].filter(Boolean).join(' • ');
+    const lineLabel = p.line || (p.lineMode === 'train' ? n.modeTrain : '');
+    const title = n.delayAlertTitle(lineLabel, p.delayMin);
+    const gps = p.gpsDelayMin != null && Number.isFinite(p.gpsDelayMin) ? Math.round(p.gpsDelayMin) : null;
+    const pkp =
+      p.reportedDelayMin != null && Number.isFinite(p.reportedDelayMin)
+        ? Math.round(p.reportedDelayMin)
+        : null;
+    const sourceText =
+      p.lineMode === 'train' && gps != null && pkp != null && Math.abs(gps - pkp) >= 1
+        ? `${n.delaySourceGps(gps)} · ${n.delaySourcePkp(pkp)}`
+        : p.lineMode === 'train' && p.delaySource === 'gps' && gps != null
+          ? n.delaySourceGps(gps)
+          : p.lineMode === 'train' && p.delaySource === 'feed' && pkp != null
+            ? n.delaySourcePkp(pkp)
+            : '';
+    const riding = p.phase === 'riding' || p.departInSec <= 0;
+    const body = riding
+      ? [
+          n.delayAlertArrival(p.leg?.toStop || p.toTitle, p.arriveAt),
+          sourceText,
+        ].filter(Boolean).join(' • ')
+      : [
+          p.leg ? (p.lineMode === 'train' ? n.stationHere(p.leg.fromStop) : n.stopHere(p.leg.fromStop)) : null,
+          n.newDeparture(p.departAt),
+          sourceText,
+        ].filter(Boolean).join(' • ');
     if (Platform.OS === 'web') {
       return showWebAlert(title, body, id);
     }
@@ -212,7 +238,17 @@ async function rememberAlert(id: string): Promise<void> {
   await kvSet(ALERT_IDS_KEY, JSON.stringify([...new Set([...(await readAlertIds()), id])]));
 }
 
-export function shouldAlertDelay(previousDelayMin: number, currentDelayMin: number): boolean {
-  return currentDelayMin >= DELAY_ALERT_STEP_MIN &&
-    currentDelayMin - previousDelayMin >= DELAY_ALERT_STEP_MIN;
+export function shouldAlertDelay(
+  previousDelayMin: number,
+  currentDelayMin: number,
+  options?: { lastAlertAtMs?: number; nowMs?: number; cooldownMs?: number; riding?: boolean },
+): boolean {
+  const delta = currentDelayMin - previousDelayMin;
+  if (currentDelayMin < DELAY_ALERT_STEP_MIN || delta < DELAY_ALERT_STEP_MIN) return false;
+  if (options?.lastAlertAtMs && options.lastAlertAtMs > 0 && delta < DELAY_ALERT_URGENT_JUMP_MIN) {
+    const now = options.nowMs ?? Date.now();
+    const cooldown = options.cooldownMs ?? DELAY_ALERT_COOLDOWN_MS;
+    if (now - options.lastAlertAtMs < cooldown) return false;
+  }
+  return true;
 }

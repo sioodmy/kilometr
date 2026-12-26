@@ -168,10 +168,10 @@ export function parseCalendarDates(filePath: string): GtfsCalendarDate[] {
   return results;
 }
 
-export function parseTrips(
-  filePath: string,
-  activeServiceIds?: Set<string>
-): { tripsById: Map<string, GtfsTrip>; tripsByRouteId: Map<string, GtfsTrip[]> } {
+export function parseTrips(filePath: string): {
+  tripsById: Map<string, GtfsTrip>;
+  tripsByRouteId: Map<string, GtfsTrip[]>;
+} {
   const content = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
   const lines = content.split(/\r?\n/);
   const header = parseCsvLine(lines[0]);
@@ -196,7 +196,6 @@ export function parseTrips(
     const route_id = cols[routeIdx]?.trim();
 
     if (!trip_id || !service_id || !route_id) continue;
-    if (activeServiceIds && !activeServiceIds.has(service_id)) continue;
 
     const trip: GtfsTrip = {
       trip_id,

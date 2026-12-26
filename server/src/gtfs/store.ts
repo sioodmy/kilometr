@@ -141,10 +141,7 @@ export class GtfsStore {
     this.calendarLoaded = true;
 
     // 2. Parse trips - WSZYSTKIE (filtrowanie po dniu przy budowie indeksu)
-    const { tripsById, tripsByRouteId } = parseTrips(
-      path.join(extractedDir, 'trips.txt'),
-      undefined
-    );
+    const { tripsById, tripsByRouteId } = parseTrips(path.join(extractedDir, 'trips.txt'));
     this.trips = tripsById;
     this.allTripsByRouteId = tripsByRouteId;
 

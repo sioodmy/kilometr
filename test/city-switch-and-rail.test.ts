@@ -188,3 +188,27 @@ test('pobieranie drugiego miasta dzieli zadanie i nie zmienia statusu aktywnego 
     globalThis.fetch = originalFetch;
   }
 });
+
+test('planer przejmuje pobieranie GPS, a po zmianie miasta nie ponawia starego transferu', async () => {
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  let respond!: (response: Response) => void;
+  const pending = new Promise<Response>(resolve => { respond = resolve; });
+  globalThis.fetch = async () => { requests++; return pending; };
+  try {
+    await setActiveCityId('wroclaw', { source: 'auto' });
+    const download = downloadCityTimetable('krakow');
+    await setActiveCityId('krakow');
+    const joined = importGtfsFromNetwork('krakow');
+    assert.deepEqual(getDataStatus(), { state: 'downloading', progress: 0 });
+    await setActiveCityId('wroclaw');
+    respond(new Response('offline', { status: 503 }));
+    await assert.rejects(download);
+    await joined;
+    assert.equal(requests, 1);
+    assert.equal(getDataStatus().state, 'empty');
+  } finally {
+    globalThis.fetch = originalFetch;
+    await setActiveCityId('wroclaw', { source: 'auto' });
+  }
+});

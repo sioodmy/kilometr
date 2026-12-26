@@ -12,10 +12,9 @@
  * numery ŁKA z pkp-lka.zip).
  */
 
-import { getCity } from '../src/cities';
 import { inferTransitMode } from '../src/services/lineIdentity';
 import { classifyTransitMode } from '../src/services/routing/network';
-import { extractArticleBlocks, parseMpkLodzRss, MPK_LODZ_ROZKLADY_RSS } from '../src/services/mpkNews';
+import { extractArticleBlocks, parseMpkLodzRss } from '../src/services/mpkNews';
 import { resolveActiveServices } from '../src/services/gtfsDatabase';
 
 let passed = 0;
@@ -35,18 +34,6 @@ function expect<T>(label: string, got: T, want: T): void {
   }
   failures.push(`${section} → ${label}: ${JSON.stringify(got)} ≠ ${JSON.stringify(want)}`);
   console.log(`   FAIL  ${label} = ${JSON.stringify(got)} (oczekiwano ${JSON.stringify(want)})`);
-}
-
-describe('Rejestr miasta');
-{
-  const lodz = getCity('lodz');
-  expect('id', lodz.id, 'lodz');
-  expect('nazwa', lodz.name, 'Łódź');
-  expect('slug live to lodz', lodz.zbiorkomSlug, 'lodz');
-  expect('bbox live', lodz.zbiorkomBbox, '19.05,51.55,19.85,51.97');
-  expect('feed komunikatów', MPK_LODZ_ROZKLADY_RSS, 'https://mpk.lodz.pl/rozklady/rss/rozklady.jsp');
-  expect('kolej regionalna (ŁKA)', lodz.features.regionalRail, true);
-  expect('bez bezpośredniego bus_position', lodz.features.directBusPosition, false);
 }
 
 describe('Komunikaty MPK (RSS)');

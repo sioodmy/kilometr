@@ -84,7 +84,12 @@ export function TransferProtection() {
       </View>}
       {trip && <View layout={{ gap: 10, padding: 16 }} style={{ background: scheme.surfaceContainer, cornerRadius: 22 }}>
         <Text color={scheme.onSurfaceVariant} fontWeight="bold">{t.originalPlan}</Text>
-        <Text color={scheme.onSurface} fontSize={19} fontWeight="bold">{trip.connection.departAt} → {trip.connection.arriveAt} · {trip.toTitle}</Text>
+        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
+          <Text color={scheme.onSurface} fontSize={19} fontWeight="bold">{trip.connection.departAt}</Text>
+          <Icon name="arrow-forward" size={16} color={scheme.primary} />
+          <Text color={scheme.onSurface} fontSize={19} fontWeight="bold">{trip.connection.arriveAt}</Text>
+          <Text color={scheme.onSurface} fontSize={19} fontWeight="bold">{`· ${trip.toTitle}`}</Text>
+        </View>
         {state?.nextLine && <Text color={scheme.primary}>{t.next(state.nextLine, state.transferStop ?? trip.toTitle)}</Text>}
         {state?.departureAtMs != null && <Text color={scheme.onSurface}>
           {t.departure} {clockFromMs(state.departureAtMs)} · {state.departureSource === 'live' ? t.live : t.schedule}
@@ -94,10 +99,20 @@ export function TransferProtection() {
           <View key={segment.legIndex} layout={{ gap: 4, padding: 12 }} style={{
             background: segment.state === 'active' ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: 16,
           }}>
-            <Text fontWeight="bold" color={scheme.onSurface}>{segment.fromLine} → {segment.toLine} · {segment.transferStop}</Text>
-            <Text color={scheme.onSurfaceVariant}>{clockFromMs(segment.arrivalAtMs)} → {clockFromMs(segment.departureAtMs)} · {
-              segment.state === 'passed' ? t.transferStatusDone : segment.state === 'active' ? t.transferStatusNow : t.transferStatusUpcoming
-            }</Text>
+            <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+              <Text fontWeight="bold" color={scheme.onSurface}>{segment.fromLine}</Text>
+              <Icon name="arrow-forward" size={14} color={scheme.onSurface} />
+              <Text fontWeight="bold" color={scheme.onSurface}>{segment.toLine}</Text>
+              <Text fontWeight="bold" color={scheme.onSurface}>{`· ${segment.transferStop}`}</Text>
+            </View>
+            <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
+              <Text color={scheme.onSurfaceVariant}>{clockFromMs(segment.arrivalAtMs)}</Text>
+              <Icon name="arrow-forward" size={12} color={scheme.onSurfaceVariant} />
+              <Text color={scheme.onSurfaceVariant}>{clockFromMs(segment.departureAtMs)}</Text>
+              <Text color={scheme.onSurfaceVariant}>{`· ${
+                segment.state === 'passed' ? t.transferStatusDone : segment.state === 'active' ? t.transferStatusNow : t.transferStatusUpcoming
+              }`}</Text>
+            </View>
             <Text color={scheme.onSurfaceVariant}>{segment.walkM ? t.walkTransfer(Math.ceil(segment.walkSec / 60), Math.round(segment.walkM)) : t.samePlatform}</Text>
           </View>
         ))}

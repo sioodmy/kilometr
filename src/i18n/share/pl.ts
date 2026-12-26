@@ -133,7 +133,6 @@ export const pl = {
   scheduledTime: (time: string) => `planowo ${time}`,
   typicalDelayNote: (min: number) => `Zwykle ok. +${min} min o tej porze`,
   share: 'Udostępnij',
-  openInPwa: 'Otwórz w wersji web',
   fullscreenMap: 'Pełny ekran',
   showWholeRoute: 'Cała trasa',
   stageCounter: (current: number, total: number) => `Etap ${current}/${total}`,

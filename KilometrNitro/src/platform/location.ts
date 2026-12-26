@@ -1,4 +1,4 @@
-import { LocationAccess, type LocationFix } from 'app-locationaccess';
+import { LocationAccess, type HeadingSample, type LocationFix } from 'app-locationaccess';
 
 export const Accuracy = { Balanced: 3, High: 4 } as const;
 
@@ -41,6 +41,29 @@ export async function watchPositionAsync(options: LocationOptions, listener: (fi
     options.distanceInterval ?? 0,
     (fix) => listener(position(fix)),
   );
+  return { remove };
+}
+
+export async function watchHeadingAsync(
+  listener: (heading: {
+    trueHeading: number;
+    magHeading: number;
+    accuracy: number;
+    accuracyDeg: number;
+    trueNorth: boolean;
+  }) => void,
+) {
+  const remove = LocationAccess.watchHeading((sample: HeadingSample) => {
+    const accuracy =
+      sample.accuracyDeg < 0 ? 0 : sample.accuracyDeg <= 18 ? 3 : sample.accuracyDeg <= 35 ? 2 : 1;
+    listener({
+      trueHeading: sample.trueNorth ? sample.heading : -1,
+      magHeading: sample.heading,
+      accuracy,
+      accuracyDeg: sample.accuracyDeg,
+      trueNorth: sample.trueNorth,
+    });
+  });
   return { remove };
 }
 

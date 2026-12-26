@@ -68,9 +68,6 @@ test('buildMapStages: długa trasa kolejowa (single-leg) NIE jest dzielona na cz
   assert.equal(stages[0].totalStages, 1);
   assert.equal(stages[0].fromStop, 'Gdańsk Główny');
   assert.equal(stages[0].toStop, 'Zakopane');
-  assert.equal(stages[0].segmentIndex, undefined);
-  assert.equal(stages[0].segmentCount, undefined);
-  assert.equal(stages[0].endpointRole, undefined);
 });
 
 test('buildMapStages: trasa z przesiadką (pieszo + pociąg dalekobieżny + pieszo) ma dokładnie 3 etapy bez segmentów', () => {
@@ -118,12 +115,6 @@ test('buildMapStages: trasa z przesiadką (pieszo + pociąg dalekobieżny + pies
     stages.map((s) => s.totalStages),
     [3, 3, 3],
   );
-
-  for (const s of stages) {
-    assert.ok(!s.id.includes('@seg'), `Etap ${s.id} nie powinien mieć @seg`);
-    assert.ok(!s.id.includes('@start'), `Etap ${s.id} nie powinien mieć @start`);
-    assert.ok(!s.id.includes('@end'), `Etap ${s.id} nie powinien mieć @end`);
-  }
 });
 
 test('resolveStageSelection: poprawnie wybiera etap po stage.id lub leg.id', () => {
@@ -179,7 +170,6 @@ test('MapLibre dostaje GeoJSON w tej samej kolejności co środek mapy', () => {
   const leg = createMockLeg();
   const coords = leg.stops.map(({ lat, lon }): [number, number] => [lat, lon]);
   assert.deepEqual(toGeoJson(coords)[0], [21.0032, 52.2288]);
-  assert.deepEqual(coords[0], [52.2288, 21.0032]);
   assert.deepEqual(routeCenter(createMockRoute([leg])), [(21.0032 + 19.9479) / 2, (52.2288 + 50.0684) / 2]);
   assert.equal(routeCenter(createMockRoute([])), null);
 });

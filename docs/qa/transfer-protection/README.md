@@ -10,7 +10,7 @@ Android z aktualnym modułem obsługuje ochronę w tle. iOS, Expo Go i starszy m
 
 ## Narzędzia dla developerów i agentów
 
-Scenariusze można otworzyć w Web/PWA pod `/dev/transfer`. Na telefonie z Nitro UI użyj trasy z przesiadką. Poniższe wyniki dotyczą historycznych wydań React Native.
+Na telefonie z Nitro UI użyj trasy z przesiadką. Poniższe wyniki dotyczą historycznych wydań React Native.
 
 ## Sprawdzone
 

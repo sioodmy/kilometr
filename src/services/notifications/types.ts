@@ -77,6 +77,14 @@ export interface TripProgress {
 
   /** Opóźnienie w minutach (+ = spóźniony). */
   delayMin: number;
+  /** Opóźnienie zgłoszone przez feed przewoźnika (PKP / GTFS-RT). */
+  reportedDelayMin?: number | null;
+  /** Opóźnienie zmierzone z GPS telefonu pasażera. */
+  gpsDelayMin?: number | null;
+  /** Źródło głównej wartości delayMin. */
+  delaySource?: 'gps' | 'feed' | null;
+  /** true, gdy rozkładowy przyjazd minął, ale GPS wskazuje, że pociąg jest daleko od celu. */
+  arrivalDeferredByGps?: boolean;
   /** Czy mamy realne dane o pojeździe (GPS + dopasowanie do rozkładu). */
   live: boolean;
   /** Czy pozycję pojazdu udało się ustalić (nie tylko estymacja czasowa). */
@@ -98,6 +106,35 @@ export interface TripProgress {
 
   fromTitle: string;
   toTitle: string;
+}
+
+/** Bieżąca wskazówka nawigacyjna zakręt po zakręcie dla Live Update (Android) i Dynamic Island (iOS). */
+export interface LiveNavGuidance {
+  mode: 'walk' | 'bike';
+  maneuver: string;
+  distanceText: string;
+  shortChip: string;
+  instruction: string;
+  hint?: string;
+  nextManeuver?: string;
+  nextText?: string;
+  subText?: string;
+  accentColor: string;
+  progress?: number;
+  activePhases?: TripPhase[];
+}
+
+export interface LivePlanNav {
+  mode: 'walk' | 'bike';
+  maneuver: string;
+  distanceText: string;
+  shortChip: string;
+  title: string;
+  text: string;
+  subText: string;
+  accentColor: string;
+  progressPermille?: number;
+  activePhases?: TripPhase[];
 }
 
 /**
@@ -132,8 +169,12 @@ export interface LivePlan {
   alightAlertsEnabled: boolean;
   /** GPS pasażera w trasie: serwis raportuje pomiary do JS (opóźnienie z przejazdów stacji). */
   gpsOnboardEnabled?: boolean;
+  /** GPS dla automatycznych wskazówek pieszych lub aktywnej nawigacji. */
+  gpsWalkNavEnabled?: boolean;
   transferProtectionEnabled?: boolean;
   transferAlertsEnabled?: boolean;
+  /** Nakładka nawigacyjna zakręt po zakręcie (pieszo/rower) na żywo. */
+  nav?: LivePlanNav;
   copy: Record<TripPhase, LivePlanPhaseCopy>;
   actions: { id: 'stop' | 'route' | 'ticket'; title: string }[];
 }

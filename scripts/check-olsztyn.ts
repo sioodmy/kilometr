@@ -12,10 +12,9 @@
  * ZDZiT). Warstwę live pokrywa sekcja z zaślepionym fetch na końcu.
  */
 
-import { getCity } from '../src/cities';
 import { inferTransitMode } from '../src/services/lineIdentity';
 import { classifyTransitMode } from '../src/services/routing/network';
-import { extractArticleBlocks, parseZdzitOlsztynRss, ZDZIT_OLSZTYN_FEED_URL } from '../src/services/mpkNews';
+import { extractArticleBlocks, parseZdzitOlsztynRss } from '../src/services/mpkNews';
 import { fetchZbOlsztynRows } from '../src/services/zbiorkom';
 import { pl } from '../src/i18n/pl';
 import { en } from '../src/i18n/en';
@@ -60,18 +59,6 @@ function rssFeed(...items: string[]): string {
 
 function linesOf(title: string, description: string): string[] {
   return parseZdzitOlsztynRss(rssFeed(rssItem(title, description))).map((i) => i.lines)[0] ?? [];
-}
-
-describe('Rejestr miasta');
-{
-  const olsz = getCity('olsztyn');
-  expect('id', olsz.id, 'olsztyn');
-  expect('nazwa', olsz.name, 'Olsztyn');
-  expect('slug live to olsztyn', olsz.zbiorkomSlug, 'olsztyn');
-  expect('bbox live', olsz.zbiorkomBbox, '20.2,53.6,20.75,53.95');
-  expect('feed komunikatów', ZDZIT_OLSZTYN_FEED_URL, 'https://zdzit.olsztyn.eu/feed/');
-  expect('bez kolei regionalnej', olsz.features.regionalRail, false);
-  expect('bez bezpośredniego bus_position', olsz.features.directBusPosition, false);
 }
 
 describe('Komunikaty ZDZiT (RSS WordPressa)');

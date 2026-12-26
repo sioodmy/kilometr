@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { RouteLogo, SystemPreferences, TransitScene } from 'app-systempreferences';
+import { RouteLogo, SystemPreferences } from 'app-systempreferences';
 import {
   AnimationCurve, registerView, Text, View, viewPropsSetters, type SharedViewProps, type ViewRef,
 } from 'nitro-ui-renderer';
@@ -30,11 +30,8 @@ export function haptic(style: HapticStyle) {
 
 type LogoProps = SharedViewProps & { ink: string; badge: string };
 
-type SceneProps = SharedViewProps & { routeColor: string; branchColor: string; surfaceColor: string };
-
 declare module 'nitro-ui-renderer' {
   interface ViewDefinitionMap {
-    KilometrTransitScene: { view: TransitScene; props: SceneProps };
     KilometrRouteLogo: { view: RouteLogo; props: LogoProps };
   }
 }
@@ -319,23 +316,6 @@ export function WelcomeLogo() {
         boxShadow: [{ offsetX: 0, offsetY: 4, blurRadius: 14, color: `${scheme.primary}44` }],
       }}>
       <Logo ink={scheme.onPrimary} badge={scheme.primary} layout={{ width: 36, height: 36 }} />
-    </View>
-  );
-}
-
-const Scene = registerView('KilometrTransitScene', () => new TransitScene(), {
-  ...viewPropsSetters,
-  routeColor: (view, value) => { view.routeColor = value; },
-  branchColor: (view, value) => { view.branchColor = value; },
-  surfaceColor: (view, value) => { view.surfaceColor = value; },
-});
-
-export function WelcomeNetwork({ height }: { height: number }) {
-  const ref = useEntrance(0, 0, 0.985, 0.02, true, true);
-  return (
-    <View ref={ref} layout={{ height, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' }}>
-      <Scene layout={{ width: '100%', height: '100%' }}
-        routeColor={scheme.primary} branchColor={scheme.tertiary} surfaceColor={scheme.surface} />
     </View>
   );
 }

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { Text, View } from 'nitro-ui-renderer';
-import { hasPoiDatabase } from '../../src/cities';
+import {
+  ensureWilgaReady, getWilgaState, hasDownloadedWilga, subscribeWilgaState,
+} from '../../src/services/bikeNavigation/wilgaVoiceEngine';
+import { getCity, hasPoiDatabase } from '../../src/cities';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { getDataStatus, importGtfsFromNetwork, refreshDataStatus, subscribeDataStatus, type DataStatus } from '../../src/services/dataManager';
 import { copyReportToClipboard, diagOverall, runDiagnostics, type DiagItem, type DiagLevel, type DiagResult } from '../../src/services/diagnostics';
@@ -24,6 +27,12 @@ import { Page, Pressable } from './layout';
 import { useStrings } from './locale';
 import { ScreenHeader } from './ConnectionVisuals';
 import { useKilometrNavigation } from './navigation';
+
+const offlineMapListeners = new Set<() => void>();
+
+function notifyOfflineMapsChanged() {
+  for (const listener of [...offlineMapListeners]) listener();
+}
 
 function dataStatusLabel(status: DataStatus, s: ReturnType<typeof useStrings>['settings']): string {
   switch (status.state) {
@@ -221,6 +230,7 @@ function OfflineMapCard() {
   const strings = useStrings();
   const s = strings.settings;
   const cityId = useActiveCityId();
+  const tilePackMB = getCity(cityId).tilePackMB;
   const city = strings.city.name(cityId);
   const cityGen = strings.city.gen(cityId);
   const [state, setState] = useState<OfflineMapState | null>(null);
@@ -250,6 +260,7 @@ function OfflineMapCard() {
     try {
       const result = await downloadOfflineMap((event: OfflineMapProgress) => setProgress(event.progress), cityId);
       if (!result.ok) setMessage(s.offlineMapFailBody);
+      notifyOfflineMapsChanged();
       await refresh();
     } catch {
       setMessage(s.offlineMapFailBody);
@@ -263,7 +274,7 @@ function OfflineMapCard() {
   const hint = ready ? s.offlineMapReady(cityGen)
     : invalid ? s.offlineMapInvalid(cityGen)
       : cooldownMs > 0 ? s.offlineMapCooldownBody(Math.max(1, Math.ceil(cooldownMs / 86400000)))
-        : s.offlineMapHint(cityGen, 50);
+        : s.offlineMapHint(cityGen, tilePackMB);
 
   return (
     <Card gap={14}>
@@ -284,7 +295,7 @@ function OfflineMapCard() {
         confirming ? (
           <Card gap={10} padding={14}>
             <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurface}>{s.offlineMapDeleteTitle}</Text>
-            <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{s.offlineMapDeleteBody(50, false)}</Text>
+            <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{s.offlineMapDeleteBody(tilePackMB, false)}</Text>
             <View layout={{ flexDirection: 'row', gap: 8 }}>
               <View layout={{ flex: 1 }}>
                 <Button variant="outlined" title={strings.common.cancel} onPress={() => setConfirming(false)} />
@@ -292,7 +303,10 @@ function OfflineMapCard() {
               <View layout={{ flex: 1 }}>
                 <Button variant="error" title={s.offlineMapDelete} onPress={() => {
                   setConfirming(false);
-                  void deleteOfflineMap(cityId).then(refresh).catch(() => setMessage(s.offlineMapFailBody));
+                  void deleteOfflineMap(cityId).then(() => {
+                    notifyOfflineMapsChanged();
+                    return refresh();
+                  }).catch(() => setMessage(s.offlineMapFailBody));
                 }} />
               </View>
             </View>
@@ -313,7 +327,12 @@ function OfflineMapCard() {
               <Text fontSize={type.bodyMedium.fontSize} layout={{ flex: 1 }} color={scheme.onSurface}>{strings.city.name(entry.cityId)}</Text>
               <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.offlineMapSize(entry.sizeMB)}</Text>
               <Pressable label={s.offlineMapDeleteCityA11y(strings.city.name(entry.cityId))}
-                onPress={() => { void deleteOfflineMap(entry.cityId).then(refresh).catch(() => undefined); }}
+                onPress={() => {
+                  void deleteOfflineMap(entry.cityId).then(() => {
+                    notifyOfflineMapsChanged();
+                    return refresh();
+                  }).catch(() => undefined);
+                }}
                 layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                 <Icon name="delete" size={18} color={scheme.error} />
               </Pressable>
@@ -409,10 +428,14 @@ function StorageOverviewCard() {
 
   useEffect(() => {
     let active = true;
-    void listDownloadedMaps().then((all) => {
-      if (!active) return;
-      setMapsMb(all.reduce((sum, entry) => sum + (entry.sizeMB || 0), 0));
-    }).catch(() => undefined);
+    const refreshMaps = () => {
+      void listDownloadedMaps(cityId).then((all) => {
+        if (!active) return;
+        setMapsMb(all.reduce((sum, entry) => sum + (entry.sizeMB || 0), 0));
+      }).catch(() => undefined);
+    };
+    refreshMaps();
+    offlineMapListeners.add(refreshMaps);
     const poiState = getPoiDbState(cityId);
     setPoiMb(poiState.phase === 'ready' && poiState.sizeBytes ? Math.max(1, Math.round(poiState.sizeBytes / 1048576)) : 0);
     const unsub = subscribePoiDbState((updatedCity, nextState) => {
@@ -420,7 +443,11 @@ function StorageOverviewCard() {
         setPoiMb(nextState.phase === 'ready' && nextState.sizeBytes ? Math.max(1, Math.round(nextState.sizeBytes / 1048576)) : 0);
       }
     });
-    return () => { active = false; unsub(); };
+    return () => {
+      active = false;
+      offlineMapListeners.delete(refreshMaps);
+      unsub();
+    };
   }, [cityId]);
 
   const totalMb = mapsMb + poiMb;
@@ -467,6 +494,51 @@ function StorageOverviewCard() {
   );
 }
 
+function BikeVoiceCard() {
+  const { bike: s } = useStrings();
+  const voice = useSyncExternalStore(subscribeWilgaState, getWilgaState);
+  const [downloaded, setDownloaded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void hasDownloadedWilga().then((cached) => { if (active) setDownloaded(cached); });
+    return () => { active = false; };
+  }, []);
+
+  const busy = voice.phase === 'downloading' || voice.phase === 'warming';
+  const ready = voice.phase === 'ready' || (downloaded && voice.phase === 'idle');
+  const failed = voice.phase === 'error' || voice.phase === 'unavailable';
+  const status = voice.phase === 'downloading' ? s.navVoiceDownloading(Math.round(voice.progress * 100))
+    : voice.phase === 'warming' ? s.navVoiceWarming
+    : failed ? s.navVoiceError
+    : ready ? s.navVoiceDownloaded
+    : undefined;
+
+  return (
+    <Card gap={12} padding={16}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <IconWell icon="volume-up" size={38} iconSize={19} radius={13}
+          background={ready ? scheme.primaryContainer : scheme.surfaceContainerHigh}
+          color={ready ? scheme.onPrimaryContainer : scheme.primary} />
+        <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <CardTitle>{s.navVoiceOfflineTitle}</CardTitle>
+          {status && (
+            <Text fontSize={type.bodySmall.fontSize} lineHeight={17}
+              color={failed ? scheme.error : ready ? scheme.success : scheme.onSurfaceVariant}>{status}</Text>
+          )}
+        </View>
+      </View>
+      {!ready && <Text fontSize={type.bodySmall.fontSize} lineHeight={18} color={scheme.onSurfaceVariant}>{s.navVoiceOfflineHint}</Text>}
+      {voice.phase === 'downloading' && <ProgressBar progress={voice.progress} />}
+      {voice.phase === 'warming' && <ProgressBar progress={0} indeterminate />}
+      {!ready && !busy && (
+        <Button variant="tonal" icon="download" title={s.navVoiceDownload} onPress={() => { void ensureWilgaReady(); }} />
+      )}
+      <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.navVoiceCredit}</Text>
+    </Card>
+  );
+}
+
 export function Timetable() {
   const strings = useStrings();
   const s = strings.settings;
@@ -481,6 +553,7 @@ export function Timetable() {
         <NationalRailCard />
         <PoiDatabaseCard />
         <OfflineMapCard />
+        <BikeVoiceCard />
         <DiagnosticsCard />
       </Page>
     </View>
