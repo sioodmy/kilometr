@@ -296,7 +296,7 @@ const tsContent = `import type { StopHintsDataset } from '../types/stopHints';
  * Służy jako natychmiastowy offline fallback, zanim aplikacja zsynchronizuje
  * najnowszy plik z R2 (kilometr-timetable/wroclaw/stop-hints.json).
  */
-export const WROCLAW_STOP_HINTS: StopHintsDataset = ${JSON.stringify(currentData, null, 2)};
+export const STOP_HINTS_WROCLAW: StopHintsDataset = ${JSON.stringify(currentData, null, 2)};
 `;
 fs.writeFileSync(path.join(ROOT_DIR, 'src/data/stopHintsWroclaw.ts'), tsContent, 'utf8');
 

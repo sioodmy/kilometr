@@ -369,20 +369,29 @@ async function main() {
 
   // Skip buildu, gdy feed bez zmian i manifest już leży na R2 (jak per-miasto).
   const fingerprint = await headVersion(FEED_URL);
+  const fingerprintHash = fingerprint
+    ? createHash('sha256').update(fingerprint).digest('hex').slice(0, 8)
+    : null;
+  const versionSuffix = `-plk${
+    fingerprintHash || createHash('sha256').update(String(Date.now())).digest('hex').slice(0, 8)
+  }r${SCHEMA_REV}`;
   const todayCompact = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  const version = `${todayCompact}-plk${createHash('sha256')
-    .update(fingerprint || String(Date.now()))
-    .digest('hex')
-    .slice(0, 8)}r${SCHEMA_REV}`;
-  if (!FORCE) {
+  const version = `${todayCompact}${versionSuffix}`;
+  if (!FORCE && fingerprintHash) {
     try {
       const remote = await (
         await fetch(`${PUBLIC_URL}/polska/manifest.json`, {
           headers: { Accept: 'application/json' },
         })
       ).json();
-      if (remote?.version === version) {
-        log(`feed bez zmian (${version}), skip.`);
+      const sameFingerprint =
+        remote?.sources?.plk?.fingerprint === fingerprint &&
+        typeof remote?.version === 'string' &&
+        remote.version.endsWith(`r${SCHEMA_REV}`);
+      const sameVersionSuffix =
+        typeof remote?.version === 'string' && remote.version.endsWith(versionSuffix);
+      if (sameFingerprint || sameVersionSuffix) {
+        log(`feed bez zmian (${remote.version}), skip.`);
         process.exit(2);
       }
     } catch {

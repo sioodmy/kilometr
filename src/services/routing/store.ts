@@ -209,22 +209,6 @@ export class LocalGtfsStore {
     this.backend = backend;
   }
 
-  private getDb(): Promise<GtfsDbHandle> {
-    return this.backend.getDb();
-  }
-
-  private getActiveServices(weekday: number, dateStr?: string): Promise<Set<string>> {
-    return this.backend.getActiveServices(weekday, dateStr);
-  }
-
-  private get cableEnabled(): boolean {
-    return this.backend.cable;
-  }
-
-  private get rustStopIndex(): boolean {
-    return this.backend.rustStopIndex;
-  }
-
   private dayIndexes = new Map<string, DayIndex>();
   /** Wycinki horyzontu (szybkie): klucz dzien+kubelki godzin, max 4 w pamięci. */
   private sliceIndexes = new Map<string, DayIndex>();
@@ -328,7 +312,7 @@ export class LocalGtfsStore {
     if (this.isLoaded || generation !== this.generation) return;
     if (this.backend.isImporting()) throw new Error('Timetable import still in progress');
     console.log(`[LocalGtfsStore] Initializing (${this.backend.cable ? 'miasto' : 'polska'})...`);
-    const db = await this.getDb();
+    const db = await this.backend.getDb();
 
     // Dane lądują w lokalnych mapach i trafiają do sklepu dopiero na końcu.
     // Zmiana miasta w trakcie czytania unieważnia wynik (generation): stary
@@ -383,10 +367,10 @@ export class LocalGtfsStore {
     if (generation !== this.generation) return;
 
     // 4. Kolej linowa Polinka: stacje i linia (tylko miasta z koleją linową).
-    if (this.cableEnabled) this.injectPolinkaStopsAndRoute(stops, routes);
+    if (this.backend.cable) this.injectPolinkaStopsAndRoute(stops, routes);
 
     if (footpathsFromBlob) {
-      if (this.cableEnabled) {
+      if (this.backend.cable) {
         this.appendFootpathsForStops(polinkaStops(), stops, footpaths);
       }
     } else {
@@ -444,7 +428,7 @@ export class LocalGtfsStore {
     toSec: number,
   ): { tripIds: string[]; byRouteId: Map<string, GtfsTrip[]> } {
     const empty = { tripIds: [] as string[], byRouteId: new Map<string, GtfsTrip[]>() };
-    if (!this.cableEnabled) return empty;
+    if (!this.backend.cable) return empty;
     if (day < 1 || day > 5) return empty;
 
     const bundles = polinkaTripsOverlapping(fromSec, toSec);
@@ -775,9 +759,9 @@ export class LocalGtfsStore {
     const emptyIdx: DayIndex = {
       stopRoutes: new Map(), routeStops: new Map(), routeTrips: new Map(), patterns: new Map(),
     };
-    const activeServices = await this.getActiveServices(day, dateStr);
+    const activeServices = await this.backend.getActiveServices(day, dateStr);
     if (this.generation !== genAtStart) return emptyIdx;
-    const db = await this.getDb();
+    const db = await this.backend.getDb();
     if (this.generation !== genAtStart) return emptyIdx;
     const serviceIds = Array.from(activeServices);
     if (serviceIds.length === 0) {
@@ -1382,7 +1366,7 @@ export class LocalGtfsStore {
   }
 
   private syncRustStops(): boolean {
-    if (!this.rustStopIndex) return false;
+    if (!this.backend.rustStopIndex) return false;
     if (this.rustStopCount === this.stops.size) {
       return this.rustStopIds.length > 0 || this.stops.size === 0;
     }

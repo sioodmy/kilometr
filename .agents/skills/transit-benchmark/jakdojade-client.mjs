@@ -135,7 +135,6 @@ export function parseRoutes(json) {
         return { kind: 'walk', dur: p.durationSeconds, dist: p.routePartDistanceMeters };
       }
       const v = p.routeVehicle?.routeVehicle;
-      const line = v?.lineName ?? p.routeVehicle?.routeStops?.[0]?.lineStop?.lineStopDynamicId;
       const stops = (p.routeVehicle?.routeStops || []).map((s) => s.lineStop?.stopPoint?.stopName);
       return {
         kind: 'transit', line: v?.lineName ?? null, mode: p.routeVehicle?.routeVehicleType,
