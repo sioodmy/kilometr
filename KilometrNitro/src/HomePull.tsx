@@ -143,11 +143,11 @@ export function HomePull({ header, children, enabled, extraBottom = 0 }: {
   const gestures = useMemo(() => enabled && trip ? [pan] : [], [enabled, trip, pan]);
   return (
     <View layout={{ flex: 1, overflow: 'hidden' }} gestureRecognizers={gestures}>
-      {trip && <View ref={banner} layout={{ position: 'absolute', left: insets.left, right: insets.right, top: 0 }}>
+      {trip && <View ref={banner} layout={{ position: 'absolute', left: insets.left, right: insets.right, top: insets.top }}>
         <Direction trip={trip} reverse={reverse} activate={() => open(false)} />
       </View>}
       <View ref={page} layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-        <View layout={{ paddingTop: PLANNER_TOP, paddingLeft: insets.left + PLANNER_GUTTER,
+        <View layout={{ paddingTop: insets.top + PLANNER_TOP, paddingLeft: insets.left + PLANNER_GUTTER,
           paddingRight: insets.right + PLANNER_GUTTER, gap: PLANNER_TOOLBAR_GAP }}>
           {header}
         </View>

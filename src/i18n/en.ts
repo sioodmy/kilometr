@@ -982,7 +982,6 @@ export const en: Strings = {
     storageFailBody: 'Check free space on your phone and try again.',
   },
   home: {
-    showPlannerA11y: 'Show journey planner',
     downloadProgress: (percent: number) => `${percent}%`,
     timetableDownloading: 'Downloading timetable…',
     searchToA11y: (title: string) => `Find connections to: ${title}`,
@@ -1669,10 +1668,6 @@ export const en: Strings = {
     },
   },
   routes: {
-    expandResultsA11y: 'Show more connections',
-    expandMapA11y: 'Make the map larger',
-    previousConnectionA11y: 'Previous connection',
-    nextConnectionA11y: 'Next connection',
     gpsAddress: 'Use current position',
     destFallback: 'Destination',
     loadingConnections: 'Searching connections…',

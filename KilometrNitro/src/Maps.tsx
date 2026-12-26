@@ -1,12 +1,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { TransitMap } from 'app-transitmap';
-import { SystemPreferences } from 'app-systempreferences';
 import { SharedElement } from 'nitro-ui-navigation';
 import { Text, View, useRootContext, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getCity, type CityId } from '../../src/cities';
 import { distanceMeters, warsawNow } from '../../src/gtfs/geo';
 import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
-import { invalidateOnlineVectorSource } from '../../src/map/mapTileSource';
 import { routeBridgeKey, routeCenter, toGeoJson } from '../../src/map/routeViewport';
 import { buildNavMapDocument } from '../../src/map/navMapDocument';
 import { buildRouteMapDocument } from '../../src/map/routeMapDocument';
@@ -39,17 +37,16 @@ import { gtfsStore } from '../../src/services/routing/store';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import type { BoardedTripOrigin, Connection, Suggestion, VehiclePosition } from '../../src/types/models';
+import type { Connection, Suggestion, VehiclePosition } from '../../src/types/models';
 import { Action, IconButton, Pressable } from './layout';
 import { Icon } from './icons';
 import { Button } from './Controls';
 import { useStrings } from './locale';
-import { buildLegNavParams, useKilometrNavigation, useKilometrRoute, type Routes } from './navigation';
+import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
 import { estimateLegWalkMeters, isLegNearUserForNav } from '../../src/services/bikeNavigation/eligibility';
 import { formatDistance } from '../../src/services/settings';
 import { useFocusEffect } from './platform/focus';
-import { AppState, Linking } from './platform/runtime';
-import { useWindowHeight } from './MapPanel';
+import { Linking } from './platform/runtime';
 import { useRouteLive } from '../../src/map/useRouteLive';
 import { MapHost } from './MapHost';
 import { MapButtons, RouteStagePicker } from './MapTools';
@@ -63,7 +60,6 @@ function useMapResources(route: MapRoute | null, revision: number, preloaded = f
   const [resources, setResources] = useState<{ head: string; base: string | null }>();
   const [failed, setFailed] = useState(false);
   const city = useActiveCityId();
-  const offline = routeFitsOfflinePack(route, city);
   useEffect(() => {
     let active = true;
     let lease: MapServerLease | undefined;
@@ -72,18 +68,18 @@ function useMapResources(route: MapRoute | null, revision: number, preloaded = f
     if (preloaded) return;
     void (async () => {
       const head = await loadBundledMapLibreHead();
-      lease = offline ? await acquireMapServerForRoute(null) : undefined;
+      lease = await acquireMapServerForRoute(route);
       if (!active) {
-        lease?.release();
+        lease.release();
         return;
       }
-      setResources({ head, base: lease?.base ?? null });
+      setResources({ head, base: lease.base });
     })().catch(() => { if (active) setFailed(true); });
     return () => {
       active = false;
       lease?.release();
     };
-  }, [offline, city, revision, preloaded]);
+  }, [route, city, revision, preloaded]);
   return { resources, failed };
 }
 
@@ -100,7 +96,7 @@ function mapMessage(raw: string): MapOutMessage | undefined {
   }
 }
 
-const ROUTE_MAP_HERO_HEIGHT = 246;
+export const ROUTE_MAP_HERO_HEIGHT = 246;
 
 function routeMapPadding(preview: boolean, top: number): [number, number, number, number] {
   return preview ? [top + 58, 28, 26, 28] : [top + 74, 72, 30, 28];
@@ -143,12 +139,13 @@ function discardRouteMap(entry: PreloadedRouteMap | undefined) {
   entry.lease?.release();
 }
 
-function preloadRouteMap(
+export function preloadRouteMap(
   connection: Connection, city: CityId, width: number, height: number, top: number, preview: boolean,
 ) {
   const route = buildMapRoute(connection);
   const key = routeBridgeKey(route);
   if (!route.legs.length || width <= 0 || height <= 0 || canReuseRouteMap(preloadedRouteMap, route, key, city, preview)) return;
+  discardLiveMapPreload();
   discardRouteMap(preloadedRouteMap);
   const entry: PreloadedRouteMap = {
     key, city, preview, fromTitle: route.fromTitle, toTitle: route.toTitle,
@@ -206,8 +203,81 @@ function liveMapDocument(center: { lat: number; lon: number }, head: string, bas
   });
 }
 
+type LiveMapPreload = {
+  city: CityId;
+  map?: TransitMap;
+  lease?: MapServerLease;
+  ready: boolean;
+  rendered: boolean;
+  tilesAvailable: boolean;
+  failed?: boolean;
+  viewport?: Viewport;
+  expiry?: ReturnType<typeof setTimeout>;
+};
+
+let liveMapPreload: LiveMapPreload | undefined;
+
+function discardLiveMapPreload() {
+  const entry = liveMapPreload;
+  if (!entry) return;
+  liveMapPreload = undefined;
+  clearTimeout(entry.expiry);
+  entry.map?.discardPreload();
+  entry.lease?.release();
+}
+
 export function discardMapPreloads() {
+  discardLiveMapPreload();
   discardRouteMap(preloadedRouteMap);
+}
+
+export function preloadLiveMap(city: CityId, width: number, height: number) {
+  if (width <= 0 || height <= 0 || liveMapPreload?.city === city) return;
+  discardMapPreloads();
+  const entry: LiveMapPreload = { city, ready: false, rendered: false, tilesAvailable: true };
+  liveMapPreload = entry;
+  entry.expiry = setTimeout(discardLiveMapPreload, 30_000);
+  void (async () => {
+    const head = await loadBundledMapLibreHead();
+    if (liveMapPreload !== entry) return;
+    const lease = await acquireMapServerForRoute(null);
+    if (liveMapPreload !== entry) {
+      lease.release();
+      return;
+    }
+    entry.lease = lease;
+    const map = new TransitMap();
+    entry.map = map;
+    map.onMessage = (raw) => {
+      let message: LiveMapOutMessage;
+      try {
+        message = JSON.parse(raw) as LiveMapOutMessage;
+      } catch {
+        return;
+      }
+      if (message.t === 'ready') entry.ready = true;
+      if (message.t === 'rendered') entry.rendered = true;
+      if (message.t === 'tiles') entry.tilesAvailable = message.ok;
+      if (message.t === 'viewport') entry.viewport = { bbox: message.bbox, zoom: message.zoom };
+      if (message.t === 'error') {
+        entry.failed = true;
+        if (liveMapPreload === entry) discardLiveMapPreload();
+      }
+    };
+    map.preload(liveMapDocument(getCity(city).center, head, lease.base), width, height, lease.base ?? undefined);
+  })().catch(() => { if (liveMapPreload === entry) discardLiveMapPreload(); });
+}
+
+function takeLiveMapPreload(city: CityId) {
+  const entry = liveMapPreload;
+  if (entry?.city !== city) return;
+  if (!entry.map) {
+    discardLiveMapPreload();
+    return;
+  }
+  liveMapPreload = undefined;
+  clearTimeout(entry.expiry);
+  return entry;
 }
 
 function useViewportPois(city: CityId, showPois: boolean, viewport?: Viewport) {
@@ -235,17 +305,14 @@ function useViewportPois(city: CityId, showPois: boolean, viewport?: Viewport) {
 export function TripMap() {
   const { params } = useKilometrRoute<'TripMap'>();
   const connection = useEnrichedConnection(params.connection);
-  return <RouteMapSurface connection={connection ?? params.connection} selectedLegId={params.stageId} sharedId={params.sharedId} fromResults={params.fromResults} />;
+  return <RouteMapSurface connection={connection ?? params.connection} selectedLegId={params.stageId} sharedId={params.sharedId} />;
 }
 
 function RouteMapSurface({
-  connection, preview = false, passive = false, visible = true, fromResults = false, selectedLegId = null, previewHeight = 256, sharedId, onPreviewReady,
+  connection, preview = false, selectedLegId = null, previewHeight = 256, sharedId, onPreviewReady,
 }: {
   connection: Connection;
   preview?: boolean;
-  passive?: boolean;
-  visible?: boolean;
-  fromResults?: boolean;
   selectedLegId?: string | null;
   previewHeight?: number;
   sharedId?: string;
@@ -257,8 +324,6 @@ function RouteMapSurface({
   const stable = useRef({ key, route: current });
   if (stable.current.key !== key) stable.current = { key, route: current };
   const route = stable.current.route;
-  const currentRoute = useRef(route);
-  currentRoute.current = route;
   const [picked, setPicked] = useState(selectedLegId);
   const [pois, setPois] = useState(true);
   const [follow, setFollow] = useState(false);
@@ -268,7 +333,7 @@ function RouteMapSurface({
   const city = useActiveCityId();
   const insets = useSafeAreaInsets();
   const nav = useKilometrNavigation();
-  const [warm] = useState(() => passive ? undefined : takeRouteMap(route, key, city, preview));
+  const [warm] = useState(() => takeRouteMap(route, key, city, preview));
   const [map] = useState(() => warm?.map ?? new TransitMap());
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<MapStop>();
@@ -281,7 +346,7 @@ function RouteMapSurface({
     return () => setFocused(false);
   }, []));
   const { location, state: gpsState } = useCurrentLocation(focused && !preview);
-  const { vehicle, incidents } = useRouteLive(route, connection, geometry, city, ready && focused && !passive && visible, isTracked, preview);
+  const { vehicle, incidents } = useRouteLive(route, connection, geometry, city, ready && focused, isTracked, preview);
   const [viewport, setViewport] = useState<Viewport>();
   const places = useViewportPois(city, !preview && focused && pois, viewport);
   const [place, setPlace] = useState<MapPoiItem>();
@@ -289,9 +354,7 @@ function RouteMapSurface({
   const reuseWarmMap = revision === 0 && canReuseRouteMap(warm, route, key, city, preview);
   const { resources, failed: resourceError } = useMapResources(route, revision, reuseWarmMap);
   const showVehicleCtx = Boolean(vehicle && !selected && !place && !failed);
-  const padding = useMemo<[number, number, number, number]>(() => passive
-    ? [insets.top + 26, 30, 32, 30]
-    : routeMapPadding(preview, insets.top), [passive, preview, insets.top]);
+  const padding = useMemo(() => routeMapPadding(preview, insets.top), [preview, insets.top]);
   const paddingRef = useRef(padding);
   paddingRef.current = padding;
   const toolsEntrance = useEntrance(0, 0, 1, 0.34, !preview && Boolean(sharedId), true);
@@ -306,20 +369,19 @@ function RouteMapSurface({
     if (!resources) return;
     setReady(false);
     setFailed(false);
-    map.load(routeDocument(currentRoute.current, city, preview, paddingRef.current, resources.head, resources.base), resources.base ?? undefined);
-  }, [map, resources, city, preview]);
+    map.load(routeDocument(route, city, preview, paddingRef.current, resources.head, resources.base), resources.base ?? undefined);
+  }, [map, resources, route, city, preview]);
 
   useEffect(() => {
     onPreviewReady?.(ready && !failed && !resourceError);
   }, [failed, onPreviewReady, ready, resourceError]);
 
   useLayoutEffect(() => {
-    if (visible && ready) mailMap(map, { t: 'route', route, fit: true, pad: padding,
-      animate: preview && SystemPreferences.motionEnabled() });
-  }, [map, padding, preview, previewHeight, ready, route, visible]);
+    if (preview && ready && reuseWarmMap) mailMap(map, { t: 'route', route, fit: true, pad: padding });
+  }, [map, padding, preview, ready, reuseWarmMap, route]);
 
   useEffect(() => {
-    if (!ready || !visible) return;
+    if (!ready) return;
     const controller = new AbortController();
     void resolveGeometry(route, (legId, coords) => {
       if (controller.signal.aborted) return;
@@ -327,14 +389,14 @@ function RouteMapSurface({
       mailMap(map, { t: 'geometry', legId, coords: toGeoJson(coords), approx: false });
     }, controller.signal).catch(() => undefined);
     return () => controller.abort();
-  }, [map, ready, route, geometry, visible]);
+  }, [map, ready, route, geometry]);
 
   useEffect(() => {
-    if (!ready || passive) return;
+    if (!ready) return;
     mailMap(map, { t: 'select', legId: stage?.legId ?? null, pad: padding,
       focusCoords: stage?.focusCoords ? toGeoJson(stage.focusCoords) : null,
       stopRange: stage?.stopRange, maxZoom: stage?.focusMaxZoom });
-  }, [map, passive, ready, stage, padding]);
+  }, [map, ready, stage, padding]);
 
   useEffect(() => {
     if (ready && !preview) mailMap(map, { t: 'poi', visible: pois });
@@ -543,7 +605,7 @@ function RouteMapSurface({
         <View ref={toolsEntrance} layout={{ position: 'absolute', top: insets.top + 8, left: insets.left + 12, right: insets.right + 12,
           flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 12, paddingVertical: 3 }}
           style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.large }}>
-          <IconButton grouped icon="arrow-back" label={fromResults ? s.map.backA11y : s.map.backToDetails} onPress={nav.goBack} />
+          <IconButton grouped icon="arrow-back" label={s.map.backToDetails} onPress={nav.goBack} />
           <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
             <Text fontSize={15} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>
               {formatStopTitle(connection.toTitle)}
@@ -591,22 +653,13 @@ function RouteMapSurface({
   );
 }
 
-export const ResultsRouteMap = memo(function ResultsRouteMap({ connection, height, visible }: {
-  connection: Connection;
-  height: number;
-  visible: boolean;
-}) {
-  return <RouteMapSurface connection={connection} preview passive previewHeight={height} visible={visible} />;
-});
-
-export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onOpenMap, sharedId, actions, centerChip, summary }: {
+export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onOpenMap, sharedId, actions, centerChip }: {
   connection: Connection;
   onBack: () => void;
   onOpenMap: (stageId?: string) => void;
   sharedId?: string;
   actions?: ReactNode;
   centerChip?: string;
-  summary?: ReactNode;
 }) {
   const s = useStrings();
   const city = useActiveCityId();
@@ -658,11 +711,7 @@ export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onO
           )}
         </View>
       </View>
-      <View layout={{ paddingHorizontal: 12, paddingTop: summary ? 14 : 8, paddingBottom: 8, gap: 8,
-        marginTop: summary ? -12 : 0 }}
-        style={{ background: summary ? scheme.surface : scheme.surfaceContainerLow, cornerRadius: summary ? 28 : 0, cornerCurve: 'continuous',
-          maskedCorners: ['topLeft', 'topRight'] }}>
-        {summary}
+      <View layout={{ paddingHorizontal: 12, paddingVertical: 8 }}>
         <RouteStagePicker stages={stages} selected={selected} onSelect={setSelectedStageId}
           action={
             <Pressable label={s.map.openFullscreen} onPress={() => onOpenMap(selected?.id)}
@@ -680,58 +729,22 @@ export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onO
   );
 });
 
-type HomeLiveMap = {
-  toolbar: ReactNode;
-  panel: ReactNode;
-  panelHeight: number;
-  expanded: boolean;
-  suspended: boolean;
-  origin?: Pick<Suggestion, 'id' | 'lat' | 'lon'>;
-  location?: Pick<Suggestion, 'lat' | 'lon'> | null;
-  onCloseMap: () => void;
-  onDestination: (place: Suggestion) => void;
-  onBoard: (origin: BoardedTripOrigin) => void;
-  onSelectionBack: (close: (() => void) | undefined) => void;
-};
-
 export function LiveMap() {
   const { params } = useKilometrRoute<'LiveMap'>();
-  const city = useActiveCityId();
-  return <LiveMapSurface key={city} params={params} />;
-}
-
-export function LiveMapSurface({ home, params }: {
-  home?: HomeLiveMap;
-  params?: Routes['LiveMap'];
-}) {
   const s = useStrings();
   useThemeSetting();
   const city = useActiveCityId();
   const notice = params?.notice;
-  const embedded = Boolean(home);
   const center = notice ?? getCity(city).center;
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
-  const windowHeight = useWindowHeight();
-  const [map] = useState(() => new TransitMap());
+  const [warm] = useState(() => notice ? undefined : takeLiveMapPreload(city));
+  const [map] = useState(() => warm?.map ?? new TransitMap());
   const [revision, setRevision] = useState(0);
-  const refreshedTiles = useRef(false);
-  const [ready, setReady] = useState(false);
-  const [rendered, setRendered] = useState(false);
-  const [tilesAvailable, setTilesAvailable] = useState(true);
+  const [ready, setReady] = useState(warm?.ready ?? false);
+  const [rendered, setRendered] = useState(warm?.rendered ?? false);
+  const [tilesAvailable, setTilesAvailable] = useState(warm?.tilesAvailable ?? true);
   const [failure, setFailure] = useState(false);
-  const [active, setActive] = useState(false);
-  const [foreground, setForeground] = useState(() => AppState.currentState === 'active');
-  const suspended = home?.suspended ?? false;
-  const running = active && foreground && !suspended;
-  useFocusEffect(useCallback(() => {
-    setActive(true);
-    return () => setActive(false);
-  }, []));
-  useEffect(() => {
-    const listener = AppState.addEventListener('change', (state) => setForeground(state === 'active'));
-    return () => listener.remove();
-  }, []);
   const [vehicleId, setVehicleId] = useState<string | null>(null);
   const [stopId, setStopId] = useState<string | null>(null);
   const [disruptionId, setDisruptionId] = useState<string | null>(notice?.id ?? null);
@@ -743,10 +756,8 @@ export function LiveMapSurface({ home, params }: {
   const [delayId, setDelayId] = useState<string | null>(null);
   const [delayHubs, setDelayHubs] = useState<Awaited<ReturnType<typeof fetchBackendDelayHubs>>>(null);
   const [delaySegments, setDelaySegments] = useState<LiveMapDelaySegmentItem[]>([]);
-  const [viewport, setViewport] = useState<Viewport>();
-  const pendingCamera = useRef<{ lat: number; lon: number; zoom: number }>(undefined);
-  const fullControls = !home || home.expanded;
-  const pois = useViewportPois(city, running && fullControls && showPois, viewport);
+  const [viewport, setViewport] = useState<Viewport | undefined>(warm?.viewport);
+  const pois = useViewportPois(city, showPois, viewport);
   const [news, setNews] = useState<MpkNewsItem[]>([]);
   const [schedule, setSchedule] = useState<Awaited<ReturnType<typeof loadLiveMapSchedule>>>(null);
   const [vehicles, setVehicles] = useState<TrackedVehicle[]>(() => liveTracker.snapshot());
@@ -761,30 +772,48 @@ export function LiveMapSurface({ home, params }: {
     vehicleId: string;
     data: NonNullable<Awaited<ReturnType<typeof resolveNationalTrainVehicleRoute>>>;
   }>();
-  const { resources, failed } = useMapResources(null, revision);
-  const viewportRef = useRef<Viewport>(undefined);
-  useEffect(() => { if (fullControls) setViewport(viewportRef.current); }, [fullControls]);
+  const { resources, failed } = useMapResources(null, revision, warm?.city === city && revision === 0);
+  const focused = useRef(false);
 
-  useFocusEffect(useCallback(() => {
-    if (!foreground || suspended || !ready) return;
+  useEffect(() => {
+    if (!warm) return;
+    if (warm.ready) setReady(true);
+    if (warm.rendered) setRendered(true);
+    if (!warm.tilesAvailable) setTilesAvailable(false);
+    if (warm.failed) setFailure(true);
+    if (warm.viewport) setViewport(warm.viewport);
+    return () => warm.lease?.release();
+  }, [warm]);
+
+  useEffect(() => {
     function refresh() {
+      if (!focused.current) return;
       setVehicles(liveTracker.snapshot());
       setNow(warsawNow().sec);
     }
-    liveTracker.acquire(true);
-    if (viewportRef.current) liveTracker.setMapViewport(viewportRef.current.bbox);
-    void liveTracker.ensureFresh();
-    refresh();
-    const unsubscribe = liveTracker.subscribe(refresh);
-    return () => {
+    function focus() {
+      if (focused.current) return;
+      focused.current = true;
+      liveTracker.acquire(true);
+      if (warm?.viewport) liveTracker.setMapViewport(warm.viewport.bbox);
+      void liveTracker.ensureFresh();
+      refresh();
+    }
+    function blur() {
+      if (!focused.current) return;
+      focused.current = false;
       liveTracker.setMapViewport(null);
       liveTracker.release(true);
-      unsubscribe();
-    };
-  }, [city, foreground, ready, suspended]));
+    }
+    if (nav.isFocused()) focus();
+    const unfocus = nav.addListener('focus', focus);
+    const unblur = nav.addListener('blur', blur);
+    const unsubscribe = liveTracker.subscribe(refresh);
+    return () => { blur(); unfocus(); unblur(); unsubscribe(); };
+  }, [city, nav, warm]);
 
-  useEffect(() => {
-    if (!running || !rendered) return;
+  useFocusEffect(useCallback(() => {
+    if (!rendered) return;
     let active = true;
     setLiveWaitExpired(false);
     function refresh() {
@@ -795,25 +824,21 @@ export function LiveMapSurface({ home, params }: {
     const clock = setInterval(() => setNow(warsawNow().sec), 15_000);
     const wait = setTimeout(() => setLiveWaitExpired(true), 12_000);
     return () => { active = false; clearInterval(timer); clearInterval(clock); clearTimeout(wait); };
-  }, [city, rendered, running]);
-
-  useEffect(() => {
-    if (ready) mailMap(map, { t: 'active', active: running });
-  }, [map, ready, running]);
+  }, [city, rendered]));
 
   const stops = useMemo(() => schedule ? buildLiveMapStops(gtfsStore, schedule.dayIndex, city) : [], [city, schedule]);
   const selectedStop = stopId ? stops.find((stop) => stop.id === stopId) ?? routeStop : undefined;
   const mapVehicles = useMemo<LiveMapVehicleItem[]>(() => vehicles
-    .filter((vehicle) => (!embedded || !vehicleId || vehicle.vehicleId === vehicleId) && matchesLiveMode(vehicle.type, mode) && (!lineFilter ||
+    .filter((vehicle) => matchesLiveMode(vehicle.type, mode) && (!lineFilter ||
       [vehicle.line, ...(vehicle.aliases ?? [])].some((line) => normalizeMapSearch(line) === normalizeMapSearch(lineFilter))))
     .map((vehicle) => ({
       id: vehicle.vehicleId, line: vehicle.line, mode: vehicle.type, lat: vehicle.lat, lon: vehicle.lon,
       delaySec: vehicle.delaySec, bearing: vehicle.bearing, updatedAt: vehicle.updatedAt,
       ...getLineColors(vehicle.line, vehicle.type, city),
-    })), [city, embedded, lineFilter, mode, vehicleId, vehicles]);
+    })), [city, lineFilter, mode, vehicles]);
 
-  useEffect(() => {
-    if (!rendered || !running || !fullControls) return;
+  useFocusEffect(useCallback(() => {
+    if (!rendered) return;
     let active = true;
     const controller = new AbortController();
     setNews([]);
@@ -826,10 +851,10 @@ export function LiveMapSurface({ home, params }: {
       })().catch(() => undefined);
     }
     return () => { active = false; controller.abort(); };
-  }, [city, fullControls, rendered, running]);
+  }, [city, rendered]));
 
-  useEffect(() => {
-    if (!rendered || !running || !fullControls || !showDelays) return;
+  useFocusEffect(useCallback(() => {
+    if (!rendered || !showDelays) return;
     const controller = new AbortController();
     setDelayHubs(null);
     function refresh() {
@@ -840,7 +865,7 @@ export function LiveMapSurface({ home, params }: {
     refresh();
     const timer = setInterval(refresh, 60_000);
     return () => { controller.abort(); clearInterval(timer); };
-  }, [city, fullControls, rendered, running, showDelays]);
+  }, [city, rendered, showDelays]));
 
   const disruptions = useMemo(() => {
     const markers = buildLiveMapDisruptions(news, schedule ? gtfsStore : null, schedule?.dayIndex);
@@ -851,9 +876,9 @@ export function LiveMapSurface({ home, params }: {
   }, [news, notice, schedule]);
   const disruption = showDisruptions ? disruptions.find((item) => item.id === disruptionId) : undefined;
   const poi = showPois ? pois.find((item) => item.id === poiId) : undefined;
-  const corridors = useMemo(() => fullControls && showDelays && schedule && vehicles.length
+  const corridors = useMemo(() => showDelays && schedule && vehicles.length
     ? buildLiveMapDelayCorridors(vehicles, gtfsStore, schedule.dayIndex, city, delayHubs)
-    : [], [city, delayHubs, fullControls, schedule, showDelays, vehicles]);
+    : [], [city, delayHubs, schedule, showDelays, vehicles]);
   const delay = showDelays ? corridors.find((item) => item.id === delayId) : undefined;
 
   useEffect(() => {
@@ -908,8 +933,8 @@ export function LiveMapSurface({ home, params }: {
   }, [center, map, resources]);
 
   useEffect(() => {
-    if (ready && rendered && running) mailMap(map, { t: 'vehicles', vehicles: mapVehicles, selectedId: vehicleId });
-  }, [map, ready, rendered, running, mapVehicles, vehicleId]);
+    if (ready && rendered) mailMap(map, { t: 'vehicles', vehicles: mapVehicles, selectedId: vehicleId });
+  }, [map, ready, rendered, mapVehicles, vehicleId]);
 
   const selected = vehicles.find((vehicle) => vehicle.vehicleId === vehicleId);
   const localRoute = useMemo(() => selected && schedule
@@ -951,7 +976,7 @@ export function LiveMapSurface({ home, params }: {
   const boardSize = {
     expanded: boardExpanded,
     onToggle: () => setBoardExpanded((value) => !value),
-    windowHeight: windowHeight || 800,
+    windowHeight: ready ? map.getFrame().height || 800 : 800,
     bottomInset: insets.bottom,
   };
   const departureBoardOpen = Boolean(selected || selectedStop);
@@ -963,36 +988,14 @@ export function LiveMapSurface({ home, params }: {
     ? 104 + bodyHeight + noticeHeight + (selected ? 84 : 60) + Math.max(insets.bottom, 16) : 0;
 
   function planToPlace(place: Suggestion) {
-    if (home) { clearSelection(); home.onDestination(place); }
-    else nav.popTo('Planner', { selection: { field: 'to', place } });
+    nav.popTo('Planner', { selection: { field: 'to', place } });
   }
 
-  const panelBottom = boardHeight || home?.panelHeight || insets.bottom;
   useEffect(() => {
-    if (!ready) return;
-    const target = pendingCamera.current;
-    pendingCamera.current = undefined;
-    mailMap(map, { t: 'pad', bottom: panelBottom, adjustCamera: embedded, animate: !target && SystemPreferences.motionEnabled() });
-    if (target) mailMap(map, { t: 'center', ...target, animate: SystemPreferences.motionEnabled() });
-  }, [embedded, map, panelBottom, ready, stopId, vehicleId]);
-  const homeOrigin = home?.origin;
-  const latitude = home?.location?.lat;
-  const longitude = home?.location?.lon;
-  useEffect(() => {
-    if (embedded && ready && running) mailMap(map, { t: 'user', lat: latitude ?? null, lon: longitude ?? null });
-  }, [embedded, latitude, longitude, map, ready, running]);
-
-  const centered = useRef<string>(undefined);
-  useEffect(() => {
-    if (!ready) { centered.current = undefined; return; }
-    if (!homeOrigin || !running || centered.current === homeOrigin.id) return;
-    centered.current = homeOrigin.id;
-    mailMap(map, { t: 'center', lat: homeOrigin.lat, lon: homeOrigin.lon, zoom: 14.8,
-      animate: SystemPreferences.motionEnabled() });
-  }, [homeOrigin, map, ready, running]);
+    if (ready) mailMap(map, { t: 'pad', bottom: boardHeight || insets.bottom });
+  }, [boardHeight, insets.bottom, map, ready]);
 
   const clearSelection = useCallback(() => {
-    pendingCamera.current = undefined;
     setVehicleId(null);
     setStopId(null);
     setDisruptionId(null);
@@ -1005,23 +1008,17 @@ export function LiveMapSurface({ home, params }: {
   }, []);
 
   const hasSelection = !!(vehicleId || stopId || (disruption && disruption.id !== notice?.id) || poiId !== null || delayId);
-  const onSelectionBack = home?.onSelectionBack;
   useEffect(() => {
-    if (onSelectionBack) {
-      onSelectionBack(hasSelection ? clearSelection : undefined);
-      return () => onSelectionBack(undefined);
-    }
     nav.setOptions({ onAndroidBackPress: hasSelection ? clearSelection : undefined });
     return () => nav.setOptions({ onAndroidBackPress: undefined });
-  }, [clearSelection, hasSelection, nav, onSelectionBack]);
+  }, [clearSelection, hasSelection, nav]);
 
   function selectVehicle(id: string) {
     const vehicle = vehicles.find((item) => item.vehicleId === id);
     if (!vehicle) return;
-    if (id === vehicleId) return;
     clearSelection();
-    pendingCamera.current = { lat: vehicle.lat, lon: vehicle.lon, zoom: Math.max(viewportRef.current?.zoom ?? 14.5, 14.5) };
     setVehicleId(id);
+    mailMap(map, { t: 'center', lat: vehicle.lat, lon: vehicle.lon, zoom: Math.max(viewport?.zoom ?? 14.5, 14.5) });
   }
 
   function selectStop(id: string) {
@@ -1040,11 +1037,11 @@ export function LiveMapSurface({ home, params }: {
         mode: stopMode, ...getLineColors(selected?.line ?? '', stopMode, city),
       };
     }
-    if (!stop || id === stopId) return;
+    if (!stop) return;
     clearSelection();
-    pendingCamera.current = { lat: stop.lat, lon: stop.lon, zoom: Math.max(viewportRef.current?.zoom ?? 16, 16) };
     setStopId(id);
     setRouteStop(stop);
+    mailMap(map, { t: 'center', lat: stop.lat, lon: stop.lon, zoom: Math.max(viewport?.zoom ?? 16, 16) });
   }
 
   function receive(raw: string) {
@@ -1053,13 +1050,7 @@ export function LiveMapSurface({ home, params }: {
       if (data.t === 'ready') setReady(true);
       if (data.t === 'rendered') setRendered(true);
       if (data.t === 'tiles') setTilesAvailable(data.ok);
-      if (data.t === 'tileCacheExpired' && !refreshedTiles.current) {
-        refreshedTiles.current = true;
-        invalidateOnlineVectorSource();
-        setRevision((value) => value + 1);
-      }
       if (data.t === 'error') setFailure(true);
-      if (data.t === 'open' && /^https?:\/\//i.test(data.url)) void Linking.openURL(data.url).catch(() => undefined);
       if (data.t === 'userDrag') setFollow(false);
       if (data.t === 'select') selectVehicle(data.vehicleId);
       if (data.t === 'selectStop') selectStop(data.stopId);
@@ -1069,19 +1060,17 @@ export function LiveMapSurface({ home, params }: {
       if (data.t === 'selectDelay') { clearSelection(); setDelayId(data.delayId); }
       if (data.t === 'viewport' && Array.isArray(data.bbox) && data.bbox.length === 4 &&
         data.bbox.every((value: unknown) => typeof value === 'number' && Number.isFinite(value))) {
-        if (running && nav.isFocused()) liveTracker.setMapViewport(data.bbox);
+        if (focused.current) liveTracker.setMapViewport(data.bbox);
         if (typeof data.zoom === 'number' && Number.isFinite(data.zoom)) {
-          const next = { bbox: data.bbox, zoom: data.zoom };
-          viewportRef.current = next;
-          if (fullControls) setViewport(next);
+          setViewport({ bbox: data.bbox, zoom: data.zoom });
         }
       }
     } catch { }
   }
 
   useEffect(() => {
-    if (ready && running && follow && selected) mailMap(map, { t: 'center', lat: selected.lat, lon: selected.lon });
-  }, [follow, map, ready, running, selected]);
+    if (ready && follow && selected) mailMap(map, { t: 'center', lat: selected.lat, lon: selected.lon });
+  }, [follow, map, ready, selected]);
 
   useEffect(() => {
     if (!ready) return;
@@ -1096,14 +1085,13 @@ export function LiveMapSurface({ home, params }: {
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
       {!rendered && !failure && !failed && (
-        <View layout={{ position: 'absolute', top: 0, bottom: home?.panelHeight ?? 0, left: 0, right: 0,
-          alignItems: 'center', justifyContent: 'center' }}
+        <View layout={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }}
           style={{ background: scheme.surface }}>
           <Text color={scheme.onSurfaceVariant}>{s.compass.mapLoading}</Text>
         </View>
       )}
-      {ready && (fullControls || departureBoardOpen) && !poi && !disruption && !delay &&
-        <MapButtons bottom={panelBottom + 14}
+      {ready && !poi && !disruption && !delay &&
+        <MapButtons bottom={departureBoardOpen ? boardHeight + 14 : insets.bottom + 28}
           send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
           {selected && <IconButton icon="my-location" label={s.liveMap.followVehicleA11y} selected={follow}
             onPress={() => setFollow(!follow)} />}
@@ -1112,10 +1100,10 @@ export function LiveMapSurface({ home, params }: {
         </MapButtons>}
       <View layout={{ position: 'absolute', top: insets.top + PLANNER_TOP,
         left: insets.left + PLANNER_GUTTER, right: insets.right + PLANNER_GUTTER, gap: 8 }}>
-        {home && !fullControls ? home.toolbar : <LiveMapControls vehicles={vehicles} visibleCount={mapVehicles.length} stops={stops} mode={mode} line={lineFilter}
+        <LiveMapControls vehicles={vehicles} visibleCount={mapVehicles.length} stops={stops} mode={mode} line={lineFilter}
           sharedId={params?.sharedId}
           waiting={getCity(city).features.live && !liveWaitExpired && !vehicles.length}
-          offline={!tilesAvailable} onBack={home ? hasSelection ? clearSelection : home.onCloseMap : nav.goBack} onMode={(value) => { clearSelection(); setMode(value); setLineFilter(null); }}
+          offline={!tilesAvailable} onBack={nav.goBack} onMode={(value) => { clearSelection(); setMode(value); setLineFilter(null); }}
           onLine={(line) => {
             clearSelection();
             setMode('all');
@@ -1131,7 +1119,7 @@ export function LiveMapSurface({ home, params }: {
             { icon: 'traffic', title: s.liveMap.filterDelays, active: showDelays, toggle: () => setShowDelays(!showDelays) },
             ...(getCity(city).features.news ? [{ icon: 'warning' as const, title: s.liveMap.filterDisruptions,
               active: showDisruptions, toggle: () => setShowDisruptions(!showDisruptions) }] : []),
-          ]} />}
+          ]} />
         {failed || failure ? (
           <View layout={{ padding: 12, gap: 8, borderWidth: 0.5 }}
             style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.large }}>
@@ -1140,7 +1128,7 @@ export function LiveMapSurface({ home, params }: {
           </View>
         ) : null}
       </View>
-      <View layout={{ position: 'absolute', bottom: (home?.panelHeight ?? insets.bottom) + 14, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
+      <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
         {disruption && (
           <View layout={{ flexDirection: 'row', alignItems: 'center', paddingRight: 8 }} style={{
             background: scheme.surfaceContainerLow,
@@ -1212,7 +1200,6 @@ export function LiveMapSurface({ home, params }: {
           </View>
         )}
       </View>
-      {home?.panel && !departureBoardOpen && home.panel}
       {departureBoardOpen && <View layout={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}>
         {selectedStop && (
           <LiveStopBoard key={selectedStop.id} stop={selectedStop} departures={departures} scheduleAvailable={!!schedule}
@@ -1232,7 +1219,6 @@ export function LiveMapSurface({ home, params }: {
               vehicle: { mode: selected.type, tripId: national?.route.tripId ?? selected.matchedTripId,
                 direction: boarded?.direction ?? matchedTrip?.trip_headsign } })}
             onBoard={boarded ? () => {
-              if (home) { clearSelection(); home.onBoard(boarded); return; }
               setPendingBoardedOrigin({ origin: boarded, target: params?.returnTo ?? 'home', openDestination: !params?.returnTo });
               nav.goBack();
             } : undefined} />
