@@ -22,6 +22,8 @@ import {
   formatTurnIntoStreet,
   formatTurnIntoStreetNatural,
   formatViaStreet,
+  inflectStopName,
+  isBareBikeSystemName,
   sanitizeSpeechText,
 } from './polishGrammar';
 import type {
@@ -623,7 +625,9 @@ function buildStepCues(
       };
     }
 
-    const cleanStart = cleanStationNameForSpeech(pickup?.name);
+    const cleanStart = isBareBikeSystemName(pickup?.name)
+      ? undefined
+      : cleanStationNameForSpeech(pickup?.name);
     const startStation = cleanStart ? `Ruszamy ze stacji ${cleanStart}.` : 'Ruszamy.';
     const pathPhrase = viaStreet ?? alongStreet ?? '';
     const infra =
@@ -660,8 +664,14 @@ function buildStepCues(
         : '';
       if (walkMeta?.isTransitStop) {
         const cleanDir = sanitizeSpeechText(walkMeta.nextTransitDirection);
+        const dirGen = cleanDir ? inflectStopName(cleanDir, 'gen') : undefined;
+        const dirClause = !cleanDir
+          ? ''
+          : dirGen && dirGen !== cleanDir
+            ? ` w stronę ${dirGen}`
+            : `, kierunek ${cleanDir}`;
         const lineInfo = walkMeta.nextTransitLine
-          ? ` Stąd odjeżdża linia ${sanitizeSpeechText(walkMeta.nextTransitLine)}${cleanDir ? `, kierunek ${cleanDir}` : ''}.`
+          ? ` Stąd odjeżdża linia ${sanitizeSpeechText(walkMeta.nextTransitLine)}${dirClause}.`
           : '';
         return {
           advance: allowAdvance
@@ -671,17 +681,23 @@ function buildStepCues(
           now: ensureSentenceEnd(`Jesteś na przystanku ${destName}.${lineInfo}${shortHint}`),
         };
       }
+      const destGen = inflectStopName(destName, 'gen');
+      const advanceDest = destGen !== destName
+        ? `Za sto metrów dojdziesz do ${destGen}.`
+        : `Za sto metrów dojdziesz do celu, ${destName}.`;
       return {
         advance: allowAdvance
-          ? ensureSentenceEnd(`Za sto metrów dojdziesz do celu, ${destName}.`)
+          ? ensureSentenceEnd(advanceDest)
           : undefined,
         approach: ensureSentenceEnd(`Już prawie na miejscu, jeszcze trzydzieści metrów.${lmClause}`),
         now: ensureSentenceEnd(`Jesteś na miejscu, to już ${destName}.`),
       };
     }
 
-    const cleanDropoff = cleanStationNameForSpeech(dropoff?.name);
-    const stationClean = cleanDropoff ?? 'stacja zwrotu';
+    const cleanDropoff = isBareBikeSystemName(dropoff?.name)
+      ? undefined
+      : cleanStationNameForSpeech(dropoff?.name);
+    const dropoffTail = cleanDropoff ? ` ${cleanDropoff}` : '';
     const racksInfo =
       dropoff?.freeRacks != null && dropoff.freeRacks > 0
         ? formatFreeRacksPhrase(dropoff.freeRacks)
@@ -693,10 +709,10 @@ function buildStepCues(
       : '';
     return {
       advance: allowAdvance
-        ? ensureSentenceEnd(`Za dwieście metrów dojeżdżasz do stacji zwrotu ${stationClean}.${racksInfo}`)
+        ? ensureSentenceEnd(`Za dwieście metrów dojeżdżasz do stacji zwrotu${dropoffTail}.${racksInfo}`)
         : undefined,
-      approach: ensureSentenceEnd(`Za pięćdziesiąt metrów stacja zwrotu ${stationClean}.${lmClause} Możesz już zwalniać.`),
-      now: ensureSentenceEnd(`Jesteś przy stacji ${stationClean}. Zablokuj rower i sprawdź w aplikacji, czy przejazd się zakończył.${transitInfo}`),
+      approach: ensureSentenceEnd(`Za pięćdziesiąt metrów stacja zwrotu${dropoffTail}.${lmClause} Możesz już zwalniać.`),
+      now: ensureSentenceEnd(`Jesteś przy stacji${cleanDropoff ? ` ${cleanDropoff}` : ' zwrotu'}. Zablokuj rower i sprawdź w aplikacji, czy przejazd się zakończył.${transitInfo}`),
     };
   }
 

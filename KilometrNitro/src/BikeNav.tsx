@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TransitMap } from 'app-transitmap';
-import { ScrollView, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
+import { ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getCity } from '../../src/cities';
+import { distanceMeters } from '../../src/gtfs/geo';
+import {
+  createHeadingFilter,
+  shortestAngleDelta,
+  stepHeadingFilter,
+  type RawCompassSample,
+} from '../../src/services/hub3dHeading';
+import { liveTracker } from '../../src/services/liveTracker';
+import { TransitDelayVoiceMonitor } from '../../src/services/bikeNavigation/delayVoiceMonitor';
 import { formatDistance } from '../../src/services/settings';
 import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
 import { buildBikeNavMapDocument } from '../../src/map/bikeNavMapDocument';
@@ -15,7 +24,7 @@ import {
   publishActiveNavGuidance,
 } from '../../src/services/notifications/liveNavGuidance';
 import { useStopHint } from '../../src/services/stopHints';
-import { BikeNavigationTracker, type BikeNavSnapshot } from '../../src/services/bikeNavigation/tracker';
+import { BikeNavigationTracker, cueCacheKey, type BikeNavSnapshot } from '../../src/services/bikeNavigation/tracker';
 import {
   enqueueWilgaPrefetch,
   ensureWilgaReady,
@@ -29,6 +38,7 @@ import type {
   BikeManeuverKind,
   BikeNavStep,
   BikeNavigationPlan,
+  BikeVoiceQueueItem,
   NavMode,
   WalkDestinationMeta,
 } from '../../src/services/bikeNavigation/types';
@@ -42,6 +52,7 @@ import { useStrings } from './locale';
 import { MapHost } from './MapHost';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { useFocusEffect } from './platform/focus';
+import { watchHeadingAsync } from './platform/location';
 import { formatStopTitle } from './textFormat';
 
 function maneuverIcon(kind: BikeManeuverKind, mode: NavMode = 'bike'): IconName {
@@ -67,13 +78,9 @@ function maneuverIcon(kind: BikeManeuverKind, mode: NavMode = 'bike'): IconName 
   }
 }
 
-function providerLabel(provider: string): string {
-  if (provider === 'nnapi-tensor') return 'NNAPI';
-  if (provider === 'coreml-ane') return 'Core ML';
-  if (provider === 'xnnpack') return 'XNNPACK';
-  if (provider === 'cpu-accelerate') return 'Accelerate';
-  return provider;
-}
+const INITIAL_FIX_TIMEOUT_MS = 4500;
+const CYCLE_COURSE_SPEED_MPS = 2.5;
+type VoiceCue = Pick<BikeVoiceQueueItem, 'key' | 'text'>;
 
 export function BikeNav() {
   const s = useStrings();
@@ -87,6 +94,8 @@ export function BikeNav() {
     nextTransitLine,
     nextTransitDirection,
     nextDepartureAt,
+    nextTripId,
+    nextInitialDelayMin,
     nextStopId,
     nextStopName,
     nextStopMode,
@@ -119,17 +128,54 @@ export function BikeNav() {
   const [voiceEnabled, setVoiceEnabled] = useState(true);
   const [showSteps, setShowSteps] = useState(false);
   const [following, setFollowing] = useState(true);
+  const [compact, setCompact] = useState(false);
+  const [liveDelayMin, setLiveDelayMin] = useState<number | null>(null);
   const [wilga, setWilga] = useState<WilgaEngineState>(() => getWilgaState());
   const [snap, setSnap] = useState<BikeNavSnapshot | null>(null);
 
   const trackerRef = useRef<BikeNavigationTracker | null>(null);
   const lastFixByTracker = useRef<{ tracker: BikeNavigationTracker; timestamp: number } | null>(null);
   const liveSnapRef = useRef<BikeNavSnapshot | null>(null);
-  const lastSpokenRef = useRef<{ key: string; text: string } | null>(null);
+  const lastSpokenRef = useRef<VoiceCue | null>(null);
+  const initialCueSpokenRef = useRef(false);
+  const initialCueRef = useRef<{ cue: VoiceCue | null; deadline: number } | null>(null);
+  const pendingCueRef = useRef<BikeVoiceQueueItem | null>(null);
+  const refreshDelayRef = useRef<(() => void) | null>(null);
+  const filterRef = useRef(createHeadingFilter());
+  const compassRef = useRef<RawCompassSample | null>(null);
+  const sentHeadingRef = useRef<number | null>(null);
   const reroutingRef = useRef(false);
   const voiceEnabledRef = useRef(true);
 
   const { location, state: locationState } = useCurrentLocation(focused && !snap?.arrived, true);
+  const locationRef = useRef(location);
+  locationRef.current = location;
+
+  const releaseInitialCue = useCallback(() => {
+    const initial = initialCueRef.current;
+    const tracker = trackerRef.current;
+    if (!tracker || !voiceEnabledRef.current || getWilgaState().phase !== 'ready') return;
+    const opening = !initialCueSpokenRef.current;
+    if (opening) {
+      if (!initial) return;
+      const fix = locationRef.current;
+      const goodFix = fix && (fix.accuracy == null || fix.accuracy <= 28);
+      if (!goodFix && Date.now() < initial.deadline) return;
+      initialCueSpokenRef.current = true;
+      if (initial.cue) {
+        tracker.markCueSpoken(initial.cue.key);
+        lastSpokenRef.current = initial.cue;
+        void speakWilgaCue(initial.cue, false);
+      }
+    }
+    const pending = pendingCueRef.current;
+    pendingCueRef.current = null;
+    if (pending && pending.stepIndex === liveSnapRef.current?.currentStepIndex) {
+      lastSpokenRef.current = pending;
+      void speakWilgaCue(pending, false);
+    }
+    if (opening) refreshDelayRef.current?.();
+  }, []);
 
   useFocusEffect(useCallback(() => {
     setFocused(true);
@@ -206,6 +252,9 @@ export function BikeNav() {
     setSnap(null);
     liveSnapRef.current = null;
     lastSpokenRef.current = null;
+    initialCueRef.current = null;
+    initialCueSpokenRef.current = false;
+    pendingCueRef.current = null;
     const loader = isWalk
       ? loadWalkNavigationPlan({
           from: [leg.fromLat, leg.fromLon],
@@ -256,21 +305,14 @@ export function BikeNav() {
         });
       }
 
-      // Natychmiastowe uruchomienie Wilgi (Marta PL) i pre-generowanie kolejki w tle.
-      if (voiceEnabledRef.current) {
-        void ensureWilgaReady().then((ok) => {
-          if (!ok || ctrl.signal.aborted || !voiceEnabledRef.current || trackerRef.current !== tracker) return;
-          const initial = tracker.getInitialPrefetchQueue();
-          enqueueWilgaPrefetch(initial);
-          const departCue = built.steps[0]?.cues.approach;
-          if (departCue && (liveSnapRef.current?.alongM ?? 0) <= 25 && !liveSnapRef.current?.offRoute) {
-            const key = initial.find((q) => q.text === departCue)?.key ?? `depart:${built.steps[0].id}`;
-            lastSpokenRef.current = { key, text: departCue };
-            tracker.markCueSpoken(key);
-            void speakWilgaCue({ key, text: departCue }, true);
-          }
-        });
-      }
+      const depart = built.steps[0];
+      initialCueRef.current = {
+        cue: depart?.kind === 'depart' && depart.cues.approach
+          ? { key: cueCacheKey(depart.id, 'approach', depart.cues.approach), text: depart.cues.approach }
+          : null,
+        deadline: Date.now() + INITIAL_FIX_TIMEOUT_MS,
+      };
+      if (voiceEnabledRef.current) enqueueWilgaPrefetch(tracker.getInitialPrefetchQueue());
     }).catch(() => {
       if (!ctrl.signal.aborted) {
         setFailed(true);
@@ -298,19 +340,45 @@ export function BikeNav() {
     );
   }, [city, leg.fromLat, leg.fromLon, map, navMode, resources, theme]);
 
-  // Przekazanie planu trasy na mapę (bez pigułek POI zasłaniających podkład).
   useEffect(() => {
     if (!mapReady || !plan) return;
+    const start = leg.fromLat != null && leg.fromLon != null ? [leg.fromLat, leg.fromLon] : plan.coords[0];
+    const end = leg.toLat != null && leg.toLon != null
+      ? [leg.toLat, leg.toLon]
+      : plan.coords[plan.coords.length - 1];
+    const zone = dropoffMeta.rackLocks === false;
+    const racks = zone ? undefined : dropoffMeta.freeRacks;
     map.evaluate(`window.__bikePlan(${JSON.stringify({
       coords: plan.coords,
       segments: plan.segments.map((seg) => ({ roadKind: seg.roadKind })),
+      pickup: isWalk ? null : {
+        kind: 'pickup', point: start, name: pickupMeta.name, color: leg.bikeSystemColor,
+        count: pickupMeta.availableBikes,
+        detail: pickupMeta.availableBikes == null ? pickupMeta.systemName : s.bike.bikesAvailable(pickupMeta.availableBikes),
+      },
+      destination: isWalk ? {
+        kind: isTransitStop ? 'transit' : 'destination', point: end, name: walkMeta.toName,
+      } : {
+        kind: 'return', point: end, name: dropoffMeta.name, count: racks, zone,
+        detail: zone ? s.bike.returnZone : racks == null ? dropoffMeta.systemName : s.bike.freeRacks(racks),
+      },
     })});true;`);
-  }, [map, mapReady, plan]);
+  }, [dropoffMeta, isTransitStop, isWalk, leg.bikeSystemColor, leg.fromLat, leg.fromLon,
+    leg.toLat, leg.toLon, map, mapReady, pickupMeta, plan, s.bike, walkMeta.toName]);
+
+  useEffect(() => {
+    if (!focused || loading || !plan || !voiceEnabled || wilga.phase !== 'ready') return;
+    const deadline = initialCueRef.current?.deadline;
+    releaseInitialCue();
+    if (deadline == null || initialCueSpokenRef.current) return;
+    const timer = setTimeout(releaseInitialCue, Math.max(0, deadline - Date.now()));
+    return () => clearTimeout(timer);
+  }, [focused, loading, plan, releaseInitialCue, voiceEnabled, wilga.phase]);
 
   // Reaktywna aktualizacja pozycji GPS, wyzwalanie głosu Marta i lokalna rekalkulacja off-route.
   useEffect(() => {
     const tracker = trackerRef.current;
-    if (!focused || !location || !tracker || !plan) return;
+    if (!focused || !location || !tracker || !plan || loading) return;
     if (location.accuracy != null && location.accuracy > 65) return;
     if (lastFixByTracker.current?.tracker === tracker && lastFixByTracker.current.timestamp === location.timestamp) return;
     lastFixByTracker.current = { tracker, timestamp: location.timestamp };
@@ -325,11 +393,19 @@ export function BikeNav() {
     liveSnapRef.current = nextSnap;
     setSnap(nextSnap);
 
-    if (voiceEnabled && wilga.phase === 'ready') {
+    if (voiceEnabledRef.current) {
+      const wasStarted = initialCueSpokenRef.current;
+      releaseInitialCue();
       enqueueWilgaPrefetch(nextSnap.prefetchQueue);
       for (const cue of nextSnap.triggeredCues) {
-        lastSpokenRef.current = { key: cue.key, text: cue.text };
-        void speakWilgaCue(cue, cue.stage === 'now' || cue.stage === 'alert');
+        if (plan.steps[cue.stepIndex]?.kind === 'depart' && cue.stage === 'approach') continue;
+        if (!initialCueSpokenRef.current) {
+          if (cue.stepIndex === nextSnap.currentStepIndex) pendingCueRef.current = cue;
+          continue;
+        }
+        if (cue.stage === 'alert' && !wasStarted) continue;
+        lastSpokenRef.current = cue;
+        void speakWilgaCue(cue, cue.stage === 'alert');
       }
     }
 
@@ -351,34 +427,138 @@ export function BikeNav() {
           });
       void rerouteLoader.then((rebuilt) => {
         if (!rebuilt || trackerRef.current !== tracker) return;
-        stopWilgaSpeech();
         tracker.replacePlan(rebuilt, true);
+        pendingCueRef.current = null;
         lastFixByTracker.current = null;
         setPlan(rebuilt);
-        if (voiceEnabledRef.current && getWilgaState().phase === 'ready') {
-          enqueueWilgaPrefetch(trackerRef.current.getInitialPrefetchQueue());
-          const first = rebuilt.steps[1]?.cues.approach ?? rebuilt.steps[0]?.cues.approach;
-          if (first) {
-            const cue = { key: `reroute:${Date.now()}`, text: `Mam nową trasę. ${first}` };
+        if (voiceEnabledRef.current) {
+          enqueueWilgaPrefetch(tracker.getInitialPrefetchQueue());
+          const first = rebuilt.steps[1];
+          if (first?.cues.approach && initialCueSpokenRef.current) {
+            const cue = { key: cueCacheKey(first.id, 'approach', first.cues.approach), text: first.cues.approach };
+            tracker.markCueSpoken(cue.key);
             lastSpokenRef.current = cue;
-            void speakWilgaCue(cue, true);
+            void speakWilgaCue(cue, false);
           }
         }
       }).catch(() => undefined).finally(() => {
         reroutingRef.current = false;
       });
     }
-  }, [city, dropoffMeta, focused, isWalk, leg.cityId, leg.toLat, leg.toLon, location, pickupMeta, plan, voiceEnabled, walkMeta, wilga.phase]);
+  }, [city, dropoffMeta, focused, isWalk, leg.cityId, leg.toLat, leg.toLon, loading,
+    location, pickupMeta, plan, releaseInitialCue, walkMeta]);
 
-  // Płynna aktualizacja pozycji i kamery heading-up na mapie.
+  const publishHeading = useCallback(() => {
+    const fix = locationRef.current;
+    const now = Date.now();
+    const latest = liveSnapRef.current;
+    const gps = fix && fix.heading != null && fix.heading >= 0 ? fix : null;
+    const fused = stepHeadingFilter(filterRef.current, compassRef.current, gps, now);
+    const freshFix = fix && now - fix.timestamp <= 5000 && (fix.accuracy == null || fix.accuracy <= 28);
+    const course = freshFix && gps ? gps.heading : null;
+    const routeBearing = freshFix && latest && !latest.offRoute ? latest.segmentBearingDeg : null;
+    const courseHeading = course ?? routeBearing;
+    const speed = freshFix ? fix.speed ?? 0 : 0;
+    let heading = fused?.heading ?? routeBearing;
+    if (!isWalk && speed >= CYCLE_COURSE_SPEED_MPS && courseHeading != null) {
+      const weight = Math.min(1, (speed - CYCLE_COURSE_SPEED_MPS) / 1.5);
+      heading = heading == null ? courseHeading : heading + shortestAngleDelta(heading, courseHeading) * weight;
+    }
+    if (!mapReady || heading == null || !Number.isFinite(heading)) return;
+    const last = sentHeadingRef.current;
+    if (last != null && Math.abs(shortestAngleDelta(last, heading)) < .6) return;
+    sentHeadingRef.current = heading;
+    map.evaluate(`window.__bikeHeading(${heading.toFixed(1)});true;`);
+  }, [isWalk, map, mapReady]);
+
   useEffect(() => {
-    if (!mapReady || !snap) return;
+    sentHeadingRef.current = null;
+  }, [mapReady]);
+
+  useEffect(() => {
+    if (!focused || snap?.arrived || !mapReady) return;
+    let active = true;
+    let remove: (() => void) | undefined;
+    void watchHeadingAsync((sample) => {
+      if (!active) return;
+      const heading = sample.trueHeading >= 0 ? sample.trueHeading : sample.magHeading;
+      if (!(heading >= 0)) return;
+      compassRef.current = { heading, accuracyDeg: sample.accuracyDeg, trueNorth: sample.trueNorth, timestamp: Date.now() };
+      publishHeading();
+    }).then((sub) => {
+      if (!active) sub.remove();
+      else remove = sub.remove;
+    }).catch(() => undefined);
+    return () => {
+      active = false;
+      remove?.();
+      compassRef.current = null;
+      filterRef.current = createHeadingFilter();
+    };
+  }, [focused, mapReady, publishHeading, snap?.arrived]);
+
+  const nextStepAt = snap?.arrived ? null : snap?.nextStep.at;
+  useEffect(() => {
+    if (!mapReady || !focused) return;
+    publishHeading();
     map.evaluate(`window.__bikeLive(${JSON.stringify({
-      user: location ? [location.lat, location.lon] : snap.snappedPoint,
-      bearing: location?.heading ?? snap.segmentBearingDeg,
-      nextStepAt: snap.nextStep.at,
+      user: location ? [location.lat, location.lon] : null,
+      accuracy: location?.accuracy,
+      nextStepAt,
     })});true;`);
-  }, [location, map, mapReady, snap]);
+  }, [focused, location, map, mapReady, nextStepAt, publishHeading]);
+
+  // Czas w parametrach uwzględnia opóźnienie znane przy wyznaczaniu połączenia.
+  const plannedDepartureMs = targetDepartureMs == null
+    ? undefined
+    : targetDepartureMs - (nextInitialDelayMin ?? 0) * 60_000;
+  useEffect(() => {
+    setLiveDelayMin(null);
+    if (!focused || !nextTransitLine || snap?.arrived) return;
+    const monitor = new TransitDelayVoiceMonitor({
+      line: nextTransitLine,
+      mode: nextStopMode,
+      plannedDepartureMs,
+      initialDelayMin: nextInitialDelayMin,
+    });
+    let observedLive = false;
+    const refresh = () => {
+      let delaySec = nextTripId ? liveTracker.getTripDelays().get(nextTripId) : undefined;
+      if (!nextTripId && nextStopName && leg.toLat != null && leg.toLon != null) {
+        const stopName = formatStopTitle(nextStopName);
+        let nearestM = 1500;
+        for (const vehicle of liveTracker.snapshot(nextTransitLine)) {
+          if (vehicle.delaySec == null || !vehicle.nextStopName || formatStopTitle(vehicle.nextStopName) !== stopName) continue;
+          if (nextStopMode && nextStopMode !== vehicle.type) continue;
+          const distance = distanceMeters(leg.toLat, leg.toLon, vehicle.lat, vehicle.lon);
+          if (distance >= nearestM) continue;
+          nearestM = distance;
+          delaySec = vehicle.delaySec;
+        }
+      }
+      const delayMin = delaySec == null ? null : delaySec / 60;
+      observedLive ||= delayMin != null;
+      setLiveDelayMin(delayMin);
+      if (!voiceEnabledRef.current || getWilgaState().phase !== 'ready') return;
+      const alert = monitor.update({
+        delayMin: observedLive ? delayMin : nextInitialDelayMin,
+        remainingTravelSec: liveSnapRef.current?.remainingSec ?? 0,
+        nowMs: Date.now(),
+        hasInitialCueSpoken: initialCueSpokenRef.current,
+      });
+      if (alert) void speakWilgaCue({ key: alert.key, text: alert.text }, false);
+    };
+    liveTracker.acquire();
+    const unsubscribe = liveTracker.subscribe(refresh);
+    refreshDelayRef.current = refresh;
+    refresh();
+    return () => {
+      refreshDelayRef.current = null;
+      unsubscribe();
+      liveTracker.release();
+    };
+  }, [focused, leg.toLat, leg.toLon, nextInitialDelayMin, nextStopMode, nextStopName,
+    nextTransitLine, nextTripId, plannedDepartureMs, snap?.arrived]);
 
   // Synchronizacja bieżącego manewru z Android Live Update i iOS Dynamic Island.
   useEffect(() => {
@@ -403,8 +583,9 @@ export function BikeNav() {
 
   const handleMapMessage = useCallback((raw: string) => {
     try {
-      const msg = JSON.parse(raw) as { t?: string; following?: boolean };
+      const msg = JSON.parse(raw) as { t?: string; following?: boolean; compact?: boolean };
       if (msg.t === 'ready') setMapReady(true);
+      if (msg.t === 'layout' && typeof msg.compact === 'boolean') setCompact(msg.compact);
       if (msg.t === 'tracking' && typeof msg.following === 'boolean') setFollowing(msg.following);
     } catch {
       // ignoruj nieznane zdarzenia WebView
@@ -415,7 +596,10 @@ export function BikeNav() {
     const next = !voiceEnabledRef.current;
     voiceEnabledRef.current = next;
     setVoiceEnabled(next);
-    if (!next) stopWilgaSpeech();
+    if (!next) {
+      pendingCueRef.current = null;
+      stopWilgaSpeech();
+    }
   }, []);
 
   const repeatLastCue = useCallback(() => {
@@ -441,350 +625,308 @@ export function BikeNav() {
   ].filter(Boolean).join(' · ');
   const activeStep: BikeNavStep | undefined = snap?.nextStep;
   const activeSubtitle = activeStep ? maneuverSubtitle(activeStep) : '';
-  const voiceStatusText = !voiceEnabled
-    ? s.bike.navVoiceOff
-    : wilga.phase === 'downloading'
-      ? s.bike.navVoiceDownloading(Math.round(wilga.progress * 100))
-      : wilga.phase === 'warming'
-        ? s.bike.navVoiceWarming
-        : wilga.phase === 'ready'
-          ? s.bike.navVoiceReady(providerLabel(wilga.provider))
-          : wilga.phase === 'error'
-            ? s.bike.navVoiceError
-            : s.bike.navVoiceOn;
+  const offRoute = Boolean(snap?.offRoute);
+  const arrived = Boolean(snap?.arrived);
+  const voiceStatusText = voiceEnabled
+    ? wilga.phase === 'downloading' ? s.bike.navVoiceDownloading(Math.round(wilga.progress * 100))
+      : wilga.phase === 'warming' ? s.bike.navVoiceWarming
+        : wilga.phase === 'error' ? s.bike.navVoiceError : null
+    : null;
 
-  const remainingSec = snap?.remainingSec ?? plan?.estimatedDurationSec ?? 60;
-  const remainingMin = Math.max(1, Math.round(remainingSec / 60));
-  const remainingM = snap?.remainingM ?? plan?.totalDistanceM ?? (leg.walkM ?? 0);
+  const remainingSec = snap?.remainingSec ?? plan?.estimatedDurationSec ?? 0;
+  const remainingMin = arrived ? 0 : Math.max(1, Math.ceil(remainingSec / 60));
+  const remainingM = snap?.remainingM ?? plan?.totalDistanceM ?? 0;
   const remainingDist = formatDistance(remainingM);
   const ddrPct = plan ? Math.round(plan.cyclewayRatio * 100) : 0;
+  const expectedDepartureMs = plannedDepartureMs == null || liveDelayMin == null
+    ? targetDepartureMs
+    : plannedDepartureMs + liveDelayMin * 60_000;
 
-  // Żywa ocena tempa dojścia na najbliższy pojazd komunikacji miejskiej.
   const paceInfo = useMemo(() => {
-    if (!isWalk || !targetDepartureMs || snap?.arrived) return null;
+    if (!isWalk || !expectedDepartureMs || arrived || !snap) return null;
     const nowMs = Date.now();
-    const depInMin = Math.ceil((targetDepartureMs - nowMs) / 60_000);
-    if (targetDepartureMs < nowMs - 30_000) {
+    const depInMin = Math.ceil((expectedDepartureMs - nowMs) / 60_000);
+    if (expectedDepartureMs < nowMs - 30_000) {
       return { text: s.bike.navPaceMissed, urgent: true };
     }
-    const slackMin = Math.floor((targetDepartureMs - (nowMs + remainingSec * 1000)) / 60_000);
-    if (slackMin >= 1) {
-      return { text: s.bike.navPaceOk(slackMin), urgent: false };
-    }
-    return { text: s.bike.navPaceTight(Math.max(0, depInMin)), urgent: true };
-  }, [isWalk, remainingSec, s.bike, snap?.arrived, targetDepartureMs]);
+    const slackMin = Math.floor((expectedDepartureMs - (nowMs + remainingSec * 1000)) / 60_000);
+    return slackMin >= 1
+      ? { text: s.bike.navPaceOk(slackMin), urgent: false }
+      : { text: s.bike.navPaceTight(Math.max(0, depInMin)), urgent: true };
+  }, [arrived, expectedDepartureMs, isWalk, remainingSec, s.bike, snap]);
 
+  const destination = isWalk ? walkMeta.toName : dropoffMeta.name;
   const arrivedText = isWalk
-    ? (isTransitStop ? s.bike.navWalkArrivedStop(formatStopTitle(nextStopName ?? leg.toStop)) : s.bike.navWalkArrived)
+    ? (isTransitStop ? s.bike.navWalkArrivedStop(destination) : s.bike.navWalkArrived)
     : s.bike.navArrived;
-  const showTargetStopHint = Boolean(isWalk && targetStopHint && remainingM <= 160);
+  const rackStatus = dropoffMeta.rackLocks === false
+    ? s.bike.returnZone
+    : dropoffMeta.freeRacks == null ? dropoffMeta.systemName : s.bike.freeRacks(dropoffMeta.freeRacks);
+  const departureAt = liveDelayMin != null && expectedDepartureMs != null
+    ? new Date(expectedDepartureMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+    : nextDepartureAt;
+  const destinationContext = isWalk
+    ? (nextTransitLine && departureAt ? s.bike.navNextDeparture(nextTransitLine, departureAt) : null)
+    : [rackStatus, ddrPct > 0 ? s.bike.navCyclewayShare(ddrPct) : null].filter(Boolean).join(' · ');
+  const visibleStopHint = isWalk && snap && remainingM <= 160 ? targetStopHint : undefined;
+  const compactWidth = { width: '45%' as const, maxWidth: 400 };
+  const top = insets.top + 10;
+  const bottom = Math.max(insets.bottom, 8) + 8;
+  const left = insets.left + 12;
+  const right = insets.right + 12;
+  const panelShadow = [{ offsetX: 0, offsetY: 4, blurRadius: 16, color: '#00000066' }];
+  const maneuverColor = offRoute ? scheme.onErrorContainer : scheme.onPrimaryContainer;
+  const showManeuverDistance = !arrived && !offRoute && locationState !== 'denied';
+  const afterNext = showManeuverDistance && !loading && !failed ? snap?.afterNextStep : undefined;
+
+  const maneuver = (
+    <View style={{ cornerRadius: 26, cornerCurve: 'continuous', boxShadow: panelShadow }}>
+      <View
+        layout={{ padding: compact ? 12 : 14, gap: 12 }}
+        style={{
+          background: offRoute ? scheme.errorContainer : scheme.primaryContainer,
+          cornerRadius: 26,
+          cornerCurve: 'continuous',
+          maskedCorners: afterNext ? ['topLeft', 'topRight'] : undefined,
+        }}
+      >
+        {loading ? (
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+            <Icon name={isWalk ? 'directions-walk' : 'directions-bike'} size={26} color={maneuverColor} />
+            <Text fontSize={16} fontWeight="bold" color={maneuverColor} layout={{ flex: 1 }}>
+              {isWalk ? s.bike.navWalkLoading : s.bike.navLoading}
+            </Text>
+          </View>
+        ) : failed || !activeStep ? (
+          <>
+            <Text fontSize={16} fontWeight="bold" color={maneuverColor}>
+              {isWalk ? s.bike.navWalkError : s.bike.navError}
+            </Text>
+            <Button variant="filled" icon="refresh" title={s.bike.navRetry} onPress={() => setRevision((value) => value + 1)} />
+          </>
+        ) : (
+          <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 14 }}>
+            <View
+              layout={{
+                width: compact ? 54 : 66, height: compact ? 54 : 66,
+                alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+              }}
+              style={{ background: offRoute ? scheme.error : scheme.primary, cornerRadius: compact ? 17 : 22, cornerCurve: 'continuous' }}
+            >
+              <Icon
+                name={offRoute ? 'warning' : arrived ? 'flag' : maneuverIcon(activeStep.kind, navMode)}
+                size={compact ? 32 : 40}
+                color={offRoute ? scheme.onError : scheme.onPrimary}
+              />
+            </View>
+            <View layout={{ flex: 1, minWidth: 0, gap: 4 }}>
+              <Text
+                fontSize={showManeuverDistance ? (compact ? 32 : 40) : 20}
+                fontWeight="bold"
+                color={maneuverColor}
+              >
+                {locationState === 'denied' ? s.bike.navGpsDenied
+                  : arrived ? arrivedText
+                    : offRoute ? s.bike.navOffRoute
+                      : formatDistance(snap?.distanceToNextStepM ?? activeStep.alongM)}
+              </Text>
+              {showManeuverDistance && (
+                <>
+                  <Text fontSize={17} lineHeight={22} fontWeight="bold" color={maneuverColor}>
+                    {maneuverTitle(activeStep)}
+                  </Text>
+                  {!!activeSubtitle && <Text fontSize={14} lineHeight={19} color={maneuverColor}>{activeSubtitle}</Text>}
+                </>
+              )}
+            </View>
+          </View>
+        )}
+      </View>
+      {afterNext && (
+        <View
+          layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingVertical: 10 }}
+          style={{
+            background: scheme.surfaceContainerHigh, cornerRadius: 26, cornerCurve: 'continuous',
+            maskedCorners: ['bottomLeft', 'bottomRight'],
+          }}
+        >
+          <Icon name={maneuverIcon(afterNext.kind, navMode)} size={20} color={scheme.primary} />
+          <Text fontSize={14} lineHeight={19} fontWeight="semibold" color={scheme.onSurface} layout={{ flex: 1 }}>
+            {s.bike.navThen(maneuverTitle(afterNext))}
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+
+  const actions: {
+    icon: IconName; label: string; selected?: boolean; disabled?: boolean; onPress: () => void;
+  }[] = [
+    { icon: voiceEnabled ? 'volume-up' : 'volume-off', label: voiceEnabled ? s.bike.navVoiceOn : s.bike.navVoiceOff,
+      selected: voiceEnabled, onPress: toggleVoice },
+    { icon: 'replay', label: s.bike.navRepeatA11y, disabled: !voiceEnabled || !activeStep, onPress: repeatLastCue },
+    { icon: following ? 'map' : 'my-location', label: following ? s.bike.navOverviewA11y : s.bike.navFollowA11y,
+      selected: !following, disabled: !mapReady || !plan,
+      onPress: () => map.evaluate(`window.__bikeControl('${following ? 'overview' : 'follow'}');true;`) },
+    { icon: 'format-list-bulleted', label: s.bike.navStepsListA11y, disabled: !plan,
+      onPress: () => setShowSteps(true) },
+  ];
+  const dock = (
+    <View
+      layout={{ flexDirection: compact ? 'column' : 'row', alignSelf: 'flex-end', gap: 4, padding: 4 }}
+      style={{ background: scheme.surfaceContainerLow, cornerRadius: 28, boxShadow: panelShadow }}
+    >
+      {actions.map(({ icon, label, selected, disabled, onPress }) => (
+        <Pressable
+          key={icon}
+          label={label}
+          selected={selected}
+          disabled={disabled}
+          onPress={onPress}
+          layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center' }}
+          style={{
+            background: selected ? scheme.primaryContainer : scheme.surfaceContainerHigh,
+            cornerRadius: 24, opacity: disabled ? 0.55 : 1,
+          }}
+        >
+          <Icon name={icon} size={22} color={selected ? scheme.onPrimaryContainer : scheme.onSurface} />
+        </Pressable>
+      ))}
+    </View>
+  );
+
+  const status = (
+    <View
+      layout={{ padding: 14, gap: 10 }}
+      style={{ background: scheme.surfaceContainerLow, cornerRadius: 26, cornerCurve: 'continuous', boxShadow: panelShadow }}
+    >
+      <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <View layout={{ flexShrink: 1, gap: 6 }}>
+          {!loading && !failed && snap && (
+            <Text fontSize={compact ? 21 : 25} fontWeight="bold" color={scheme.onSurface}>
+              {s.bike.navRemaining(remainingDist, remainingMin)}
+            </Text>
+          )}
+          {paceInfo && (
+            <View
+              layout={{ alignSelf: 'flex-start', paddingHorizontal: 9, paddingVertical: 4 }}
+              style={{ background: paceInfo.urgent ? scheme.warningContainer : scheme.secondaryContainer, cornerRadius: 12 }}
+            >
+              <Text fontSize={12} fontWeight="semibold" color={paceInfo.urgent ? scheme.onWarningContainer : scheme.onSecondaryContainer}>
+                {paceInfo.text}
+              </Text>
+            </View>
+          )}
+        </View>
+        <Pressable
+          label={s.bike.navEnd}
+          onPress={() => {
+            stopWilgaSpeech();
+            clearActiveNavGuidance();
+            nav.goBack();
+          }}
+          layout={{ minHeight: 48, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+          style={{ background: scheme.errorContainer, cornerRadius: shape.full }}
+        >
+          <Icon name="close" size={18} color={scheme.onErrorContainer} />
+          <Text fontSize={14} fontWeight="bold" color={scheme.onErrorContainer}>{s.bike.navEnd}</Text>
+        </Pressable>
+      </View>
+      <View
+        layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}
+      >
+        <Icon name={isWalk ? (isTransitStop ? 'directions-bus' : 'flag') : 'directions-bike'} size={21} color={scheme.primary} />
+        <View layout={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <Text fontSize={15} lineHeight={19} fontWeight="bold" color={scheme.onSurface}>{destination}</Text>
+          {!!destinationContext && <Text fontSize={13} lineHeight={18} color={scheme.onSurfaceVariant}>{destinationContext}</Text>}
+          {visibleStopHint && <Text fontSize={13} lineHeight={18} color={scheme.onSurfaceVariant}>{visibleStopHint}</Text>}
+          {voiceStatusText && (
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Icon name="volume-up" size={15} color={wilga.phase === 'error' ? scheme.error : scheme.primary} />
+              <Text fontSize={12} color={wilga.phase === 'error' ? scheme.error : scheme.onSurfaceVariant} layout={{ flex: 1 }}>
+                {voiceStatusText}
+              </Text>
+            </View>
+          )}
+        </View>
+      </View>
+    </View>
+  );
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={handleMapMessage} />
 
-      {/* Górna, wysoko-kontrastowa karta manewru. */}
-      <View
-        layout={{
-          position: 'absolute',
-          top: insets.top + 8,
-          left: insets.left + 12,
-          right: insets.right + 12,
-          gap: 6,
-        }}
-      >
-        <View
-          layout={{ padding: 14, gap: 10 }}
-          style={{
-            background: snap?.offRoute ? scheme.errorContainer : scheme.primaryContainer,
-            cornerRadius: 24,
-            cornerCurve: 'continuous',
-            boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 20, color: '#00000066' }],
-          }}
-        >
-          {loading ? (
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <Icon name={isWalk ? 'directions-walk' : 'directions-bike'} size={28} color={scheme.onPrimaryContainer} />
-              <Text fontSize={16} fontWeight="bold" color={scheme.onPrimaryContainer} layout={{ flex: 1 }}>
-                {isWalk ? s.bike.navWalkLoading : s.bike.navLoading}
-              </Text>
-            </View>
-          ) : failed || !activeStep ? (
-            <View layout={{ gap: 8 }}>
-              <Text fontSize={15} fontWeight="bold" color={scheme.onPrimaryContainer}>
-                {isWalk ? s.bike.navWalkError : s.bike.navError}
-              </Text>
-              <Button variant="filled" icon="refresh" title={s.bike.navRetry} onPress={() => setRevision((v) => v + 1)} />
-            </View>
-          ) : (
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-              <View
-                layout={{ width: 54, height: 54, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-                style={{ background: scheme.primary, cornerRadius: 18, cornerCurve: 'continuous' }}
-              >
-                <Icon
-                  name={snap?.offRoute ? 'warning' : maneuverIcon(activeStep.kind, navMode)}
-                  size={32}
-                  color={scheme.onPrimary}
-                />
-              </View>
-              <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Text
-                  fontSize={26}
-                  lineHeight={30}
-                  fontWeight="bold"
-                  color={snap?.offRoute ? scheme.onErrorContainer : scheme.onPrimaryContainer}
-                >
-                  {snap?.arrived
-                    ? arrivedText
-                    : snap?.offRoute
-                      ? s.bike.navOffRoute
-                      : formatDistance(snap?.distanceToNextStepM ?? activeStep.alongM)}
-                </Text>
-                <Text
-                  fontSize={16}
-                  lineHeight={21}
-                  fontWeight="bold"
-                  numberOfLines={2}
-                  color={snap?.offRoute ? scheme.onErrorContainer : scheme.onPrimaryContainer}
-                >
-                  {locationState === 'denied' ? s.bike.navGpsDenied : maneuverTitle(activeStep)}
-                </Text>
-                {!!activeSubtitle && (
-                  <Text
-                    fontSize={13}
-                    lineHeight={17}
-                    numberOfLines={1}
-                    color={snap?.offRoute ? scheme.onErrorContainer : scheme.onPrimaryContainer}
-                    style={{ opacity: 0.85 }}
-                  >
-                    {activeSubtitle}
-                  </Text>
-                )}
-              </View>
-            </View>
-          )}
-        </View>
-
-        {!loading && snap?.afterNextStep && !snap.arrived && (
-          <View
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 8 }}
-            style={{
-              background: scheme.surfaceContainerHigh,
-              cornerRadius: 16,
-              cornerCurve: 'continuous',
-              boxShadow: [{ offsetX: 0, offsetY: 3, blurRadius: 12, color: '#00000044' }],
-            }}
+      {compact ? (
+        <>
+          <ScrollView
+            layout={{ position: 'absolute', top, bottom, left, ...compactWidth }}
+            contentInsetAdjustmentBehavior="never"
           >
-            <Icon name={maneuverIcon(snap.afterNextStep.kind, navMode)} size={18} color={scheme.primary} />
-            <Text fontSize={13} fontWeight="semibold" color={scheme.onSurface} numberOfLines={1} layout={{ flex: 1 }}>
-              {s.bike.navThen(maneuverTitle(snap.afterNextStep))}
-            </Text>
+            <ScrollViewContent layout={{ gap: 8 }}>
+              {maneuver}
+              {status}
+            </ScrollViewContent>
+          </ScrollView>
+          {!showSteps && <View layout={{ position: 'absolute', right, bottom }}>{dock}</View>}
+        </>
+      ) : (
+        <>
+          <View layout={{ position: 'absolute', top, left, right }}>{maneuver}</View>
+          <View layout={{ position: 'absolute', bottom, left, right, gap: 8 }}>
+            {!showSteps && dock}
+            {status}
           </View>
-        )}
-      </View>
+        </>
+      )}
 
-      {/* Prawy pasek przycisków szybkich (tap target >= 48px, wygodne w rękawiczkach). */}
-      <View
-        layout={{
-          position: 'absolute',
-          right: insets.right + 12,
-          bottom: Math.max(insets.bottom, 12) + 122,
-          gap: 8,
-        }}
-      >
-        <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full, boxShadow: [{ offsetX: 0, offsetY: 3, blurRadius: 10, color: '#00000055' }] }}>
-          <IconButton
-            icon={voiceEnabled ? 'volume-up' : 'volume-off'}
-            selected={voiceEnabled}
-            label={voiceEnabled ? s.bike.navVoiceOn : s.bike.navVoiceOff}
-            onPress={toggleVoice}
-          />
-        </View>
-        <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full, boxShadow: [{ offsetX: 0, offsetY: 3, blurRadius: 10, color: '#00000055' }] }}>
-          <IconButton
-            icon="replay"
-            label={s.bike.navRepeatA11y}
-            onPress={repeatLastCue}
-          />
-        </View>
-        <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full, boxShadow: [{ offsetX: 0, offsetY: 3, blurRadius: 10, color: '#00000055' }] }}>
-          <IconButton
-            icon={following ? 'map' : 'my-location'}
-            selected={!following}
-            label={following ? s.bike.navOverviewA11y : s.bike.navFollowA11y}
-            onPress={() => {
-              const nextCmd = following ? 'overview' : 'follow';
-              setFollowing(!following);
-              map.evaluate(`window.__bikeControl('${nextCmd}');true;`);
-            }}
-          />
-        </View>
-        <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full, boxShadow: [{ offsetX: 0, offsetY: 3, blurRadius: 10, color: '#00000055' }] }}>
-          <IconButton
-            icon="format-list-bulleted"
-            selected={showSteps}
-            label={s.bike.navStepsListA11y}
-            onPress={() => setShowSteps((v) => !v)}
-          />
-        </View>
-      </View>
-
-      {/* Rozwijana lista wszystkich wskazówek i głosowych komend na trasie. */}
       {showSteps && plan && (
         <View
-          layout={{
-            position: 'absolute',
-            left: insets.left + 12,
-            right: insets.right + 12,
-            top: insets.top + 132,
-            bottom: Math.max(insets.bottom, 12) + 116,
-            padding: 14,
-            gap: 10,
-          }}
-          style={{
-            background: scheme.surfaceContainerLow,
-            cornerRadius: 24,
-            cornerCurve: 'continuous',
-            boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 24, color: '#00000088' }],
-          }}
+          layout={{ position: 'absolute', left, top, bottom, ...(compact ? compactWidth : { right }), padding: 12, gap: 8 }}
+          style={{ background: scheme.surfaceContainerLow, cornerRadius: 26, cornerCurve: 'continuous', boxShadow: panelShadow }}
         >
-          <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text fontSize={16} fontWeight="bold" color={scheme.onSurface}>{s.bike.navStepsTitle}</Text>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <Text fontSize={20} fontWeight="bold" color={scheme.onSurface} layout={{ flex: 1, marginLeft: 4 }}>
+              {s.bike.navStepsTitle}
+            </Text>
             <IconButton grouped icon="close" label={s.common.close} onPress={() => setShowSteps(false)} />
           </View>
-          <ScrollView layout={{ flex: 1 }}>
-            <View layout={{ gap: 8 }}>
+          <ScrollView layout={{ flex: 1 }} contentInsetAdjustmentBehavior="never">
+            <ScrollViewContent layout={{ gap: 6 }}>
               {plan.steps.map((step) => {
                 const isActive = snap?.currentStepIndex === step.index;
+                const ink = isActive ? scheme.onPrimaryContainer : scheme.onSurface;
                 return (
                   <Pressable
                     key={step.id}
                     label={maneuverTitle(step)}
+                    selected={isActive}
+                    disabled={!voiceEnabled}
                     onPress={() => {
                       if (voiceEnabledRef.current) void speakWilgaCue({ key: `preview:${step.id}`, text: step.cues.approach }, true);
                     }}
-                    layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 10, minHeight: 48 }}
-                    style={{
-                      background: isActive ? scheme.primaryContainer : scheme.surfaceContainer,
-                      cornerRadius: 16,
-                    }}
+                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, minHeight: 56 }}
+                    style={{ background: isActive ? scheme.primaryContainer : scheme.surfaceContainer, cornerRadius: 16 }}
                   >
-                    <Icon name={maneuverIcon(step.kind, navMode)} size={20} color={isActive ? scheme.onPrimaryContainer : scheme.primary} />
-                    <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text fontSize={14} fontWeight="bold" color={isActive ? scheme.onPrimaryContainer : scheme.onSurface}>
-                        {`${formatDistance(step.alongM)} · ${maneuverTitle(step)}`}
-                      </Text>
-                      <Text fontSize={12.5} lineHeight={17} color={isActive ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
-                        {step.cues.approach}
-                      </Text>
+                    <View
+                      layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center' }}
+                      style={{ background: isActive ? scheme.primary : scheme.surfaceContainerHigh, cornerRadius: 12 }}
+                    >
+                      <Icon name={maneuverIcon(step.kind, navMode)} size={22} color={isActive ? scheme.onPrimary : scheme.primary} />
                     </View>
+                    <View layout={{ flex: 1, minWidth: 0, gap: 3 }}>
+                      <Text fontSize={12} fontWeight="semibold" color={ink}>{formatDistance(step.alongM)}</Text>
+                      <Text fontSize={15} lineHeight={20} fontWeight="bold" color={ink}>{maneuverTitle(step)}</Text>
+                      {isActive && <Text fontSize={13} lineHeight={18} color={ink}>{step.cues.approach}</Text>}
+                    </View>
+                    {voiceEnabled && <Icon name="volume-up" size={19} color={ink} />}
                   </Pressable>
                 );
               })}
-            </View>
+            </ScrollViewContent>
           </ScrollView>
         </View>
       )}
-
-      {/* Dolna karta statusu trasy, kontekstu celu (przystanek/stacja) i głosu Marta. */}
-      <View
-        layout={{
-          position: 'absolute',
-          left: insets.left + 12,
-          right: insets.right + 12,
-          bottom: Math.max(insets.bottom, 12),
-          paddingHorizontal: 16,
-          paddingVertical: 12,
-          gap: 8,
-        }}
-        style={{
-          background: scheme.surfaceContainerLow,
-          cornerRadius: 26,
-          cornerCurve: 'continuous',
-          boxShadow: [{ offsetX: 0, offsetY: -4, blurRadius: 22, color: '#00000066' }],
-        }}
-      >
-        {showTargetStopHint && targetStopHint && (
-          <View
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 7 }}
-            style={{ background: scheme.surfaceContainer, cornerRadius: 14 }}
-          >
-            <Icon name="location-on" size={16} color={scheme.primary} />
-            <Text fontSize={12.5} lineHeight={17} color={scheme.onSurface} numberOfLines={2} layout={{ flex: 1 }}>
-              {targetStopHint}
-            </Text>
-          </View>
-        )}
-        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <Text fontSize={18} fontWeight="bold" color={scheme.onSurface}>
-                {s.bike.navRemaining(remainingDist, remainingMin)}
-              </Text>
-              {paceInfo && (
-                <View
-                  layout={{ paddingHorizontal: 8, paddingVertical: 2 }}
-                  style={{
-                    background: paceInfo.urgent ? scheme.warningContainer : scheme.secondaryContainer,
-                    cornerRadius: shape.full,
-                  }}
-                >
-                  <Text
-                    fontSize={11.5}
-                    fontWeight="bold"
-                    color={paceInfo.urgent ? scheme.onWarningContainer : scheme.onSecondaryContainer}
-                  >
-                    {paceInfo.text}
-                  </Text>
-                </View>
-              )}
-            </View>
-            <Text fontSize={12.5} color={scheme.onSurfaceVariant} numberOfLines={1}>
-              {isWalk
-                ? [
-                    formatStopTitle(nextStopName ?? leg.toStop),
-                    nextTransitLine && nextDepartureAt
-                      ? s.bike.navNextDeparture(nextTransitLine, nextDepartureAt)
-                      : undefined,
-                  ].filter(Boolean).join(' · ')
-                : [
-                    formatStopTitle(leg.toStop),
-                    leg.bikeFreeRacks != null && leg.bikeFreeRacks > 0
-                      ? s.bike.freeRacks(leg.bikeFreeRacks)
-                      : s.bike.returnZone,
-                    ddrPct > 0 ? s.bike.navCyclewayShare(ddrPct) : undefined,
-                  ].filter(Boolean).join(' · ')}
-            </Text>
-            <Text fontSize={11.5} color={wilga.phase === 'error' ? scheme.error : scheme.primary} numberOfLines={1}>
-              {voiceStatusText}
-            </Text>
-          </View>
-          <Pressable
-            label={s.bike.navEnd}
-            onPress={() => {
-              stopWilgaSpeech();
-              clearActiveNavGuidance();
-              nav.goBack();
-            }}
-            layout={{
-              minHeight: 46,
-              minWidth: 92,
-              paddingHorizontal: 16,
-              flexDirection: 'row',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
-            style={{ background: scheme.errorContainer, cornerRadius: shape.full }}
-          >
-            <Icon name="close" size={18} color={scheme.onErrorContainer} />
-            <Text fontSize={14} fontWeight="bold" color={scheme.onErrorContainer}>
-              {s.bike.navEnd}
-            </Text>
-          </Pressable>
-        </View>
-      </View>
     </View>
   );
 }

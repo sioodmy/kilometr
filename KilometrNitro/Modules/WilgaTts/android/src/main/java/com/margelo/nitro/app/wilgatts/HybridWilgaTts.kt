@@ -116,6 +116,8 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
     @Volatile private var frontendReady: Boolean = false
     @Volatile private var activeTrack: AudioTrack? = null
     @Volatile private var activeFocus: AudioFocusRequest? = null
+    @Volatile private var activePlaybackLatch: CountDownLatch? = null
+    @Volatile private var activePlaybackEndAtMs: Long = 0L
     @Volatile private var fallbackTts: TextToSpeech? = null
     @Volatile private var fallbackReady = false
 
@@ -379,8 +381,29 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
       return future.get()
     }
 
-    private fun playPcm16(pcm: ByteArray, generation: Int) {
+    private fun playPcm16(pcm: ByteArray, generation: Int, interrupt: Boolean) {
       if (pcm.isEmpty()) return
+
+      // Jeśli komunikat nie przerywa (interrupt = false), czekamy aż obecna wypowiedź dobiegnie końca,
+      // żeby nie urywać głosu Marty w pół zdania.
+      if (!interrupt) {
+        val pendingLatch: CountDownLatch?
+        val waitMs: Long
+        synchronized(playbackLock) {
+          if (generation != speechGeneration) return
+          pendingLatch = activePlaybackLatch
+          waitMs = max(250L, activePlaybackEndAtMs - SystemClock.elapsedRealtime() + 650L)
+        }
+        if (pendingLatch != null) {
+          runCatching { pendingLatch.await(min(waitMs, 14_000L), TimeUnit.MILLISECONDS) }
+          synchronized(playbackLock) {
+            if (generation != speechGeneration) return
+          }
+          // Krótki naturalny oddech między kolejkowanymi komunikatami.
+          runCatching { Thread.sleep(180L) }
+        }
+      }
+
       synchronized(playbackLock) {
         if (generation != speechGeneration) return
         stopPlaybackLocked()
@@ -419,7 +442,12 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
           .setTransferMode(AudioTrack.MODE_STATIC)
           .build()
 
+        val latch = CountDownLatch(1)
+        val durationMs = ((pcm.size / 2L) * 1000L / SAMPLE_RATE).coerceAtLeast(120L)
         activeTrack = track
+        activePlaybackLatch = latch
+        activePlaybackEndAtMs = SystemClock.elapsedRealtime() + durationMs
+
         track.write(pcm, 0, pcm.size)
         track.setNotificationMarkerPosition(pcm.size / 2)
         track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
@@ -429,6 +457,9 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
                 releaseFocusLocked()
                 runCatching { t?.release() }
                 activeTrack = null
+                activePlaybackEndAtMs = 0L
+                activePlaybackLatch?.countDown()
+                activePlaybackLatch = null
               }
             }
           }
@@ -450,6 +481,9 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
     private fun stopPlaybackLocked() {
       val track = activeTrack
       activeTrack = null
+      activePlaybackEndAtMs = 0L
+      activePlaybackLatch?.countDown()
+      activePlaybackLatch = null
       if (track != null) {
         runCatching {
           if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
@@ -621,14 +655,20 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
 
     override fun speak(key: String, text: String, speed: Double, interrupt: Boolean): Promise<WilgaSynthResult> {
       val generation = synchronized(playbackLock) {
-        if (interrupt) ++speechGeneration else speechGeneration
+        if (interrupt) {
+          ++speechGeneration
+          activePlaybackLatch?.countDown()
+          speechGeneration
+        } else {
+          speechGeneration
+        }
       }
       val clampedSpeed = speed.toFloat().coerceIn(0.75f, 1.35f)
       return Promise.parallel {
         val clip = runCatching { synthesizeSync(key, text, clampedSpeed) }.getOrNull()
         if (clip != null && clip.pcm16.isNotEmpty()) {
           speakExecutor.execute {
-            playPcm16(clip.pcm16, generation)
+            playPcm16(clip.pcm16, generation, interrupt)
           }
           WilgaSynthResult(
             cached = clip.cached,

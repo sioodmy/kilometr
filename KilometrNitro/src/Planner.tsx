@@ -7,6 +7,8 @@ import { secondsToTimeString } from '../../src/gtfs/geo';
 import { describeRequestStop } from '../../src/gtfs/requestStop';
 import { useLegAlternatives, type LegSwapSlotState, type SwapDirection } from '../../src/hooks/useLegAlternatives';
 import { useActiveCityId } from '../../src/services/cityStore';
+import { isLegNearUserForNav } from '../../src/services/bikeNavigation/eligibility';
+import { getWilgaState, subscribeWilgaState } from '../../src/services/bikeNavigation/wilgaVoiceEngine';
 import { useCurrentLocation } from '../../src/services/currentLocation';
 import { isDisruptionActiveForMap } from '../../src/services/liveMapDisruptions';
 import { findAnchorForLocation } from '../../src/services/anchorService';
@@ -64,7 +66,7 @@ import { ConnectionPeek } from './ConnectionPeek';
 import { ConnectionPagination } from './ConnectionPagination';
 import { HomePull } from './HomePull';
 import { AnimatedSegment, haptic, Reveal } from './Motion';
-import { HOME_SAVED_PLACE_LIMIT, HomePlanner, HomeShortcuts, HomeTabs, HomeTopBar, HomeTrackedTrip, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
+import { HOME_SAVED_PLACE_LIMIT, HomeDownloadStatus, HomePlanner, HomeTabs, HomeTopBar, HomeTrackedTrip, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
 import { SearchSheet } from './SearchSheet';
 import { CityTimetableDownload, searchCityScope, useSearchCityReady } from './CityTimetableDownload';
 import { scopedRouteCities } from '../../src/services/routing/query';
@@ -617,26 +619,36 @@ export function Planner() {
     previews: (item: Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>) =>
       from && !boarded ? getDeparturePreviews(city, planFrom(from, item, from.source === 'gps')) : undefined,
   };
-  const updating = data.state === 'downloading' || data.state === 'importing'
-    ? s.settings.dataDownloading(Math.round(data.progress * 100)) : undefined;
+  const timetableBusy = data.state === 'downloading' || data.state === 'importing';
+  const voice = useSyncExternalStore(subscribeWilgaState, getWilgaState);
+  const cityTimetable = s.settings.dataTitle(s.city.operatorShort(city));
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <HomePull enabled={!sheet} extraBottom={trip ? 72 : 0} header={
         <>
           <HomeTopBar city={city} onCity={() => navigation.push('City', { onboarding: false })}
+            onMap={(sharedId) => navigation.push('LiveMap', { sharedId })}
+            onNews={(sharedId) => navigation.push('News', { sharedId })} hasUrgentNews={hasUrgentNews}
             onSettings={() => navigation.push('Settings')} />
           <HomePlanner origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
             customOrigin={from?.source === 'manual'} originRequestStop={from?.requestStop}
-            needsOrigin={!from && gps !== 'locating'} updating={updating}
+            needsOrigin={!from && gps !== 'locating'}
             sharedHeaderId={sheet ? 'home-search-header' : sharedHeaderId}
             onSearch={() => openSheet('to')} onOrigin={() => openSheet('from')}
             onReset={() => { void setStartFromGps(); }} />
+          {timetableBusy && (
+            <HomeDownloadStatus icon="train" title={cityTimetable}
+              detail={data.state === 'importing' ? data.step : s.home.timetableDownloading}
+              progress={data.progress} />
+          )}
+          {voice.phase === 'downloading' && (
+            <HomeDownloadStatus icon="volume-up" title={s.bike.navVoiceOfflineTitle}
+              progress={voice.progress} />
+          )}
         </>
       }>
-        <HomeShortcuts city={city} onMap={(sharedId) => navigation.push('LiveMap', { sharedId })}
-          onNews={(sharedId) => navigation.push('News', { sharedId })} hasUrgentNews={hasUrgentNews} />
-        {data.state !== 'ready' && !updating && <TimetableStatus />}
+        {data.state !== 'ready' && !timetableBusy && <TimetableStatus />}
         {onboardCandidates.length > 0 && !boarded && (
           <View layout={{ padding: 14, gap: 10, borderWidth: 0.5 }}
             style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.extraLarge }}>
@@ -1394,6 +1406,8 @@ export function ConnectionDetails() {
   const [live] = useRailLiveConnections(base, delays, focused);
   const isTracked = trip && (trip.id === selected.id || trip.id === swapped?.id);
   const connection = isTracked ? trip.connection : live ?? base[0];
+  const hasActiveLeg = connection.legs.some((leg) => leg.mode === 'bike' || leg.mode === 'walk');
+  const { location, state: gpsState } = useCurrentLocation(focused && hasActiveLeg);
   const showTicket = connection.legs.some(isTrainLeg);
   const showProtection = hasTransfer(connection) && !(trip?.sharedJourney && (isTracked || trip.id === connection.id));
   const railTicket = useRailTicket(ticketConnection ?? (showTicket ? connection : undefined));
@@ -1602,26 +1616,29 @@ export function ConnectionDetails() {
                 }} />
             </Reveal>
           )}
-          <Reveal index={revealSlot++} y={12} delay={sectionDelay}>
+          <View>
             {connection.legs.map((leg, index) => {
-              const navParams = buildLegNavParams(connection, index);
+              const navParams = gpsState === 'ok' && isLegNearUserForNav(leg, location)
+                ? buildLegNavParams(connection, index) : null;
               return (
-                <LegCard key={leg.id + (leg.tripId ?? '')} leg={leg} legs={connection.legs} index={index}
-                  onHeaderPress={leg.mode !== 'bike' && leg.line && leg.routeId
-                    ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}
-                  onStartBikeNav={navParams?.mode === 'bike'
-                    ? () => nav.push('BikeNav', navParams)
-                    : undefined}
-                  onStartWalkNav={navParams?.mode === 'walk'
-                    ? () => nav.push('BikeNav', navParams)
-                    : undefined}>
-                  <LegAlternatives slot={isSwappableUrbanLeg(connection, index) ? swapStates.get(leg.id) : undefined}
-                    onSwap={(direction) => swapLeg(leg.id, direction)}
-                    retry={() => retryLeg(leg.id)} />
-                </LegCard>
+                <Reveal key={leg.id + (leg.tripId ?? '')} y={8} delay={sectionDelay + 0.04 * Math.min(index, 9)}>
+                  <LegCard leg={leg} legs={connection.legs} index={index}
+                    onHeaderPress={leg.mode !== 'bike' && leg.line && leg.routeId
+                      ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}
+                    onStartBikeNav={navParams?.mode === 'bike'
+                      ? () => nav.push('BikeNav', navParams)
+                      : undefined}
+                    onStartWalkNav={navParams?.mode === 'walk'
+                      ? () => nav.push('BikeNav', navParams)
+                      : undefined}>
+                    <LegAlternatives slot={isSwappableUrbanLeg(connection, index) ? swapStates.get(leg.id) : undefined}
+                      onSwap={(direction) => swapLeg(leg.id, direction)}
+                      retry={() => retryLeg(leg.id)} />
+                  </LegCard>
+                </Reveal>
               );
             })}
-          </Reveal>
+          </View>
           {(showTicket || showProtection) && (
             <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
               <View layout={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>

@@ -1402,6 +1402,8 @@ export const pl = {
     storageFailBody: 'Sprawdź wolne miejsce w pamięci telefonu i spróbuj ponownie.',
   },
   home: {
+    downloadProgress: (percent: number) => `${percent}%`,
+    timetableDownloading: 'Pobieranie rozkładu…',
     searchToA11y: (title: string) => `Wyszukaj połączenia do: ${title}`,
     editPlaceHint: 'Przytrzymaj, aby edytować miejsce.',
     title: 'Gdzie jedziemy?',
@@ -2749,7 +2751,8 @@ export const pl = {
     title: 'Udogodnienia składu',
   },
   hub3d: {
-    button: '3D',
+    stopLocation: 'Lokalizacja przystanku',
+    button: 'Widok 3D',
     openA11y: (stop: string) => `Widok 3D przystanku: ${stop}`,
     loading: 'Wczytuję widok 3D…',
     failed: 'Nie udało się wczytać widoku 3D.',
@@ -2760,7 +2763,7 @@ export const pl = {
     compassOnA11y: 'Obracaj widok kompasem',
     compassOffA11y: 'Wyłącz obracanie kompasem',
     compassLowAccuracy: 'Słaba kalibracja kompasu',
-    backToStop: 'Mój przystanek',
+    backToStop: 'Wróć do mojego przystanku',
   },
   stationAmenities: {
     toilets: 'Toaleta',

@@ -38,6 +38,8 @@ export type Routes = {
     nextTransitLine?: string;
     nextTransitDirection?: string;
     nextDepartureAt?: string;
+    nextTripId?: string;
+    nextInitialDelayMin?: number;
     nextStopId?: string;
     nextStopName?: string;
     nextStopMode?: LegMode;
@@ -107,11 +109,13 @@ export function buildLegNavParams(connection: Connection, legIndex: number): Rou
     nextTransitLine: nextTransit?.line,
     nextTransitDirection: nextTransit?.direction || nextTransit?.toStop,
     nextDepartureAt: nextTransit?.departAt,
+    nextTripId: nextTransit?.tripId,
+    nextInitialDelayMin: nextTransit && connection.delayMin > 0 ? connection.delayMin : undefined,
     nextStopId: leadsToTransit ? nextTransit?.fromStopId : undefined,
     nextStopName: leadsToTransit ? nextTransit?.fromStop : undefined,
-    nextStopMode: leadsToTransit ? nextTransit?.mode : undefined,
+    nextStopMode: nextTransit?.mode,
     nextPlatformCode: leadsToTransit ? nextTransit?.platformCode : undefined,
-    targetDepartureMs: leadsToTransit ? targetDepartureMs : undefined,
+    targetDepartureMs: nextTransit ? targetDepartureMs : undefined,
     isTransitStop: leadsToTransit,
     connectionId: connection.id,
   };

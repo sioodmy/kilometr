@@ -4,6 +4,39 @@
  * fallbackiem Canvas 2D na słabszych urządzeniach bez wsparcia WebGL.
  */
 
+import type { Strings } from '../i18n';
+import type { Hub3DStop } from '../services/hub3d';
+import type { LegMode } from '../types/models';
+
+export function formatHub3DStop(
+  stop: Hub3DStop,
+  strings: Strings,
+  target?: { mode?: LegMode; line?: string; platformLabel?: string },
+) {
+  const modes = stop.modes;
+  const inferredMetro = modes.length === 0 && /^metro\b/i.test(stop.name) && stop.lines.some((line) => /^M[12]$/i.test(line));
+  const mode = target?.mode ?? (
+    modes.includes('subway') || modes.includes('metro') || inferredMetro ? 'subway'
+      : modes.includes('tram') ? 'tram' : modes.includes('train') ? 'train' : 'bus'
+  );
+  const pole = stop.pole.trim();
+  const platform = pole.match(/^(?:peron|platform|bahnsteig|платформа)\s+(\d{1,2})$/i);
+  const bay = pole.match(/^(?:(?:[a-z]{1,4}|stanowisko)\s+)?(\d{1,2})[a-z]?$/i)
+    ?? pole.match(/-\d{3}(\d{2})[a-z]?$/i)
+    ?? stop.name.trim().match(/\s(\d{2})[a-z]?$/i);
+  const rawNumber = (platform ?? bay)?.[1];
+  const number = rawNumber == null ? undefined : String(Number(rawNumber));
+  const full = mode === 'subway' ? strings.settings.modeSubway
+    : number ? (platform || mode === 'train' ? strings.leg.platformPeron(number) : strings.leg.platformBay(number))
+    : target?.platformLabel || undefined;
+  return {
+    mode,
+    full,
+    short: mode === 'subway' ? strings.settings.modeSubway : number,
+    line: target?.line,
+  };
+}
+
 export interface Hub3DThemeTokens {
   dark: boolean;
   surface: string;
@@ -37,7 +70,7 @@ function safeInlineJson(value: unknown): string {
   return JSON.stringify(value).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
 }
 
-export function buildHub3DDocument(theme: Hub3DThemeTokens): string {
+export function buildHub3DDocument(theme: Hub3DThemeTokens, motionEnabled = true): string {
   const themeJson = safeInlineJson(theme);
   const bg = theme.surface;
 
@@ -59,35 +92,36 @@ html, body {
 .pin {
   position: absolute; transform: translate(-50%, -100%);
   pointer-events: auto; cursor: pointer;
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 4px 8px; border-radius: 999px;
-  font-size: 11px; font-weight: 700; letter-spacing: 0.01em; white-space: nowrap;
-  border: 1.5px solid rgba(255,255,255,0.88);
-  color: #fff;
-  box-shadow: 0 3px 10px rgba(0,0,0,0.28);
-  transition: opacity 0.16s ease, transform 0.16s ease;
+  display: inline-flex; align-items: center; gap: 5px;
+  min-height: 28px; padding: 3px 7px; border-radius: 9px;
+  font-family: inherit; font-size: 12px; font-weight: 700; line-height: 1.2;
+  white-space: nowrap;
+  border: 1px solid ${theme.outlineVariant};
+  color: ${theme.onSurface};
+  background: ${theme.surfaceContainer};
+  box-shadow: 0 2px 6px rgba(0,0,0,0.22);
 }
-.pin.tram { background: #1d4ed8; }
-.pin.bus { background: #c2410c; }
-.pin.both { background: #6d28d9; }
-.pin.muted {
-  padding: 3px 7px; font-size: 10px; font-weight: 600;
-  opacity: 0.72; box-shadow: 0 2px 6px rgba(0,0,0,0.18);
-  border-width: 1px;
+.pin::before {
+  content: ''; position: absolute; inset: -8px -8px;
 }
+.pin svg { width: 15px; height: 15px; flex: none; }
 .pin.target {
-  padding: 6px 11px; font-size: 12.5px; font-weight: 800;
-  border-width: 2.5px; z-index: 40;
-  box-shadow: 0 0 0 4px rgba(255,255,255,0.28), 0 8px 20px rgba(0,0,0,0.38);
+  min-height: 36px; border-radius: 12px; padding: 5px 10px; gap: 7px;
+  font-size: 13px; z-index: 40;
+  color: ${theme.onPrimary}; background: ${theme.primary};
+  border-color: ${theme.primary};
 }
-.pin.selected-other {
-  padding: 5px 10px; font-size: 12px; font-weight: 800;
-  border-width: 2px; z-index: 35;
+.pin.target::after {
+  content: ''; position: absolute; top: calc(100% - 1px); left: calc(50% - 4px);
+  border: 4px solid transparent; border-top-color: ${theme.primary}; pointer-events: none;
 }
-.pin-stem {
-  position: absolute; left: 50%; top: 100%; width: 2px; height: 9px;
-  margin-left: -1px; background: currentColor; opacity: 0.85; border-radius: 1px;
+.pin.selected-other { z-index: 35; border-color: ${theme.primary}; }
+.pin-line {
+  padding: 2px 5px; border-radius: 5px; font-size: 11px;
+  color: ${theme.primary}; background: ${theme.onPrimary};
 }
+.pin-title { max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
+.pin:focus-visible { outline: 2px solid ${theme.onSurface}; outline-offset: 3px; }
 .lm {
   position: absolute; transform: translate(-50%, -50%);
   padding: 3px 8px; border-radius: 8px;
@@ -107,6 +141,10 @@ html, body {
 <script>
 (function() {
   var THEME = ${themeJson};
+  var motionEnabled = ${motionEnabled} && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var pulseStart = 0;
+  var targetPulse = 0;
+  var stopLabels = {};
   var bridge = window.ReactNativeWebView;
   function send(msg) {
     try { if (bridge && bridge.postMessage) bridge.postMessage(JSON.stringify(msg)); } catch (e) {}
@@ -386,9 +424,27 @@ html, body {
     if (s.modes && s.modes.length > 1) return [0.43, 0.16, 0.85];
     return s.modes && s.modes[0] === 'tram' ? [0.11, 0.31, 0.85] : [0.76, 0.25, 0.05];
   }
-  function stopKindClass(s) {
-    if (s.modes && s.modes.length > 1) return 'both';
-    return s.modes && s.modes[0] === 'tram' ? 'tram' : 'bus';
+  function stopIcon(mode) {
+    var rail = 'M6 15V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2zm2 2-3 4m11-4 3 4M6 10h12M9 14h.01M15 14h.01';
+    var path = {
+      bus: 'M5 17h14V7H5zm2 0v3m10-3v3M5 11h14M8 14h.01M16 14h.01M7 7V5h10v2',
+      tram: 'M6 17h12V6H6zm2 0-3 4m11-4 3 4M6 10h12M9 14h.01M15 14h.01M9 3h6m-3 0v3M7 19h10',
+      train: rail,
+      subway: rail,
+    };
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    var glyph = document.createElementNS(ns, 'path');
+    glyph.setAttribute('d', path[mode] || path.bus);
+    glyph.setAttribute('stroke', 'currentColor');
+    glyph.setAttribute('stroke-width', '2');
+    glyph.setAttribute('stroke-linecap', 'round');
+    glyph.setAttribute('stroke-linejoin', 'round');
+    glyph.setAttribute('fill', 'none');
+    svg.appendChild(glyph);
+    return svg;
   }
 
   function clampTarget() {
@@ -451,10 +507,26 @@ html, body {
 
     for (var j = 0; j < (hub.stops || []).length; j++) {
       (function(s) {
-        var el = document.createElement('div');
-        el.className = 'pin ' + stopKindClass(s);
-        var modeTxt = s.modes && s.modes.length > 1 ? 'A+T' : (s.modes && s.modes[0] === 'tram' ? 'T' : 'A');
-        el.innerHTML = '<span style="opacity:0.85">' + modeTxt + '</span><span>' + s.pole + '</span><span class="pin-stem" style="color:' + stopColorHex(s) + '"></span>';
+        var el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'pin';
+        var label = Object.prototype.hasOwnProperty.call(stopLabels, s.key) ? stopLabels[s.key] : {};
+        var target = s.key === targetStopKey;
+        el.appendChild(stopIcon(label.mode));
+        var title = target ? (label.full || s.name) : label.short;
+        if (title) {
+          var titleEl = document.createElement('span');
+          titleEl.className = 'pin-title';
+          titleEl.textContent = title;
+          el.appendChild(titleEl);
+        }
+        if (target && label.line) {
+          var lineEl = document.createElement('span');
+          lineEl.className = 'pin-line';
+          lineEl.textContent = label.line;
+          el.appendChild(lineEl);
+        }
+        el.setAttribute('aria-label', [s.name, label.full, label.line].filter(Boolean).join(', '));
         el.addEventListener('click', function(ev) {
           ev.stopPropagation();
           selectedStopKey = s.key;
@@ -467,14 +539,17 @@ html, body {
       })(hub.stops[j]);
     }
     refreshPinClasses();
+    stopEls.forEach(function(entry) {
+      entry.width = entry.el.offsetWidth + 8;
+      entry.height = entry.el.offsetHeight + 8;
+    });
   }
 
   function refreshPinClasses() {
     stopEls.forEach(function(entry, key) {
-      var cls = 'pin ' + stopKindClass(entry.data);
+      var cls = 'pin';
       if (key === targetStopKey) cls += ' target';
       else if (key === selectedStopKey) cls += ' selected-other';
-      else cls += ' muted';
       entry.el.className = cls;
     });
     dirty = true;
@@ -593,7 +668,7 @@ html, body {
     gl.drawArrays(mode || gl.TRIANGLES, 0, verts.length / 3);
   }
 
-  function renderWebGL(vp, now) {
+  function renderWebGL(vp) {
     gl.clearColor(BG_RGB[0], BG_RGB[1], BG_RGB[2], 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
@@ -652,10 +727,14 @@ html, body {
       for (var sIdx = 0; sIdx < hub.stops.length; sIdx++) {
         var st = hub.stops[sIdx];
         var isActive = st.key === targetStopKey || st.key === activeKey;
-        var col = stopColorRgb01(st);
+        var target = st.key === targetStopKey;
+        var col = target ? hexToRgb01(THEME.primary, stopColorRgb01(st)) : stopColorRgb01(st);
         if (isActive) {
-          var pulse = 0.5 + 0.5 * Math.sin(now * 0.0045);
-          drawOverlayWebGL(vp, buildRingVerts(st.x, st.z, 3.2 + pulse * 3.0, 5.4 + pulse * 3.6, 1.45, 28), [col[0], col[1], col[2], 0.42 - pulse * 0.24]);
+          if (target) {
+            var inner = 3.8 + targetPulse * 3.2;
+            drawOverlayWebGL(vp, buildRingVerts(st.x, st.z, inner, inner + 1.3, 1.45, 28),
+              [col[0], col[1], col[2], 0.52 - targetPulse * 0.32]);
+          }
           drawOverlayWebGL(vp, buildDiskVerts(st.x, st.z, 3.4, 1.55, 22), [1, 1, 1, 0.96]);
           drawOverlayWebGL(vp, buildDiskVerts(st.x, st.z, 2.3, 1.62, 20), [col[0], col[1], col[2], 1.0]);
           if (st.dir) {
@@ -704,7 +783,7 @@ html, body {
     gl.depthMask(true);
   }
 
-  function renderCanvas2D(vp, ex, ey, ez, now) {
+  function renderCanvas2D(vp, ex, ey, ez) {
     ctx2d.setTransform(DPR, 0, 0, DPR, 0, 0);
     ctx2d.fillStyle = THEME.surface;
     ctx2d.fillRect(0, 0, W, H);
@@ -745,7 +824,18 @@ html, body {
         var st = hub.stops[sIdx];
         var p = projectPoint(vp, st.x, 1.5, st.z);
         if (!p) continue;
-        var col = stopColorHex(st);
+        var target = st.key === targetStopKey;
+        var col = target ? THEME.primary : stopColorHex(st);
+        if (target) {
+          ctx2d.save();
+          ctx2d.globalAlpha = 0.68 - targetPulse * 0.42;
+          ctx2d.strokeStyle = col;
+          ctx2d.lineWidth = 2;
+          ctx2d.beginPath();
+          ctx2d.ellipse(p.x, p.y, 11 + targetPulse * 10, 7 + targetPulse * 6, 0, 0, Math.PI * 2);
+          ctx2d.stroke();
+          ctx2d.restore();
+        }
         var isActive = st.key === targetStopKey || st.key === activeKey;
         if (isActive && st.dir) {
           var pEnd = projectPoint(vp, st.x + st.dir[0] * 20, 1.5, st.z + st.dir[1] * 20);
@@ -823,16 +913,17 @@ html, body {
         entry.el.style.display = 'none';
         return;
       }
-      var estW = forceVisible ? 72 : 52;
-      var estH = forceVisible ? 28 : 22;
-      if (!forceVisible && overlaps(p.x, p.y - estH * 0.5, estW, estH)) {
+      var estW = Math.min(entry.width, W);
+      var estH = entry.height;
+      var x = Math.max(estW / 2, Math.min(W - estW / 2, p.x));
+      if (!forceVisible && overlaps(x, p.y - estH * 0.5, estW, estH)) {
         entry.el.style.display = 'none';
         return;
       }
       entry.el.style.display = 'inline-flex';
-      entry.el.style.left = p.x.toFixed(1) + 'px';
+      entry.el.style.left = x.toFixed(1) + 'px';
       entry.el.style.top = (p.y - 6).toFixed(1) + 'px';
-      occupied.push({ x: p.x, y: p.y - estH * 0.5, w: estW, h: estH });
+      occupied.push({ x: x, y: p.y - estH * 0.5, w: estW, h: estH });
     }
 
     for (var i = 0; i < priorityStops.length; i++) placePin(priorityStops[i], true);
@@ -1000,8 +1091,11 @@ html, body {
       }
     }
 
-    // W bezruchu odświeżamy puls znacznika co ~55 ms (~18 FPS), oszczędzając GPU i baterię
-    if (!dirty && !moving && now - lastDrawMs < 55) return;
+    var elapsed = now - pulseStart;
+    var pulsing = motionEnabled && targetStopKey && elapsed < 4800;
+    var nextPulse = pulsing ? 0.5 - 0.5 * Math.cos(elapsed * Math.PI / 800) : 0;
+    if (!dirty && !moving && (pulsing ? now - lastDrawMs < 55 : targetPulse === nextPulse)) return;
+    targetPulse = nextPulse;
     lastDrawMs = now;
     dirty = false;
 
@@ -1012,8 +1106,8 @@ html, body {
     var view = mat4LookAt(ex, ey, ez, cam.tx, cam.ty, cam.tz);
     var vp = mat4Mul(proj, view);
 
-    if (useWebGL) renderWebGL(vp, now);
-    else if (ctx2d) renderCanvas2D(vp, ex, ey, ez, now);
+    if (useWebGL) renderWebGL(vp);
+    else if (ctx2d) renderCanvas2D(vp, ex, ey, ez);
     updateDomLabels(vp);
   }
   requestAnimationFrame(tick);
@@ -1022,6 +1116,8 @@ html, body {
   window.__hub3dLoad = function(payload) {
     try {
       hub = payload.hub;
+      stopLabels = payload.stopLabels || {};
+      pulseStart = performance.now();
       targetStopKey = payload.targetStopKey || (hub.stops && hub.stops[0] ? hub.stops[0].key : null);
       selectedStopKey = targetStopKey;
       var parts = parseGlb(b64ToBytes(payload.glbBase64));

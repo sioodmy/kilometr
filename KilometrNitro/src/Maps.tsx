@@ -42,7 +42,7 @@ import { Icon } from './icons';
 import { Button } from './Controls';
 import { useStrings } from './locale';
 import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
-import { estimateLegWalkMeters } from '../../src/services/bikeNavigation/eligibility';
+import { estimateLegWalkMeters, isLegNearUserForNav } from '../../src/services/bikeNavigation/eligibility';
 import { formatDistance } from '../../src/services/settings';
 import { useFocusEffect } from './platform/focus';
 import { Linking } from './platform/runtime';
@@ -339,7 +339,7 @@ function RouteMapSurface({
     setFocused(true);
     return () => setFocused(false);
   }, []));
-  const { location } = useCurrentLocation(focused && !preview);
+  const { location, state: gpsState } = useCurrentLocation(focused && !preview);
   const { vehicle, incidents } = useRouteLive(route, connection, geometry, city, ready && focused, isTracked, preview);
   const [viewport, setViewport] = useState<Viewport>();
   const places = useViewportPois(city, !preview && focused && pois, viewport);
@@ -445,6 +445,18 @@ function RouteMapSurface({
     }
   }, [route, choose, preview, places]);
 
+  const selectedNavParams = useMemo(() => {
+    if (preview) return null;
+    if (stage) {
+      const idx = connection.legs.findIndex((item) => item.id === stage.legId);
+      if (idx >= 0) return buildLegNavParams(connection, idx);
+    }
+    if (connection.legs.length === 1) {
+      return buildLegNavParams(connection, 0);
+    }
+    return null;
+  }, [connection, preview, stage]);
+
   if (preview) {
     return (
       <View layout={{ height: previewHeight, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
@@ -458,18 +470,7 @@ function RouteMapSurface({
       </View>
     );
   }
-  const selectedNavParams = useMemo(() => {
-    if (preview) return null;
-    if (stage) {
-      const idx = connection.legs.findIndex((item) => item.id === stage.legId);
-      if (idx >= 0) return buildLegNavParams(connection, idx);
-    }
-    if (connection.legs.length === 1) {
-      return buildLegNavParams(connection, 0);
-    }
-    return null;
-  }, [connection, preview, stage]);
-
+  const canNavigate = selectedNavParams && gpsState === 'ok' && isLegNearUserForNav(selectedNavParams.leg, location);
   const hasApproach = Boolean(vehicle?.approach && vehicle.approach.length > 1);
   const headerContext = (failed || resourceError) ? (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 }}
@@ -506,30 +507,7 @@ function RouteMapSurface({
     </Pressable>
   ) : selectedNavParams ? (
     <View layout={{ gap: 10, paddingHorizontal: 12, paddingVertical: 12 }}
-      style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
-      <Pressable
-        label={
-          selectedNavParams.mode === 'bike'
-            ? s.bike.navButtonA11y(formatStopTitle(selectedNavParams.leg.toStop))
-            : s.bike.navWalkButtonA11y(formatStopTitle(selectedNavParams.leg.toStop))
-        }
-        haptic="medium"
-        onPress={() => nav.push('BikeNav', selectedNavParams)}
-        layout={{
-          minHeight: 44,
-          paddingHorizontal: 16,
-          flexDirection: 'row',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 7,
-        }}
-        style={{ background: scheme.primary, cornerRadius: shape.full }}
-      >
-        <Icon name="navigation" size={17} color={scheme.onPrimary} />
-        <Text fontSize={14} fontWeight="bold" color={scheme.onPrimary}>
-          {s.bike.navButton}
-        </Text>
-      </Pressable>
+      style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <View layout={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
           style={{ background: scheme.primaryContainer, cornerRadius: 11 }}>
@@ -558,6 +536,31 @@ function RouteMapSurface({
           </Text>
         </View>
       </View>
+      {canNavigate && (
+        <Pressable
+          label={
+            selectedNavParams.mode === 'bike'
+              ? s.bike.navButtonA11y(formatStopTitle(selectedNavParams.leg.toStop))
+              : s.bike.navWalkButtonA11y(formatStopTitle(selectedNavParams.leg.toStop))
+          }
+          haptic="medium"
+          onPress={() => nav.push('BikeNav', selectedNavParams)}
+          layout={{
+            minHeight: 44,
+            paddingHorizontal: 16,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 7,
+          }}
+          style={{ background: scheme.primary, cornerRadius: shape.full }}
+        >
+          <Icon name="navigation" size={17} color={scheme.onPrimary} />
+          <Text fontSize={14} fontWeight="bold" color={scheme.onPrimary}>
+            {s.bike.navButton}
+          </Text>
+        </Pressable>
+      )}
     </View>
   ) : showVehicleCtx && vehicle ? (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, minHeight: 52 }}

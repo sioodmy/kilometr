@@ -1,4 +1,6 @@
-import { Text, View, useSafeAreaInsets, type SharedViewProps } from 'nitro-ui-renderer';
+import { useLayoutEffect, useRef } from 'react';
+import { SystemPreferences } from 'app-systempreferences';
+import { AnimationCurve, Text, View, useSafeAreaInsets, type SharedViewProps, type ViewRef } from 'nitro-ui-renderer';
 import { SharedElement } from 'nitro-ui-navigation';
 import { describeRequestStop } from '../../src/gtfs/requestStop';
 import { getCity, type CityId } from '../../src/cities';
@@ -9,9 +11,9 @@ import { scheme } from '../../src/theme/scheme';
 import { shape } from '../../src/theme/material';
 import type { LegMode, SavedPlace, SmartDestination, Suggestion } from '../../src/types/models';
 import { Icon, modeIcons, placeIcon, suggestionIconMeta, type IconName } from './icons';
-import { Pressable } from './layout';
+import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
-import { AnimatedSegment, KineticRail, Reveal } from './Motion';
+import { AnimatedSegment, Reveal } from './Motion';
 import { DepartureCountdownPill, RouteLineBadge, useNextDeparture } from './ConnectionVisuals';
 import type { DeparturePreview } from './departurePreview';
 import { formatStopTitle } from './textFormat';
@@ -48,8 +50,9 @@ type RowIconBadge = {
   foreground: string;
 };
 
-export function HomeTopBar({ city, onCity, onSettings }: {
+export function HomeTopBar({ city, onCity, onSettings, onMap, onNews, hasUrgentNews }: {
   city: CityId; onCity: () => void; onSettings: () => void;
+  onMap: (sharedId: string) => void; onNews: (sharedId: string) => void; hasUrgentNews: boolean;
 }) {
   const s = useStrings();
   return (
@@ -66,62 +69,71 @@ export function HomeTopBar({ city, onCity, onSettings }: {
           color={scheme.onSurface}>{s.city.name(city)}</Text>
         <Icon name="expand-more" size={17} color={scheme.onSurfaceVariant} />
       </Pressable>
-      <Pressable label={s.settings.title} onPress={onSettings}
-        layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-        style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
-        <Icon name="tune" size={20} color={scheme.onSurfaceVariant} />
-      </Pressable>
+      <View layout={{ flexDirection: 'row', gap: 6, flexShrink: 0 }}>
+        <SharedElement id="planner-map">
+          <IconButton grouped icon="map" label={s.home.liveMapA11y} onPress={() => onMap('planner-map')} />
+        </SharedElement>
+        {getCity(city).features.news && (
+          <SharedElement id="planner-notifications">
+            <Pressable label={hasUrgentNews ? s.home.newsAlertA11y : s.home.newsA11y}
+              onPress={() => onNews('planner-notifications')}
+              layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
+              style={{ background: hasUrgentNews ? scheme.warningContainer : scheme.surfaceContainer, cornerRadius: shape.full }}>
+              <Icon name={hasUrgentNews ? 'warning' : 'notifications'}
+                color={hasUrgentNews ? scheme.onWarningContainer : scheme.onSurfaceVariant} />
+            </Pressable>
+          </SharedElement>
+        )}
+        <IconButton grouped icon="tune" label={s.settings.title} onPress={onSettings} />
+      </View>
     </View>
   );
 }
 
-export function HomeShortcuts({ city, onMap, onNews, hasUrgentNews }: {
-  city: CityId; onMap: (sharedId: string) => void; onNews: (sharedId: string) => void; hasUrgentNews: boolean;
+export function HomeDownloadStatus({ icon, title, detail, progress }: {
+  icon: IconName; title: string; detail?: string; progress: number;
 }) {
   const s = useStrings();
-  const items = [
-    {
-      icon: 'map' as const,
-      title: s.liveMap.title,
-      label: s.home.liveMapA11y,
-      onPress: onMap,
-      urgent: false,
-      badgeBg: scheme.secondaryContainer,
-      badgeFg: scheme.onSecondaryContainer,
-    },
-    ...(getCity(city).features.news ? [{
-      icon: 'notifications' as const,
-      title: s.news.title,
-      label: hasUrgentNews ? s.home.newsAlertA11y : s.home.newsA11y,
-      onPress: onNews,
-      urgent: hasUrgentNews,
-      badgeBg: hasUrgentNews ? scheme.warning : scheme.tertiaryContainer,
-      badgeFg: hasUrgentNews ? scheme.onWarning : scheme.onTertiaryContainer,
-    }] : []),
-  ];
+  const ratio = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 0;
+  const percent = Math.round(ratio * 100);
+  const track = useRef<ViewRef>(null);
+  const fill = useRef<ViewRef>(null);
+  const previousRatio = useRef(ratio);
+  useLayoutEffect(() => {
+    const previous = previousRatio.current;
+    previousRatio.current = ratio;
+    const view = fill.current;
+    if (!view || previous >= ratio || !SystemPreferences.motionEnabled()) return;
+    const width = track.current?.getFrame().width;
+    if (!width) return;
+    view.setTranslation(width * (previous - ratio), 0, 0);
+    const animation = view.animate(0.22, AnimationCurve.EaseOut, () => view.setTranslation(0, 0, 0));
+    animation.startAnimation();
+    return () => {
+      animation.stopAnimation(true);
+      view.setTranslation(0, 0, 0);
+    };
+  }, [ratio]);
+
   return (
-    <View layout={{ flexDirection: 'row', gap: 8 }}>
-      {items.map(({ icon, title, label, onPress, urgent, badgeBg, badgeFg }) => {
-        const color = urgent ? scheme.onWarningContainer : scheme.onSurface;
-        const sharedId = `planner-${icon}`;
-        return (
-          <SharedElement key={icon} id={sharedId} layout={{ flex: 1, minWidth: 0 }}>
-          <Pressable label={label} onPress={() => onPress(sharedId)}
-            layout={{ flex: 1, minWidth: 0, minHeight: 56, flexDirection: 'row', alignItems: 'center',
-              paddingHorizontal: 11, paddingVertical: 10, gap: 9 }}
-            style={{ background: urgent ? scheme.warningContainer : scheme.surfaceContainer,
-              cornerRadius: 22, cornerCurve: 'continuous' }}>
-            <View layout={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-              style={{ background: badgeBg, cornerRadius: shape.full }}>
-              <Icon name={urgent ? 'warning' : icon} size={18} color={badgeFg} />
-            </View>
-            <Text fontSize={13.5} lineHeight={17} fontWeight="bold" numberOfLines={2}
-              layout={{ flex: 1, minWidth: 0 }} color={color}>{title}</Text>
-            <Icon name="chevron-right" size={16} color={urgent ? color : scheme.onSurfaceVariant} />
-          </Pressable>
-          </SharedElement>
-        );
-      })}
+    <View layout={{ paddingHorizontal: 12, paddingVertical: 10, gap: 8 }}
+      style={{ background: scheme.surfaceContainer, cornerRadius: 16, cornerCurve: 'continuous' }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View layout={{ width: 32, height: 32, alignItems: 'center', justifyContent: 'center' }}
+          style={{ background: scheme.primaryContainer, cornerRadius: 10, cornerCurve: 'continuous' }}>
+          <Icon name={icon} size={17} color={scheme.onPrimaryContainer} />
+        </View>
+        <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text fontSize={13.5} fontWeight="bold" color={scheme.onSurface}>{title}</Text>
+          {detail && <Text fontSize={12} color={scheme.onSurfaceVariant}>{detail}</Text>}
+        </View>
+        <Text fontSize={13} fontWeight="bold" color={scheme.primary}>{s.home.downloadProgress(percent)}</Text>
+      </View>
+      <View ref={track} layout={{ height: 6, overflow: 'hidden' }}
+        style={{ background: scheme.surfaceContainerHighest, cornerRadius: shape.full }}>
+        <View ref={fill} layout={{ height: 6, width: `${ratio * 100}%` }}
+          style={{ background: scheme.primary, cornerRadius: shape.full }} />
+      </View>
     </View>
   );
 }
@@ -179,8 +191,8 @@ export function HomeTrackedTrip({ trip, progress, onOpen, onProtection }: {
   );
 }
 
-export function HomePlanner({ origin, originRequestStop, customOrigin, needsOrigin, updating, onSearch, onOrigin, onReset, sharedHeaderId }: {
-  origin: string; originRequestStop?: boolean; customOrigin: boolean; needsOrigin: boolean; updating?: string;
+export function HomePlanner({ origin, originRequestStop, customOrigin, needsOrigin, onSearch, onOrigin, onReset, sharedHeaderId }: {
+  origin: string; originRequestStop?: boolean; customOrigin: boolean; needsOrigin: boolean;
   onSearch: () => void; onOrigin: () => void; onReset: () => void;
   sharedHeaderId: string;
 }) {
@@ -233,13 +245,6 @@ export function HomePlanner({ origin, originRequestStop, customOrigin, needsOrig
           </Pressable>
         </View>
       </SharedElement>
-      {updating && (
-        <>
-          <Text fontSize={12} numberOfLines={2} layout={{ paddingHorizontal: 14, paddingBottom: 8 }}
-            color={scheme.onSurfaceVariant}>{updating}</Text>
-          <KineticRail active height={2.5} />
-        </>
-      )}
     </View>
   );
 }
