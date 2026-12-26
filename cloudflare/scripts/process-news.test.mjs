@@ -4,15 +4,26 @@ import { findUnknownNames, sanitizeAnalysisText } from './news-validate.mjs';
 import {
   buildGtfsPromptContext,
   decodeLatin2,
+  detectGzmRestoredNote,
   enrichAlertWithGtfs,
+  expandAndNormalizeAnalysis,
+  extractCandidateLinesFromText,
+  extractGzmLineLinks,
+  extractZtpKrakowMeta,
   isComplexDisruptionText,
+  isWroclawRelevantTransit,
   lodzReadableTitle,
   parseBialystokList,
+  parseGzmList,
+  parseGzmStopTable,
   parseKielceList,
   parseLublinList,
+  parseMpkWroclawList,
+  parsePoznanList,
   parseRadomList,
   parseSzczecinList,
   resolveLlmPlan,
+  splitStopPlatformCode,
   warsawAlertsToDisruptions,
 } from './process-news.mjs';
 
@@ -380,10 +391,18 @@ test('sanitizeAnalysisText usuwa em dash i urzędowe przeprosiny', () => {
   assert.equal(clean.headline, 'Krakowska: objazd linii 3');
 });
 
-test('isComplexDisruptionText wykrywa wieloetapowe i wieloliniowe komunikaty', () => {
+test('isComplexDisruptionText nie eskaluje zwykłych zmian rozkładu z wieloma liniami', () => {
   assert.equal(isComplexDisruptionText('Krótka awaria', 'Linia 5 stoi.', 1), false);
+  assert.equal(isComplexDisruptionText('Wielkie zmiany rozkładu', 'Dużo linii bez objazdów.', 12), false);
   assert.equal(isComplexDisruptionText('Remont węzła', 'Etap I od soboty, Etap II od wtorku.', 2), true);
-  assert.equal(isComplexDisruptionText('Wielkie zmiany', 'Dużo linii.', 6), true);
+  assert.equal(
+    isComplexDisruptionText(
+      'Duży objazd',
+      'Linia 1 objazd przez A -> B. Linia 2 trasa zmieniona przez C -> D. Linia 3 objazd przez E -> F.',
+      3,
+    ),
+    true,
+  );
 });
 
 test('warsawAlertsToDisruptions mapuje GTFS-RT na alerty bez LLM', () => {
@@ -482,4 +501,282 @@ test('sanitizeAnalysisText czyści map_label i skraca do 3 słów', () => {
 
   const empty = sanitizeAnalysisText({ is_transit_alert: false, map_label: null });
   assert.equal(empty.map_label, null);
+});
+
+test('parseGzmList parsuje daty od/do i odrzuca wygasłe ponad 12h temu', () => {
+  const html = `
+    <div class="panel panel-default">
+      <div class="panel-heading clearfix">
+        <h2><a href="/v2/news/i/1001/">Wygasły remont</a></h2>
+        <h2>Data obowiązywania od: 01.12.2026 do: 10.12.2026</h2>
+      </div>
+      <div class="panel-body"><p class="lead list_lead">Stary komunikat.</p></div>
+    </div>
+    <div class="panel panel-default">
+      <div class="panel-heading clearfix">
+        <h2><a href="/v2/news/i/1002/">Sylwester w Katowicach</a></h2>
+        <h2>Data obowiązywania od: 31.12.2026 do: 01.01.2027</h2>
+      </div>
+      <div class="panel-body"><p class="lead list_lead">Zmiany dla linii 6 i 7.</p></div>
+    </div>`;
+  const nowMs = Date.parse('2026-12-26T15:00:00Z');
+  const items = parseGzmList(html, 10, nowMs);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, 'Sylwester w Katowicach');
+  assert.match(items[0].validFromHint, /^2026-12-31/);
+  assert.match(items[0].validToHint, /^2027-01-01/);
+});
+
+test('parseGzmStopTable parsuje tabelę 3229 bez LLM wraz z numerami słupków i linkami linii', () => {
+  const html = `
+    <table><tbody>
+      <tr>
+        <td>Bobrowniki</td>
+        <td><strong>Podtąpkowice Droga do Sączowa 01 i 02</strong></td>
+        <td>od 03.07.2026 godz. 9:00 do odwołania</td>
+        <td>Czasowe zawieszenie obsługi przystanku</td>
+        <td><a href="/v2/rozklady/3-17/">17</a>, <a href="/v2/rozklady/0-t6/">6</a></td>
+      </tr>
+      <tr>
+        <td>Katowice</td>
+        <td><strong>Katowice Pl. Wolności 01t</strong></td>
+        <td>od 01.12.2026 do 05.12.2026</td>
+        <td>Zmiana lokalizacji przystanku</td>
+        <td><a href="/v2/rozklady/0-t7/">7</a></td>
+      </tr>
+    </tbody></table>`;
+  const nowMs = Date.parse('2026-12-26T15:00:00Z');
+  const alerts = parseGzmStopTable(html, { title: 'Zmiany przystankowe' }, '2026-12-26T15:00:00Z', nowMs);
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0].id, /^gzm-stop-/);
+  assert.equal(alerts[0].scope, 'stop');
+  assert.equal(alerts[0].severity, 'minor');
+  assert.equal(alerts[0].already_in_gtfs, false);
+  assert.deepEqual(alerts[0].all_lines, ['17', '6']);
+  assert.equal(alerts[0].stops.length, 2);
+  assert.equal(alerts[0].stops[0].name, 'Podtąpkowice Droga do Sączowa');
+  assert.equal(alerts[0].stops[0].platform_code, '01');
+  assert.equal(alerts[0].stops[1].platform_code, '02');
+  assert.equal(alerts[0].stops[0].action, 'omitted');
+  assert.match(alerts[0].valid_from, /^2026-07-03T09:00/);
+});
+
+test('extractGzmLineLinks i detectGzmRestoredNote działają deterministycznie', () => {
+  const html = '<a href="/v2/rozklady/0-t13/">13</a> <a href="/v2/rozklady/3-85/">85</a> <a href="/v2/news/i/1/">x</a>';
+  assert.deepEqual(extractGzmLineLinks(html), ['13', '85']);
+  const nowMs = Date.parse('2026-12-26T15:00:00Z');
+  const expired = detectGzmRestoredNote('Od 20 grudnia 2026 r. przywrócone zostaną stałe trasy linii 10 i 20.', nowMs);
+  assert.equal(expired.hasRestoredNote, true);
+  assert.equal(expired.expired, true);
+  const expiredNoOd = detectGzmRestoredNote('Dotyczy linii 242. 18 grudnia 2026 r. przywrócone zostaną stałe trasy linii 242.', nowMs);
+  assert.equal(expiredNoOd.hasRestoredNote, true);
+  assert.equal(expiredNoOd.expired, true);
+});
+
+test('isWroclawRelevantTransit odrzuca PR, galerie, IMGW, DK i stare zakończone awarie', () => {
+  const nowMs = Date.parse('2026-12-26T15:00:00Z');
+  assert.equal(
+    isWroclawRelevantTransit('Elf przejechał już milion kilometrów. Nowe pociągi wodorowe', 'Koleje Dolnośląskie.', null, nowMs),
+    false,
+  );
+  assert.equal(
+    isWroclawRelevantTransit('Światełkowy Tramwaj | ZDJĘCIA', 'Relacja z przejazdu.', null, nowMs),
+    false,
+  );
+  assert.equal(
+    isWroclawRelevantTransit('IMGW ostrzega przed gęstą mgłą', 'Ostrzeżenie dla kierowców.', null, nowMs),
+    false,
+  );
+  assert.equal(
+    isWroclawRelevantTransit('Wypadek na trasie do Czech', 'Ruch wahadłowy na DK33.', null, nowMs),
+    false,
+  );
+  assert.equal(
+    isWroclawRelevantTransit(
+      'Awaria zwrotnicy usunięta: tramwaje 17 i 19 wracają na stałe trasy',
+      'Ruch tramwajów wrócił do normy.',
+      '2026-12-24T10:00:00Z',
+      nowMs,
+    ),
+    false,
+  );
+  assert.equal(
+    isWroclawRelevantTransit(
+      'W Sylwestra zamkną ul. Kazimierza Wielkiego. Objazdy tramwajów',
+      'Tramwaje linii 3 i 7 pojadą objazdem.',
+      '2026-12-26T12:00:00Z',
+      nowMs,
+    ),
+    true,
+  );
+});
+
+test('parseMpkWroclawList wyciąga linie, okres i filtruje wygasłe po dacie z URL', () => {
+  const html = `
+    <div class="message__card">
+      <div class="message__numbers"><span class="message__number">3</span><span class="message__number">7</span></div>
+      <span class="date__value">31.12.2026 - 02.01.2027</span>
+      <a href="https://mpk.wroc.pl/komunikat/1190/2027-01-02-sylwester">Sylwestrowa Noc</a>
+    </div>
+    <div class="message__card">
+      <div class="message__numbers"><span class="message__number">11</span></div>
+      <span class="date__value">01.12.2026 - 10.12.2026</span>
+      <a href="https://mpk.wroc.pl/komunikat/1100/2026-12-10-stary">Stary komunikat</a>
+    </div>`;
+  const nowMs = Date.parse('2026-12-26T15:00:00Z');
+  const items = parseMpkWroclawList(html, 10, nowMs);
+  assert.equal(items.length, 1);
+  assert.deepEqual(items[0].sourceLines, ['3', '7']);
+  assert.match(items[0].validFromHint, /^2026-12-31/);
+  assert.match(items[0].validToHint, /^2027-01-02/);
+});
+
+test('extractZtpKrakowMeta wyciąga date-message, lines i czystą treść', () => {
+  const html = `
+    <div class="post-content messages">
+      <div class="card-header-message d-flex">
+        <div class="date-message">od 23.12.2026 do 06.01.2027</div>
+        <div class="lines">102, 513</div>
+      </div>
+      <div class="mt-3"><p>Linia 102 jedzie przez przystanek Rusznikarska 01.</p></div>
+      <div class="addtoany_share">Share buttons</div>
+    </div>`;
+  const meta = extractZtpKrakowMeta(html);
+  assert.match(meta.validFromHint, /^2026-12-23/);
+  assert.match(meta.validToHint, /^2027-01-06/);
+  assert.deepEqual(meta.sourceLines, ['102', '513']);
+  assert.match(meta.bodyText, /Rusznikarska 01/);
+  assert.ok(!meta.bodyText.includes('Share buttons'));
+});
+
+test('parsePoznanList parsuje box-news i pomija archiwum', () => {
+  const html = `
+    <div class="box-news">
+      <a href="https://www.ztm.poznan.pl/aktualnosci/komunikaty/linia-152-zmiany/">
+        <h2 class="box-news__title">Linia nr 152 zmiany</h2>
+      </a>
+      <div class="box-news__period">Od 28.12.2026</div>
+    </div>
+    <div class="box-news">
+      <a href="https://www.ztm.poznan.pl/komunikaty/komunikaty-archiwum/">
+        <h2 class="box-news__title">Archiwum</h2>
+      </a>
+    </div>`;
+  const items = parsePoznanList(html, 10, Date.parse('2026-12-26T15:00:00Z'));
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, 'Linia nr 152 zmiany');
+  assert.match(items[0].validFromHint, /^2026-12-28/);
+});
+
+test('warsawAlertsToDisruptions parsuje przystanki, platform_code, line_changes, daty i scope', () => {
+  const payload = {
+    time: '2026-12-26T16:00:00+01:00',
+    alerts: [
+      {
+        id: 'A/CHANGE/1',
+        routes: ['129', '178', 'N35'],
+        title: 'Przywrócenie ruchu na ul. Ryżowej',
+        body: [
+          'Od środy 23.12.2026 r. zostają wprowadzone zmiany:',
+          '- Zostaje wznowione funkcjonowanie przystanku DZIECI WARSZAWY 01.',
+          '- Zostaje zawieszone funkcjonowanie przystanku PRYSTORA 04.',
+          '### Zmiany trasowe',
+          '#### 178',
+          'w kierunku Konwiktorska:',
+          'PKP URSUS – … – Ryżowa – Dzieci Warszawy – KONWIKTORSKA.',
+        ].join('\n'),
+      },
+      {
+        id: 'A/CHANGE/2',
+        routes: Array.from({ length: 25 }, (_, i) => String(i + 1)),
+        title: 'Zmiany w funkcjonowaniu WTP w okresie świąteczno-noworocznym',
+        body: 'Bardzo długa lista 301 linii i dni świątecznych.',
+      },
+    ],
+  };
+
+  const alerts = warsawAlertsToDisruptions(payload);
+  assert.equal(alerts[0].is_resolved, false);
+  assert.match(alerts[0].valid_from, /^2026-12-23/);
+  assert.equal(alerts[0].scope, 'corridor');
+  assert.equal(alerts[0].corridor.label, 'ul. Ryżowej');
+  assert.equal(alerts[0].already_in_gtfs, true);
+  assert.equal(alerts[0].stops.length, 2);
+  assert.equal(alerts[0].stops[0].name, 'Dzieci Warszawy');
+  assert.equal(alerts[0].stops[0].platform_code, '01');
+  assert.equal(alerts[0].stops[0].action, 'restored');
+  assert.equal(alerts[0].stops[1].name, 'Prystora');
+  assert.equal(alerts[0].stops[1].platform_code, '04');
+  assert.equal(alerts[0].stops[1].action, 'omitted');
+  assert.equal(alerts[0].line_changes.length, 1);
+  assert.equal(alerts[0].line_changes[0].line, '178');
+  assert.equal(alerts[0].line_changes[0].direction, 'Konwiktorska');
+  assert.ok(alerts[0].line_changes[0].via.includes('Ryżowa'));
+
+  assert.equal(alerts[1].scope, 'citywide');
+  assert.match(alerts[1].glance.problem, /25 linii/);
+});
+
+test('expandAndNormalizeAnalysis rozwija grupowane lines[] i rozdziela platform_code', () => {
+  const expanded = expandAndNormalizeAnalysis(
+    {
+      is_transit_alert: true,
+      headline: 'Zmiana tras',
+      disruption_type: 'planned_works',
+      line_changes: [{ lines: ['1', '2', '4'], change: 'detour', details: 'Objazd.' }],
+      stops: [{ name: 'Pogoń Rybna 01', action: 'omitted' }],
+    },
+    {
+      title: 'Remont',
+      sourceLines: ['10'],
+      validFromHint: '2026-12-28T00:00:00.000Z',
+      validToHint: '2027-01-05T23:59:00.000Z',
+    },
+  );
+
+  assert.equal(expanded.line_changes.length, 3);
+  assert.deepEqual(expanded.line_changes.map((lc) => lc.line), ['1', '2', '4']);
+  assert.deepEqual(expanded.line_changes[0].omitted_stops, []);
+  assert.deepEqual(expanded.all_lines, ['1', '2', '4', '10']);
+  assert.equal(expanded.stops[0].name, 'Pogoń Rybna');
+  assert.equal(expanded.stops[0].platform_code, '01');
+  assert.equal(expanded.valid_from, '2026-12-28T00:00:00.000Z');
+  assert.equal(expanded.valid_to, '2027-01-05T23:59:00.000Z');
+  assert.equal(expanded.scope, 'line');
+  assert.equal(expanded.already_in_gtfs, true);
+});
+
+test('extractCandidateLinesFromText ignoruje gołe daty i drogi DK', () => {
+  const gtfsIndex = {
+    byLine: new Map([
+      ['3', {}],
+      ['26', {}],
+      ['33', {}],
+      ['102', {}],
+    ]),
+  };
+  const text = 'Dnia 26 grudnia 2026 r. na drodze DK33 utrudnienia. Zmiana dla linii 3 i 102.';
+  assert.deepEqual(extractCandidateLinesFromText(text, gtfsIndex).sort(), ['102', '3']);
+});
+
+test('findUnknownNames respektuje allCityStops i słowa pospolite', () => {
+  const analysis = {
+    is_transit_alert: true,
+    headline: 'Sylwester: zmiany MPK przy przystanku Krzyki',
+    glance: { problem: 'W grudniu obowiązują zmiany w ZTM i PKP.', solution: null },
+    stops: [{ name: 'Małcużyńskiego' }],
+  };
+  const cityStops = new Set(['malcuzynskiego', 'krzyki']);
+  assert.deepEqual(findUnknownNames(analysis, 'Brak nazw.', null, cityStops), []);
+});
+
+test('splitStopPlatformCode nie rozbija roku 1920', () => {
+  assert.deepEqual(splitStopPlatformCode('Bitwy Warszawskiej 1920 r. 01'), {
+    name: 'Bitwy Warszawskiej 1920 r.',
+    platform_code: '01',
+  });
+  assert.deepEqual(splitStopPlatformCode('Bitwy Warszawskiej 1920'), {
+    name: 'Bitwy Warszawskiej 1920',
+    platform_code: null,
+  });
 });

@@ -131,13 +131,23 @@ interface TemporaryLine {
   details: string;
 }
 
+export type DisruptionScope = 'stop' | 'corridor' | 'line' | 'citywide';
+
 interface DisruptionStop {
   name: string;
+  platform_code?: string | null;
   action: string;
   lines: string[];
   /** Gdy action=replaced_by: przystanek obsługiwany zamiast tego. */
   replaced_by?: string | null;
   details: string;
+}
+
+export interface DisruptionFreeTransit {
+  active: boolean;
+  summary: string;
+  valid_from?: string | null;
+  valid_to?: string | null;
 }
 
 interface DisruptionCorridor {
@@ -173,6 +183,9 @@ export interface DisruptionAlert {
   link: string;
   published_at: string | null;
   is_transit_alert: boolean;
+  scope?: DisruptionScope;
+  already_in_gtfs?: boolean;
+  free_transit?: DisruptionFreeTransit | null;
   headline: string;
   disruption_type: 'accident' | 'infrastructure_failure' | 'planned_works' | 'event' | 'weather' | 'fare' | 'other';
   is_emergency: boolean;
@@ -233,11 +246,11 @@ const GZM_NEWS_URL = 'https://rj.transportgzm.pl/v2/news/';
  */
 export const WTP_FEED_URL = 'https://www.wtp.waw.pl/feed/';
 /**
- * Komunikaty ZTM Poznań: zwykły kanał RSS 2.0 WordPressa (tytuł + link +
- * pubDate + opis). Numery linii siedzą w tytułach („objazdy dla 138”,
- * „na trasę linii 0”), więc wyciągamy je regexem jak w WTP.
+ * Komunikaty ZTM Poznań: lista komunikatów pasażerskich HTML
+ * (/komunikaty/feed/ to pusty RSS komentarzy WordPressa, a /feed/ zwraca
+ * głównie aktualności z kategorii /pozostale/).
  */
-export const ZTM_POZNAN_FEED_URL = 'https://www.ztm.poznan.pl/feed/';
+export const ZTM_POZNAN_FEED_URL = 'https://www.ztm.poznan.pl/komunikaty/';
 /**
  * Komunikaty ZTM Gdańsk: JSON, nie RSS. znt.json niesie zmiany tras
  * ({ results: [{ lineNumbers: ["117","143","N4"], title, summary, content,
@@ -2215,7 +2228,97 @@ function extractRzeszowArticle(html: string): ArticleBlock[] {
 }
 
 const ARTICLE_JUNK_RE =
-  /^(galeria zdjęć|zobacz galerię|zobacz galerię zdjęć tego artykułu|rozwiń|czytaj także|polecane|udostępnij)$/i;
+  /^(galeria zdjęć|zobacz galerię|zobacz galerię zdjęć tego artykułu|rozwiń|czytaj także|polecane|udostępnij|udostępnij artykuł)$/i;
+
+function extractDivInner(html: string, start: number): string {
+  const openEnd = html.indexOf('>', start);
+  if (openEnd < 0) return '';
+  let i = openEnd + 1;
+  let depth = 1;
+  const lower = html.toLowerCase();
+  while (i < html.length && depth > 0) {
+    const nextOpen = lower.indexOf('<div', i);
+    const nextClose = lower.indexOf('</div>', i);
+    if (nextClose < 0) return html.slice(openEnd + 1);
+    if (nextOpen >= 0 && nextOpen < nextClose) {
+      const after = lower.charCodeAt(nextOpen + 4);
+      if (after === 62 || after <= 32 || after === 47) {
+        depth += 1;
+      }
+      i = nextOpen + 4;
+    } else {
+      depth -= 1;
+      if (depth === 0) return html.slice(openEnd + 1, nextClose);
+      i = nextClose + 6;
+    }
+  }
+  return html.slice(openEnd + 1);
+}
+
+function extractGzmFragment(html: string): string {
+  const mcontent = html.split(/id="mcontent"[^>]*>/i)[1];
+  const scope = mcontent ?? html;
+  const panelMatch = scope.match(/<div\b[^>]*class="[^"]*\bpanel-body\b[^"]*"[^>]*>/i);
+  let frag =
+    panelMatch && panelMatch.index != null
+      ? extractDivInner(scope, panelMatch.index)
+      : (mcontent ?? '');
+  frag = frag.split(/<div\b[^>]*class="[^"]*\bmodal\b|<footer\b|Zmiana ustawień prywatności/i)[0] ?? frag;
+  return frag;
+}
+
+function extractMpkWrocFragment(html: string): string {
+  const mainMatch = html.match(/<div\b[^>]*class="[^"]*\bmain__inner\b[^"]*"[^>]*>/i);
+  let frag =
+    mainMatch && mainMatch.index != null
+      ? extractDivInner(html, mainMatch.index)
+      : (html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] ?? '');
+  frag = removeTaggedBlocks(
+    frag,
+    /<div\b[^>]*(?:class|id)="[^"]*(?:cookie|consent|rodo|cmp|privacy)[^"]*"[^>]*>/gi,
+  );
+  frag = frag.split(/<footer\b/i)[0] ?? frag;
+  const contactIdx = frag.search(/(?:<h[1-6][^>]*>\s*Kontakt\b|\bKontakt\s*<\/(?:h[1-6]|strong|b|p)>)/i);
+  if (contactIdx >= 0) {
+    frag = frag.slice(0, contactIdx);
+  }
+  // Gdy strona ma wstęp przed treścią komunikatu, zacznij od "linie:" / "obowiązuje:".
+  const markerIdx = frag.search(/\b(?:linie|obowi[ąa]zuje)\s*:/i);
+  if (markerIdx > 0) {
+    const prefix = frag.slice(0, markerIdx);
+    const blockStart = Math.max(
+      prefix.lastIndexOf('<p'),
+      prefix.lastIndexOf('<div'),
+      prefix.lastIndexOf('<li'),
+      prefix.lastIndexOf('<h'),
+    );
+    frag = blockStart >= 0 ? frag.slice(blockStart) : frag.slice(markerIdx);
+  }
+  return frag;
+}
+
+function extractWroclawFragment(html: string): string {
+  let frag =
+    html.match(/id="article-content"[\s\S]*?>([\s\S]*?)<div class="box-container c-tags/i)?.[1] ??
+    '';
+  if (!frag) {
+    const acMatch = html.match(/<div\b[^>]*id="article-content"[^>]*>/i);
+    if (acMatch && acMatch.index != null) {
+      frag = extractDivInner(html, acMatch.index);
+    }
+  }
+  frag = removeTaggedBlocks(frag, /<div\b[^>]*class="[^"]*\b(?:share|social-share|c-share)\b[^"]*"[^>]*>/gi);
+  frag = frag
+    .replace(/<a\b[^>]*>[^<]*Udost[ęe]pnij\s+artyku[łl][^<]*<\/a>/gi, ' ')
+    .replace(/<p\b[^>]*>\s*Udost[ęe]pnij\s+artyku[łl]\s*<\/p>/gi, ' ');
+  const cutIdx = frag.search(/(?:Zobacz\s+tak[żz]e|B[ąa]d[źz]\s+na\s+bie[żz][ąa]co)/i);
+  if (cutIdx >= 0) {
+    const before = frag.slice(0, cutIdx);
+    const openTagIdx = before.search(/<(?:h[1-6]|div|p|section|strong|b|span)\b[^>]*>\s*$/i);
+    frag = openTagIdx >= 0 ? before.slice(0, openTagIdx) : before;
+  }
+  return frag;
+}
 
 function removeTaggedBlocks(html: string, openRe: RegExp): string {
   let out = html;
@@ -2354,7 +2457,7 @@ export function extractArticleBlocks(html: string, url: string): ArticleBlock[] 
     return out;
   }
   let fragment = mpk
-    ? (html.match(/class="main__inner"[^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? '')
+    ? extractMpkWrocFragment(html)
     : mpkLodz
       ? (html.match(/<div id="dWrkspc">([\s\S]*?)<\/td>/i)?.[1] ?? '')
       : ztp
@@ -2363,7 +2466,7 @@ export function extractArticleBlocks(html: string, url: string): ArticleBlock[] 
         html.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] ??
         '')
       : gzm
-        ? (html.split(/id="mcontent"/i)[1]?.split(/<div class="modal"|<footer/i)[0] ?? '')
+        ? extractGzmFragment(html)
         : wtp || zdzitOlsztyn || mzkOpole
           ? (html.match(/<article\b[^>]*>([\s\S]*?)<\/article>/i)?.[1] ??
             html.match(/class="entry-content"[^>]*>([\s\S]*?)<\/div>/i)?.[1] ??
@@ -2371,8 +2474,7 @@ export function extractArticleBlocks(html: string, url: string): ArticleBlock[] 
             '')
           : ztmPoznan
             ? (html.split(/class="row content mt-4"/i)[1]?.split(/<\/section>/i)[0] ?? '')
-            : (html.match(/id="article-content"[\s\S]*?>([\s\S]*?)<div class="box-container c-tags/i)?.[1] ??
-            '');
+            : extractWroclawFragment(html);
   if (gzm) {
     // Tytuł niesie nagłówek ekranu (params.title), więc w treści go pomijamy.
     fragment = fragment.replace(/<h2\b[^>]*>[\s\S]*?<\/h2>/i, ' ');
@@ -3059,13 +3161,53 @@ async function fetchRzeszowNews(signal?: AbortSignal): Promise<MpkNewsItem[]> {
   }
 }
 
-/** Komunikaty ZTM Poznań: jedno źródło (RSS), brak fallbacku. */
+/**
+ * Parser listy komunikatów pasażerskich ZTM Poznań (https://www.ztm.poznan.pl/komunikaty/).
+ */
+function parsePoznanKomunikatyHtml(html: string): MpkNewsItem[] {
+  const items: MpkNewsItem[] = [];
+  const seen = new Set<string>();
+  const cards = html.split(/<div class="box-news">/i).slice(1);
+  for (const card of cards) {
+    const linkM = card.match(
+      /<a href="(https:\/\/www\.ztm\.poznan\.pl\/aktualnosci\/komunikaty\/[^"]+)"[^>]*>[\s\S]*?<h2[^>]*class="box-news__title"[^>]*>([\s\S]*?)<\/h2>/i,
+    );
+    if (!linkM) continue;
+    const link = linkM[1].trim();
+    if (seen.has(link) || /archiwum/i.test(link)) continue;
+    seen.add(link);
+    const rawTitle = decodeEntities(htmlToText(linkM[2])).replace(/\s+/g, ' ').trim();
+    const title = cleanNewsTitle(rawTitle);
+    if (!title) continue;
+    const periodRaw = htmlToText((card.match(/<div class="box-news__period">([\s\S]*?)<\/div>/i) ?? [])[1] ?? '').trim();
+    const dateM = periodRaw.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/);
+    const ts = dateM
+      ? Date.parse(`${dateM[3]}-${dateM[2].padStart(2, '0')}-${dateM[1].padStart(2, '0')}T00:00:00`)
+      : NaN;
+    const pubDate = Number.isFinite(ts) ? ts : null;
+    items.push({
+      id: link,
+      title,
+      link,
+      description: periodRaw,
+      imageUrl: null,
+      urgent: isUrgentNews(title, periodRaw),
+      pubDate,
+      dateLabel: periodRaw || formatNewsDate(pubDate),
+      source: 'mpk',
+      lines: extractPoznanLines(title, periodRaw),
+    });
+  }
+  return items;
+}
+
+/** Komunikaty ZTM Poznań: strona listy komunikatów pasażerskich (HTML). */
 async function fetchPoznanNews(signal?: AbortSignal): Promise<MpkNewsItem[]> {
   const scope = withTimeout(NEWS_TIMEOUT_MS, signal);
   try {
-    const xml = await fetchText(ZTM_POZNAN_FEED_URL, scope.signal, 'application/rss+xml, application/xml, text/xml, */*');
-    const items = parsePoznanRss(xml);
-    if (items.length === 0) console.warn('[News] Poznań: pusty feed (zmiana formatu?)');
+    const body = await fetchText(ZTM_POZNAN_FEED_URL, scope.signal, 'text/html, application/xhtml+xml, */*');
+    const items = /<rss\b|<item\b/i.test(body) ? parsePoznanRss(body) : parsePoznanKomunikatyHtml(body);
+    if (items.length === 0) console.warn('[News] Poznań: pusta lista komunikatów (zmiana formatu?)');
     return sortNews(items);
   } finally {
     scope.dispose();

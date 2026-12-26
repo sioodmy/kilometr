@@ -41,7 +41,7 @@ describe('Rejestr miasta');
   expect('nazwa', pozn.name, 'Poznań');
   expect('slug live to poznan', pozn.zbiorkomSlug, 'poznan');
   expect('bbox live', pozn.zbiorkomBbox, '16.6,52.15,17.3,52.65');
-  expect('feed komunikatów', ZTM_POZNAN_FEED_URL, 'https://www.ztm.poznan.pl/feed/');
+  expect('feed komunikatów', ZTM_POZNAN_FEED_URL, 'https://www.ztm.poznan.pl/komunikaty/');
   expect('kolej regionalna (KW)', pozn.features.regionalRail, true);
   expect('bez bezpośredniego bus_position', pozn.features.directBusPosition, false);
 }

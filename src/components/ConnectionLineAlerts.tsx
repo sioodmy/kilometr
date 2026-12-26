@@ -1,7 +1,7 @@
 import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InteractionManager, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { BusFront, ChevronRight, CircleCheck, Clock3, RouteOff, TriangleAlert } from './icons';
+import { BusFront, ChevronRight, CircleCheck, Clock3, MapPin, RouteOff, Ticket, TriangleAlert } from './icons';
 import { SkeletonBone, SkeletonPulse } from './SkeletonPulse';
 import { elev, scheme, shape, type } from '../theme/tokens';
 import { useStrings } from '../i18n';
@@ -19,6 +19,13 @@ import {
   type MpkNewsItem,
 } from '../services/mpkNews';
 import { groundDisruption, type GroundedDisruption } from '../services/disruptionGrounding';
+import {
+  inferDisruptionScope,
+  matchDisruptionsToConnection,
+  type MatchedConnectionDisruption,
+} from '../services/disruptionMatching';
+import { boardingDepartureMs } from '../services/routing/connectionTimes';
+import { gtfsStore } from '../services/routing/store';
 import { waitForUiScrollIdle, yieldToUiFrame } from '../services/routing/yieldFrame';
 import { linesFromConnections, newsTouchesLines } from '../services/recentRouteLines';
 import {
@@ -187,11 +194,24 @@ function getDisruptionLines(item: MpkNewsItem): string[] {
   return result;
 }
 
+function stopActionLabel(action: string, news: ReturnType<typeof useStrings>['news']): string {
+  switch (action) {
+    case 'omitted': return news.stopActionOmitted;
+    case 'relocated': return news.stopActionRelocated;
+    case 'temporary': return news.stopActionTemporary;
+    case 'board_opposite': return news.stopActionOpposite;
+    case 'restored': return news.detail.stopRestored;
+    case 'transfer': return news.detail.transferAtLabel;
+    default: return news.stopActionOmitted;
+  }
+}
+
 /**
  * Sprawdza, czy utrudnienie dotyczy linii z bieżącego połączenia.
  */
 export function alertTouchesRoute(item: MpkNewsItem, lineSet: Set<string>): boolean {
   if (lineSet.size === 0) return false;
+  if (inferDisruptionScope(item.disruption, item.lines.length) === 'citywide') return false;
   const alertLines = getDisruptionLines(item);
   if (alertLines.length > 0) {
     return alertLines.some((l) => lineSet.has(l));
@@ -217,11 +237,13 @@ const AlertSubCard = memo(function AlertSubCard({
   item,
   lineSet,
   grounded,
+  match,
   onPress,
 }: {
   item: MpkNewsItem;
   lineSet: Set<string>;
   grounded?: GroundedDisruption;
+  match?: MatchedConnectionDisruption;
   onPress: () => void;
 }) {
   const s = useStrings();
@@ -231,6 +253,9 @@ const AlertSubCard = memo(function AlertSubCard({
   const problem = item.disruption?.glance?.problem;
   const solution = item.disruption?.glance?.solution;
   const timeframe = cleanHeaderTimeframe(item.disruption?.glance?.timeframe || item.dateLabel);
+  const freeTransit = item.disruption?.free_transit?.active ? item.disruption.free_transit : null;
+  const directStopAction = match?.directStopAction;
+  const isCorridorMatch = match?.level === 'corridor' && !directStopAction;
 
   const displayLines = useMemo(() => {
     const all = getDisruptionLines(item);
@@ -258,6 +283,7 @@ const AlertSubCard = memo(function AlertSubCard({
   }, [item.disruption]);
 
   const replacementLine = useMemo(() => {
+    if (match?.replacementLine) return match.replacementLine;
     if (changes.length === 0) return null;
     for (const imp of changes) {
       if ((!imp.line || lineSet.has(imp.line)) && imp.replacement_line) {
@@ -268,7 +294,7 @@ const AlertSubCard = memo(function AlertSubCard({
       if (imp.replacement_line) return imp.replacement_line;
     }
     return null;
-  }, [changes, lineSet]);
+  }, [changes, lineSet, match?.replacementLine]);
 
   const omittedStops = useMemo(() => {
     if (changes.length === 0) return [];
@@ -388,6 +414,61 @@ const AlertSubCard = memo(function AlertSubCard({
       <Text style={styles.headlineText} numberOfLines={2}>
         {headline}
       </Text>
+
+      {directStopAction ? (
+        <View style={styles.directStopBox}>
+          <View style={styles.directStopHeader}>
+            <MapPin size={14} color={isUrgent ? scheme.onWarningContainer : scheme.onSecondaryContainer} />
+            <Text
+              style={[
+                styles.directStopTitle,
+                { color: isUrgent ? scheme.onWarningContainer : scheme.onSecondaryContainer },
+              ]}
+              numberOfLines={2}
+            >
+              {[
+                s.news.directStopImpact,
+                directStopAction.platformCode
+                  ? s.news.stopPlatformBadge(directStopAction.platformCode)
+                  : undefined,
+              ].filter(Boolean).join(' · ')}
+            </Text>
+          </View>
+          <Text style={styles.directStopBody}>
+            {[
+              directStopAction.stopName,
+              directStopAction.action === 'replaced_by' && directStopAction.replacedBy
+                ? s.news.stopActionReplacedBy(directStopAction.replacedBy)
+                : stopActionLabel(directStopAction.action, s.news),
+            ].join(' · ')}
+          </Text>
+          {directStopAction.details ? (
+            <Text style={styles.directStopDetails}>{directStopAction.details}</Text>
+          ) : null}
+          {directStopAction.replacedBy && directStopAction.action !== 'replaced_by' ? (
+            <Text style={styles.directStopReplaced}>
+              {s.news.stopActionReplacedBy(directStopAction.replacedBy)}
+            </Text>
+          ) : null}
+        </View>
+      ) : isCorridorMatch ? (
+        <View style={styles.corridorRow}>
+          <MapPin size={13} color={scheme.primary} />
+          <Text style={styles.corridorText}>{s.news.corridorImpact}</Text>
+        </View>
+      ) : null}
+
+      {freeTransit ? (
+        <View style={styles.freeTransitBox}>
+          <Ticket size={14} color={scheme.onPrimaryContainer} />
+          <View style={styles.freeTransitContent}>
+            <Text style={styles.freeTransitTitle}>{s.news.freeTransitTitle}</Text>
+            {freeTransit.summary ? (
+              <Text style={styles.freeTransitSummary}>{freeTransit.summary}</Text>
+            ) : null}
+          </View>
+        </View>
+      ) : null}
 
       {problem && (!headline || problem.trim() !== headline.trim()) ? (
         <Text style={styles.problemText}>{problem}</Text>
@@ -650,6 +731,7 @@ export const ConnectionLineAlerts = memo(function ConnectionLineAlerts({
     if (lineSet.size === 0 && routeStopNorms.length === 0) return [];
     return news.filter((item) => {
       if (!item.disruption) return false;
+      if (inferDisruptionScope(item.disruption, item.lines.length) === 'citywide') return false;
       if (lineSet.size > 0 && alertTouchesRoute(item, lineSet)) return true;
       return alertCouldTouchRouteStops(item, routeStopNorms);
     });
@@ -784,9 +866,50 @@ export const ConnectionLineAlerts = memo(function ConnectionLineAlerts({
     };
   }, [connection?.id, trainAlertKey, runAfterOpen]);
 
+  const queryTimeMs = useMemo(() => {
+    if (!connection) return undefined;
+    return boardingDepartureMs(connection);
+  }, [connection]);
+
+  const connectionMatches = useMemo(() => {
+    if (!connection) return [] as MatchedConnectionDisruption[];
+    return matchDisruptionsToConnection(
+      news,
+      connection,
+      queryTimeMs,
+      gtfsStore.cityId === cityId ? gtfsStore : null,
+    );
+  }, [cityId, connection, news, queryTimeMs]);
+
+  const matchById = useMemo(() => {
+    const map = new Map<string, MatchedConnectionDisruption>();
+    for (const m of connectionMatches) {
+      map.set(m.item.id, m);
+    }
+    return map;
+  }, [connectionMatches]);
+
   const matchedMpk = useMemo(() => {
     if (lineSet.size === 0 && routeStopIds.size === 0 && routeIdSet.size === 0) return [];
+    if (connection) {
+      const seen = new Set<string>();
+      const out: MpkNewsItem[] = [];
+      for (const m of connectionMatches) {
+        if (seen.has(m.item.id)) continue;
+        seen.add(m.item.id);
+        out.push(m.item);
+      }
+      for (const item of news) {
+        if (seen.has(item.id) || item.disruption) continue;
+        if (lineSet.size > 0 && alertTouchesRoute(item, lineSet)) {
+          seen.add(item.id);
+          out.push(item);
+        }
+      }
+      return out;
+    }
     return news.filter((item) => {
+      if (inferDisruptionScope(item.disruption, item.lines.length) === 'citywide') return false;
       if (lineSet.size > 0 && alertTouchesRoute(item, lineSet)) return true;
       const g = grounded.get(item.id);
       if (g) {
@@ -795,7 +918,7 @@ export const ConnectionLineAlerts = memo(function ConnectionLineAlerts({
       }
       return false;
     });
-  }, [news, lineSet, grounded, routeStopIds, routeIdSet]);
+  }, [connection, connectionMatches, news, lineSet, grounded, routeStopIds, routeIdSet]);
 
   const flatTrainAlerts = useMemo(() => {
     return trainAlerts.flatMap(({ leg, alerts }) => alerts.map((alert) => ({ leg, alert })));
@@ -905,6 +1028,7 @@ export const ConnectionLineAlerts = memo(function ConnectionLineAlerts({
             item={item}
             lineSet={lineSet}
             grounded={grounded.get(item.id)}
+            match={matchById.get(item.id)}
             onPress={() => openMpkItem(item)}
           />
         ))}
@@ -1136,6 +1260,72 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     fontWeight: '700',
     color: scheme.onSurface,
+  },
+  directStopBox: {
+    backgroundColor: scheme.surfaceContainerHigh,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: scheme.outlineVariant,
+    borderRadius: 14,
+    padding: 11,
+    gap: 3,
+  },
+  directStopHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  directStopTitle: {
+    ...type.labelSmall,
+    fontWeight: '700',
+    flex: 1,
+  },
+  directStopBody: {
+    ...type.labelMedium,
+    fontWeight: '700',
+    color: scheme.onSurface,
+  },
+  directStopDetails: {
+    ...type.bodySmall,
+    color: scheme.onSurfaceVariant,
+    lineHeight: 17,
+  },
+  directStopReplaced: {
+    ...type.labelSmall,
+    fontWeight: '700',
+    color: scheme.primary,
+  },
+  corridorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  corridorText: {
+    ...type.labelSmall,
+    fontWeight: '600',
+    color: scheme.primary,
+    flex: 1,
+  },
+  freeTransitBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: scheme.primaryContainer,
+    borderRadius: 14,
+    padding: 11,
+  },
+  freeTransitContent: {
+    flex: 1,
+    gap: 2,
+  },
+  freeTransitTitle: {
+    ...type.labelSmall,
+    fontWeight: '700',
+    color: scheme.onPrimaryContainer,
+  },
+  freeTransitSummary: {
+    ...type.bodySmall,
+    color: scheme.onPrimaryContainer,
+    lineHeight: 17,
   },
   problemText: {
     ...type.bodyMedium,

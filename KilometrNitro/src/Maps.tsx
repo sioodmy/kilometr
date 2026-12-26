@@ -13,6 +13,7 @@ import type { MapInMessage, MapOutMessage, MapRoute, MapStop } from '../../src/m
 import { useActiveCityId } from '../../src/services/cityStore';
 import { setPendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
 import { getCurrentLocationSnapshot, useCurrentLocation } from '../../src/services/currentLocation';
+import { matchDisruptionsToStop } from '../../src/services/disruptionMatching';
 import { routeFootLocal } from '../../src/services/footRouter';
 import { fetchBackendDelayHubs } from '../../src/services/kilometrApi';
 import { getLineColors } from '../../src/services/lineIdentity';
@@ -954,6 +955,13 @@ export function LiveMap() {
   const departures = useMemo(() => selectedStop && schedule ? getStopDepartureBoard(
     selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles, liveTracker.getTripDelays(), now, city,
   ) : [], [city, now, schedule, selectedStop, vehicles]);
+  const stopDisruptions = useMemo(() => selectedStop && news.length
+    ? matchDisruptionsToStop(news, {
+        stop_id: selectedStop.id,
+        stop_name: selectedStop.name,
+        stop_code: selectedStop.code,
+      })
+    : [], [news, selectedStop]);
   const boarded = useMemo(() => selected && schedule ? buildBoardedOriginFromVehicle(selected, gtfsStore) : null,
     [selected, schedule]);
   const matchedTrip = selected?.matchedTripId ? gtfsStore.trips.get(selected.matchedTripId) : undefined;
@@ -970,8 +978,9 @@ export function LiveMap() {
   const rowCount = selected ? upcoming.length : selectedStop ? departures.length : 0;
   const bodyHeight = rowCount ? liveBoardListHeight(rowCount, !!selected, boardExpanded, boardSize.windowHeight)
     : selected ? 36 : 44;
+  const noticeHeight = selectedStop ? Math.min(stopDisruptions.length, 2) * 58 : 0;
   const boardHeight = departureBoardOpen
-    ? 104 + bodyHeight + (selected ? 84 : 60) + Math.max(insets.bottom, 16) : 0;
+    ? 104 + bodyHeight + noticeHeight + (selected ? 84 : 60) + Math.max(insets.bottom, 16) : 0;
 
   function planToPlace(place: Suggestion) {
     nav.popTo('Planner', { selection: { field: 'to', place } });
@@ -1190,6 +1199,8 @@ export function LiveMap() {
         {selectedStop && (
           <LiveStopBoard key={selectedStop.id} stop={selectedStop} departures={departures} scheduleAvailable={!!schedule}
             now={now} onVehicle={selectVehicle} onClose={clearSelection} size={boardSize} cityId={city}
+            stopDisruptions={stopDisruptions}
+            onOpenDisruption={(item) => nav.push('Article', { item, fromMap: true })}
             onPlan={() => planToPlace({
               id: `stop-${selectedStop.id}`, title: selectedStop.name, address: '', kind: 'stop',
               lat: selectedStop.lat, lon: selectedStop.lon,
