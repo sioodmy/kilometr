@@ -14,7 +14,7 @@ function rawTrainParts(line?: string): { number?: string; name?: string } {
  * Odcienie dobrane z palety tranzytowej motywu, zharmonizowane z M3 Dark
  * i gwarantujące kontrast WCAG AA (>= 4.5:1) dla tekstu i ikony.
  */
-export const RAIL_AGENCY_COLORS: Record<string, string> = {
+const RAIL_AGENCY_COLORS: Record<string, string> = {
   KD: '#FFB957', // Koleje Dolnośląskie - dolnośląskie złoto / bursztyn (czarny tekst, kontrast 12.3:1)
   'KŚ': '#1976D2', // Koleje Śląskie - błękit śląski (biały tekst, kontrast 4.6:1)
   KS: '#1976D2',

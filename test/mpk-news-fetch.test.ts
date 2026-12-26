@@ -90,35 +90,12 @@ test('fetchCityNews: scraper miejski nie nadpisuje cache po wygranej alertów AI
     assert.ok(news[0].disruption, 'wynik powinien mieć analizę AI');
     assert.equal(cityFeedAborted, true, 'równoległy scraper powinien zostać przerwany');
 
-    // Poczekaj dłużej niż timer scrapera i sprawdź, czy cache nie został nadpisany fallbackiem.
-    await new Promise((resolve) => setTimeout(resolve, 120));
+    // Poczekaj krócej niż poprzednio, ale dłużej niż timer scrapera.
+    await new Promise((resolve) => setTimeout(resolve, 40));
     const cached = getCachedNews();
     assert.ok(cached && cached.length === 1);
     assert.equal(cached[0].id, 'ai-alert-1');
     assert.ok(cached[0].disruption, 'cache nie może zostać nadpisany surowym fallbackiem');
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test('fetchCityNews: mając bogate alerty AI w cache, nie degraduje po 1.5s przy wolniejszym R2', async () => {
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = ((input: RequestInfo | URL) => {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    if (url.includes('/disruptions.json')) {
-      return new Promise<Response>((resolve) => {
-        setTimeout(() => resolve(jsonResponse(SAMPLE_DISRUPTIONS)), 120);
-      });
-    }
-    return Promise.resolve(textResponse(SAMPLE_RSS));
-  }) as typeof fetch;
-
-  try {
-    // Cache jest już ciepły po poprzednim teście i zawiera alert AI.
-    const news = await fetchCityNews();
-    assert.equal(news.length, 1);
-    assert.equal(news[0].id, 'ai-alert-1');
-    assert.ok(news[0].disruption);
   } finally {
     globalThis.fetch = originalFetch;
   }

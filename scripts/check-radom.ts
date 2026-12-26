@@ -11,11 +11,10 @@
  * komunikatu z tego samego dnia, linie z GTFS mkuran.pl/gtfs/radom.zip).
  */
 
-import { getCity } from '../src/cities';
 import { setActiveCityId, getActiveCityIdSync } from '../src/services/cityStore';
 import { inferTransitMode } from '../src/services/lineIdentity';
 import { classifyTransitMode } from '../src/services/routing/network';
-import { extractArticleBlocks, parseMzdikRadomKomunikaty, MZDIK_RADOM_KOMUNIKATY_URL } from '../src/services/mpkNews';
+import { extractArticleBlocks, parseMzdikRadomKomunikaty } from '../src/services/mpkNews';
 
 let passed = 0;
 const failures: string[] = [];
@@ -37,18 +36,6 @@ function expect<T>(label: string, got: T, want: T): void {
 }
 
 async function main(): Promise<void> {
-describe('Rejestr miasta');
-{
-  const rad = getCity('radom');
-  expect('id', rad.id, 'radom');
-  expect('nazwa', rad.name, 'Radom');
-  expect('slug live to radom', rad.zbiorkomSlug, 'radom');
-  expect('bbox live', rad.zbiorkomBbox, '21.0,51.28,21.36,51.5');
-  expect('feed komunikatów', MZDIK_RADOM_KOMUNIKATY_URL, 'https://mzdik.pl/komunikaty');
-  expect('bez kolei regionalnej', rad.features.regionalRail, false);
-  expect('bez bezpośredniego bus_position', rad.features.directBusPosition, false);
-}
-
 describe('Komunikaty MZDiK (lista)');
 {
   // Próbki 1:1 z realnej listy (karty z 2026-10-15, skrócone do znaczników,

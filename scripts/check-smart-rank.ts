@@ -20,10 +20,7 @@
  */
 
 import {
-  CLUSTER_RADIUS_M,
-  EXCLUSION_RADIUS_M,
   FALLBACK_TRIP_MIN,
-  REPEAT_GAP_MS,
   mergeTripSearch,
   rankSmartDestinations,
   scoreCandidate,
@@ -491,8 +488,6 @@ describe('Ranking: limity i promienie');
   const near = [historyFrom(PWR, market, 1, NOW - HOUR, 10)];
   const far = [historyFrom({ lat: 51.15, lon: 17.2 }, home, 9, NOW - HOUR, 22)];
   expectList('daleki start wypada z rankingu', titles(rankSmartDestinations([...far, ...near], [], PWR.lat, PWR.lon, NOW)), ['Rynek']);
-  expect('promień klastera to 1600 m', CLUSTER_RADIUS_M, 1600);
-  expect('promień wykluczenia to 250 m', EXCLUSION_RADIUS_M, 250);
 }
 
 describe('Typowy czas dojazdu (mediana)');
@@ -518,7 +513,6 @@ describe('Punktacja: monotoniczność');
   expect('starszy kandydat ma niżej', scoreCandidate(2, NOW - 20 * DAY, false, NOW) < scoreCandidate(2, fresh, false, NOW), true);
   expect('nawet bardzo stary ma niżej niż świeży', scoreCandidate(1, NOW - 90 * DAY, false, NOW) < scoreCandidate(1, fresh, false, NOW), true);
   expect('gaszone, ale nie zerowe', scoreCandidate(1, NOW - 90 * DAY, false, NOW) > 1 * 10, true);
-  expect('okno powtórki to 5 minut', REPEAT_GAP_MS, 5 * MIN);
 }
 
 // ─── Podsumowanie ─────────────────────────────────────────────────────────

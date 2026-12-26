@@ -31,6 +31,7 @@ import { buildLivePlan } from '../src/services/notifications/content';
 import { buildIOSLiveActivity } from '../src/services/notifications/iosLiveActivity';
 import { buildLiveNavGuidance } from '../src/services/notifications/liveNavGuidance';
 import { computeTripProgress } from '../src/services/notifications/tripProgress';
+import { toAbsoluteMs } from '../src/services/notifications/format';
 import { pl } from '../src/i18n/pl';
 import type { BikeCoord, BikeDetailedRoute, BikeNavigationPlan, BikeRouteSegment } from '../src/services/bikeNavigation/types';
 import type { Connection, Leg } from '../src/types/models';
@@ -381,8 +382,7 @@ describe('nawigacja piesza: kwalifikacja, wskazówki i powiadomienia live', () =
       legs: [walkLeg, tramLeg],
     };
 
-    const now = new Date();
-    now.setHours(10, 2, 0, 0);
+    const now = new Date(toAbsoluteMs(10 * 3600 + 120));
     const progress = computeTripProgress(conn, { now });
     const activeWalk = findActiveWalkLegForProgress(conn, progress);
     assert.ok(activeWalk);
