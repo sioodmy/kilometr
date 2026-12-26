@@ -18,6 +18,19 @@ import { isDepartureAlarmSupported, useDepartureAlarm } from '../../src/services
 import { ensureNationalTimetable, nationalTimetableReady } from '../../src/services/nationalTimetable';
 import { RailDownload } from './RailInfo';
 import { RailTicketPanel, TicketTile, useRailTicket } from './RailTicket';
+import { AddRailTicketButton, RailTicketCard } from './RailTicketCard';
+import { SmartStationAccessCard } from './StationAccessSection';
+import {
+  getStandaloneTickets,
+  importStandaloneTicketPdf,
+  subscribeTickets,
+  type AttachedRailTicket,
+} from '../../src/services/ticketStorage';
+import {
+  prependStationAccessToConnection,
+  shouldOfferStationAccess,
+  type StationAccessOption,
+} from '../../src/services/stationAccess';
 import { liveTracker } from '../../src/services/liveTracker';
 import { getCachedNews, loadNewsCache, subscribeNewsCache } from '../../src/services/mpkNews';
 import { ONBOARD_MIN_SPEED_MPS, detectBoardedVehicles } from '../../src/services/onboardDetector';
@@ -258,6 +271,50 @@ function savedSuggestion(place: SavedPlace): Suggestion {
   };
 }
 
+function useStandaloneTickets(onImported?: (ticket: AttachedRailTicket) => void) {
+  const s = useStrings();
+  const [tickets, setTickets] = useState<AttachedRailTicket[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef(false);
+
+  const refresh = useCallback(() => {
+    void getStandaloneTickets().then(setTickets).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    return subscribeTickets(refresh);
+  }, [refresh]);
+
+  const importTicket = useCallback(async () => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await importStandaloneTicketPdf();
+      if (result.status === 'cancelled') return;
+      if (result.status === 'attached') {
+        haptic('success');
+        refresh();
+        onImported?.(result.ticket);
+        return;
+      }
+      haptic('warning');
+      const rt = s.railTickets;
+      setError(result.reason === 'tooLarge' ? rt.rejectTooLargeBody : rt.rejectNotTicketBody);
+    } catch {
+      setError(s.railTickets.importError);
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }, [onImported, refresh, s.railTickets]);
+
+  return { tickets, busy, error, importTicket, refresh };
+}
+
 export function Planner() {
   const { params } = useKilometrRoute<'Planner'>();
   const s = useStrings();
@@ -269,6 +326,11 @@ export function Planner() {
   const [to, setTo] = useState<Suggestion>();
   const [places, setPlaces] = useState<SavedPlace[]>([]);
   const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
+  const openImportedTicket = useCallback((ticket: AttachedRailTicket) => {
+    setSavedTab(true);
+    navigation.push('TicketJourney', { ticket });
+  }, [navigation]);
+  const railTickets = useStandaloneTickets(openImportedTicket);
   const [savedTab, setSavedTab] = useState(false);
   const [departureClockActive, setDepartureClockActive] = useState(false);
   const [smart, setSmart] = useState<SmartDestination[]>([]);
@@ -398,11 +460,13 @@ export function Planner() {
     return list;
   }, [boarded, dismissedOnboardKey, gps, gtfsLoaded, isCustomOrigin, liveVersion, motionLocation]);
 
+  const refreshRailTickets = railTickets.refresh;
   useEffect(() => {
     void ensureActiveCityTimetable({ checkUpdates: true });
     const refresh = () => {
       void FavoritesService.list().then(setPlaces).catch(() => undefined);
       void RoutingService.getSavedRoutes().then(setSavedRoutes).catch(() => undefined);
+      refreshRailTickets();
       void SearchService.recent().then(setHistory).catch(() => undefined);
       const pending = consumePendingBoardedOrigin('home');
       const origin = pending?.origin;
@@ -422,7 +486,7 @@ export function Planner() {
     };
     refresh();
     return navigation.addListener('focus', refresh);
-  }, [city, navigation, s]);
+  }, [city, navigation, refreshRailTickets, s]);
 
   useEffect(() => {
     let active = true;
@@ -701,15 +765,36 @@ export function Planner() {
         )}
         <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')} departures={placeDepartures}
           onAdd={() => navigation.push('Place', {})} onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })} />
-        <HomeTabs saved={savedTab} count={savedRoutes.length} onChange={setSavedTab} />
+        <HomeTabs saved={savedTab} count={savedRoutes.length + railTickets.tickets.length} onChange={setSavedTab} />
         {savedTab ? (
-          savedRoutes.length ? savedRoutes.map((item, index) => (
-            <Reveal key={item.id} index={index} y={12}>
-              <SavedTripCard item={item} active={departureClockActive} sharedPrefix="saved-home" />
+          <View layout={{ gap: 10 }}>
+            <Reveal key="add-rail-ticket" y={8}>
+              <AddRailTicketButton
+                busy={railTickets.busy}
+                error={railTickets.error}
+                prominent={railTickets.tickets.length === 0 && savedRoutes.length === 0}
+                onPress={() => { void railTickets.importTicket(); }}
+              />
             </Reveal>
-          )) : <Reveal key="saved-empty" y={10}>
-            <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
-          </Reveal>
+            {railTickets.tickets.map((ticket, index) => (
+              <Reveal key={ticket.id} index={index} y={10}>
+                <RailTicketCard
+                  ticket={ticket}
+                  onPress={() => navigation.push('TicketJourney', { ticket })}
+                />
+              </Reveal>
+            ))}
+            {savedRoutes.map((item, index) => (
+              <Reveal key={item.id} index={index + railTickets.tickets.length} y={12}>
+                <SavedTripCard item={item} active={departureClockActive} sharedPrefix="saved-home" />
+              </Reveal>
+            ))}
+            {railTickets.tickets.length === 0 && savedRoutes.length === 0 && (
+              <Reveal key="saved-empty" y={10}>
+                <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
+              </Reveal>
+            )}
+          </View>
         ) : (
           recent.length ? <RecentPlacesList items={recent} history={history} departures={placeDepartures}
             onSelect={(item) => selectDestination({ ...item, kind: 'place' })} />
@@ -1396,6 +1481,7 @@ export function ConnectionDetails() {
   const closeTicket = useCallback(() => setTicketConnection(undefined), []);
   const [selected, setSelected] = useState(params.connection);
   const [swapped, setSwapped] = useState<Connection>();
+  const [appliedAccess, setAppliedAccess] = useState<StationAccessOption | null>(null);
   const [delays, setDelays] = useState(() => liveTracker.getTripDelays());
   const [focused, setFocused] = useState(false);
   const [settled, setSettled] = useState(false);
@@ -1405,9 +1491,18 @@ export function ConnectionDetails() {
   const base = useMemo(() => [swapped ?? selected], [selected, swapped]);
   const [live] = useRailLiveConnections(base, delays, focused);
   const isTracked = trip && (trip.id === selected.id || trip.id === swapped?.id);
-  const connection = isTracked ? trip.connection : live ?? base[0];
-  const hasActiveLeg = connection.legs.some((leg) => leg.mode === 'bike' || leg.mode === 'walk');
-  const { location, state: gpsState } = useCurrentLocation(focused && hasActiveLeg);
+  const baseConnection = isTracked ? trip.connection : live ?? base[0];
+  const hasTrain = baseConnection.legs.some(isTrainLeg);
+  const hasActiveLeg = baseConnection.legs.some((leg) => leg.mode === 'bike' || leg.mode === 'walk');
+  const { location, state: gpsState } = useCurrentLocation(focused && (hasActiveLeg || hasTrain));
+  const smartAccessTarget = useMemo(
+    () => (isTracked ? null : shouldOfferStationAccess(baseConnection, location)),
+    [baseConnection, isTracked, location],
+  );
+  const connection = useMemo(
+    () => (appliedAccess && !isTracked ? prependStationAccessToConnection(baseConnection, appliedAccess.connection) : baseConnection),
+    [appliedAccess, baseConnection, isTracked],
+  );
   const showTicket = connection.legs.some(isTrainLeg);
   const showProtection = hasTransfer(connection) && !(trip?.sharedJourney && (isTracked || trip.id === connection.id));
   const railTicket = useRailTicket(ticketConnection ?? (showTicket ? connection : undefined));
@@ -1415,6 +1510,7 @@ export function ConnectionDetails() {
     connection, routeKey: selected.id, tripDelays: delays, ready: focused && settled,
     onApplySwap: (next) => {
       rememberPlannedConnection(next);
+      setAppliedAccess(null);
       setSwapped(next);
       haptic('confirm');
       if (isTracked) void updateTrackedConnection(next, { reason: 'legSwap' }).catch(() => undefined);
@@ -1611,9 +1707,28 @@ export function ConnectionDetails() {
                 onSelect={(next) => {
                   if (normalizeConnectionId(next.id) === normalizeConnectionId(selected.id)) return;
                   rememberPlannedConnection(next);
+                  setAppliedAccess(null);
                   setSwapped(undefined);
                   setSelected(next);
                 }} />
+            </Reveal>
+          )}
+          {smartAccessTarget && location && (
+            <Reveal key="smart-station-access" y={8} delay={sectionDelay}>
+              <SmartStationAccessCard
+                target={smartAccessTarget}
+                origin={{
+                  title: s.home.gpsTitle,
+                  lat: location.lat,
+                  lon: location.lon,
+                }}
+                appliedOption={appliedAccess}
+                onApply={(option) => {
+                  setAppliedAccess(option);
+                  rememberPlannedConnection(prependStationAccessToConnection(baseConnection, option.connection));
+                }}
+                onClear={() => setAppliedAccess(null)}
+              />
             </Reveal>
           )}
           <View>
@@ -1772,22 +1887,48 @@ export function SavedTrips() {
   const nav = useKilometrNavigation();
   const [items, setItems] = useState<SavedRoute[]>([]);
   const [active, setActive] = useState(false);
+  const openImported = useCallback((ticket: AttachedRailTicket) => {
+    nav.push('TicketJourney', { ticket });
+  }, [nav]);
+  const railTickets = useStandaloneTickets(openImported);
+  const refreshRailTickets = railTickets.refresh;
   useFocusEffect(useCallback(() => {
     setActive(true);
     return () => setActive(false);
   }, []));
   useEffect(() => {
-    const refresh = () => { void RoutingService.getSavedRoutes().then(setItems).catch(() => undefined); };
+    const refresh = () => {
+      void RoutingService.getSavedRoutes().then(setItems).catch(() => undefined);
+      refreshRailTickets();
+    };
     refresh();
     return nav.addListener('focus', refresh);
-  }, [nav]);
+  }, [nav, refreshRailTickets]);
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <ScreenHeader plain title={s.home.tabSaved} back={nav.goBack} />
       <Page horizontal={14} gap={10}>
-        {!items.length && <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />}
+        <Reveal key="saved-add-ticket" y={8}>
+          <AddRailTicketButton
+            busy={railTickets.busy}
+            error={railTickets.error}
+            prominent={railTickets.tickets.length === 0 && items.length === 0}
+            onPress={() => { void railTickets.importTicket(); }}
+          />
+        </Reveal>
+        {railTickets.tickets.map((ticket, index) => (
+          <Reveal key={ticket.id} index={index} y={10}>
+            <RailTicketCard
+              ticket={ticket}
+              onPress={() => nav.push('TicketJourney', { ticket })}
+            />
+          </Reveal>
+        ))}
+        {!items.length && !railTickets.tickets.length && (
+          <HomeEmpty icon="map" title={s.home.savedRoutesEmptyTitle} body={s.home.savedRoutesEmptyBody} />
+        )}
         {items.map((item, index) => (
-          <Reveal key={item.id} index={index} y={12}>
+          <Reveal key={item.id} index={index + railTickets.tickets.length} y={12}>
             <SavedTripCard item={item} active={active} sharedPrefix="saved-list" />
           </Reveal>
         ))}

@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as url from 'node:url';
 import {
+  extractTextChunksFromPdf,
   extractTextFromPdf,
   parseRailTicketText,
   extractBarcodesFromPdf,
@@ -12,6 +13,9 @@ import {
 } from '../src/services/ticketParser';
 import {
   importTicketPdf,
+  importStandaloneTicketPdf,
+  getStandaloneTickets,
+  deleteTicketById,
   getTicketForConnection,
   isTicketExpired,
 } from '../src/services/ticketStorage';
@@ -110,21 +114,38 @@ async function withImportStubs<T>(pdfPath: string, fn: () => Promise<T>): Promis
 }
 
 describe('Parser biletów PKP IC (realne PDF-y)', () => {
-  it('nowy format: tekst, wagon, miejsce, ulga i Aztec z /Indexed', () => {
+  it('nowy format: tekst, relacja, godziny, wagon, miejsce, ulga i Aztec z /Indexed', () => {
     const bytes = new Uint8Array(fs.readFileSync(NEW_FORMAT_PDF));
+    const chunks = extractTextChunksFromPdf(bytes);
     const text = extractTextFromPdf(bytes);
-    const meta = parseRailTicketText(text, 'bilet.pdf');
+    const meta = parseRailTicketText(text, 'bilet.pdf', chunks);
 
     // CMap-y per font: scalona mapa dawała "Wagoł"/"BIKET" zamiast "Wagon"/"BILET"
     assert.ok(text.includes('Wagon:'), 'tekst powinien zawierać poprawnie zdekodowany "Wagon:"');
     assert.ok(text.includes('Ulga 51%'));
+    assert.equal(meta.carrier, 'PKP Intercity');
     assert.equal(meta.trainNumber, '3716');
+    assert.equal(meta.trainName, 'Fałat');
     assert.equal(meta.wagon, '12');
+    assert.equal(meta.ticketClass, '2');
     assert.equal(meta.seat, '32');
     assert.equal(meta.tariff, 'Ulga 51%');
     assert.equal(meta.seatType, 'korytarz');
     assert.equal(meta.passenger, 'Antoni Sokołowski');
+    assert.equal(meta.ticketNumber, 'WH 67831854');
+    assert.equal(meta.fromStation, 'Opole Gł.');
+    assert.equal(meta.toStation, 'Wrocław Gł.');
+    assert.equal(meta.departTime, '17:02');
+    assert.equal(meta.arriveTime, '17:51');
     assert.equal(meta.departDate, '2026-10-01');
+    assert.equal(meta.arriveDate, '2026-10-01');
+
+    // Również bez chunków płaski tekst powinien odczytać stacje i godziny.
+    const flatMeta = parseRailTicketText(text, 'bilet.pdf');
+    assert.equal(flatMeta.fromStation, 'Opole Gł.');
+    assert.equal(flatMeta.toStation, 'Wrocław Gł.');
+    assert.equal(flatMeta.departTime, '17:02');
+    assert.equal(flatMeta.arriveTime, '17:51');
 
     const barcodes = extractBarcodesFromPdf(bytes);
     assert.equal(barcodes.length, 1, 'dokładnie jeden kod Aztec (79x79 z paletą /Indexed)');
@@ -151,6 +172,9 @@ describe('Parser biletów PKP IC (realne PDF-y)', () => {
     assert.equal(meta.fromStation, 'Katowice');
     assert.equal(meta.toStation, 'Wrocław Główny');
     assert.equal(meta.departTime, '13:47');
+    assert.equal(meta.arriveTime, '15:55');
+    assert.equal(meta.trainName, 'Szkuner');
+    assert.equal(meta.carrier, 'PKP Intercity');
     assert.equal(meta.departDate, '2026-10-18');
 
     const barcodes = extractBarcodesFromPdf(bytes);
@@ -260,5 +284,46 @@ describe('Retencja biletów', () => {
       isTicketExpired({ addedAt: now - 30 * 24 * 3600_000, tripDate: '2020-01-01' }, now),
       true,
     );
+  });
+});
+
+describe('Samodzielny import biletu z ekranu głównego', () => {
+  beforeEach(() => {
+    const { saveIndex } = require('../src/services/ticketStorage');
+    void saveIndex([]);
+  });
+
+  it('importuje bilet PKP IC bez wcześniejszej trasy, zwraca go na liście i pozwala usunąć', async () => {
+    await withImportStubs(OLD_FORMAT_PDF, async () => {
+      const res = await importStandaloneTicketPdf();
+      assert.equal(res.status, 'attached');
+      if (res.status !== 'attached') return;
+      assert.equal(res.ticket.standalone, true);
+      assert.equal(res.ticket.metadata.fromStation, 'Katowice');
+      assert.equal(res.ticket.metadata.toStation, 'Wrocław Główny');
+      assert.equal(res.ticket.metadata.departTime, '13:47');
+      assert.equal(res.ticket.metadata.arriveTime, '15:55');
+
+      const list = await getStandaloneTickets();
+      assert.equal(list.length, 1);
+      assert.equal(list[0].id, res.ticket.id);
+
+      await deleteTicketById(res.ticket.id);
+      const afterDelete = await getStandaloneTickets();
+      assert.equal(afterDelete.length, 0);
+    });
+  });
+
+  it('parsuje format KOLEO ze strzałką Unicode i etykietą daty przejazdu', () => {
+    const sample =
+      'KOLEO Bilet jednorazowy Przewoźnik: Koleje Śląskie Data przejazdu: 27.12.2026 Relacja: Sosnowiec Główny → Katowice Odjazd: 08:12 Przyjazd: 08:23 Pociąg KS 40612';
+    const meta = parseRailTicketText(sample, 'koleo-bilet.pdf');
+    assert.equal(meta.carrier, 'Koleje Śląskie');
+    assert.equal(meta.fromStation, 'Sosnowiec Główny');
+    assert.equal(meta.toStation, 'Katowice');
+    assert.equal(meta.departTime, '08:12');
+    assert.equal(meta.arriveTime, '08:23');
+    assert.equal(meta.departDate, '2026-12-27');
+    assert.equal(meta.trainNumber, 'KS 40612');
   });
 });

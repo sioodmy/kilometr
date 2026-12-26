@@ -2,6 +2,9 @@ import * as fflate from 'fflate';
 
 export interface ParsedTicketMetadata {
   trainNumber?: string;
+  trainName?: string;
+  carrier?: string;
+  ticketClass?: string;
   wagon?: string;
   seat?: string;
   seatType?: string;
@@ -11,6 +14,7 @@ export interface ParsedTicketMetadata {
   fromStation?: string;
   toStation?: string;
   departDate?: string;
+  arriveDate?: string;
   departTime?: string;
   arriveTime?: string;
 }
@@ -82,7 +86,7 @@ export function uint8ArrayToBase64(bytes: Uint8Array): string {
  * subset fontów, gdzie te same ID glyphów oznaczają różne znaki. Scalona mapa
  * (fallback) produkuje wtedy "Wagoł" zamiast "Wagon".
  */
-export function extractTextFromPdf(pdfBytes: Uint8Array): string {
+export function extractTextChunksFromPdf(pdfBytes: Uint8Array): string[] {
   const textChunks: string[] = [];
   const latin1Str = uint8ArrayToLatin1(pdfBytes);
   const objectIndex = buildObjectIndex(latin1Str);
@@ -140,7 +144,11 @@ export function extractTextFromPdf(pdfBytes: Uint8Array): string {
     extractStringsFromStream(latin1Str, textChunks, glyphMap, null);
   }
 
-  return textChunks.join(' ');
+  return textChunks;
+}
+
+export function extractTextFromPdf(pdfBytes: Uint8Array): string {
+  return extractTextChunksFromPdf(pdfBytes).join(' ');
 }
 
 /** Id obiektu, w którym leży dany offset strumienia. */
@@ -1076,29 +1084,141 @@ export function isLikelyRailTicket(
   return false;
 }
 
+function detectRailCarrier(text: string): string | undefined {
+  const lower = text.toLowerCase();
+  const patterns: Array<[RegExp, string]> = [
+    [/pkp\s*intercity|intercity\.pl/, 'PKP Intercity'],
+    [/\bpolregio\b|przewozy\s+regionalne/, 'POLREGIO'],
+    [/koleje\s+dolno[śs]l[ąa]skie/, 'Koleje Dolnośląskie'],
+    [/koleje\s+[śs]l[ąa]skie/, 'Koleje Śląskie'],
+    [/koleje\s+mazowieckie/, 'Koleje Mazowieckie'],
+    [/[łl][óo]dzka\s+kolej\s+aglomeracyjna|\b[łl]ka\b/, 'ŁKA'],
+    [/koleje\s+wielkopolskie/, 'Koleje Wielkopolskie'],
+    [/koleje\s+ma[łl]opolskie/, 'Koleje Małopolskie'],
+    [/szybka\s+kolej\s+miejska|\bskm\b/, 'SKM'],
+    [/\barriva\b/, 'Arriva'],
+    [/leo\s+express/, 'Leo Express'],
+    [/\bregiojet\b/, 'RegioJet'],
+    [/\bkoleo\b/, 'KOLEO'],
+  ];
+  for (const [re, label] of patterns) {
+    if (re.test(lower)) return label;
+  }
+  return undefined;
+}
+
+function stripControlChars(input: string): string {
+  let out = '';
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    out += code <= 31 || code === 160 ? ' ' : input[i];
+  }
+  return out;
+}
+
+function cleanStationCandidate(raw: string): string {
+  return stripControlChars(raw)
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s:;,\-\u2013\u2014>•*]+|[\s:;,\-\u2013\u2014>•*]+$/g, '')
+    .trim();
+}
+
+function looksLikeStationLabel(raw: string): boolean {
+  const s = cleanStationCandidate(raw);
+  if (s.length < 3 || s.length > 52) return false;
+  if (/^\d/.test(s)) return false;
+  if (/(ulga|bilet|normalny|podr[óo][żz]ny|kod|zł|pln|data|godzina|czas|poci[ąa]g|wagon|miejsce|klasa|stu\/dok)/i.test(s)) {
+    return false;
+  }
+  return /[A-ZŁŚĆŹŻĄĘÓŃ]/.test(s);
+}
+
+/**
+ * Rozbija sklejony napis dwóch stacji z nowego formatu PKP IC
+ * (np. "Opole Gł. Wrocław Gł.", "Warszawa Centralna Kraków Główny").
+ */
+function splitAdjacentStations(raw: string): [string, string] | null {
+  const clean = cleanStationCandidate(raw);
+  if (!clean) return null;
+
+  // 1. Podział po znanym sufiksie dworcowym pierwszej stacji.
+  const suffixBoundary = clean.match(
+    /^([A-ZŁŚĆŹŻĄĘÓŃ][A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\-\s]{1,36}?(?:G[łl]\.|G[łl][óo]wn[ya]|Centr\.|Centraln[ya]|Zach\.|Zachodni[ya]|Wsch\.|Wschodni[ya]|Miasto|Osobow[ya]|Fabryczn[ya]|Kalisk[ya]|Gda[ńn]sk[ya]|Wile[ńn]sk[ya]|[ŚS]r[óo]dmie[śs]cie|P[łl]n\.|P[łl]d\.|P[óo][łl]noc|Po[łl]udnie))\s+([A-ZŁŚĆŹŻĄĘÓŃ][A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\-\s]{2,40})$/,
+  );
+  if (suffixBoundary) {
+    const a = cleanStationCandidate(suffixBoundary[1]);
+    const b = cleanStationCandidate(suffixBoundary[2]);
+    if (looksLikeStationLabel(a) && looksLikeStationLabel(b)) {
+      return [a, b];
+    }
+  }
+
+  // 2. Dwa jednowyrazowe miasta (np. "Katowice Kraków" lub "Gdańsk Sopot").
+  const words = clean.split(' ').filter(Boolean);
+  if (words.length === 2 && looksLikeStationLabel(words[0]) && looksLikeStationLabel(words[1])) {
+    return [words[0], words[1]];
+  }
+  return null;
+}
+
+function extractStationsFromChunks(chunks?: readonly string[]): [string, string] | null {
+  if (!chunks || chunks.length < 3) return null;
+  const cleaned = chunks.map(cleanStationCandidate).filter(Boolean);
+  const dateIdx = cleaned.findIndex((c) => /^data\s+odjazdu/i.test(c));
+  if (dateIdx >= 2) {
+    const candidates: string[] = [];
+    for (let i = dateIdx - 1; i >= Math.max(0, dateIdx - 5); i--) {
+      const val = cleaned[i];
+      if (!looksLikeStationLabel(val)) {
+        if (candidates.length >= 2) break;
+        continue;
+      }
+      candidates.unshift(val);
+      if (candidates.length === 2) return [candidates[0], candidates[1]];
+    }
+  }
+  return null;
+}
+
 /**
  * Parsuje wyciągnięty tekst biletu kolejowego i ekstrahuje kluczowe dane podróży.
- * Wspiera formaty PKP IC, Polregio, Koleje Dolnośląskie (KD), Koleje Śląskie (KŚ), KM, KOLEO, SkyCash itp.
+ * Wspiera formaty PKP IC (stary i nowy), Polregio, Koleje Dolnośląskie (KD), Koleje Śląskie (KŚ), KM, KOLEO, SkyCash itp.
  */
-export function parseRailTicketText(text: string, fileName?: string): ParsedTicketMetadata {
+export function parseRailTicketText(
+  text: string,
+  fileName?: string,
+  chunks?: readonly string[],
+): ParsedTicketMetadata {
   const result: ParsedTicketMetadata = {};
+  const normalizedText = text.replace(/\u00a0/g, ' ');
 
-  // 1. Numer pociągu. Najpierw etykieta "Pociąg: 1514" / "Pociąg IC 3812" (nowe bilety
-  // PKP IC podają sam numer bez prefiksu przewoźnika), potem wzorzec z prefiksem.
-  const pociagMatch = text.match(
-    /\bpoci[ąa]g(?:\s+(?:numer|nr))?\s*[:\-]?\s*((?:EIP|EIC|IC|TLK|KD|REGIO|PR|KM)?\s*[0-9]{3,6})\b/i,
+  const carrier = detectRailCarrier(normalizedText);
+  if (carrier) {
+    result.carrier = carrier;
+  }
+
+  // 1. Numer pociągu (i opcjonalna nazwa, np. "Pociąg: 3716 Fałat" lub "Pociąg IC 3812 Szkuner").
+  const pociagMatch = normalizedText.match(
+    /\bpoci[ąa]g(?:\s+(?:numer|nr))?\s*[:\-]?\s*((?:EIP|EIC|EC|IC|TLK|KD|REGIO|PR|KM|K[ŚS]|[ŁL]KA|KW|KM[ŁL]|SKM)?\s*[0-9]{3,6})(?:\s+([A-ZŁŚĆŹŻĄĘÓŃ][A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón\-]{2,22}))?\b/i,
   );
   if (pociagMatch) {
     result.trainNumber = pociagMatch[1].replace(/\s+/g, ' ').trim().toUpperCase();
+    const rawTrainName = pociagMatch[2]?.trim();
+    if (
+      rawTrainName &&
+      !/^(wagon|klasa|miejsce|miejsca|odjazd|przyjazd|data|czas|bilet|stacja|relacja|numer)$/i.test(rawTrainName)
+    ) {
+      result.trainName = rawTrainName;
+    }
   } else {
-    const trainMatch = text.match(
-      /\b(EIP|EIC|IC|TLK|KD|REGIO|PR|KM|KŚ|KS|ŁKA|LKA|KW|KMŁ|KML|SKM|OsP?|D[0-9]{1,2}|S[0-9]{1,2})\s*([0-9]{3,6})\b/i,
+    const trainMatch = normalizedText.match(
+      /\b(EIP|EIC|EC|IC|TLK|KD|REGIO|PR|KM|KŚ|KS|ŁKA|LKA|KW|KMŁ|KML|SKM|OsP?|D[0-9]{1,2}|S[0-9]{1,2})\s*([0-9]{3,6})\b/i,
     );
     if (trainMatch) {
       result.trainNumber = `${trainMatch[1].toUpperCase()} ${trainMatch[2]}`;
     } else if (fileName) {
       const fileTrain = fileName.match(
-        /\b(EIP|EIC|IC|TLK|KD|REGIO|PR|KM|KŚ|KS|ŁKA|LKA|KW|KMŁ|KML|SKM|OsP?|D[0-9]{1,2}|S[0-9]{1,2})[\s_\-]*([0-9]{3,6})\b/i,
+        /\b(EIP|EIC|EC|IC|TLK|KD|REGIO|PR|KM|KŚ|KS|ŁKA|LKA|KW|KMŁ|KML|SKM|OsP?|D[0-9]{1,2}|S[0-9]{1,2})[\s_\-]*([0-9]{3,6})\b/i,
       );
       if (fileTrain) {
         result.trainNumber = `${fileTrain[1].toUpperCase()} ${fileTrain[2]}`;
@@ -1107,28 +1227,34 @@ export function parseRailTicketText(text: string, fileName?: string): ParsedTick
   }
 
   // 2. Wagon (jeśli pociąg z rezerwacją miejsc; w regionalnych KD/KŚ często brak)
-  const wagonMatch = text.match(/\bwagon[:\s]*([0-9]{1,3})\b/i);
+  const wagonMatch = normalizedText.match(/\bwagon[:\s]*([0-9]{1,3})\b/i);
   if (wagonMatch) {
     result.wagon = wagonMatch[1];
   }
 
+  // 2b. Klasa wagonu
+  const classMatch = normalizedText.match(/\bklasa[:\s]*([12])\b/i);
+  if (classMatch) {
+    result.ticketClass = classMatch[1];
+  }
+
   // 3. Miejsce (obsługuje standardowe "miejsce: 74" oraz KOLEO "miejsce do siedzenia 62")
-  const seatMatch = text.match(/\bmiejsc[ea](?:\s+do\s+siedzenia)?[:\s]*([0-9]{1,3})\b/i);
+  const seatMatch = normalizedText.match(/\bmiejsc[ea](?:\s+do\s+siedzenia)?[:\s]*([0-9]{1,3})\b/i);
   if (seatMatch) {
     result.seat = seatMatch[1];
   }
 
   // 4. Typ miejsca (okno / korytarz / środek)
-  if (/\bokno\b/i.test(text)) {
+  if (/\bokno\b/i.test(normalizedText)) {
     result.seatType = 'okno';
-  } else if (/\bkorytarz\b/i.test(text)) {
+  } else if (/\bkorytarz\b/i.test(normalizedText)) {
     result.seatType = 'korytarz';
-  } else if (/\bśrodek\b/i.test(text) || /\bsrodek\b/i.test(text)) {
+  } else if (/\bśrodek\b/i.test(normalizedText) || /\bsrodek\b/i.test(normalizedText)) {
     result.seatType = 'środek';
   }
 
   // 5. Pasażer (wspiera "Pasażer:", "Podróżny:" oraz KOLEO "Właściciel biletu:")
-  const passengerMatch = text.match(
+  const passengerMatch = normalizedText.match(
     /(?:pasażer|pasazer|podróżny|podrozny|właściciel\s+biletu|wlasciciel\s+biletu)[:\s]*([A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón]{2,}\s+[A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón]{2,})/i,
   );
   if (passengerMatch) {
@@ -1136,77 +1262,164 @@ export function parseRailTicketText(text: string, fileName?: string): ParsedTick
   }
 
   // 6. Ulga / taryfa (wspiera "51% STU/DOK", "Ulga 51%", "Bilet normalny", "Taryfa podstawowa")
-  const tariffMatch = text.match(
+  const tariffMatch = normalizedText.match(
     /\b(ulga\s*[0-9]{1,2}%|[0-9]{1,2}%\s*(?:STU\/DOK|[A-Z0-9\/]+)|bilet\s+normalny|taryfa\s+normalna|taryfa\s+podstawowa|student|senior)(?=$|[\s,\.\]\)])/i,
   );
   if (tariffMatch) {
     result.tariff = tariffMatch[1].trim();
   }
 
-  // 7. Numer biletu
-  const ticketNoMatch = text.match(
-    /(?:nr\s+biletu|bilet\s+nr|numer\s+biletu|kod\s+biletu|kod\s+transakcji)[:\s]*([A-Z0-9\-\/]{5,20})/i,
+  // 7. Numer biletu (wspiera "WA97958637" oraz nowy PKP IC "BILET NR WH 67831854")
+  const ticketNoMatch = normalizedText.match(
+    /(?:nr\s+biletu|bilet\s+nr|numer\s+biletu|kod\s+biletu|kod\s+transakcji)[:\s]*([A-Z]{1,3}\s+[0-9]{5,12}|[A-Z0-9\-\/]{5,20})/i,
   );
   if (ticketNoMatch) {
-    result.ticketNumber = ticketNoMatch[1].trim();
+    result.ticketNumber = ticketNoMatch[1].replace(/\s+/g, ' ').trim();
   }
 
-  // 8. Czas odjazdu i stacje z zapisu relacji (np. "18.10 13:47 Katowice -> Wrocław Główny", "Wrocław Główny - Legnica" lub PKP IC "Odjazd: 14:25 Wrocław Główny")
-  const relacjaMatch = text.match(
-    /([0-2]?[0-9]:[0-5][0-9])\s+([A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\s-]+?)\s*->\s*([A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\s-]+?)(?:\s+[0-9]{2}\.[0-9]{2}|\s+[0-2]?[0-9]:[0-5][0-9]|\s+\*|$)/i,
+  // 8. Czas odjazdu/przyjazdu i stacje.
+  // 8a. Nowy format PKP IC: "Godzina odjazdu / przyjazdu: 17:02 17:51"
+  const pairedTimeMatch = normalizedText.match(
+    /\bgodzina\s+odjazdu\s*\/\s*przyjazdu[:\s]*([0-2]?[0-9]:[0-5][0-9])\s+([0-2]?[0-9]:[0-5][0-9])\b/i,
+  );
+  if (pairedTimeMatch) {
+    result.departTime = pairedTimeMatch[1];
+    result.arriveTime = pairedTimeMatch[2];
+  }
+
+  // 8b. Zapis relacji ze strzałką (stary PKP IC / KOLEO / Polregio):
+  // "18.10 13:47 Katowice -> Wrocław Główny  18.10 15:55"
+  const relacjaMatch = normalizedText.match(
+    /([0-2]?[0-9]:[0-5][0-9])\s+([A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\s-]+?)\s*(?:->|→)\s*([A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\s-]+?)(?:\s+(?:[0-3]?[0-9]\.[0-1][0-9](?:\.20[2-3][0-9])?\s+)?([0-2]?[0-9]:[0-5][0-9])|\s+[0-9]{2}\.[0-9]{2}|\s+\*|$)/i,
   );
   if (relacjaMatch) {
-    result.departTime = relacjaMatch[1];
-    result.fromStation = relacjaMatch[2].trim();
-    result.toStation = relacjaMatch[3].trim();
-  } else {
-    // Format PKP Intercity / Polregio / Koleje Śląskie:
-    // Odjazd: 14:25 Wrocław Główny
-    // Przyjazd: 17:15 Poznań Główny
-    const odjazdMatch = text.match(
+    result.departTime = result.departTime ?? relacjaMatch[1];
+    const from = cleanStationCandidate(relacjaMatch[2]);
+    const to = cleanStationCandidate(relacjaMatch[3]);
+    if (looksLikeStationLabel(from)) result.fromStation = from;
+    if (looksLikeStationLabel(to)) result.toStation = to;
+    if (relacjaMatch[4]) {
+      result.arriveTime = result.arriveTime ?? relacjaMatch[4];
+    }
+  }
+
+  // 8c. Relacja z jawną etykietą lub strzałką bez godziny (np. KOLEO / KD: "Relacja: Sosnowiec Główny → Katowice")
+  if (!result.fromStation || !result.toStation) {
+    const labeledArrow = normalizedText.match(
+      /\b(?:relacja|trasa)\s*[:\-]?\s*([A-ZŁŚĆŹŻĄĘÓŃ][A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\-\s]{2,36}?)\s*(?:->|→)\s*([A-ZŁŚĆŹŻĄĘÓŃ][A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\-\s]{2,36}?)(?=\s+(?:odjazd|przyjazd|[0-3]?[0-9]\.|[0-2]?[0-9]:|data|godzina|kl\.|klasa|wagon|poci[ąa]g|\*)|$)/i,
+    );
+    const arrowStations =
+      labeledArrow ??
+      normalizedText.match(
+        /(?:^|[\n\r:;])\s*([A-ZŁŚĆŹŻĄĘÓŃ][A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\-\s]{2,36}?)\s*(?:->|→)\s*([A-ZŁŚĆŹŻĄĘÓŃ][A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\-\s]{2,36}?)(?=\s+(?:odjazd|przyjazd|[0-3]?[0-9]\.|[0-2]?[0-9]:|data|godzina|kl\.|klasa|wagon|poci[ąa]g|\*)|$)/i,
+      );
+    if (arrowStations) {
+      const from = cleanStationCandidate(arrowStations[1]);
+      const to = cleanStationCandidate(arrowStations[2]);
+      if (looksLikeStationLabel(from) && looksLikeStationLabel(to)) {
+        result.fromStation = result.fromStation ?? from;
+        result.toStation = result.toStation ?? to;
+      }
+    }
+  }
+
+  // 8d. Format PKP Intercity / Polregio / Koleje Śląskie / KOLEO:
+  // "Odjazd: 14:25 Wrocław Główny" / "Przyjazd: 17:15 Poznań Główny"
+  if (!result.fromStation || !result.departTime) {
+    const odjazdMatch = normalizedText.match(
       /\bodjazd[:\s]*([0-2]?[0-9]:[0-5][0-9])(?:\s+([A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\s-]+?))?(?=\s*(?:przyjazd|wagon|miejsce|klasa|\n|\r|$))/i,
     );
     if (odjazdMatch) {
-      result.departTime = odjazdMatch[1];
-      const st = odjazdMatch[2]?.trim();
-      if (st && st.length > 2) {
-        result.fromStation = st;
+      result.departTime = result.departTime ?? odjazdMatch[1];
+      const st = odjazdMatch[2] ? cleanStationCandidate(odjazdMatch[2]) : '';
+      if (st && looksLikeStationLabel(st)) {
+        result.fromStation = result.fromStation ?? st;
       }
-    } else {
-      const timeMatch = text.match(/\bodjazd[:\s]*([0-2]?[0-9]:[0-5][0-9])\b/i);
+    } else if (!result.departTime) {
+      const timeMatch = normalizedText.match(/\bodjazd[:\s]*([0-2]?[0-9]:[0-5][0-9])\b/i);
       if (timeMatch) {
         result.departTime = timeMatch[1];
       }
     }
+  }
 
-    const przyjazdMatch = text.match(
-      /\bprzyjazd[:\s]*([0-2]?[0-9]:[0-5][0-9])(?:\s+([A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\s-]+?))?(?=\s*(?:wagon|miejsce|klasa|\n|\r|$))/i,
+  if (!result.toStation || !result.arriveTime) {
+    const przyjazdMatch = normalizedText.match(
+      /\bprzyjazd[:\s]*([0-2]?[0-9]:[0-5][0-9])(?:\s+([A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\s-]+?))?(?=\s*(?:poci[ąa]g|wagon|miejsce|klasa|\n|\r|$))/i,
     );
     if (przyjazdMatch) {
-      result.arriveTime = przyjazdMatch[1];
-      const st = przyjazdMatch[2]?.trim();
-      if (st && st.length > 2) {
-        result.toStation = st;
+      result.arriveTime = result.arriveTime ?? przyjazdMatch[1];
+      const st = przyjazdMatch[2] ? cleanStationCandidate(przyjazdMatch[2]) : '';
+      if (st && looksLikeStationLabel(st)) {
+        result.toStation = result.toStation ?? st;
+      }
+    } else if (!result.arriveTime) {
+      const arrTimeMatch = normalizedText.match(/\bprzyjazd[:\s]*([0-2]?[0-9]:[0-5][0-9])\b/i);
+      if (arrTimeMatch) {
+        result.arriveTime = arrTimeMatch[1];
       }
     }
   }
 
-  // 9. Data odjazdu. Tylko etykieta "Data odjazdu" albo wiersz relacji z godziną.
-  // Pierwsza data w PDF bywa datą wystawienia: nie bierzemy jej jako odjazdu.
-  const labeledDate = text.match(
-    /\bdata\s+odjazdu[\s\S]{0,40}?([0-3]?[0-9])\.(0[1-9]|1[0-2])\.(20[2-3][0-9])/i,
+  // 8e. Nowy format PKP IC: stacje tuż przed "Data odjazdu / przyjazdu:"
+  if (!result.fromStation || !result.toStation) {
+    const fromChunks = extractStationsFromChunks(chunks);
+    if (fromChunks) {
+      result.fromStation = result.fromStation ?? fromChunks[0];
+      result.toStation = result.toStation ?? fromChunks[1];
+    } else {
+      const beforeDate = normalizedText.match(
+        /(?:ulga\s*[0-9]{1,2}%|bilet\s+normalny|normalny|stu\/dok)\s+([A-ZŁŚĆŹŻĄĘÓŃ][A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\-\s]{5,75}?)\s+data\s+odjazdu/i,
+      );
+      if (beforeDate) {
+        const pair = splitAdjacentStations(beforeDate[1]);
+        if (pair) {
+          result.fromStation = result.fromStation ?? pair[0];
+          result.toStation = result.toStation ?? pair[1];
+        }
+      }
+    }
+  }
+
+  // 8f. Jawne etykiety "Stacja początkowa:" / "Stacja końcowa:"
+  if (!result.fromStation) {
+    const fromLabel = normalizedText.match(
+      /\bstacja\s+pocz[ąa]tkowa[:\s]*([A-ZŁŚĆŹŻĄĘÓŃ][A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\-\s]{2,40}?)(?=\s+(?:stacja|odjazd|przyjazd|data|godzina|$))/i,
+    );
+    if (fromLabel && looksLikeStationLabel(fromLabel[1])) {
+      result.fromStation = cleanStationCandidate(fromLabel[1]);
+    }
+  }
+  if (!result.toStation) {
+    const toLabel = normalizedText.match(
+      /\bstacja\s+(?:ko[ńn]cowa|docelowa)[:\s]*([A-ZŁŚĆŹŻĄĘÓŃ][A-ZŁŚĆŹŻĄĘÓŃa-złśćźżąęón.\-\s]{2,40}?)(?=\s+(?:odjazd|przyjazd|data|godzina|wagon|poci[ąa]g|$))/i,
+    );
+    if (toLabel && looksLikeStationLabel(toLabel[1])) {
+      result.toStation = cleanStationCandidate(toLabel[1]);
+    }
+  }
+
+  // 9. Data odjazdu (i przyjazdu w nowym PKP IC).
+  // Pierwsza data w PDF bywa datą wystawienia: bierzemy tylko etykiety podróży albo wiersz relacji.
+  const pairedDates = normalizedText.match(
+    /\bdata\s+odjazdu\s*\/\s*przyjazdu[:\s]*([0-3]?[0-9])\.(0[1-9]|1[0-2])\.(20[2-3][0-9])\s+([0-3]?[0-9])\.(0[1-9]|1[0-2])\.(20[2-3][0-9])/i,
   );
-  const relacjaDate = text.match(
+  const labeledDate = normalizedText.match(
+    /\b(?:data\s+(?:odjazdu|przejazdu|podr[óo][żz]y)|wa[żz]ny\s+(?:dnia|od))[\s\S]{0,40}?([0-3]?[0-9])\.(0[1-9]|1[0-2])\.(20[2-3][0-9])/i,
+  );
+  const relacjaDate = normalizedText.match(
     /\b([0-3]?[0-9])\.(0[1-9]|1[0-2])\.?\s+([0-2]?[0-9]:[0-5][0-9])\s+[A-ZŁŚĆŹŻĄĘÓŃ]/,
   );
 
-  if (labeledDate) {
+  if (pairedDates) {
+    result.departDate = `${pairedDates[3]}-${pairedDates[2]}-${pairedDates[1].padStart(2, '0')}`;
+    result.arriveDate = `${pairedDates[6]}-${pairedDates[5]}-${pairedDates[4].padStart(2, '0')}`;
+  } else if (labeledDate) {
     result.departDate = `${labeledDate[3]}-${labeledDate[2]}-${labeledDate[1].padStart(2, '0')}`;
   } else if (relacjaDate) {
     const day = relacjaDate[1].padStart(2, '0');
     const month = relacjaDate[2];
-    // Rok z pełnej daty o tym samym dniu i miesiącu; inaczej bieżący (Warszawa).
-    const sameDayYear = text.match(
+    const sameDayYear = normalizedText.match(
       new RegExp(`\\b${relacjaDate[1]}\\.${month}\\.(20[2-3][0-9])\\b`),
     );
     const year = sameDayYear
