@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
 import { Image, Keyboard, List, ListDataSource, ScrollView, ScrollViewContent, Text, TextInput, View, useKeyboardInset, useRootContext, useSafeAreaInsets, type ListRenderers } from 'nitro-ui-renderer';
-import { suggestCityForCoords, type CityId } from '../../src/cities';
+import type { CityId } from '../../src/cities';
 import { useActiveCityId, setActiveCityId } from '../../src/services/cityStore';
-import { ensureActiveCityTimetable, getDataStatus, subscribeDataStatus } from '../../src/services/dataManager';
+import { downloadCityTimetable, ensureActiveCityTimetable, getCityDownload, subscribeCityDownloads } from '../../src/services/dataManager';
+import { createCityDetection } from '../../src/services/cityDetection';
 import { setOnboardingSeen } from '../../src/services/onboarding';
 import { filterCityEntries, getCityEntries, POPULAR_CITY_IDS } from '../../src/services/citySearch';
 import { ensureNotificationPermission, hasNotificationPermission } from '../../src/services/notifications/permissions';
@@ -142,7 +143,7 @@ export function Welcome() {
       )}
       <View layout={{ ...sidePad, gap: 4 }}>
         <View ref={ctaRef}>
-          <OnboardingButton label={t.start} onPress={() => navigation.push('City', { onboarding: true })} />
+          <OnboardingButton label={t.start} onPress={() => navigation.push('OnboardingPermissions')} />
         </View>
         <View ref={privacyRef}>
           <OnboardingPrivacy />
@@ -215,51 +216,22 @@ function PermissionRow({ title, detail, icon, granted, denied, busy, delay, onPr
   );
 }
 
-function TimetableProgress() {
-  const s = useStrings();
-  const t = s.onboarding;
-  const city = s.city.gen(useActiveCityId());
-  const status = useSyncExternalStore(subscribeDataStatus, getDataStatus);
-  const enterRef = useEntrance(0, 14, 1, 0.03, true, true);
-  const ready = status.state === 'ready';
-  const failed = status.state === 'error';
-  const iconPop = useSpringPop(ready ? 'ready' : '', 0.72);
-  const pct = status.state === 'downloading' || status.state === 'importing'
-    ? Math.max(0, Math.min(100, Math.round(status.progress * 100))) : undefined;
-  const label = status.state === 'downloading' ? t.bgDlDownloading(city, pct ?? 0)
-    : status.state === 'importing' ? t.bgDlImporting(city, pct ?? 0)
-      : ready ? t.bgDlReady(city) : failed ? t.bgDlError : t.bgDlPending(city);
+const onboardingCity = createCityDetection(getCurrentPositionAsync, downloadCityTimetable);
 
+function TimetableProgress({ id }: { id: CityId }) {
+  const s = useStrings();
+  const status = useSyncExternalStore(subscribeCityDownloads, () => getCityDownload(id));
+  const city = s.city.gen(id);
+  if (!status) return null;
+  const label = status.phase === 'downloading'
+    ? s.onboarding.bgDlDownloading(city, Math.round(status.progress * 100))
+    : status.phase === 'ready' ? s.onboarding.bgDlReady(city) : s.onboarding.bgDlError;
   return (
-    <View ref={enterRef} layout={{ paddingHorizontal: 16, paddingVertical: 14, gap: 11, borderWidth: 1 }}
-      style={{
-        background: ready ? scheme.successContainer : scheme.surfaceContainerLow,
-        borderColor: ready ? `${scheme.success}55` : `${scheme.outlineVariant}55`,
-        cornerRadius: 22,
-        cornerCurve: 'continuous',
-      }}>
-      <View layout={{ minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-        <View ref={iconPop} layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-          style={{
-            background: ready ? `${scheme.onSuccessContainer}1A` : scheme.surfaceContainerHigh,
-            cornerRadius: shape.full,
-          }}>
-          <Icon name={ready ? 'check' : failed ? 'error-outline' : 'download'} size={19}
-            color={ready ? scheme.onSuccessContainer : failed ? scheme.error : scheme.primary} />
-        </View>
-        <Text fontSize={14.5} fontWeight="semibold" layout={{ flex: 1 }}
-          color={ready ? scheme.onSuccessContainer : scheme.onSurface}>{label}</Text>
-        {failed && <IconButton icon="refresh" label={s.common.retry}
-          onPress={() => { void ensureActiveCityTimetable({ checkUpdates: true }); }} />}
-      </View>
-      {status.state === 'empty' && <KineticRail active />}
-      {pct !== undefined && (
-        <View layout={{ height: 6, overflow: 'hidden' }}
-          style={{ background: scheme.surfaceContainerHighest, cornerRadius: shape.full }}>
-          <View layout={{ height: 6, width: `${Math.max(4, pct)}%` }}
-            style={{ background: scheme.primary, cornerRadius: shape.full }} />
-        </View>
-      )}
+    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 }}>
+      <Icon name={status.phase === 'ready' ? 'check' : 'download'} size={18} color={scheme.primary} />
+      <Text fontSize={14} color={scheme.onSurfaceVariant} layout={{ flex: 1 }}>{label}</Text>
+      {status.phase === 'error' && <IconButton icon="refresh" label={s.common.retry}
+        onPress={() => { void downloadCityTimetable(id).catch(() => undefined); }} />}
     </View>
   );
 }
@@ -275,16 +247,22 @@ export function OnboardingPermissions() {
   const [notifications, setNotifications] = useState<boolean>();
   const [denied, setDenied] = useState({ location: false, notifications: false });
   const [requested, setRequested] = useState(false);
-  const [finishing, setFinishing] = useState(false);
+  const detected = useSyncExternalStore(onboardingCity.subscribe, onboardingCity.snapshot);
+
+  useEffect(() => () => onboardingCity.reset(), []);
+  useEffect(() => {
+    if (location) void onboardingCity.detect();
+    else if (location === false) onboardingCity.reset();
+  }, [location]);
 
   useFocusEffect(useCallback(() => {
     let active = true;
     const refresh = () => {
-      void Promise.all([getForegroundPermissionsAsync(), hasNotificationPermission()]).then(([position, alerts]) => {
-        if (active) {
-          setLocation(position.granted);
-          setNotifications(alerts);
-        }
+      void getForegroundPermissionsAsync().then(position => {
+        if (active) setLocation(position.granted);
+      }).catch(() => undefined);
+      void hasNotificationPermission().then(alerts => {
+        if (active) setNotifications(alerts);
       }).catch(() => undefined);
     };
     refresh();
@@ -309,10 +287,9 @@ export function OnboardingPermissions() {
 
   return (
     <View layout={{ flex: 1, paddingTop: insets.top }} style={{ background: scheme.surface }}>
-      <View layout={{ paddingLeft: insets.left + 20, paddingRight: insets.right + 20 }}><OnboardingHeader step={2} /></View>
+      <View layout={{ paddingLeft: insets.left + 20, paddingRight: insets.right + 20 }}><OnboardingHeader step={1} /></View>
       <View layout={{ flex: 1 }}>
         <Page horizontal={20} gap={14} top={10} bottom={12} showsVerticalScrollIndicator={false}>
-          <TimetableProgress />
           <View ref={headerCopyRef} layout={{ gap: 6, marginTop: 8, marginBottom: 4 }}>
             <Text fontSize={34} lineHeight={40} fontWeight="bold" color={scheme.onSurface}>{s.onboarding.travelAssist}</Text>
             <Text fontSize={15.5} lineHeight={22} color={scheme.onSurfaceVariant}>{s.onboarding.optionalPermissions}</Text>
@@ -323,6 +300,7 @@ export function OnboardingPermissions() {
           <PermissionRow icon="notifications" title={s.onboarding.notifTitle}
             detail={s.onboarding.notifShortBody} granted={notifications} delay={0.20}
             denied={denied.notifications} busy={requested} onPress={() => { void request('notifications'); }} />
+          {detected.city && <TimetableProgress id={detected.city} />}
           <View ref={footerCopyRef} layout={{ gap: 6, marginTop: 6 }}>
             <Text fontSize={13} lineHeight={19} layout={{ marginHorizontal: 4 }}
               color={scheme.onSurfaceVariant}>
@@ -333,11 +311,8 @@ export function OnboardingPermissions() {
         </Page>
       </View>
       <View ref={ctaRef} layout={{ paddingLeft: insets.left + 20, paddingRight: insets.right + 20, paddingTop: 10, paddingBottom: insets.bottom + 14 }}>
-        <OnboardingButton label={s.onboarding.startUsing} disabled={finishing} onPress={() => {
-          setFinishing(true);
-          void setOnboardingSeen().then(() => nav.reset({ index: 0, routes: [{ name: 'Planner' }] }))
-            .catch(() => setFinishing(false));
-        }} />
+        <OnboardingButton label={s.onboarding.next} disabled={requested}
+          onPress={() => nav.push('City', { onboarding: true })} />
       </View>
     </View>
   );
@@ -398,31 +373,29 @@ export function CityPicker() {
   const listRef = useEntrance(0, 16, 1, 0.14, params.onboarding, true);
   const ctaRef = useEntrance(0, 16, 0.98, 0.18, params.onboarding, true);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
-  const [picked, setPicked] = useState<CityId | null>(params.onboarding ? null : active);
+  const [detection] = useState(() => params.onboarding ? onboardingCity : createCityDetection(getCurrentPositionAsync));
+  const { phase: gps, city: suggested } = useSyncExternalStore(detection.subscribe, detection.snapshot);
+  const [manual, setPicked] = useState<CityId | null>(params.onboarding ? null : active);
+  const picked = suggested ?? manual;
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
-  const [gps, setGps] = useState<'idle' | 'locating' | 'denied' | 'missing'>('idle');
   const [rows] = useState(() => new ListDataSource<CityRows>());
 
-  const gpsRequest = useRef(0);
-
-  useFocusEffect(useCallback(() => () => { gpsRequest.current++; }, []));
-
-  function cancelGps() {
-    gpsRequest.current++;
-    setGps('idle');
-  }
+  useFocusEffect(useCallback(() => () => {
+    if (!params.onboarding && detection.snapshot().phase === 'locating') detection.reset();
+  }, [detection, params.onboarding]));
 
   function selectCity(id: CityId) {
-    cancelGps();
+    detection.reset();
     setPicked(id);
     void Keyboard.dismiss();
   }
 
   function updateQuery(text: string) {
-    cancelGps();
+    detection.reset();
     setQuery(text);
     if (params.onboarding) setPicked(null);
+    else if (suggested) setPicked(suggested);
   }
 
   const search = query.trim();
@@ -524,44 +497,26 @@ export function CityPicker() {
 
   async function choose(id: CityId) {
     await setActiveCityId(id);
-    if (params.onboarding) nav.push('OnboardingPermissions');
-    else nav.goBack();
-    void ensureActiveCityTimetable({ checkUpdates: true });
+    if (params.onboarding) {
+      await setOnboardingSeen();
+      nav.reset({ index: 0, routes: [{ name: 'Planner' }] });
+    } else {
+      nav.goBack();
+      void ensureActiveCityTimetable({ checkUpdates: true });
+    }
   }
 
   function confirm() {
     if (!picked || busy) return;
-    cancelGps();
+    if (gps === 'locating') detection.reset();
     setBusy(true);
     void choose(picked).catch(() => undefined).finally(() => setBusy(false));
   }
 
   async function locateCity() {
-    const request = ++gpsRequest.current;
-    setGps('locating');
-    try {
-      const permission = await requestForegroundPermissionsAsync();
-      if (request !== gpsRequest.current) return;
-      if (!permission.granted) {
-        setGps('denied');
-        return;
-      }
-      const { coords } = await getCurrentPositionAsync();
-      if (request !== gpsRequest.current) return;
-      const city = suggestCityForCoords(coords.latitude, coords.longitude);
-      if (city) {
-        haptic('success');
-        selectCity(city.id);
-      } else {
-        haptic('warning');
-        setGps('missing');
-      }
-    } catch {
-      if (request === gpsRequest.current) {
-        haptic('warning');
-        setGps('missing');
-      }
-    }
+    const found = await detection.detect(requestForegroundPermissionsAsync);
+    if (found !== undefined) haptic(found ? 'success' : 'warning');
+    if (found) void Keyboard.dismiss();
   }
 
   return (
@@ -569,7 +524,7 @@ export function CityPicker() {
       flex: 1, paddingTop: params.onboarding ? insets.top : 8, paddingLeft: insets.left + 20,
       paddingRight: insets.right + 20, paddingBottom: insets.bottom + keyboardInset + 14, gap: 4,
     }} style={{ background: scheme.surface }}>
-      {params.onboarding && !keyboardInset && <OnboardingHeader step={1} />}
+      {params.onboarding && !keyboardInset && <OnboardingHeader step={2} />}
       <View layout={{ flex: 1, gap: 10 }}>
         {params.onboarding && !compact && (
           <View ref={titleRef} layout={{ gap: 6, marginTop: 8, marginBottom: 4 }}>
@@ -617,7 +572,8 @@ export function CityPicker() {
       </View>
       {params.onboarding ? (
         <View ref={ctaRef} layout={{ paddingTop: 4 }}>
-          <OnboardingButton label={picked ? s.onboarding.cityNextWith(s.city.name(picked)) : s.onboarding.next}
+          {suggested && !keyboardInset && <TimetableProgress id={suggested} />}
+          <OnboardingButton label={picked ? s.onboarding.cityNextWith(s.city.name(picked)) : s.onboarding.startUsing}
             disabled={!picked || busy} onPress={confirm} />
         </View>
       ) : picked && (

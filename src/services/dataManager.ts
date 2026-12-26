@@ -477,6 +477,9 @@ export function downloadCityTimetable(cityId: string): Promise<ImportOutcome> {
 
   const emitCity = (next: CityDownload) => {
     cityDownloads.set(cityId, next);
+    if (next.phase === 'downloading' && status.state === 'downloading') {
+      emitForCity(cityId, { state: 'downloading', progress: next.progress });
+    }
     for (const listener of cityDownloadListeners) listener();
   };
   const job = (async (): Promise<ImportOutcome> => {
@@ -510,7 +513,14 @@ export function importGtfsFromNetwork(expectedCityId?: string): Promise<ImportOu
   const importCityId = expectedCityId ?? getActiveCityIdSync();
   if (getActiveCityIdSync() !== importCityId) return Promise.resolve('upToDate');
   const storedDownload = cityDownloadJobs.get(importCityId);
-  if (storedDownload) return storedDownload;
+  if (storedDownload) {
+    const current = getCityDownload(importCityId);
+    if (status.state !== 'ready' && current?.phase === 'downloading') {
+      emitForCity(importCityId, { state: 'downloading', progress: current.progress });
+    }
+    // Po zatwierdzeniu miasta przejmujemy transfer. W razie błędu zostaje zwykły import z ZIP.
+    return storedDownload.catch(() => importGtfsFromNetwork(importCityId));
+  }
 
   // Ten sam import już trwa dla tego miasta: dołączamy się do niego zamiast
   // cicho zwracać 'upToDate' i zostawiać puste UI.

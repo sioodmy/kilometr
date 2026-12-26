@@ -1825,7 +1825,7 @@ export const pl = {
     openSettings: 'Otwórz ustawienia',
     permissionDenied:
       'Możesz kontynuować bez tej zgody i zmienić ją później w ustawieniach telefonu.',
-    steps: ['Witaj', 'Miasto', 'Dostęp'] as string[],
+    steps: ['Witaj', 'Dostęp', 'Miasto'] as string[],
     granted: 'Włączone',
     denied: 'Wyłączone',
     backA11y: 'Wstecz',
@@ -1847,7 +1847,7 @@ export const pl = {
     cityAllSection: 'Pozostałe miasta',
     citySelectedLabel: 'Wybrane miasto',
     cityPickPrompt: 'Wybierz miasto',
-    cityNextWith: (name: string) => `Dalej · ${name}`,
+    cityNextWith: (name: string) => `Zacznij · ${name}`,
     bgDlDownloading: (gen: string, pct: number) => `Pobieram rozkład ${gen}… ${pct}%`,
     bgDlImporting: (gen: string, pct: number) => `Przygotowuję rozkład ${gen}… ${pct}%`,
     bgDlReady: (gen: string) => `Rozkład ${gen} gotowy offline`,
@@ -1862,7 +1862,7 @@ export const pl = {
     locTitle: 'Lokalizacja',
     locBody:
       'Pokazuje pobliskie przystanki i postęp aktywnej podróży. Przy ustalaniu adresu współrzędne trafiają do OpenStreetMap Nominatim. Podczas aktywnej podróży GPS może działać przy zgaszonym ekranie.',
-    locShortBody: 'Najbliższe przystanki i prowadzenie w trasie.',
+    locShortBody: 'Wykryjemy miasto i pobierzemy jego rozkład. GPS pomoże też podczas podróży.',
     locDisclosure:
       'Adresy sprawdzamy w OSM Nominatim. Podczas podróży GPS może działać przy zgaszonym ekranie.',
     locDisclosureIos:

@@ -1837,7 +1837,7 @@ export const uk: Strings = {
     openSettings: 'Відкрити налаштування',
     permissionDenied:
       'Можна продовжити без цього дозволу та змінити його пізніше в налаштуваннях телефона.',
-    steps: ['Вітаємо', 'Місто', 'Доступи'],
+    steps: ['Вітаємо', 'Доступи', 'Місто'],
     granted: 'Увімкнено',
     denied: 'Вимкнено',
     backA11y: 'Назад',
@@ -1859,7 +1859,7 @@ export const uk: Strings = {
     cityAllSection: 'Інші міста',
     citySelectedLabel: 'Вибране місто',
     cityPickPrompt: 'Вибери місто',
-    cityNextWith: (name: string) => `Далі · ${name}`,
+    cityNextWith: (name: string) => `Почати · ${name}`,
     bgDlDownloading: (gen: string, pct: number) => `Завантажую розклад ${gen}… ${pct}%`,
     bgDlImporting: (gen: string, pct: number) => `Готую розклад ${gen}… ${pct}%`,
     bgDlReady: (gen: string) => `Розклад ${gen} готовий офлайн`,
@@ -1874,7 +1874,7 @@ export const uk: Strings = {
     locTitle: 'Локація',
     locBody:
       'Показує зупинки поруч і перебіг активної поїздки. Для визначення адреси координати надсилаються до OpenStreetMap Nominatim. Під час поїздки GPS може працювати з вимкненим екраном.',
-    locShortBody: 'Найближчі зупинки та супровід у дорозі.',
+    locShortBody: 'Визначимо місто й завантажимо його розклад. GPS також допоможе під час поїздки.',
     locDisclosure:
       'Адреси перевіряємо через OSM Nominatim. Під час поїздки GPS може працювати з вимкненим екраном.',
     locDisclosureIos:
