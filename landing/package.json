@@ -14,7 +14,7 @@
   },
   "dependencies": {
     "@material/material-color-utilities": "^0.4.0",
-    "fflate": "^0.8.3",
+    "fflate": "^0.8.4",
     "lucide-react": "^0.577.0",
     "maplibre-gl": "6.4.1",
     "react": "^19.3.1",
