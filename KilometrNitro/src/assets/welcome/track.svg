@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="354" viewBox="0 0 400 354">
+  <g transform="matrix(1 .14 0 1 0 238)">
+    <path d="M0 -169H400" stroke="#68827a" stroke-width="1"/>
+    <path d="M0 -158H400" stroke="#77958a" stroke-width="1.15"/>
+    <path d="M0 -28.56H400V-24.56H0ZM0 0H400V4H0Z" fill="#0e1b1d"/>
+    <path d="M0 -28.56H400M0 0H400" stroke="#92aaa3" stroke-width="1.65"/>
+    <path d="M0 12H400V18H0Z" fill="#294748"/>
+    <path d="M0 12H400" stroke="#486966" stroke-width="1.5"/>
+  </g>
+</svg>

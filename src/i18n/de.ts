@@ -1406,7 +1406,7 @@ export const de: Strings = {
     openSettings: 'Einstellungen öffnen',
     permissionDenied:
       'Du kannst ohne diese Berechtigung fortfahren und sie später in den Telefoneinstellungen ändern.',
-    steps: ['Willkommen', 'Stadt', 'Zugriff'],
+    steps: ['Willkommen', 'Zugriff', 'Stadt'],
     granted: 'An',
     denied: 'Aus',
     backA11y: 'Zurück',
@@ -1428,7 +1428,7 @@ export const de: Strings = {
     cityAllSection: 'Weitere Städte',
     citySelectedLabel: 'Ausgewählte Stadt',
     cityPickPrompt: 'Stadt wählen',
-    cityNextWith: (name: string) => `Weiter · ${name}`,
+    cityNextWith: (name: string) => `Loslegen · ${name}`,
     bgDlDownloading: (gen: string, pct: number) => `Fahrplan für ${gen} lädt… ${pct} %`,
     bgDlImporting: (gen: string, pct: number) => `Fahrplan für ${gen} wird vorbereitet… ${pct} %`,
     bgDlReady: (gen: string) => `Fahrplan für ${gen} offline bereit`,
@@ -1443,7 +1443,7 @@ export const de: Strings = {
     locTitle: 'Standort',
     locBody:
       'Zeigt nahe Haltestellen und den Verlauf deiner aktiven Fahrt. Zur Adressbestimmung werden Koordinaten an OpenStreetMap Nominatim gesendet. Während einer Fahrt kann GPS bei ausgeschaltetem Bildschirm aktiv bleiben.',
-    locShortBody: 'Nahe Haltestellen und aktive Fahrtverfolgung.',
+    locShortBody: 'Wir erkennen deine Stadt und laden den Fahrplan herunter. GPS hilft dir auch unterwegs.',
     locDisclosure:
       'Adressen werden über OSM Nominatim abgefragt. Während einer Fahrt kann GPS bei ausgeschaltetem Bildschirm laufen.',
     locDisclosureIos:

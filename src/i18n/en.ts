@@ -1398,7 +1398,7 @@ export const en: Strings = {
     openSettings: 'Open settings',
     permissionDenied:
       'You can continue without this permission and change it later in your phone settings.',
-    steps: ['Welcome', 'City', 'Access'],
+    steps: ['Welcome', 'Access', 'City'],
     granted: 'On',
     denied: 'Off',
     backA11y: 'Back',
@@ -1420,7 +1420,7 @@ export const en: Strings = {
     cityAllSection: 'More cities',
     citySelectedLabel: 'Selected city',
     cityPickPrompt: 'Choose a city',
-    cityNextWith: (name: string) => `Continue · ${name}`,
+    cityNextWith: (name: string) => `Start · ${name}`,
     bgDlDownloading: (gen: string, pct: number) => `Downloading ${gen} timetable… ${pct}%`,
     bgDlImporting: (gen: string, pct: number) => `Preparing ${gen} timetable… ${pct}%`,
     bgDlReady: (gen: string) => `${gen} timetable ready offline`,
@@ -1435,7 +1435,7 @@ export const en: Strings = {
     locTitle: 'Location',
     locBody:
       'Finds nearby stops and follows your active journey. Coordinates are sent to OpenStreetMap Nominatim to look up an address. GPS may stay active with the screen off during a journey.',
-    locShortBody: 'Nearby stops and live trip progress.',
+    locShortBody: 'We’ll detect your city and download its timetable. GPS also helps guide you on your trip.',
     locDisclosure:
       'Addresses are looked up via OSM Nominatim. During a trip, GPS may run with the screen off.',
     locDisclosureIos:
