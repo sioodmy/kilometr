@@ -111,7 +111,7 @@ const AT_STATION_RADIUS_M = 380;
 /** Powyżej tej odległości dojazd miejski/aglomeracyjny z bieżącej pozycji nie ma sensu. */
 const MAX_ACCESS_DISTANCE_M = 80_000;
 /** Maksymalny czas dojścia pieszo albo dojazdu rowerem miejskim na dworzec (poniżej 30 minut). */
-export const MAX_DIRECT_ACCESS_SEC = 30 * 60;
+const MAX_DIRECT_ACCESS_SEC = 30 * 60;
 /** Minimalna odległość w linii prostej, od której opłaca się wypożyczyć rower miejski. */
 const MIN_BIKE_ACCESS_M = 550;
 /** Górny limit trasy rowerowej dla wariantu < 30 min (ok. 6,7 km po drodze przy 13,3 km/h). */
