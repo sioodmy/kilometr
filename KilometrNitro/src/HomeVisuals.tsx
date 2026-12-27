@@ -64,7 +64,7 @@ export function HomeTopBar({ city, onCity, onSettings, onMap, onNews, hasUrgentN
         style={{ background: scheme.surfaceContainer, cornerRadius: shape.full, cornerCurve: 'continuous' }}>
         <View layout={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
           style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-          <CityIcon cityId={city} color={scheme.onPrimaryContainer} />
+          <CityIcon cityId={city} color={scheme.onPrimaryContainer} size={20} />
         </View>
         <Text fontSize={15.5} fontWeight="bold" numberOfLines={1} layout={{ flexShrink: 1 }}
           color={scheme.onSurface}>{s.city.name(city)}</Text>
