@@ -24,6 +24,8 @@ private final class MapBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
 
 private final class MapScrollPriority: NSObject, UIGestureRecognizerDelegate {
   let pan = UIPanGestureRecognizer()
+  private let holdDuration = 0.3
+  private var touchStartedAt: TimeInterval = 0
 
   override init() {
     super.init()
@@ -31,11 +33,17 @@ private final class MapScrollPriority: NSObject, UIGestureRecognizerDelegate {
     pan.cancelsTouchesInView = false
   }
 
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    if pan.numberOfTouches == 0 { touchStartedAt = touch.timestamp }
+    return true
+  }
+
   func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
     guard let parent = pan.view?.superview,
       sequence(first: parent, next: { $0.superview }).contains(where: { $0 is UIScrollView }) else { return false }
     let direction = pan.translation(in: pan.view)
-    return pan.numberOfTouches > 1 || direction.y >= -abs(direction.x)
+    let held = ProcessInfo.processInfo.systemUptime - touchStartedAt >= holdDuration
+    return pan.numberOfTouches > 1 || held || direction.y >= -abs(direction.x)
   }
 
   private func isAncestorScrollPan(_ other: UIGestureRecognizer) -> Bool {

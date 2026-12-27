@@ -63,7 +63,7 @@ import { Action, IconButton, Page, Pressable } from './layout';
 import { Card, IconWell } from './Controls';
 import { Toggle } from './Controls';
 import { useStrings } from './locale';
-import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
+import { buildLegNavParams, useKilometrNavigation, useKilometrRoute, type TripMapOptions } from './navigation';
 import { getForegroundPermissionsAsync, requestForegroundPermissionsAsync } from './platform/location';
 import { useFocusEffect } from './platform/focus';
 import { AppState } from './platform/runtime';
@@ -1571,9 +1571,9 @@ export function ConnectionDetails() {
   }, [pinned]);
   const alarm = useDepartureAlarm();
   const currentAlarm = alarm?.connectionId === connection.id ? alarm : null;
-  const openMap = useCallback((stageId?: string) => nav.push('TripMap', {
-    connection, stageId, sharedId: 'connection-map',
-  }), [connection, nav]);
+  const openMap = useCallback((options: TripMapOptions) => {
+    nav.push('TripMap', { connection, ...options });
+  }, [connection, nav]);
   const stopScrolling = useCallback(() => {
     if (scrollIdleTimer.current === undefined) return;
     clearTimeout(scrollIdleTimer.current);
@@ -1717,8 +1717,7 @@ export function ConnectionDetails() {
       <Page onScroll={focused ? onDetailsScroll : undefined} showsVerticalScrollIndicator={false}
         horizontal={0} gap={0} top={0} bottom={88 + insets.bottom}>
         {connection.legs.length > 0 ? (
-          <RouteMapHero connection={connection} onBack={nav.goBack} onOpenMap={openMap}
-            sharedId="connection-map" actions={heroActions} />
+          <RouteMapHero connection={connection} onBack={nav.goBack} onOpenMap={openMap} actions={heroActions} />
         ) : (
           <ScreenHeader title={s.routeDetails.title} back={nav.goBack}>{heroActions}</ScreenHeader>
         )}

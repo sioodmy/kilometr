@@ -10,7 +10,7 @@ import { sharedJourneySeconds } from '../../src/sharing/progress';
 import { useSharedJourney } from '../../src/sharing/useSharedJourney';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
+import { buildLegNavParams, useKilometrNavigation, useKilometrRoute, type TripMapOptions } from './navigation';
 import { Action, IconButton, Page, Pressable } from './layout';
 import { Button, Card } from './Controls';
 import { useStrings } from './locale';
@@ -37,8 +37,8 @@ export function SharedJourney() {
   const { location, state: gpsState } = useCurrentLocation(focused && Boolean(hasActiveLeg));
   const [sharing, setSharing] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const openMap = useCallback((stageId?: string) => {
-    if (connection) nav.push('TripMap', { connection, stageId });
+  const openMap = useCallback((options: TripMapOptions) => {
+    if (connection) nav.push('TripMap', { connection, ...options });
   }, [connection, nav]);
 
   if (!journey || !connection) {
