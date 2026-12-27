@@ -2113,6 +2113,7 @@ export const pl = {
     alight: 'Wysiadaj',
     mapLoadFail: 'Nie udało się załadować mapy',
     openFullscreen: 'Pełny ekran',
+    panPreviewHint: 'Przytrzymaj i przeciągnij mapę',
     retryMap: 'Odśwież mapę',
     fitRouteA11y: 'Dopasuj widok do całej trasy',
     myLocationA11y: 'Wyśrodkuj na mojej pozycji',

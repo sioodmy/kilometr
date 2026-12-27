@@ -1635,6 +1635,7 @@ export const en: Strings = {
     alight: 'Alight',
     mapLoadFail: 'Could not load the map',
     openFullscreen: 'Full screen',
+    panPreviewHint: 'Hold and drag the map',
     retryMap: 'Reload map',
     fitRouteA11y: 'Fit whole route in view',
     myLocationA11y: 'Center on my location',

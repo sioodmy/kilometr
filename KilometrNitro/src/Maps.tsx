@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { TransitMap } from 'app-transitmap';
 import { SharedElement } from 'nitro-ui-navigation';
 import { Text, View, useRootContext, useSafeAreaInsets } from 'nitro-ui-renderer';
@@ -9,7 +9,7 @@ import { routeBridgeKey, routeCenter, toGeoJson } from '../../src/map/routeViewp
 import { buildNavMapDocument } from '../../src/map/navMapDocument';
 import { buildRouteMapDocument } from '../../src/map/routeMapDocument';
 import { buildLiveVehiclesMapDocument, type LiveMapDelaySegmentItem, type LiveMapInMessage, type LiveMapOutMessage, type LiveMapStopItem, type LiveMapVehicleItem } from '../../src/map/liveVehiclesMapDocument';
-import type { MapInMessage, MapOutMessage, MapRoute, MapStop } from '../../src/map/types';
+import type { MapInMessage, MapOutMessage, MapRoute, MapStop, RouteMapCamera } from '../../src/map/types';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { setPendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
 import { getCurrentLocationSnapshot, useCurrentLocation } from '../../src/services/currentLocation';
@@ -42,7 +42,7 @@ import { Action, IconButton, Pressable } from './layout';
 import { Icon } from './icons';
 import { Button } from './Controls';
 import { useStrings } from './locale';
-import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
+import { buildLegNavParams, useKilometrNavigation, useKilometrRoute, type TripMapOptions } from './navigation';
 import { estimateLegWalkMeters, isLegNearUserForNav } from '../../src/services/bikeNavigation/eligibility';
 import { formatDistance } from '../../src/services/settings';
 import { useFocusEffect } from './platform/focus';
@@ -97,19 +97,20 @@ function mapMessage(raw: string): MapOutMessage | undefined {
 }
 
 export const ROUTE_MAP_HERO_HEIGHT = 246;
+const ROUTE_MAP_SHARED_ID = 'connection-map';
 
 function routeMapPadding(preview: boolean, top: number): [number, number, number, number] {
-  return preview ? [top + 58, 28, 26, 28] : [top + 74, 72, 30, 28];
+  return preview ? [top + 58, 28, 52, 28] : [top + 74, 72, 30, 28];
 }
 
 function routeDocument(
   route: MapRoute, city: CityId, preview: boolean, padding: [number, number, number, number], head: string, base: string | null,
-  preloadTilesOnly = false,
+  preloadTilesOnly = false, camera?: RouteMapCamera,
 ) {
   const center = getCity(city).center;
   return buildRouteMapDocument({
     route, center: routeCenter(route) ?? [center.lon, center.lat],
-    padding, preview, showPoi: !preview, useCustomPoi: !preview,
+    padding, preview, camera, showPoi: !preview, useCustomPoi: !preview,
     maxZoom: preview ? 16 : 17, fitOnGeometry: true,
     mapLibreHead: head, offlineBase: base, preloadTilesOnly,
   });
@@ -305,19 +306,25 @@ function useViewportPois(city: CityId, showPois: boolean, viewport?: Viewport) {
 export function TripMap() {
   const { params } = useKilometrRoute<'TripMap'>();
   const connection = useEnrichedConnection(params.connection);
-  return <RouteMapSurface connection={connection ?? params.connection} selectedLegId={params.stageId} sharedId={params.sharedId} />;
+  return <RouteMapSurface connection={connection ?? params.connection} selectedLegId={params.stageId}
+    sharedId={params.sharedId} initialCamera={params.camera} />;
 }
 
+type RoutePreviewControls = { openFullscreen: () => void };
+
 function RouteMapSurface({
-  connection, preview = false, selectedLegId = null, previewHeight = 256, sharedId, onPreviewReady, onPreviewExpand,
+  connection, preview = false, selectedLegId = null, previewHeight = 256, sharedId, initialCamera,
+  onPreviewReady, onPreviewExpand, previewControls,
 }: {
   connection: Connection;
   preview?: boolean;
   selectedLegId?: string | null;
   previewHeight?: number;
   sharedId?: string;
+  initialCamera?: RouteMapCamera;
   onPreviewReady?: (ready: boolean) => void;
-  onPreviewExpand?: () => void;
+  onPreviewExpand?: (camera?: RouteMapCamera) => void;
+  previewControls?: Ref<RoutePreviewControls>;
 }) {
   const s = useStrings();
   const current = useMemo(() => buildMapRoute(connection), [connection]);
@@ -359,6 +366,31 @@ function RouteMapSurface({
   const paddingRef = useRef(padding);
   paddingRef.current = padding;
   const toolsEntrance = useEntrance(0, 0, 1, 0.34, !preview && Boolean(sharedId), true);
+  const canInteract = ready && !failed && !resourceError;
+  const lastStageId = useRef<string | null | undefined>(undefined);
+  const previewCamera = useRef<RouteMapCamera | undefined>(undefined);
+  const expandTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const cancelExpandTimer = useCallback(() => {
+    clearTimeout(expandTimer.current);
+    expandTimer.current = undefined;
+  }, []);
+  useFocusEffect(useCallback(() => cancelExpandTimer, [cancelExpandTimer]));
+
+  useImperativeHandle(previewControls, () => ({
+    openFullscreen() {
+      if (!nav.isFocused() || expandTimer.current !== undefined) return;
+      if (!canInteract) {
+        onPreviewExpand?.(previewCamera.current);
+        return;
+      }
+      expandTimer.current = setTimeout(() => {
+        expandTimer.current = undefined;
+        if (nav.isFocused()) onPreviewExpand?.(previewCamera.current);
+      }, 250);
+      mailMap(map, { t: 'expandPreview' });
+    },
+  }), [canInteract, map, nav, onPreviewExpand]);
 
   useEffect(() => {
     if (warm?.ready) setReady(true);
@@ -368,14 +400,17 @@ function RouteMapSurface({
 
   useEffect(() => {
     if (!resources) return;
+    lastStageId.current = undefined;
+    previewCamera.current = undefined;
     setReady(false);
     setFailed(false);
-    map.load(routeDocument(route, city, preview, paddingRef.current, resources.head, resources.base), resources.base ?? undefined);
-  }, [map, resources, route, city, preview]);
+    map.load(routeDocument(route, city, preview, paddingRef.current, resources.head, resources.base, false, initialCamera),
+      resources.base ?? undefined);
+  }, [map, resources, route, city, preview, initialCamera]);
 
   useEffect(() => {
-    onPreviewReady?.(ready && !failed && !resourceError);
-  }, [failed, onPreviewReady, ready, resourceError]);
+    onPreviewReady?.(canInteract);
+  }, [canInteract, onPreviewReady]);
 
   useLayoutEffect(() => {
     if (preview && ready && reuseWarmMap) mailMap(map, { t: 'route', route, fit: true, pad: padding });
@@ -392,12 +427,15 @@ function RouteMapSurface({
     return () => controller.abort();
   }, [map, ready, route, geometry]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!ready) return;
+    const stageId = stage?.id ?? null;
+    const camera = lastStageId.current === undefined ? initialCamera : undefined;
     mailMap(map, { t: 'select', legId: stage?.legId ?? null, pad: padding,
       focusCoords: stage?.focusCoords ? toGeoJson(stage.focusCoords) : null,
-      stopRange: stage?.stopRange, maxZoom: stage?.focusMaxZoom });
-  }, [map, ready, stage, padding]);
+      stopRange: stage?.stopRange, maxZoom: stage?.focusMaxZoom, camera, preserveCamera: lastStageId.current === stageId });
+    lastStageId.current = stageId;
+  }, [map, ready, stage, padding, initialCamera]);
 
   useEffect(() => {
     if (ready && !preview) mailMap(map, { t: 'poi', visible: pois });
@@ -438,7 +476,14 @@ function RouteMapSurface({
     if (message.t === 'tiles') setFailed(!message.ok);
     if (message.t === 'error') setFailed(true);
     if (preview) {
-      if (message.t === 'expandPreview' && focused) onPreviewExpand?.();
+      if (message.t === 'previewCamera') previewCamera.current = message.camera;
+      if (!nav.isFocused()) return;
+      if (message.t === 'previewPanReady') haptic('selection');
+      if (message.t === 'expandPreview' && (message.gesture || expandTimer.current !== undefined)) {
+        cancelExpandTimer();
+        if (message.gesture) haptic('light');
+        onPreviewExpand?.(message.camera);
+      }
       return;
     }
     if (message.t === 'userDrag') setFollow(false);
@@ -454,7 +499,7 @@ function RouteMapSurface({
       setPlace(undefined);
       setSelected(route.legs.flatMap(({ stops }) => stops).find((stop) => stop.id === message.stopId));
     }
-  }, [route, choose, preview, places, focused, onPreviewExpand]);
+  }, [route, choose, preview, places, nav, cancelExpandTimer, onPreviewExpand]);
 
   const selectedNavParams = useMemo(() => {
     if (preview) return null;
@@ -472,7 +517,7 @@ function RouteMapSurface({
     return (
       <View layout={{ height: previewHeight, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
         <MapHost map={map} layout={{ flex: 1 }} onMessage={receive}
-          isUserInteractionEnabled={ready && !failed && !resourceError} />
+          isUserInteractionEnabled={canInteract} />
         {(!ready || failed || resourceError) && (
           <View layout={{ position: 'absolute', top: 0, bottom: 0, left: 12, right: 12, justifyContent: 'center' }}>
             {failed || resourceError ? <Action title={s.map.retryMap} detail={s.map.mapLoadFail} onPress={() => setRevision((value) => value + 1)} />
@@ -659,11 +704,10 @@ function RouteMapSurface({
   );
 }
 
-export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onOpenMap, sharedId, actions, centerChip }: {
+export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onOpenMap, actions, centerChip }: {
   connection: Connection;
   onBack: () => void;
-  onOpenMap: (stageId?: string) => void;
-  sharedId?: string;
+  onOpenMap: (params: TripMapOptions) => void;
   actions?: ReactNode;
   centerChip?: string;
 }) {
@@ -676,33 +720,37 @@ export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onO
   const stages = useMemo(() => buildMapStages(route), [route]);
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const selected = stages.find((stage) => stage.id === selectedStageId) ?? null;
-  const openSelectedMap = useCallback(() => onOpenMap(selected?.id), [onOpenMap, selected?.id]);
-  const expandPreview = useCallback(() => {
-    haptic('light');
-    openSelectedMap();
-  }, [openSelectedMap]);
+  const previewControls = useRef<RoutePreviewControls>(null);
   const heroHeight = ROUTE_MAP_HERO_HEIGHT + insets.top;
   const connectionRef = useRef(connection);
   connectionRef.current = connection;
   const routeKey = routeBridgeKey(route);
+  const expandPreview = useCallback((camera?: RouteMapCamera) => {
+    const warm = preloadedRouteMap;
+    if (camera && warm?.map && warm.ready && canReuseRouteMap(warm, route, routeKey, city, false)) {
+      mailMap(warm.map, { t: 'camera', camera });
+    }
+    onOpenMap({ stageId: selected?.id, sharedId: ROUTE_MAP_SHARED_ID, camera });
+  }, [city, onOpenMap, route, routeKey, selected?.id]);
   useFocusEffect(useCallback(() => {
-    if (!ready || !sharedId) return;
+    if (!ready) return;
     const timer = setTimeout(() => {
       const { width, height } = root.view.getFrame();
       preloadRouteMap(connectionRef.current, city, width, height - Math.max(insets.bottom, 10) - 56, insets.top, false);
     }, 220);
     return () => clearTimeout(timer);
-  }, [city, insets.bottom, insets.top, ready, root, routeKey, sharedId]));
+  }, [city, insets.bottom, insets.top, ready, root, routeKey]));
   const preview = (
     <RouteMapSurface connection={connection} preview selectedLegId={selected?.legId ?? null}
-      previewHeight={heroHeight} onPreviewReady={sharedId ? setReady : undefined} onPreviewExpand={expandPreview} />
+      previewHeight={heroHeight} onPreviewReady={setReady} onPreviewExpand={expandPreview}
+      previewControls={previewControls} />
   );
 
   return (
     <View style={{ background: scheme.surfaceContainerLow }}>
       <View layout={{ height: heroHeight, width: '100%', overflow: 'hidden' }}
         style={{ background: scheme.surfaceContainerLowest }}>
-        {sharedId ? <SharedElement id={sharedId} layout={{ height: heroHeight }}>{preview}</SharedElement> : preview}
+        <SharedElement id={ROUTE_MAP_SHARED_ID} layout={{ height: heroHeight }}>{preview}</SharedElement>
         <View layout={{ position: 'absolute', top: insets.top + 8, left: 12, right: 12,
           flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
@@ -725,7 +773,7 @@ export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onO
       <View layout={{ paddingHorizontal: 12, paddingVertical: 8 }}>
         <RouteStagePicker stages={stages} selected={selected} onSelect={setSelectedStageId}
           action={
-            <Pressable label={s.map.openFullscreen} onPress={openSelectedMap}
+            <Pressable label={s.map.openFullscreen} onPress={() => previewControls.current?.openFullscreen()}
               layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44,
                 maxWidth: '43%', paddingHorizontal: 9 }}
               style={{ background: scheme.primaryContainer, cornerRadius: shape.medium }}>

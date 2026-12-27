@@ -31,6 +31,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private class MapTouchHost(context: Context) : FrameLayout(context) {
+  private val holdMillis = 300L
   private val slop = ViewConfiguration.get(context).scaledTouchSlop
   private var decidingDirection = false
   private var startX = 0f
@@ -52,7 +53,7 @@ private class MapTouchHost(context: Context) : FrameLayout(context) {
         val dx = abs(event.x - startX)
         val dy = event.y - startY
         if (maxOf(dx, abs(dy)) > slop) {
-          allowScroll = dy < -dx
+          allowScroll = dy < -dx && event.eventTime - event.downTime < holdMillis
           decidingDirection = false
         }
       }
