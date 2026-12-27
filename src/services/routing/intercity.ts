@@ -13,6 +13,8 @@
 // dokłada wspólne ID, footpathy miasto-stacja i dedupe agencji. Join po
 // czasie jest prostszy i pozwala trzymać bazę kolejową opcjonalną.
 
+import { wheelchairConnectionPenalty } from './accessibility';
+import { fitWheelchairPaths } from './wheelchairPaths';
 import { planConnections, SAME_POINT_M, type PlanOptions } from './engine';
 import { getCityRoutingStore, gtfsStore, polskaStore, type LocalGtfsStore } from './store';
 import { getCity, type CityId } from '../../cities';
@@ -535,6 +537,7 @@ function walkLegToStation(
   return {
     id: 'ic-walk-start',
     mode: 'walk' as LegMode,
+    wheelchairPath: options.wheelchairMode || undefined,
     fromStop: options.fromTitle,
     toStop: station.name,
     fromStopId: 'origin',
@@ -762,8 +765,10 @@ async function planBetweenCities(
     const batch = await Promise.all(candidates.slice(index, index + batchSize).map(connect));
     const complete = batch.filter((connection): connection is Connection => connection !== undefined);
     const combined = [...ranked, ...await finalizeIntercityConnections(complete)];
-    ranked = deadline === undefined ? pickBest(combined) : deduplicateConnections(
-      combined.sort((a, b) => b.departureSec - a.departureSec || a.transfers - b.transfers),
+    ranked = deadline === undefined ? pickBest(combined, options.wheelchairMode) : deduplicateConnections(
+      combined.sort((a, b) => b.departureSec - a.departureSec +
+        (options.wheelchairMode ? wheelchairConnectionPenalty(a) - wheelchairConnectionPenalty(b) : 0) ||
+        a.transfers - b.transfers),
     ).slice(0, 8);
     if (complete.length) options.onProgress?.(ranked);
     const tail = ranked.at(-1);
@@ -961,7 +966,7 @@ async function planForward(
   }
 
   const combined = await finalizeIntercityConnections(rawCombined);
-  return { connections: pickBest(combined), destinationStation: destination };
+  return { connections: pickBest(combined, options.wheelchairMode), destinationStation: destination };
 }
 
 /* ─── Reverse: kolej → miasto ───────────────────────────────────────────────── */
@@ -1038,7 +1043,7 @@ async function planReverse(
   }
 
   const combined = await finalizeIntercityConnections(rawCombined);
-  return { connections: pickBest(combined), originStation };
+  return { connections: pickBest(combined, options.wheelchairMode), originStation };
 }
 
 /* ─── Rail-only: stacja → stacja ───────────────────────────────────────────── */
@@ -1074,6 +1079,10 @@ async function planRailOnly(
     walkSec > 0 &&
     walkSec <= MAX_WALK_TO_STATION_SEC;
 
+  if (options.wheelchairMode && !isAtOriginStation &&
+    (!walkToStation || walkDistM > (options.maxWalkM ?? 800))) {
+    return { connections: [], destinationStation: destination, originStation };
+  }
   for (const railConn of rail) {
     if (!firstTransitLeg(railConn)) continue;
     const conn = combineForward(null, railConn, options, originStation);
@@ -1087,8 +1096,12 @@ async function planRailOnly(
     rawCombined.push(conn);
   }
 
-  const combined = await finalizeIntercityConnections(rawCombined);
-  return { connections: pickBest(combined), destinationStation: destination, originStation };
+  const ready = options.wheelchairMode
+    ? await fitWheelchairPaths(rawCombined, options.walkSpeedMps ?? 1.34,
+        options.departureTimeSec ?? warsawNow(new Date()).sec, options.arriveBySec, options.maxWalkM ?? 800)
+    : rawCombined;
+  const combined = await finalizeIntercityConnections(ready);
+  return { connections: pickBest(combined, options.wheelchairMode), destinationStation: destination, originStation };
 }
 
 function railConnections(options: PlanOptions): Promise<Connection[]> {
@@ -1097,11 +1110,12 @@ function railConnections(options: PlanOptions): Promise<Connection[]> {
 
 /* ─── Wybór najlepszych wariantów ───────────────────────────────────────────── */
 
-function pickBest(combined: Connection[]): Connection[] {
+function pickBest(combined: Connection[], wheelchairMode = false): Connection[] {
   const seen = new Set<string>();
   const out: Connection[] = [];
   const sorted = [...combined].sort((a, b) => {
-    const d = (a.arrivalSec ?? 0) - (b.arrivalSec ?? 0);
+    const penalty = wheelchairMode ? wheelchairConnectionPenalty(a) - wheelchairConnectionPenalty(b) : 0;
+    const d = (a.arrivalSec ?? 0) - (b.arrivalSec ?? 0) + penalty;
     if (Math.abs(d) > 60) return d;
     if (a.transfers !== b.transfers) return a.transfers - b.transfers;
     return b.departureSec - a.departureSec;

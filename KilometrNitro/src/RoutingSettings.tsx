@@ -8,7 +8,7 @@ import {
 } from '../../src/services/settings';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import { Button, Card, CardTitle, Divider, SectionLabel, TactileSlider } from './Controls';
+import { Button, Card, CardTitle, Divider, SectionLabel, TactileSlider, ToggleRow } from './Controls';
 import { Icon, modeIcons, type IconName } from './icons';
 import { Page, Pressable } from './layout';
 import { useStrings } from './locale';
@@ -53,6 +53,14 @@ export function RoutingPreferences() {
       <Page horizontal={14} gap={12}>
         <SectionLabel>{s.sectionRoute}</SectionLabel>
         <Card gap={16} padding={16}>
+          <ToggleRow
+            icon="accessible"
+            title={s.wheelchairTitle}
+            hint={s.wheelchairHint}
+            value={settings.wheelchairMode === true}
+            onChange={(wheelchairMode) => { void update({ wheelchairMode }); }}
+          />
+          <Divider />
           <View layout={{ gap: 4 }}>
             <TactileSlider
               label={s.transfersTitle}

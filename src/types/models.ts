@@ -222,6 +222,8 @@ export interface Leg {
   intermediateStops?: LegStop[];
   /** Model pojazdu z zbiorkom.live dla pociągów ogólnopolskich (np. "48WEc Pesa Elf 2"). */
   vehicleModel?: string;
+  wheelchairAccessibility?: import('../gtfs/types').WheelchairAccess;
+  wheelchairPath?: boolean;
   /** Udogodnienia składu z vagonweb (klucze z RAIL_AMENITIES), puste = brak danych. */
   amenities?: RailAmenity[];
   /** Liczniki przy udogodnieniach (np. miejsca na rowery). */
@@ -354,6 +356,7 @@ export interface RouteQuery {
   searchAheadSec?: number;
   /** Uwzględnij rowery miejskie (przejazd bezpośredni i dojazd/przesiadka na komunikację). */
   bikeMode?: boolean;
+  wheelchairMode?: boolean;
   /** Maksymalny dystans po drodze dla pojedynczego odcinka rowerem miejskim (m). */
   maxBikeM?: number;
 }

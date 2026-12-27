@@ -131,6 +131,7 @@ export function connectionCacheKey(q: RouteQuery): string {
     q.anchorStopLat ?? '',
     q.anchorStopLon ?? '',
     q.bikeMode ? 'bike' : '',
+    ...(q.wheelchairMode ? ['wheelchair'] : []),
     ...(['walk', 'tram', 'bus', 'train', 'cable', 'trolleybus', 'subway'] as const).map(
       (mode) => q.allowedTransferModes?.[mode] ?? '',
     ),

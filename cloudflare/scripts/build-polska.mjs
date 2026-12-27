@@ -45,7 +45,7 @@ const UA = { 'User-Agent': 'KilometrTimetableBot/1.0 (build; contact: dev@kilome
 const PUBLIC_URL = process.env.TIMETABLE_PUBLIC_URL || 'https://data.kilometr.app';
 /** Rewizja schematu bazy: podbicie wymusza re-download na telefonach
  *  (wersja z fingerprintu feedu nie zmienia się, dopóki PLK nie ruszy rozkładu). */
-const SCHEMA_REV = 6;
+const SCHEMA_REV = 7;
 
 const FORCE = new Set(process.argv.slice(2)).has('--force');
 
@@ -290,6 +290,7 @@ async function fetchBuffer(url, timeoutMs = 180000) {
 const SCHEMA_SQL = `
 PRAGMA journal_mode = DELETE;
 CREATE TABLE stops (
+  wheelchair_boarding INTEGER NOT NULL DEFAULT 0,
   stop_id TEXT PRIMARY KEY NOT NULL,
   code TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL,
@@ -305,6 +306,7 @@ CREATE TABLE routes (
   type INTEGER NOT NULL DEFAULT 3
 );
 CREATE TABLE trips (
+  wheelchair_accessible INTEGER NOT NULL DEFAULT 0,
   trip_id TEXT PRIMARY KEY NOT NULL,
   route_id TEXT NOT NULL,
   service_id TEXT NOT NULL,
@@ -434,11 +436,16 @@ async function main() {
   //    kolumna w stop_times. Feed ma stacje (location_type 1) i perony (0).
   const parentOf = new Map(); // stop_id -> parent station id
   const stations = new Map(); // parent id -> { name, lat, lon }
+  const boardingByStop = new Map();
+  const boardingPlatforms = new Set();
   const platformCode = new Map(); // peron id -> platform_code
   eachRow(read('stops.txt'), (r, idx) => {
     const id = r[idx.stop_id];
     const type = r[idx.location_type];
     const parent = r[idx.parent_station] || id;
+    const access = r[idx.wheelchair_boarding];
+    if (access === '1' || access === '2') boardingByStop.set(id, Number(access));
+    if (!type || type === '0') boardingPlatforms.add(id);
     if (type === '1') {
       stations.set(id, {
         name: r[idx.stop_name],
@@ -488,6 +495,7 @@ async function main() {
       name: r[idx.plk_train_name] || '',
       cat: r[idx.plk_category_code] || route.short,
       shapeId: r[idx.shape_id] || '',
+      wheelchair: r[idx.wheelchair_accessible] === '1' ? 1 : r[idx.wheelchair_accessible] === '2' ? 2 : 0,
     });
   });
   log(`kursy: ${trips.size}`);
@@ -528,12 +536,20 @@ async function main() {
   db.exec(SCHEMA_SQL);
   db.exec('PRAGMA synchronous = OFF;');
 
+  const accessByStation = new Map();
+  for (const platform of boardingPlatforms) {
+    const parent = parentOf.get(platform);
+    if (!parent || platform === parent) continue;
+    const access = boardingByStop.get(platform) ?? boardingByStop.get(parent) ?? 0;
+    const previous = accessByStation.get(parent);
+    accessByStation.set(parent, previous === undefined || previous === access ? access : 0);
+  }
   const insStop = db.prepare(
-    'INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm) VALUES (?, ?, ?, ?, ?, ?)',
+    'INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm, wheelchair_boarding) VALUES (?, ?, ?, ?, ?, ?, ?)',
   );
   db.exec('BEGIN');
   for (const [id, s] of stations) {
-    insStop.run(`pl:${id}`, '', s.name, s.lat, s.lon, normalizePolish(s.name));
+    insStop.run(`pl:${id}`, '', s.name, s.lat, s.lon, normalizePolish(s.name), accessByStation.get(id) ?? boardingByStop.get(id) ?? 0);
   }
   db.exec('COMMIT');
 
@@ -579,7 +595,7 @@ async function main() {
   log(`serwisy: ${serviceDates.size}`);
 
   const insTrip = db.prepare(
-    'INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape, train_number, train_name, category, agency) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape, train_number, train_name, category, agency, wheelchair_accessible) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   );
   const insTime = db.prepare(
     'INSERT OR REPLACE INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq, platform, track) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -602,6 +618,7 @@ async function main() {
       trip.name,
       trip.cat,
       route?.agency ?? '',
+      trip.wheelchair,
     );
     for (const row of list) {
       insTime.run(

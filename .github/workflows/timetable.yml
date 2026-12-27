@@ -98,6 +98,13 @@ jobs:
           key: addresses-v1-${{ matrix.city }}-${{ steps.osm-cache-date.outputs.day }}
           restore-keys: addresses-v1-${{ matrix.city }}-
 
+      - name: Cache przejść dla pieszych OSM miasta
+        uses: actions/cache@v5
+        with:
+          path: cloudflare/dist/crossing-cache/${{ matrix.city }}.json.gz
+          key: crossings-v1-${{ matrix.city }}-${{ steps.osm-cache-date.outputs.day }}
+          restore-keys: crossings-v1-${{ matrix.city }}-
+
       # Ten sam wzorzec co adresy: świeży snapshot przyspiesza build, stary
       # jest fallbackiem, gdy R2 i Overpass padną. `restore-keys` bierze
       # poprzedni wpis, więc skip z `exit 2` nadal ma co wysłać do R2.

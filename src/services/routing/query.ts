@@ -3,6 +3,7 @@ import { getActiveCityIdSync } from '../cityStore';
 import { parseCityStopId } from '../cityRouteScope';
 import { isOutsideServiceArea } from '../serviceArea';
 import type { PlanOptions } from './engine';
+import { getSettingsSync } from '../settings';
 
 /**
  * Czy podróż wymaga planera między miastami (noga kolejowa z bazy `polska`):
@@ -55,6 +56,7 @@ export function toPlanOptions(query: RouteQuery, onProgress?: (partial: Connecti
     trainMinTransferSec: query.trainMinTransferSec,
     maxWalkM: query.maxWalkM,
     maxBikeM: query.maxBikeM,
+    wheelchairMode: query.wheelchairMode ?? getSettingsSync().wheelchairMode,
     walkSpeedMps: query.walkSpeedMps,
     searchAheadSec: query.searchAheadSec,
     anchorStopId: query.anchorStopId,

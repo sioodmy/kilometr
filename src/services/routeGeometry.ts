@@ -13,7 +13,7 @@
 //     i działa offline.
 
 import { OSRM_BASE_URL } from '../config';
-import { routeBikeLocal, routeFootLocal, routeTransitLocal } from './footRouter';
+import { routeBikeLocal, routeFootLocal, routeTransitLocal, routeWheelchairLocal } from './footRouter';
 import { kvGet, kvSet } from './storage';
 import { mapLineColor, resolveLineBadgeIdentity } from './lineIdentity';
 import { inferRailAgency, railBadgeLine } from './railIdentity';
@@ -33,7 +33,7 @@ const WAYPOINTS_PER_REQUEST = 20;
 const REQUEST_TIMEOUT_MS = 8000;
 
 /** Rozdziela cache dróg autobusowych, chodników, rowerów i sieci szynowych. */
-type RouteProfile = 'bus' | 'tram' | 'subway' | 'rail' | 'foot' | 'bike';
+type RouteProfile = 'bus' | 'tram' | 'subway' | 'rail' | 'foot' | 'bike' | 'wheelchair';
 
 /** Tylko kolejka linowa zostaje przy prostej linii między stacjami. */
 function isApproxOnlyLeg(leg: MapLeg): boolean {
@@ -44,7 +44,7 @@ function legProfile(leg: MapLeg): RouteProfile {
   if (leg.mode === 'train') return 'rail';
   if (leg.mode === 'tram') return 'tram';
   if (leg.mode === 'subway') return 'subway';
-  if (leg.mode === 'walk') return 'foot';
+  if (leg.mode === 'walk') return leg.wheelchairPath ? 'wheelchair' : 'foot';
   if (leg.mode === 'bike') return 'bike';
   return 'bus';
 }
@@ -136,6 +136,8 @@ function legToMapLeg(leg: Leg): MapLeg {
   const stops = legStops(leg);
   return {
     id: leg.id,
+    cityId: leg.cityId,
+    wheelchairPath: leg.wheelchairPath,
     geometry: leg.geometry,
     mode: leg.mode,
     line: leg.line,
@@ -312,7 +314,7 @@ export async function warmRouteGeometry(route: MapRoute, signal?: AbortSignal): 
   let warmed = 0;
   for (const leg of route.legs) {
     if (signal?.aborted) break;
-    if (leg.stops.length < 2 || isApproxOnlyLeg(leg)) continue;
+    if (leg.geometry || leg.wheelchairPath || leg.stops.length < 2 || isApproxOnlyLeg(leg)) continue;
     // Shape'y PLK nie przechodzą przez cache kv (są w bazie), więc nie ma
     // czego przypinać - pinowałby się klucz, którego cache nigdy nie zobaczy.
     if (leg.mode === 'train' && leg.tripId?.startsWith('pl:')) {
@@ -612,6 +614,10 @@ async function fetchLegGeometry(
   if (points.length < 2) return null;
 
   const profile = legProfile(leg);
+  if (profile === 'wheelchair') {
+    const { coords } = await routeWheelchairLocal(points, leg.cityId, signal);
+    return coords ? { coords, fromCache: false } : null;
+  }
   // Profil wchodzi do klucza: te same przystanki tramwajem, autobusem i pieszo
   // mają osobne przebiegi, więc nie mogą się wzajemnie nadpisywać w cache.
   const key = `${profile}:${waypointKey(points)}`;

@@ -19,6 +19,8 @@ export interface MapStop extends LatLon {
 
 export interface MapLeg {
   id: string;
+  cityId?: string;
+  wheelchairPath?: boolean;
   geometry?: [number, number][];
   mode: LegMode;
   line?: string;

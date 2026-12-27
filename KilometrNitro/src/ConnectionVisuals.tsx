@@ -95,7 +95,7 @@ export function ScreenHeader({ title, subtitle, back, children, plain = false, l
   );
 }
 
-export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, onFilters, onBack, loading = false, directOnly = false, onToggleDirect, bikeMode = false, bikeLoading = false, onToggleBike, sharedHeaderId }: {
+export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, onFilters, onBack, loading = false, directOnly = false, onToggleDirect, bikeMode = false, bikeLoading = false, onToggleBike, lowFloorOnly = false, onToggleLowFloor, sharedHeaderId }: {
   query: RouteQuery;
   filterCount: number;
   onEdit: (field: 'from' | 'to') => void;
@@ -106,6 +106,8 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
   loading?: boolean;
   directOnly?: boolean;
   onToggleDirect?: () => void;
+  lowFloorOnly?: boolean;
+  onToggleLowFloor?: () => void;
   bikeMode?: boolean;
   bikeLoading?: boolean;
   onToggleBike?: () => void;
@@ -208,7 +210,10 @@ export function RouteControls({ query, filterCount, onEdit, onReverse, onTime, o
           )}
           <RouteChip icon="tune" title={s.routesFilters.filterButton} label={s.routesFilters.filterA11y}
             onPress={onFilters} active={filterCount > 0} count={filterCount} />
-          {onToggleBike && (
+          {onToggleLowFloor ? (
+            <RouteChip title={s.routesBar.lowFloor} label={s.routesBar.lowFloorA11y}
+              onPress={onToggleLowFloor} active={lowFloorOnly} tone="tertiary" weight={1.45} />
+          ) : onToggleBike && (
             <RouteChip icon="directions-bike" title={s.routesBar.bikePill}
               label={s.routesBar.bikeA11y} onPress={onToggleBike} active={bikeMode} tone="tertiary" loading={bikeLoading} />
           )}

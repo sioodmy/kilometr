@@ -903,15 +903,19 @@ export async function importStops(stops: GtfsStop[], cityId?: string): Promise<v
   const db = await openGtfsDbHandle(cityId);
   const CHUNK_SIZE = 50;
   await db.withTransactionAsync(async (tx) => {
+    const columns = await tx.getAllAsync<{ name: string }>('PRAGMA table_info(stops)');
+    if (!columns.some((column) => column.name === 'wheelchair_boarding')) {
+      await tx.execAsync('ALTER TABLE stops ADD COLUMN wheelchair_boarding INTEGER NOT NULL DEFAULT 0');
+    }
     for (let i = 0; i < stops.length; i += CHUNK_SIZE) {
       const chunk = stops.slice(i, i + CHUNK_SIZE);
-      const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?)').join(', ');
+      const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ');
       const params: (string | number)[] = [];
       for (const s of chunk) {
-        params.push(s.stop_id, s.stop_code, s.stop_name, s.stop_lat, s.stop_lon, s.normalized_name);
+        params.push(s.stop_id, s.stop_code, s.stop_name, s.stop_lat, s.stop_lon, s.normalized_name, s.wheelchair_boarding ?? 0);
       }
       await tx.runAsync(
-        `INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm) VALUES ${placeholders}`,
+        `INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm, wheelchair_boarding) VALUES ${placeholders}`,
         ...params,
       );
     }
@@ -943,15 +947,19 @@ export async function importTrips(trips: GtfsTrip[], cityId?: string): Promise<v
   const db = await openGtfsDbHandle(cityId);
   const CHUNK_SIZE = 50;
   await db.withTransactionAsync(async (tx) => {
+    const columns = await tx.getAllAsync<{ name: string }>('PRAGMA table_info(trips)');
+    if (!columns.some((column) => column.name === 'wheelchair_accessible')) {
+      await tx.execAsync('ALTER TABLE trips ADD COLUMN wheelchair_accessible INTEGER NOT NULL DEFAULT 0');
+    }
     for (let i = 0; i < trips.length; i += CHUNK_SIZE) {
       const chunk = trips.slice(i, i + CHUNK_SIZE);
-      const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?)').join(', ');
+      const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?)').join(', ');
       const params: (string | number)[] = [];
       for (const t of chunk) {
-        params.push(t.trip_id, t.route_id, t.service_id, t.trip_headsign, t.direction_id, t.shape_id);
+        params.push(t.trip_id, t.route_id, t.service_id, t.trip_headsign, t.direction_id, t.shape_id, t.wheelchair_accessible ?? 0);
       }
       await tx.runAsync(
-        `INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape) VALUES ${placeholders}`,
+        `INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape, wheelchair_accessible) VALUES ${placeholders}`,
         ...params,
       );
     }
