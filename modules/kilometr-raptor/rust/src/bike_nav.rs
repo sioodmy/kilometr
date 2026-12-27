@@ -1206,7 +1206,7 @@ pub fn handle_bike_route_detailed_cmd(payload: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::foot_router::{clear_foot_tiles, load_foot_tile};
+    use crate::foot_router::{clear_foot_tiles, load_foot_tile, FOOT_TILE_TEST_LOCK};
 
     fn push_varint(buf: &mut Vec<u8>, mut val: u64) {
         loop {
@@ -1319,6 +1319,7 @@ mod tests {
 
     #[test]
     fn bike_router_prefers_cycleway_over_primary_and_extracts_street_and_poi() {
+        let _registry_test_guard = FOOT_TILE_TEST_LOCK.lock().unwrap();
         clear_foot_tiles();
         let tx = 8967;
         let ty = 5477;
