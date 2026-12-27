@@ -126,6 +126,10 @@ pub(crate) struct CachedFootTile {
 
 static FOOT_TILES: OnceLock<Mutex<Vec<CachedFootTile>>> = OnceLock::new();
 
+// Testy korzystające z rejestru nie mogą podmieniać sobie kafelków w trakcie trasowania.
+#[cfg(test)]
+pub(crate) static FOOT_TILE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 pub(crate) fn tile_registry() -> &'static Mutex<Vec<CachedFootTile>> {
     FOOT_TILES.get_or_init(|| Mutex::new(Vec::with_capacity(32)))
 }
@@ -3298,6 +3302,7 @@ mod tests {
 
     #[test]
     fn parses_synthetic_mvt_and_routes_l_turn() {
+        let _registry_test_guard = FOOT_TILE_TEST_LOCK.lock().unwrap();
         clear_foot_tiles();
         let mvt = build_synthetic_mvt_tile(b"path", b"footway");
         let tx = 8967;
