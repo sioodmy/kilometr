@@ -815,6 +815,8 @@ pub struct QueryInput {
     pub destinations: Vec<(usize, i32, i32)>,
     pub delays: Vec<(usize, usize, i32)>,
     pub transfer_buffers: Vec<(usize, usize, i32)>,
+    pub blocked_stops: Vec<usize>,
+    pub blocked_trips: Vec<(usize, usize)>,
 }
 
 impl QueryInput {
@@ -896,6 +898,19 @@ impl QueryInput {
             }
         }
 
+        let mut blocked_stops = Vec::new();
+        let mut blocked_trips = Vec::new();
+        if r.pos < bytes.len() {
+            let count = usize::try_from(r.next()?).ok()?;
+            for _ in 0..count {
+                blocked_stops.push(usize::try_from(r.next()?).ok()?);
+            }
+            let count = usize::try_from(r.next()?).ok()?;
+            for _ in 0..count {
+                blocked_trips.push((usize::try_from(r.next()?).ok()?, usize::try_from(r.next()?).ok()?));
+            }
+        }
+
         Some(Self {
             arrive_by: magic == ARRIVE_BY_QUERY_MAGIC,
             net_id,
@@ -917,6 +932,8 @@ impl QueryInput {
             destinations,
             delays,
             transfer_buffers,
+            blocked_stops,
+            blocked_trips,
         })
     }
 }
@@ -1262,6 +1279,9 @@ fn within_bound(t: i32, h: i32, bound: i32) -> bool {
 struct RaptorScratch {
     reverse: bool,
     enabled: Vec<u8>,
+    blocked_stops: Vec<bool>,
+    blocked_trips: Vec<bool>,
+    restricted_patterns: Vec<bool>,
     access_sec: Vec<i32>,
     access_m: Vec<i32>,
     egress_sec: Vec<i32>,
@@ -1313,6 +1333,9 @@ impl RaptorScratch {
         Self {
             reverse: false,
             enabled: Vec::new(),
+            blocked_stops: Vec::new(),
+            blocked_trips: Vec::new(),
+            restricted_patterns: Vec::new(),
             access_sec: Vec::new(),
             access_m: Vec::new(),
             egress_sec: Vec::new(),
@@ -1824,6 +1847,16 @@ impl RaptorScratch {
     }
 
     #[inline]
+    fn trip_blocked(&self, net: &CompiledNet, p: usize, j: usize) -> bool {
+        self.blocked_trips.get(net.patterns[p].trip_off as usize + j).copied().unwrap_or(false)
+    }
+
+    #[inline]
+    fn stop_blocked(&self, s: usize) -> bool {
+        self.blocked_stops.get(s).copied().unwrap_or(false)
+    }
+
+    #[inline]
     fn earliest_trip(&self, net: &CompiledNet, p: usize, pos: usize, r: i32, transferring: bool) -> (i32, i32) {
         let pat = &net.patterns[p];
         let n = pat.n as usize;
@@ -1832,13 +1865,16 @@ impl RaptorScratch {
         let rev_tb = self.reverse && transferring && self.has_transfer_buffers;
         let has_d = self.delays.has_delay(p);
         if !has_d && !rev_tb {
-            let j = lower_bound_trips(sched, n, n_trips, pos, r);
+            let mut j = lower_bound_trips(sched, n, n_trips, pos, r);
+            while j < n_trips && self.trip_blocked(net, p, j) {
+                j += 1;
+            }
             return if j < n_trips { (j as i32, sched[j * n + pos]) } else { (-1, INF) };
         }
         if !rev_tb {
             // Nieopóźnione kursy są monotoniczne (FIFO): binary search + sprawdzenie tylko opóźnionych kursów wzorca.
             let mut j = lower_bound_trips(sched, n, n_trips, pos, r);
-            while j < n_trips && self.delays.find_trip_off(p, j).is_some() {
+            while j < n_trips && (self.delays.find_trip_off(p, j).is_some() || self.trip_blocked(net, p, j)) {
                 j += 1;
             }
             let mut best: i32 = if j < n_trips { j as i32 } else { -1 };
@@ -1847,7 +1883,7 @@ impl RaptorScratch {
             while e != u32::MAX {
                 let (dj, off, next) = self.delays.trip_entries[e as usize];
                 let t = self.delays.dep_arena[off as usize + pos];
-                if t >= r && (t < best_t || (t == best_t && (best < 0 || (dj as i32) < best))) {
+                if !self.trip_blocked(net, p, dj as usize) && t >= r && (t < best_t || (t == best_t && (best < 0 || (dj as i32) < best))) {
                     best_t = t;
                     best = dj as i32;
                 }
@@ -1863,6 +1899,9 @@ impl RaptorScratch {
         for j in start..n_trips {
             if sched[j * n + pos] - early > best_t {
                 break;
+            }
+            if self.trip_blocked(net, p, j) {
+                continue;
             }
             let t = if has_d {
                 self.delays.trip_dep_at(net, p, j, pos)
@@ -1914,7 +1953,9 @@ impl RaptorScratch {
         let km1 = k - 1;
         let pat_has_delay = self.delays.has_delay(p);
         let times_base = pat.times_off as usize;
-        let fast_fifo = !pat_has_delay && !(self.reverse && km1 > 0 && self.has_transfer_buffers);
+        let fast_fifo = !pat_has_delay
+            && !self.restricted_patterns.get(p).copied().unwrap_or(false)
+            && !(self.reverse && km1 > 0 && self.has_transfer_buffers);
         let base_ready_add = if self.reverse && is_train { train_need } else { min_t };
 
         let mut cur: i32 = -1;
@@ -1932,7 +1973,7 @@ impl RaptorScratch {
                 } else {
                     net.all_arr[cur_off + i]
                 };
-                if within_bound(a, self.h_alight[rem_after][s], *bound_val) {
+                if !self.stop_blocked(s) && within_bound(a, self.h_alight[rem_after][s], *bound_val) {
                     if self.egress_sec[s] >= 0 {
                         self.check_target(
                             net,
@@ -1983,7 +2024,7 @@ impl RaptorScratch {
                     cur = -1;
                 }
             }
-            if i < end_pos - 1 && within_bound(self.tau[s][km1], ph, *bound_val) {
+            if i < end_pos - 1 && !self.stop_blocked(s) && within_bound(self.tau[s][km1], ph, *bound_val) {
                 if fast_fifo {
                     if cur != 0 {
                         let r = self.board_ready(net, km1, s, pat_kind, min_t, train_need);
@@ -2117,6 +2158,9 @@ impl RaptorScratch {
                     continue;
                 }
                 let to = net.fp_to[e] as usize;
+                if self.stop_blocked(to) {
+                    continue;
+                }
                 let dest_egress = self.egress_sec[to];
                 if is_last_round && dest_egress < 0 {
                     continue;
@@ -2635,6 +2679,10 @@ pub fn run_on_net(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
             let nt = pat.n_trips as usize;
             (j < nt).then(|| (p, nt - 1 - j, d))
         }).collect(),
+        blocked_trips: q.blocked_trips.iter().filter_map(|&(p, j)| {
+            let nt = net.patterns.get(p)?.n_trips as usize;
+            (j < nt).then(|| (p, nt - 1 - j))
+        }).collect(),
         ..q.clone()
     };
     let reversed = run_forward(net.reversed(), &reverse_q);
@@ -2696,6 +2744,29 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
         let mut s = cell.borrow_mut();
         s.prepare(n_stops, n_pat, rs);
         s.reverse = q.arrive_by;
+        s.blocked_stops.clear();
+        s.blocked_trips.clear();
+        s.restricted_patterns.clear();
+        if !q.blocked_stops.is_empty() {
+            s.blocked_stops.resize(n_stops, false);
+            for &stop in &q.blocked_stops {
+                if let Some(blocked) = s.blocked_stops.get_mut(stop) {
+                    *blocked = true;
+                }
+            }
+        }
+        if !q.blocked_trips.is_empty() {
+            s.blocked_trips.resize(net.total_trips, false);
+            s.restricted_patterns.resize(n_pat, false);
+            for &(p, j) in &q.blocked_trips {
+                if let Some(pat) = net.patterns.get(p) {
+                    if j < pat.n_trips as usize {
+                        s.blocked_trips[pat.trip_off as usize + j] = true;
+                        s.restricted_patterns[p] = true;
+                    }
+                }
+            }
+        }
 
         for p in 0..n_pat {
             let kind = net.patterns[p].kind;
@@ -2739,7 +2810,7 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
         }
 
         for &(stop, walk_sec, walk_m) in &q.origins {
-            if stop >= n_stops {
+            if stop >= n_stops || s.stop_blocked(stop) {
                 continue;
             }
             let w = walk_sec.max(0);
@@ -2753,7 +2824,7 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
             }
         }
         for &(stop, walk_sec, walk_m) in &q.destinations {
-            if stop >= n_stops {
+            if stop >= n_stops || s.stop_blocked(stop) {
                 continue;
             }
             let w = walk_sec.max(0);
@@ -2804,6 +2875,9 @@ fn run_forward(net: &CompiledNet, q: &QueryInput) -> Vec<i32> {
                     let has_d = s.delays.has_delay(p);
                     let from = lower_bound_trips(sched_dep, pat_n, pat_trips, pos, lo + acc);
                     for j in from..pat_trips {
+                        if s.trip_blocked(net, p, j) {
+                            continue;
+                        }
                         let sd = sched_dep[j * pat_n + pos];
                         if sd - acc >= hi {
                             break;
@@ -3283,6 +3357,8 @@ mod tests {
             destinations: vec![(1, 90, 20)],
             delays: Vec::new(),
             transfer_buffers: Vec::new(),
+            blocked_stops: Vec::new(),
+            blocked_trips: Vec::new(),
         };
         let result = run_on_net(&net, &q);
         assert_eq!(result[0], 1);
@@ -3363,6 +3439,8 @@ mod tests {
             destinations: vec![(2, 30, 0)],
             delays: Vec::new(),
             transfer_buffers: Vec::new(),
+            blocked_stops: Vec::new(),
+            blocked_trips: Vec::new(),
         };
         let out = run_on_net(&net, &q);
 
@@ -3489,6 +3567,8 @@ mod tests {
             destinations: vec![(2, 0, 0)],
             delays: Vec::new(),
             transfer_buffers: Vec::new(),
+            blocked_stops: Vec::new(),
+            blocked_trips: Vec::new(),
         };
 
         let no_buf = run_on_net(&net, &base_q);
@@ -3575,6 +3655,8 @@ mod tests {
             destinations: vec![(2, 0, 0)],
             delays: Vec::new(),
             transfer_buffers: Vec::new(),
+            blocked_stops: Vec::new(),
+            blocked_trips: Vec::new(),
         };
         let res = run_on_net(&net, &q);
         assert_eq!(res[0], 1);
@@ -3586,6 +3668,62 @@ mod tests {
         let res_arr = run_on_net(&net, &q_arr);
         assert_eq!(res_arr[0], 1);
         assert_eq!(res_arr[1 + 7 + 6], start);
+    }
+
+    #[test]
+    fn wheelchair_restrictions_skip_trips_and_keep_through_stops() {
+        let start = 8 * 3600;
+        let words = [
+            NET_MAGIC, 3, 0, 0, 1, 3, 3,
+            0, // fp_start
+            0, 1, 2, 3, // sp_start
+            0, 0, 0, // sp_pat
+            0, 1, 2, // sp_pos
+            KIND_BUS as i32, 3, 2, 0, 1, 2,
+            start, start + 60, start + 120, start + 300, start + 360, start + 420,
+            start, start + 60, start + 120, start + 300, start + 360, start + 420,
+        ];
+        let bytes: Vec<u8> = words.into_iter().flat_map(i32::to_le_bytes).collect();
+        let net = CompiledNet::from_packed_bytes(&bytes).unwrap();
+        let mut q = QueryInput {
+            arrive_by: false,
+            net_id: 0,
+            t0: start - 60,
+            window_sec: 900,
+            max_transfers: 0,
+            min_t: 120,
+            train_need: 300,
+            trains_enabled: true,
+            cable_enabled: true,
+            allowed_mode: ALLOWED_ALL,
+            speed_mps: DEFAULT_WALK_SPEED_MPS,
+            max_transfer_walk_m: 800,
+            wr: 1.8,
+            transfer_penalty_sec: 720,
+            latest_arr: INF,
+            now_sec: None,
+            origins: vec![(0, 0, 0)],
+            destinations: vec![(2, 0, 0)],
+            delays: Vec::new(),
+            transfer_buffers: Vec::new(),
+            blocked_stops: vec![1],
+            blocked_trips: vec![(0, 0)],
+        };
+
+        let res = run_on_net(&net, &q);
+        assert_eq!(res[0], 1);
+        assert_eq!(res[1 + 7 + 1], 1);
+        q.arrive_by = true;
+        q.t0 = start + 600;
+        let res = run_on_net(&net, &q);
+        assert_eq!(res[0], 1);
+        assert_eq!(res[1 + 7 + 1], 1);
+
+        q.destinations = vec![(1, 0, 0)];
+        assert_eq!(run_on_net(&net, &q), vec![0]);
+        q.arrive_by = false;
+        q.t0 = start - 60;
+        assert_eq!(run_on_net(&net, &q), vec![0]);
     }
 
     #[test]
@@ -3636,6 +3774,8 @@ mod tests {
             destinations: vec![(2, 0, 0)],
             delays: Vec::new(),
             transfer_buffers: Vec::new(),
+            blocked_stops: Vec::new(),
+            blocked_trips: Vec::new(),
         };
         let res = run_on_net(&net, &q);
         assert_eq!(res[0], 1);
@@ -3708,6 +3848,8 @@ mod tests {
             destinations: vec![(3, 0, 0)],
             delays: Vec::new(),
             transfer_buffers: Vec::new(),
+            blocked_stops: Vec::new(),
+            blocked_trips: Vec::new(),
         };
         let res = run_on_net(&net, &q);
         assert_eq!(res[0], 0);
@@ -3761,6 +3903,8 @@ mod tests {
             destinations: vec![(2, 340, 400)],
             delays: Vec::new(),
             transfer_buffers: Vec::new(),
+            blocked_stops: Vec::new(),
+            blocked_trips: Vec::new(),
         };
         assert_eq!(run_on_net(&net, &q_cap800)[0], 0);
 
@@ -3818,6 +3962,8 @@ mod tests {
             destinations: vec![(2, 0, 0)],
             delays: Vec::new(),
             transfer_buffers: Vec::new(),
+            blocked_stops: Vec::new(),
+            blocked_trips: Vec::new(),
         };
         let res = run_on_net(&net, &q);
         assert_eq!(res[0], 1);

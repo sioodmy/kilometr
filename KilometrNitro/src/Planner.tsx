@@ -74,6 +74,7 @@ import { startConnectionTracking, TripTracking } from './TripTracking';
 import { routeQuery } from './routeQuery';
 import { departurePreview, getDeparturePreviews, refreshDeparturePreview, rememberDeparturePreviews, subscribeDepartureClock } from './departurePreview';
 import { boardingDepartureMs } from '../../src/services/routing/connectionTimes';
+import { isLowFloorConnection } from '../../src/services/routing/accessibility';
 import { availableTransitModes, filterConnections, type ModeFilter, type TransferFilter } from '../../src/services/routing/routeFilters';
 import { RouteSheet } from './RouteSheet';
 import { TripTime } from './TripTime';
@@ -882,7 +883,8 @@ export function Connections() {
   const [bikeLoading, setBikeLoading] = useState(false);
   const [bikeNotice, setBikeNotice] = useState<'none' | 'offline' | 'limit' | null>(null);
   const { settings: routingSettings } = useRoutingSettings();
-  const maxBikeM = routingSettings.maxBikeM;
+  const { maxBikeM, wheelchairMode } = routingSettings;
+  const [lowFloorOnly, setLowFloorOnly] = useState(false);
   const revision = useRef(0);
   const paginationInFlight = useRef<number | undefined>(undefined);
   const recorded = useRef(false);
@@ -907,7 +909,7 @@ export function Connections() {
     revision.current++;
     setMore('idle');
     setOlder('idle');
-    const query = route.current;
+    const query = route.current = { ...route.current, wheelchairMode };
     const update = (value: ResultState) => {
       if (active) startTransition(() => setResult(value));
     };
@@ -964,7 +966,7 @@ export function Connections() {
       }
     })().catch(() => update({ connections: [], loading: false, issue: 'failed' }));
     return () => { active = false; revision.current++; };
-  }, [retry, cityTimetableReady]);
+  }, [retry, wheelchairMode, cityTimetableReady]);
 
   async function selectGpsOrigin() {
     const ticket = ++gpsTicket.current;
@@ -1013,7 +1015,9 @@ export function Connections() {
           RoutingService.getConnections({ ...query, departureTimeSec, searchAheadSec }), () => revision.current !== ticket)
         : mergeConnections(connections, await RoutingService.getConnections({
           ...query,
-          departureTimeSec: query.arriveBySec === undefined ? connections.at(-1)!.departureSec + 60 : undefined,
+          departureTimeSec: query.arriveBySec === undefined
+            ? Math.max(...connections.map((connection) => connection.departureSec)) + 60
+            : undefined,
           arriveBySec: query.arriveBySec === undefined ? undefined
             : Math.min(...connections.map((connection) => connection.arrivalSec ?? connection.departureSec + connection.durationMin * 60)) - 1,
         }));
@@ -1068,7 +1072,7 @@ export function Connections() {
   }, [query.arriveBySec, query.departureTimeSec]);
   const citywideNotices = useMemo(() => extractCitywideNotices(news, queryTimeMs), [news, queryTimeMs]);
   const topCitywideNotice = citywideNotices[0];
-  const bikeEligible = !query.boardedTrip;
+  const bikeEligible = !wheelchairMode && !query.boardedTrip;
   const bikeBaselineKey = result.connections.length > 0 ? `${result.connections.length}:${result.connections[0].id}` : '0';
   const transitConnectionsRef = useRef(result.connections);
   transitConnectionsRef.current = result.connections;
@@ -1123,8 +1127,11 @@ export function Connections() {
     if (modeFilter !== 'all' && modes.length && !modes.includes(modeFilter)) setModeFilter('all');
   }, [modes, modeFilter]);
   const groups = useMemo(() => groupConnections(
-    filterConnections(liveConnections, transferFilter, liveOnly, modeFilter), walkMps, thresholds,
-  ), [liveConnections, transferFilter, liveOnly, modeFilter, walkMps, thresholds]);
+    filterConnections(
+      wheelchairMode && lowFloorOnly ? liveConnections.filter(isLowFloorConnection) : liveConnections,
+      transferFilter, liveOnly, modeFilter,
+    ), walkMps, thresholds, wheelchairMode,
+  ), [liveConnections, transferFilter, liveOnly, modeFilter, walkMps, thresholds, wheelchairMode, lowFloorOnly]);
   const [departureNow, setDepartureNow] = useState(Date.now);
   const notifiedDepartures = useRef(new Set<string>());
   const resultsScrollY = useRef(0);
@@ -1204,6 +1211,8 @@ export function Connections() {
           loading={result.loading}
           directOnly={transferFilter === 'direct'}
           onToggleDirect={() => setTransferFilter((prev) => prev === 'direct' ? 'all' : 'direct')}
+          lowFloorOnly={wheelchairMode && lowFloorOnly}
+          onToggleLowFloor={wheelchairMode ? () => setLowFloorOnly((prev) => !prev) : undefined}
           bikeMode={bikeMode}
           bikeLoading={bikeLoading}
           onToggleBike={bikeEligible ? () => setBikeMode((prev) => !prev) : undefined}
@@ -1288,7 +1297,13 @@ export function Connections() {
         {!result.loading && !result.issue && !combinedConnections.length && (isIntercityRouteQuery(query)
           ? <Action icon="train" title={s.intercity.noTrainsTitle} detail={s.intercity.noTrainsHint} onPress={() => setChoosingTime(true)} />
           : <Caption text={s.routes.emptyNone} />)}
-        {filterCount > 0 && combinedConnections.length > 0 && !groups.length && <Caption text={s.routes.emptyFiltered} />}
+        {wheelchairMode && combinedConnections.length > 0 && <Caption text={s.routesBar.wheelchairCoverage} />}
+        {wheelchairMode && lowFloorOnly && !result.loading && !result.issue &&
+          combinedConnections.length > 0 && !liveConnections.some(isLowFloorConnection) &&
+          <Caption text={s.routesBar.lowFloorEmpty} />}
+        {filterCount > 0 && combinedConnections.length > 0 && !groups.length &&
+          (!wheelchairMode || !lowFloorOnly || liveConnections.some(isLowFloorConnection)) &&
+          <Caption text={s.routes.emptyFiltered} />}
         {groups.map((group, index) => {
           const isTracked = Boolean(trip && normalizeConnectionId(trip.id) === normalizeConnectionId(group.primary.id));
           return (

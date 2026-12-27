@@ -6,11 +6,14 @@ import {
   routeWalkDetailedRawAsync,
   routeFootWaypointsAsync,
   type LocalRouteMode,
+  type FootCrossing,
 } from '../../modules/kilometr-raptor';
 import {
   getCachedOnlineTileTemplate,
   prefetchOnlineVectorSource,
 } from '../map/mapTileSource';
+
+import { openGtfsDbHandle, type GtfsDbHandle } from './gtfsDatabase';
 
 export type FootCoord = [number, number];
 export type TransitLocalMode = Exclude<LocalRouteMode, 'foot'>;
@@ -219,6 +222,52 @@ export async function routeFootLocal(
 }
 
 /** Wyznacza trasę rowerową po kafelkach MVT z14 (preferuje DDR i spokojne ulice). */
+const crossingSchema = new WeakMap<GtfsDbHandle, Promise<boolean>>();
+
+async function readCrossings(waypoints: readonly FootCoord[], cityId?: string): Promise<FootCrossing[]> {
+  const db = await openGtfsDbHandle(cityId);
+  let hasTable = crossingSchema.get(db);
+  if (!hasTable) {
+    hasTable = db.getFirstAsync("SELECT 1 FROM sqlite_master WHERE name = 'pedestrian_crossings'").then(Boolean);
+    crossingSchema.set(db, hasTable);
+    hasTable.catch(() => crossingSchema.delete(db));
+  }
+  if (!(await hasTable)) return [];
+  const lat = waypoints.map(([value]) => value);
+  const lon = waypoints.map(([, value]) => value);
+  const rows = await db.getAllAsync<{ lat1: number; lon1: number; lat2: number; lon2: number; kerb: number }>(
+    'SELECT lat1, lon1, lat2, lon2, kerb FROM pedestrian_crossings WHERE lat1 BETWEEN ? AND ? AND lon1 BETWEEN ? AND ?',
+    Math.min(...lat) - 0.012, Math.max(...lat) + 0.012,
+    Math.min(...lon) - 0.022, Math.max(...lon) + 0.022,
+  );
+  return rows.map(({ lat1, lon1, lat2, lon2, kerb }) => [lat1, lon1, lat2, lon2, kerb]);
+}
+
+export async function routeWheelchairLocal(
+  waypoints: readonly FootCoord[],
+  cityId?: string,
+  signal?: AbortSignal,
+  offline = false,
+): Promise<{ coords: FootCoord[] | null; blocked: boolean }> {
+  const unavailable = { coords: null, blocked: false };
+  if (waypoints.length !== 2 || signal?.aborted || approxDistMeters(waypoints[0], waypoints[1]) > 2200) return unavailable;
+  const tiles = tilesForWaypoints(waypoints);
+  if (!tiles.length) return unavailable;
+  const loaded = await Promise.all(tiles.map(([x, y]) => offline
+    ? hasFootTileSync(x, y) || ensureFootTileFromPackAsync(x, y)
+    : ensureSingleFootTile(x, y, signal)));
+  if (!loaded.some(Boolean) || signal?.aborted) return unavailable;
+  const crossings = await readCrossings(waypoints, cityId).catch(() => []);
+  const coords = await routeFootWaypointsAsync(waypoints, 'foot', crossings);
+  if (coords || !offline || !loaded.every(Boolean)) return { coords, blocked: false };
+
+  const regular = await routeFootWaypointsAsync(waypoints, 'foot');
+  const blocked = Boolean(regular &&
+    approxDistMeters(regular[0], waypoints[0]) <= 15 &&
+    approxDistMeters(regular[regular.length - 1], waypoints[1]) <= 15);
+  return { coords, blocked };
+}
+
 export async function routeBikeLocal(
   waypoints: ReadonlyArray<FootCoord>,
   signal?: AbortSignal,

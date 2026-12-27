@@ -1553,6 +1553,8 @@ export const uk: Strings = {
     openErrorBody: 'Перевірте з’єднання і спробуйте ще раз.',
   },
   settings: {
+    wheelchairTitle: 'Маршрути для людей на кріслах колісних',
+    wheelchairHint: 'Надає перевагу доступним зупинкам, доступному транспорту та меншій кількості пересадок.',
     offlineTimetableShort: 'Розклад',
     offlineMapShort: 'Мапа',
     offlineRailShort: 'Залізниця',
@@ -2438,6 +2440,10 @@ export const uk: Strings = {
     switchTomorrow: 'Перемкнути на завтра',
   },
   routesBar: {
+    lowFloor: 'Низька підлога',
+    lowFloorA11y: 'Лише низькопідлоговий транспорт',
+    lowFloorEmpty: 'Немає маршрутів із підтвердженим низькопідлоговим транспортом на всіх ділянках.',
+    wheelchairCoverage: 'Дані про бордюри й доступність зупинок можуть бути неповними.',
     modeTram: 'Трам',
     modeBus: 'Автобус',
     reverse: 'Обернути',

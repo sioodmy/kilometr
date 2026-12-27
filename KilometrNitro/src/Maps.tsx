@@ -14,7 +14,7 @@ import { useActiveCityId } from '../../src/services/cityStore';
 import { setPendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
 import { getCurrentLocationSnapshot, useCurrentLocation } from '../../src/services/currentLocation';
 import { matchDisruptionsToStop } from '../../src/services/disruptionMatching';
-import { routeFootLocal } from '../../src/services/footRouter';
+import { routeFootLocal, routeWheelchairLocal } from '../../src/services/footRouter';
 import { fetchBackendDelayHubs } from '../../src/services/kilometrApi';
 import { getLineColors } from '../../src/services/lineIdentity';
 import { buildLiveMapStops, buildSelectedVehicleRoute, getStopDepartureBoard, getVehicleUpcomingBoard, loadLiveMapSchedule, resolveNationalTrainVehicleRoute } from '../../src/services/liveMapBoard';
@@ -1286,6 +1286,8 @@ export function Guide() {
   const stopLat = stop?.[0];
   const stopLon = stop?.[1];
   const stopKey = `${stopLat}:${stopLon}`;
+  const wheelchairMode = connection.legs.some((leg) => leg.wheelchairPath);
+  const targetCity = target?.leg.cityId ?? city;
 
   useFocusEffect(useCallback(() => {
     setFocused(true);
@@ -1325,11 +1327,15 @@ export function Guide() {
   useEffect(() => {
     if (!focused || riding || arrived || !walkStart || stopLat == null || stopLon == null) return;
     const controller = new AbortController();
-    void routeFootLocal([walkStart, [stopLat, stopLon]], controller.signal).then((coords) => {
+    const points: Coord[] = [walkStart, [stopLat, stopLon]];
+    const path = wheelchairMode
+      ? routeWheelchairLocal(points, targetCity, controller.signal).then((result) => result.coords)
+      : routeFootLocal(points, controller.signal);
+    void path.then((coords) => {
       if (!controller.signal.aborted) setWalkPath(coords ? { to: stopKey, coords } : undefined);
     }).catch(() => undefined);
     return () => controller.abort();
-  }, [arrived, focused, riding, stopKey, stopLat, stopLon, walkStart]);
+  }, [arrived, focused, riding, stopKey, stopLat, stopLon, targetCity, walkStart, wheelchairMode]);
 
   const ride = target && riding ? rideNavigation(target, now, vehicles, location) : null;
   useEffect(() => {

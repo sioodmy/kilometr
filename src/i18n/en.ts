@@ -1129,6 +1129,8 @@ export const en: Strings = {
     openErrorBody: 'Check your connection and try again.',
   },
   settings: {
+    wheelchairTitle: 'Wheelchair routing',
+    wheelchairHint: 'Prefers accessible stops, accessible vehicles and fewer transfers.',
     offlineTimetableShort: 'Timetable',
     offlineMapShort: 'Map',
     offlineRailShort: 'Rail',
@@ -1949,6 +1951,10 @@ export const en: Strings = {
     switchTomorrow: 'Switch to tomorrow',
   },
   routesBar: {
+    lowFloor: 'Low floor',
+    lowFloorA11y: 'Low-floor vehicles only',
+    lowFloorEmpty: 'No connections with a confirmed low-floor vehicle on every ride.',
+    wheelchairCoverage: 'Curb and stop accessibility data may be incomplete.',
     modeTram: 'Tram',
     modeBus: 'Bus',
     reverse: 'Reverse',

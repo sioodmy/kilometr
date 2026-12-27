@@ -1,3 +1,4 @@
+import { wheelchairConnectionPenalty } from './accessibility';
 import {
   analyzeConnection,
   type TransferThresholds,
@@ -172,6 +173,7 @@ export function groupConnections(
   connections: Connection[],
   walkMps: number,
   thresholds: TransferThresholds,
+  wheelchairMode = false,
 ): ConnectionGroup[] {
   const buckets = new Map<string, Connection[]>();
 
@@ -203,7 +205,10 @@ export function groupConnections(
     }
 
     const evaluated = list.map((c) => evaluateOption(c, walkMps, thresholds));
-    evaluated.sort((a, b) => compareGroupCandidates(a, b, thresholds.trainMinTransferSec));
+    evaluated.sort((a, b) =>
+      (wheelchairMode ? wheelchairConnectionPenalty(a.option.connection) - wheelchairConnectionPenalty(b.option.connection) : 0) ||
+      compareGroupCandidates(a, b, thresholds.trainMinTransferSec),
+    );
 
     const primaryEval = evaluated[0];
     const primaryOption = primaryEval.option;
@@ -250,7 +255,8 @@ export function groupConnections(
 
   groups.sort(
     (a, b) =>
-      scheduledBoardingDepartureSec(a.primary) - scheduledBoardingDepartureSec(b.primary) ||
+      scheduledBoardingDepartureSec(a.primary) - scheduledBoardingDepartureSec(b.primary) +
+        (wheelchairMode ? wheelchairConnectionPenalty(a.primary) - wheelchairConnectionPenalty(b.primary) : 0) ||
       (a.primary.id < b.primary.id ? -1 : a.primary.id > b.primary.id ? 1 : 0),
   );
 

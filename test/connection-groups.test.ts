@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
 import test, { mock } from 'node:test';
+import { isLowFloorConnection } from '../src/services/routing/accessibility';
 import { availableTransitModes, filterConnections } from '../src/services/routing/routeFilters';
 import { journeyStripModel, interchangeStops } from '../src/components/journeyStripModel';
 import { analyzeConnection, type TransferThresholds } from '../src/components/connectionInsights';
@@ -85,6 +86,17 @@ function makeConnection(id: string, legs: Leg[]): Connection {
     legs,
   };
 }
+
+test('filtr niskiej podłogi wymaga znanego modelu niskopodłogowego na każdym przejeździe', () => {
+  const ride = makeLeg({ id: 'a', mode: 'tram', fromStop: 'A', toStop: 'B', depSec: BASE_SEC, arrSec: BASE_SEC + 240 });
+  const walk = { ...ride, mode: 'walk' as const };
+  const low = { ...ride, vehicleModel: 'Pesa Twist 146N' };
+  const high = { ...ride, vehicleModel: 'Konstal 105Na' };
+  assert.ok(isLowFloorConnection(makeConnection('low', [walk, low])));
+  assert.ok(!isLowFloorConnection(makeConnection('unknown', [low, ride])));
+  assert.ok(!isLowFloorConnection(makeConnection('high', [low, high])));
+  assert.ok(!isLowFloorConnection(makeConnection('walk', [walk])));
+});
 
 test('filtry trybu, GPS i liczby przesiadek zachowują kolejność rozkładową', () => {
   const tram = makeLeg({ id: 'a', mode: 'tram', fromStop: 'A', toStop: 'B', depSec: BASE_SEC, arrSec: BASE_SEC + 240 });

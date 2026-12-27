@@ -30,6 +30,11 @@ function splitLines(content: string): string[] {
   return content.replace(/^\uFEFF/, '').split(/\r?\n/);
 }
 
+function wheelchairAccess(value?: string) {
+  const code = value?.trim();
+  return code === '1' ? 1 : code === '2' ? 2 : 0;
+}
+
 function parseStopsContent(content: string): GtfsStop[] {
   const lines = splitLines(content);
   if (lines.length === 0) return [];
@@ -40,6 +45,16 @@ function parseStopsContent(content: string): GtfsStop[] {
   const nameIdx = header.indexOf('stop_name');
   const latIdx = header.indexOf('stop_lat');
   const lonIdx = header.indexOf('stop_lon');
+  const wheelchairIdx = header.indexOf('wheelchair_boarding');
+  const parentIdx = header.indexOf('parent_station');
+  const boarding = new Map<string, 1 | 2>();
+  if (wheelchairIdx >= 0 && parentIdx >= 0) {
+    for (let i = 1; i < lines.length; i++) {
+      const row = parseCsvLine(lines[i]);
+      const access = wheelchairAccess(row[wheelchairIdx]);
+      if (access) boarding.set(row[idIdx]?.trim(), access);
+    }
+  }
 
   const out: GtfsStop[] = [];
   for (let i = 1; i < lines.length; i++) {
@@ -56,6 +71,9 @@ function parseStopsContent(content: string): GtfsStop[] {
       stop_lat: Number(cols[latIdx]) || 0,
       stop_lon: Number(cols[lonIdx]) || 0,
       normalized_name: normalizePolish(stop_name),
+      ...(wheelchairIdx >= 0 && {
+        wheelchair_boarding: wheelchairAccess(cols[wheelchairIdx]) || boarding.get(cols[parentIdx]?.trim()) || 0,
+      }),
     });
   }
   return out;
@@ -165,6 +183,7 @@ export function parseTripsContent(content: string, activeServiceIds?: Set<string
   const dirIdx = header.indexOf('direction_id');
   const shapeIdx = header.indexOf('shape_id');
   const brigadeIdx = header.indexOf('brigade_id');
+  const wheelchairIdx = header.indexOf('wheelchair_accessible');
 
   const out: GtfsTrip[] = [];
   for (let i = 1; i < lines.length; i++) {
@@ -184,6 +203,7 @@ export function parseTripsContent(content: string, activeServiceIds?: Set<string
       direction_id: Number(cols[dirIdx]) || 0,
       shape_id: cols[shapeIdx]?.trim() || '',
       brigade_id: cols[brigadeIdx]?.trim(),
+      ...(wheelchairIdx >= 0 && { wheelchair_accessible: wheelchairAccess(cols[wheelchairIdx]) }),
     });
   }
   return out;

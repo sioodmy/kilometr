@@ -2,6 +2,7 @@ import { DayIndex, gtfsStore, polskaStore, LocalGtfsStore } from './store';
 import {
   classifyTransitMode,
   DEFAULT_COST,
+  WHEELCHAIR_COST,
   isPointlessShortRide,
   journeyCost,
   mergeDayIndexes,
@@ -23,6 +24,8 @@ import { isFareBoundary } from '../../gtfs/fareBoundary';
 import { refreshConnectionTimes, scheduledLegTimes } from './connectionTimes';
 import { predictDelaySec } from './delays';
 import { projectRoutePoint } from '../routeGeometry';
+import { isLowFloorVehicle, wheelchairBoarding, wheelchairRidePenalty } from './accessibility';
+import { fitWheelchairPaths } from './wheelchairPaths';
 import {
   extractMetroStationId,
   findOptimalMetroEntrance,
@@ -396,6 +399,7 @@ export interface PlanOptions {
   maxWalkM?: number;
   /** metry po drodze, default 5000. Maksymalny dystans odcinka rowerem miejskim. */
   maxBikeM?: number;
+  wheelchairMode?: boolean;
   /** m/s, default 1.34. Tempo chodzenia użytkownika (dojścia i przesiadki). */
   walkSpeedMps?: number;
   /**
@@ -491,6 +495,9 @@ export function sortConnectionsByCost(
         continue;
       }
       transitSeen++;
+      if (cost.wheelchairMode) {
+        uncertainty += wheelchairRidePenalty(leg.wheelchairAccessibility, isLowFloorVehicle(leg.vehicleModel, leg.mode));
+      }
       if (prevTransit !== null) {
         walkPen += walkPenaltySec(transferWalkSec, cost.walkReluctance, true);
         const prevArr =
@@ -562,6 +569,7 @@ export function snapMetroEntranceLegs(
     toLat?: number;
     toLon?: number;
     boardedTrip?: boolean;
+    wheelchairMode?: boolean;
   },
 ): void {
   for (let i = 0; i < legs.length; i++) {
@@ -578,7 +586,7 @@ export function snapMetroEntranceLegs(
       if (sameMetroStation) continue;
 
       if (next?.mode === 'subway' && leg.fromLat !== undefined && leg.fromLon !== undefined) {
-        const hit = findOptimalMetroEntrance(next.fromStopId, leg.fromLat, leg.fromLon);
+        const hit = findOptimalMetroEntrance(next.fromStopId, leg.fromLat, leg.fromLon, undefined, endpoints?.wheelchairMode);
         if (hit) {
           leg.toLat = hit.entrance.lat;
           leg.toLon = hit.entrance.lon;
@@ -589,7 +597,7 @@ export function snapMetroEntranceLegs(
         }
       }
       if (prev?.mode === 'subway' && leg.toLat !== undefined && leg.toLon !== undefined) {
-        const hit = findOptimalMetroEntrance(prev.toStopId, leg.toLat, leg.toLon);
+        const hit = findOptimalMetroEntrance(prev.toStopId, leg.toLat, leg.toLon, undefined, endpoints?.wheelchairMode);
         if (hit) {
           leg.fromLat = hit.entrance.lat;
           leg.fromLon = hit.entrance.lon;
@@ -605,19 +613,19 @@ export function snapMetroEntranceLegs(
     if (leg.mode === 'subway') {
       if (!leg.fromEntrance) {
         if (i === 0 && !endpoints?.boardedTrip && endpoints?.fromLat !== undefined && endpoints?.fromLon !== undefined) {
-          const hit = findOptimalMetroEntrance(leg.fromStopId, endpoints.fromLat, endpoints.fromLon);
+          const hit = findOptimalMetroEntrance(leg.fromStopId, endpoints.fromLat, endpoints.fromLon, undefined, endpoints?.wheelchairMode);
           if (hit) leg.fromEntrance = toMetroEntranceRef(hit.entrance);
         } else if (prev && prev.mode !== 'walk' && prev.mode !== 'subway' && prev.toLat !== undefined && prev.toLon !== undefined) {
-          const hit = findOptimalMetroEntrance(leg.fromStopId, prev.toLat, prev.toLon);
+          const hit = findOptimalMetroEntrance(leg.fromStopId, prev.toLat, prev.toLon, undefined, endpoints?.wheelchairMode);
           if (hit) leg.fromEntrance = toMetroEntranceRef(hit.entrance);
         }
       }
       if (!leg.toEntrance) {
         if (i === legs.length - 1 && endpoints?.toLat !== undefined && endpoints?.toLon !== undefined) {
-          const hit = findOptimalMetroEntrance(leg.toStopId, endpoints.toLat, endpoints.toLon);
+          const hit = findOptimalMetroEntrance(leg.toStopId, endpoints.toLat, endpoints.toLon, undefined, endpoints?.wheelchairMode);
           if (hit) leg.toEntrance = toMetroEntranceRef(hit.entrance);
         } else if (next && next.mode !== 'walk' && next.mode !== 'subway' && next.fromLat !== undefined && next.fromLon !== undefined) {
-          const hit = findOptimalMetroEntrance(leg.toStopId, next.fromLat, next.fromLon);
+          const hit = findOptimalMetroEntrance(leg.toStopId, next.fromLat, next.fromLon, undefined, endpoints?.wheelchairMode);
           if (hit) leg.toEntrance = toMetroEntranceRef(hit.entrance);
         }
       }
@@ -631,16 +639,19 @@ export function resolveNearbyAccessStops(
   maxWalkM: number,
   userWalkSpeed: number,
   store: LocalGtfsStore,
+  wheelchairMode = false,
 ): Array<{ stopId: string; walkM: number; walkSec: number }> {
   const nearby = store.findNearestStops(lat, lon, maxWalkM, MAX_ACCESS_STOPS);
   const seen = new Set<string>();
   const out: Array<{ stopId: string; walkM: number; walkSec: number }> = [];
 
   for (const n of nearby) {
+    if (wheelchairMode && n.stop.wheelchair_boarding === 2) continue;
     let distM = n.distanceM;
     if (isWarsawMetroStopId(n.stop.stop_id)) {
-      const hit = findOptimalMetroEntrance(n.stop.stop_id, lat, lon);
+      const hit = findOptimalMetroEntrance(n.stop.stop_id, lat, lon, undefined, wheelchairMode);
       if (hit) distM = hit.distanceM;
+      if (wheelchairMode && distM > maxWalkM) continue;
     }
     seen.add(n.stop.stop_id);
     out.push({
@@ -650,7 +661,7 @@ export function resolveNearbyAccessStops(
     });
   }
 
-  for (const reach of findReachableMetroStationsByEntrance(lat, lon, maxWalkM)) {
+  for (const reach of findReachableMetroStationsByEntrance(lat, lon, maxWalkM, undefined, wheelchairMode)) {
     for (const suffix of [':P1', ':P2']) {
       const platformId = `${reach.stationId}${suffix}`;
       if (seen.has(platformId) || !store.stops.has(platformId)) continue;
@@ -707,7 +718,7 @@ export function mapJourneysToConnections(
     const rj = journeys[idx];
     // Kotwica nie może wymuszać bezsensu: "wsiądź i wysiądź po 1 przystanku,
     // resztę idź z buta" odrzucamy niezależnie od preferencji startu.
-    if (!skipPointlessCheck && isPointlessShortRide(rj)) continue;
+    if (!options.wheelchairMode && !skipPointlessCheck && isPointlessShortRide(rj)) continue;
     // Przejazd w jedną stronę i z powrotem (ten sam przystanek dwa razy)
     // nic nie daje, a RAPTOR potrafi go zaproponować przy bliskim celu.
     if (revisitsStops(rj)) continue;
@@ -769,6 +780,9 @@ export function mapJourneysToConnections(
         id: `c${idx + 1}l${lIdx + 1}`,
         cityId: store.cityId,
         mode: seg.type === 'walk' ? 'walk' : seg.mode || 'bus',
+        wheelchairPath: seg.type === 'walk' && options.wheelchairMode ? true : undefined,
+        wheelchairAccessibility: seg.wheelchairAccessibility,
+        vehicleModel: seg.vehicleModel,
         line: seg.line,
         direction: seg.direction,
         fromStop: fromName,
@@ -809,6 +823,7 @@ export function mapJourneysToConnections(
       toLat: options.toLat,
       toLon: options.toLon,
       boardedTrip: Boolean(options.boardedTrip),
+      wheelchairMode: options.wheelchairMode,
     });
     const transitLegs = mergedLegs.filter((l) => l.mode !== 'walk');
     if (transitLegs.length === 0) continue;
@@ -921,10 +936,12 @@ export function resolveCandidateOrigins(
   userWalkSpeed: number,
   anchor?: { stopId?: string; lat?: number; lon?: number },
   store: LocalGtfsStore = gtfsStore,
+  wheelchairMode = false,
 ): Array<{ stopId: string; walkM: number; walkSec: number }> {
-  const origins = resolveNearbyAccessStops(fromLat, fromLon, maxWalkM, userWalkSpeed, store);
+  const origins = resolveNearbyAccessStops(fromLat, fromLon, maxWalkM, userWalkSpeed, store, wheelchairMode);
 
   if (
+    !wheelchairMode &&
     (anchor?.stopId || (anchor?.lat !== undefined && anchor?.lon !== undefined)) &&
     Number.isFinite(fromLat) && Number.isFinite(fromLon)
   ) {
@@ -1008,6 +1025,7 @@ function buildWalkOnlyConnection(
       {
         id: 'walk-only-l1',
         mode: 'walk',
+        wheelchairPath: options.wheelchairMode || undefined,
         fromStop: options.fromTitle,
         toStop: options.toTitle,
         fromStopId: 'origin',
@@ -1151,9 +1169,12 @@ async function planFromBoardedTrip(
   const trainMinTransferSec = Math.max(0, Math.min(1200, Math.round(options.trainMinTransferSec ?? 300)));
   const maxWalkM = Math.max(100, Math.min(2000, Math.round(options.maxWalkM ?? 800)));
   const userWalkSpeed = Math.max(0.8, Math.min(2.0, options.walkSpeedMps ?? WALK_SPEED_MPS));
-  const cost = DEFAULT_COST;
+  const cost = options.wheelchairMode ? WHEELCHAIR_COST : DEFAULT_COST;
 
   await liveTracker.ensureFresh();
+  const vehicleModels = options.wheelchairMode && dayOffsetSec === 0 && store === gtfsStore
+    ? currentVehicleModels()
+    : undefined;
   const snapshot =
     dayOffsetSec === 0 && !store.cityId
       ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets)
@@ -1324,6 +1345,10 @@ async function planFromBoardedTrip(
   const makeBoardedSeg = (alightStop: LegStop, arrSec: number, stopsCount: number): JourneySegment => ({
     type: "transit",
     tripId: boarded.tripId,
+    vehicleModel: vehicleModels?.get(boarded.tripId),
+    wheelchairAccessibility: options.wheelchairMode
+      ? wheelchairBoarding(store.trips.get(boarded.tripId)?.wheelchair_accessible, 1, store.stops.get(alightStop.stopId)?.wheelchair_boarding)
+      : undefined,
     routeId,
     line,
     mode,
@@ -1343,6 +1368,7 @@ async function planFromBoardedTrip(
   const destStopIdSet = options.destinationStopIds?.length ? new Set(options.destinationStopIds) : null;
   for (let i = minAlightIdx; i < tripStops.length; i++) {
     const s = tripStops[i];
+    if (options.wheelchairMode && store.stops.get(s.stopId)?.wheelchair_boarding === 2) continue;
     if (isFareBoundary(s.name) && s.stopId !== options.toId && !destStopIdSet?.has(s.stopId)) {
       continue;
     }
@@ -1393,7 +1419,7 @@ async function planFromBoardedTrip(
   if (maxTransfers >= 1) {
     const destinations = options.destinationStopIds?.length
       ? options.destinationStopIds.map((stopId) => ({ stopId, walkM: 0, walkSec: 0 }))
-      : resolveNearbyAccessStops(options.toLat, options.toLon, maxWalkM, userWalkSpeed, store);
+      : resolveNearbyAccessStops(options.toLat, options.toLon, maxWalkM, userWalkSpeed, store, options.wheelchairMode);
 
     if (destinations.length > 0) {
       const bestFeedByStop = new Map<string, BoardedStopFeed>();
@@ -1407,7 +1433,7 @@ async function planFromBoardedTrip(
       const transferWalkCap = Math.min(maxWalkM, 800);
       for (let i = minAlightIdx; i < tripStops.length; i++) {
         const s = tripStops[i];
-        if (isFareBoundary(s.name)) continue;
+        if (isFareBoundary(s.name) || (options.wheelchairMode && store.stops.get(s.stopId)?.wheelchair_boarding === 2)) continue;
         const arr = alightSec[i];
 
         registerFeed(s.stopId, {
@@ -1466,6 +1492,8 @@ async function planFromBoardedTrip(
 
       if (raptorOrigins.length > 0) {
         const batch = await runRaptorAsync(store, raptorOrigins, destinations, searchStartSec, {
+          wheelchairMode: options.wheelchairMode,
+          vehicleModels,
           maxTransfers: maxTransfers - 1,
           minTransferSec,
           trainsEnabled,
@@ -1552,10 +1580,12 @@ async function planFromBoardedTrip(
     c.durationMin = Math.max(1, Math.round(((c.arrivalSec ?? nowStartSec) - nowStartSec) / 60));
     c.id = stableConnectionId(c);
   }
-  const deduped = deduplicateConnections(connections);
-  sortConnectionsByCost(deduped, userWalkSpeed, undefined, cost);
-  // "Bądź na" obowiązuje też z pokładu: odrzuć przyjazdy po terminie.
   const arriveBySec = options.arriveBySec;
+  const fitted = options.wheelchairMode
+    ? await fitWheelchairPaths(connections, userWalkSpeed, nowStartSec, arriveBySec, maxWalkM)
+    : connections;
+  const deduped = sortConnectionsByCost(deduplicateConnections(fitted), userWalkSpeed, undefined, cost);
+  // "Bądź na" obowiązuje też z pokładu.
   const result =
     arriveBySec !== undefined && Number.isFinite(arriveBySec)
       ? deduped.filter((c) => (c.arrivalSec ?? Infinity) <= arriveBySec)
@@ -1564,6 +1594,16 @@ async function planFromBoardedTrip(
     options.onProgress(result);
   }
   return result;
+}
+
+function currentVehicleModels(): Map<string, string> {
+  const models = new Map<string, string>();
+  for (const vehicle of liveTracker.snapshot()) {
+    if (vehicle.matchedTripId && vehicle.model && isLowFloorVehicle(vehicle.model, vehicle.type)) {
+      models.set(vehicle.matchedTripId, vehicle.model);
+    }
+  }
+  return models;
 }
 
 export async function planConnections(
@@ -1628,7 +1668,7 @@ export async function planConnections(
   const trainMinTransferSec = Math.max(0, Math.min(1200, Math.round(options.trainMinTransferSec ?? 300)));
   const maxWalkM = Math.max(100, Math.min(2000, Math.round(options.maxWalkM ?? 800)));
   const userWalkSpeed = Math.max(0.8, Math.min(2.0, options.walkSpeedMps ?? WALK_SPEED_MPS));
-  const cost = DEFAULT_COST;
+  const cost = options.wheelchairMode ? WHEELCHAIR_COST : DEFAULT_COST;
 
   // Start i cel w tym samym miejscu: RAPTOR umie tu wymyślić przejazd w jedną
   // stronę i z powrotem, a to zwykły spacer. Jedna noga piesza i koniec.
@@ -1638,8 +1678,11 @@ export async function planConnections(
   const directWalkSec = Math.max(60, Math.round((directM * WALK_DETOUR_FACTOR) / userWalkSpeed));
   const walkArrSec = arrivalMode ? rawTarget : departureSec + dayOffsetSec + directWalkSec;
   const walkDepSec = walkArrSec - directWalkSec;
+  const confirmWalks = (list: Connection[]) => options.wheelchairMode
+    ? fitWheelchairPaths(list, userWalkSpeed, earliestDepartureSec + dayOffsetSec, arrivalTarget, maxWalkM)
+    : Promise.resolve(list);
   if (directM <= SAME_POINT_M) {
-    return [buildWalkOnlyConnection(options, directM, walkDepSec, walkArrSec, directWalkSec, currentSec, targetWarsaw.isoDate)];
+    return confirmWalks([buildWalkOnlyConnection(options, directM, walkDepSec, walkArrSec, directWalkSec, currentSec, targetWarsaw.isoDate)]);
   }
 
   // 1. Resolve candidate boarding stops near origin. Jawne id (intercity:
@@ -1657,21 +1700,27 @@ export async function planConnections(
           lon: options.anchorStopLon,
         },
         store,
+        options.wheelchairMode,
       );
 
   // 2. Resolve candidate alighting stops near destination
   const destinations = options.destinationStopIds?.length
     ? options.destinationStopIds.map((stopId) => ({ stopId, walkM: 0, walkSec: 0 }))
-    : resolveNearbyAccessStops(options.toLat, options.toLon, maxWalkM, userWalkSpeed, store);
+    : resolveNearbyAccessStops(options.toLat, options.toLon, maxWalkM, userWalkSpeed, store, options.wheelchairMode);
 
   if (!origins.length || !destinations.length) {
-    return [];
+    return options.wheelchairMode && directM <= maxWalkM
+      ? confirmWalks([buildWalkOnlyConnection(options, directM, walkDepSec, walkArrSec, directWalkSec, currentSec, targetWarsaw.isoDate)])
+      : [];
   }
 
   // 3. Range RAPTOR (z limitami z ustawień, na rozkładzie właściwego dnia).
   // Opóźnienia GPS tylko dla dzisiejszych kursów: ten sam trip_id jutro to
   // inny kurs. Tracker odświeża się w tle; planowanie nigdy nie czeka na sieć.
   await liveTracker.ensureFresh();
+  const vehicleModels = options.wheelchairMode && dayOffsetSec === 0 && store === gtfsStore
+    ? currentVehicleModels()
+    : undefined;
   let snapshot = dayOffsetSec === 0 && !store.cityId ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets) : emptyRoutingSnapshot();
   let tripDelays = snapshot.delays;
   let uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map(id => [id, 120]));
@@ -1732,12 +1781,21 @@ export async function planConnections(
   const mapCtx: MapCtx = { currentSec, dayOffsetSec, tripDelays, confidence: snapshot.confidence, serviceDate: targetWarsaw.isoDate };
   const sortPartial = (list: Connection[]) =>
     sortConnectionsByCost(list, userWalkSpeed, arrivalMode ? rawTarget : undefined, cost);
-  const select = (list: RawJourney[]) =>
-    selectJourneys(applyModeFilter(list), searchStartSec, {
+  const select = (list: RawJourney[]) => {
+    const allowed = applyModeFilter(list);
+    const selection = {
       cost,
       uncertaintyPenalty,
       arriveBySec: arrivalMode ? departureSec : undefined,
-    });
+    };
+    const primary = selectJourneys(allowed, searchStartSec, selection);
+    if (!options.wheelchairMode || !vehicleModels?.size) return primary;
+    // Zachowaj rozwiązania dla filtra, gdy szybszy kurs ma podnośnik.
+    const allLow = allowed.filter((journey) => journey.segments.every((segment) =>
+      segment.type === 'walk' || isLowFloorVehicle(segment.vehicleModel, segment.mode)));
+    const lowFloor = selectJourneys(allLow, searchStartSec, { ...selection, limit: 4 });
+    return [...new Set([...primary, ...lowFloor])];
+  };
 
   // Brak górnego limitu wsiadania w RAPTOR-ze: „pierwszy kurs po przybyciu"
   // bywa wiele godzin później (np. zapytanie 07:20 → wsiadanie 23:29, bo to
@@ -1799,6 +1857,8 @@ export async function planConnections(
       }
     }
     const batch = await runRaptorAsync(store, origins, destinations, (arrivalMode ? departureSec : searchStartSec) + offsetSec, {
+      wheelchairMode: options.wheelchairMode,
+      vehicleModels,
       maxTransfers,
       minTransferSec,
       trainsEnabled,
@@ -1855,7 +1915,7 @@ export async function planConnections(
     // zwracamy wynik finalny, bez powtarzania selekcji, mapowania i setTimeout(0).
     if (options.onProgress && rawJourneys.length > 0 && hasNextWindow && !stopEarly) {
       const partial = sortPartial(
-        mapJourneysToConnections(selectedNow ?? select(rawJourneys), options, mapCtx, store),
+        await confirmWalks(mapJourneysToConnections(selectedNow ?? select(rawJourneys), options, mapCtx, store)),
       );
       if (partial.length > 0) {
         options.onProgress(partial);
@@ -1886,7 +1946,7 @@ export async function planConnections(
   // cel o jeden przystanek, a RAPTOR proponuje jazdę tam i z powrotem).
   // Tylko dla krótkich spacerów, żeby nie wycinać kursów, które ktoś woła
   // wybrać zamiast 20 minut na nogach.
-  if (walkAdded && directWalkSec <= WALK_BEATS_TRANSIT_MAX_SEC) {
+  if (!options.wheelchairMode && walkAdded && directWalkSec <= WALK_BEATS_TRANSIT_MAX_SEC) {
     for (let i = connections.length - 1; i >= 0; i--) {
       const c = connections[i];
       if (c.id.startsWith('walk-only-') || c.transfers === 0) continue;
@@ -1896,9 +1956,9 @@ export async function planConnections(
     }
   }
 
-  sortPartial(connections);
-  for (const connection of connections) {
+  const finalConnections = sortPartial(await confirmWalks(connections));
+  for (const connection of finalConnections) {
     connection.id = stableConnectionId(connection);
   }
-  return deduplicateConnections(connections);
+  return deduplicateConnections(finalConnections);
 }
