@@ -10,6 +10,7 @@ import { placeIconTone, suggestPlaceIcon } from '../../src/services/placeIcons';
 import { scheme } from '../../src/theme/scheme';
 import { shape } from '../../src/theme/material';
 import type { LegMode, SavedPlace, SmartDestination, Suggestion } from '../../src/types/models';
+import { CityIcon } from './CityIcon';
 import { Icon, modeIcons, placeIcon, suggestionIconMeta, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
@@ -63,7 +64,7 @@ export function HomeTopBar({ city, onCity, onSettings, onMap, onNews, hasUrgentN
         style={{ background: scheme.surfaceContainer, cornerRadius: shape.full, cornerCurve: 'continuous' }}>
         <View layout={{ width: 30, height: 30, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
           style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-          <Icon name="location-on" size={16} color={scheme.onPrimaryContainer} />
+          <CityIcon cityId={city} color={scheme.onPrimaryContainer} />
         </View>
         <Text fontSize={15.5} fontWeight="bold" numberOfLines={1} layout={{ flexShrink: 1 }}
           color={scheme.onSurface}>{s.city.name(city)}</Text>

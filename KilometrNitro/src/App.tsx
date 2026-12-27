@@ -41,6 +41,7 @@ import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { DataSources } from './DataSources';
 import { Card, CardTitle, Divider, IconWell, ToggleRow } from './Controls';
+import { CityIcon } from './CityIcon';
 import { Icon } from './icons';
 import { Action, Page, Pressable } from './layout';
 import { initializeLocale, useStrings } from './locale';
@@ -135,7 +136,7 @@ function Settings() {
             layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 14, minHeight: 68 }}>
             <View layout={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
               style={{ background: scheme.primaryContainer, cornerRadius: 14, cornerCurve: 'continuous' }}>
-              <Icon name="location-on" size={21} color={scheme.onPrimaryContainer} />
+              <CityIcon cityId={city} color={scheme.onPrimaryContainer} />
             </View>
             <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
               <Text fontSize={20} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>{s.city.name(city)}</Text>
