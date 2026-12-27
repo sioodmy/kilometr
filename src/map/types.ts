@@ -106,6 +106,7 @@ export interface MapPoiFeature {
 /** Komunikat mapa -> aplikacja (RouteMap -> rodzic). */
 export type MapOutMessage =
   | { t: 'ready' }
+  | { t: 'expandPreview' }
   | { t: 'error'; message: string }
   | {
       t: 'stopTap';

@@ -54,7 +54,7 @@ import { LiveStopBoard, LiveVehicleBoard, liveBoardListHeight } from './LiveMapB
 import { LiveMapControls, type LiveModeFilter, normalizeMapSearch, matchesLiveMode } from './LiveMapControls';
 import { formatStopTitle } from './textFormat';
 import { PLANNER_GUTTER, PLANNER_TOP } from './plannerLayout';
-import { useEntrance } from './Motion';
+import { haptic, useEntrance } from './Motion';
 
 function useMapResources(route: MapRoute | null, revision: number, preloaded = false) {
   const [resources, setResources] = useState<{ head: string; base: string | null }>();
@@ -109,7 +109,7 @@ function routeDocument(
   const center = getCity(city).center;
   return buildRouteMapDocument({
     route, center: routeCenter(route) ?? [center.lon, center.lat],
-    padding, showPoi: !preview, useCustomPoi: !preview,
+    padding, preview, showPoi: !preview, useCustomPoi: !preview,
     maxZoom: preview ? 16 : 17, fitOnGeometry: true,
     mapLibreHead: head, offlineBase: base, preloadTilesOnly,
   });
@@ -309,7 +309,7 @@ export function TripMap() {
 }
 
 function RouteMapSurface({
-  connection, preview = false, selectedLegId = null, previewHeight = 256, sharedId, onPreviewReady,
+  connection, preview = false, selectedLegId = null, previewHeight = 256, sharedId, onPreviewReady, onPreviewExpand,
 }: {
   connection: Connection;
   preview?: boolean;
@@ -317,6 +317,7 @@ function RouteMapSurface({
   previewHeight?: number;
   sharedId?: string;
   onPreviewReady?: (ready: boolean) => void;
+  onPreviewExpand?: () => void;
 }) {
   const s = useStrings();
   const current = useMemo(() => buildMapRoute(connection), [connection]);
@@ -436,9 +437,13 @@ function RouteMapSurface({
     if (message.t === 'ready') setReady(true);
     if (message.t === 'tiles') setFailed(!message.ok);
     if (message.t === 'error') setFailed(true);
+    if (preview) {
+      if (message.t === 'expandPreview' && focused) onPreviewExpand?.();
+      return;
+    }
     if (message.t === 'userDrag') setFollow(false);
     if (message.t === 'legTap') choose(message.legId);
-    if (message.t === 'viewport' && !preview) setViewport(message);
+    if (message.t === 'viewport') setViewport(message);
     if (message.t === 'poiTap') {
       setFollow(false);
       setSelected(undefined);
@@ -449,7 +454,7 @@ function RouteMapSurface({
       setPlace(undefined);
       setSelected(route.legs.flatMap(({ stops }) => stops).find((stop) => stop.id === message.stopId));
     }
-  }, [route, choose, preview, places]);
+  }, [route, choose, preview, places, focused, onPreviewExpand]);
 
   const selectedNavParams = useMemo(() => {
     if (preview) return null;
@@ -466,7 +471,8 @@ function RouteMapSurface({
   if (preview) {
     return (
       <View layout={{ height: previewHeight, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
-        <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} isUserInteractionEnabled={false} />
+        <MapHost map={map} layout={{ flex: 1 }} onMessage={receive}
+          isUserInteractionEnabled={ready && !failed && !resourceError} />
         {(!ready || failed || resourceError) && (
           <View layout={{ position: 'absolute', top: 0, bottom: 0, left: 12, right: 12, justifyContent: 'center' }}>
             {failed || resourceError ? <Action title={s.map.retryMap} detail={s.map.mapLoadFail} onPress={() => setRevision((value) => value + 1)} />
@@ -670,6 +676,11 @@ export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onO
   const stages = useMemo(() => buildMapStages(route), [route]);
   const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
   const selected = stages.find((stage) => stage.id === selectedStageId) ?? null;
+  const openSelectedMap = useCallback(() => onOpenMap(selected?.id), [onOpenMap, selected?.id]);
+  const expandPreview = useCallback(() => {
+    haptic('light');
+    openSelectedMap();
+  }, [openSelectedMap]);
   const heroHeight = ROUTE_MAP_HERO_HEIGHT + insets.top;
   const connectionRef = useRef(connection);
   connectionRef.current = connection;
@@ -684,7 +695,7 @@ export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onO
   }, [city, insets.bottom, insets.top, ready, root, routeKey, sharedId]));
   const preview = (
     <RouteMapSurface connection={connection} preview selectedLegId={selected?.legId ?? null}
-      previewHeight={heroHeight} onPreviewReady={sharedId ? setReady : undefined} />
+      previewHeight={heroHeight} onPreviewReady={sharedId ? setReady : undefined} onPreviewExpand={expandPreview} />
   );
 
   return (
@@ -714,7 +725,7 @@ export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onO
       <View layout={{ paddingHorizontal: 12, paddingVertical: 8 }}>
         <RouteStagePicker stages={stages} selected={selected} onSelect={setSelectedStageId}
           action={
-            <Pressable label={s.map.openFullscreen} onPress={() => onOpenMap(selected?.id)}
+            <Pressable label={s.map.openFullscreen} onPress={openSelectedMap}
               layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44,
                 maxWidth: '43%', paddingHorizontal: 9 }}
               style={{ background: scheme.primaryContainer, cornerRadius: shape.medium }}>
