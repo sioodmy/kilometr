@@ -27,9 +27,8 @@ const cityIcons: Partial<Record<CityId, typeof warszawa>> = {
   opole, poznan, radom, rzeszow, szczecin, torun, trojmiasto, warszawa, wroclaw, zielonagora,
 };
 
-export function CityIcon({ cityId, color }: { cityId: CityId; color: string }) {
+export function CityIcon({ cityId, color, size = 24 }: { cityId: CityId; color: string; size?: number }) {
   const image = cityIcons[cityId];
-  const size = 24;
   return image === undefined
     ? <Icon name="location-city" size={size} color={color} />
     : <Image image={image} layout={{ width: size, height: size, flexShrink: 0 }} style={{ tintColor: color }} />;
