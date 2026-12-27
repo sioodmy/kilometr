@@ -272,7 +272,7 @@ final class HybridWilgaTts: HybridWilgaTtsSpec {
       ort.pointee.ReleaseStatus(status)
       return false
     }
-    var allocator: OpaquePointer?
+    var allocator: UnsafeMutablePointer<OrtAllocator>?
     if let status = ort.pointee.GetAllocatorWithDefaultOptions(&allocator) {
       ort.pointee.ReleaseStatus(status)
       return false
