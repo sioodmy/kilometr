@@ -16,6 +16,7 @@ import { getCurrentPositionAsync, getForegroundPermissionsAsync, requestForegrou
 import { AppState, Linking, Platform } from './platform/runtime';
 import { useFocusEffect } from './platform/focus';
 import { Icon, type IconName } from './icons';
+import { CityIcon } from './CityIcon';
 import { CityTimetableDownload } from './CityTimetableDownload';
 import { haptic, KineticRail, StepSegment, useEntrance, useSpringPop, WelcomeLogo } from './Motion';
 import { WelcomeTrain } from './WelcomeTrain';
@@ -327,8 +328,8 @@ function PopularCityCard({ id, name, operator, selected, onSelect }: {
     <Pressable label={s.onboarding.cityPickA11y(name)} selected={selected} haptic="selection"
       onPress={() => onSelect(id)}
       layout={{
-        width: '48%', flexGrow: 1, minHeight: 62, paddingHorizontal: 14, paddingVertical: 12,
-        gap: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1.5,
+        width: '48%', flexGrow: 1, minHeight: 62, paddingHorizontal: 10, paddingVertical: 12,
+        gap: 8, flexDirection: 'row', alignItems: 'center', borderWidth: 1.5,
       }}
       style={{
         background: selected ? scheme.primaryContainer : scheme.surfaceContainer,
@@ -336,22 +337,21 @@ function PopularCityCard({ id, name, operator, selected, onSelect }: {
         cornerCurve: 'continuous',
         borderColor: selected ? scheme.primary : `${scheme.outlineVariant}44`,
       }}>
-      <View layout={{ flex: 1, gap: 2 }}>
+      <CityIcon cityId={id} color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />
+      <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
         <Text fontSize={15.5} fontWeight={selected ? 'bold' : 'semibold'} numberOfLines={1}
           color={selected ? scheme.onPrimaryContainer : scheme.onSurface}>{name}</Text>
-        <Text fontSize={12} numberOfLines={1}
-          color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
-          {operator}
-        </Text>
-      </View>
-      <View ref={checkPop}
-        layout={{ width: 22, height: 22, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' }}
-        style={{
-          background: selected ? scheme.primary : 'transparent',
-          borderColor: selected ? scheme.primary : `${scheme.outline}AA`,
-          cornerRadius: shape.full,
-        }}>
-        {selected && <Icon name="check" size={14} color={scheme.onPrimary} />}
+        <View layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 16, gap: 4 }}>
+          <Text fontSize={12} numberOfLines={1} layout={{ flex: 1, minWidth: 0 }}
+            color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
+            {operator}
+          </Text>
+          {selected && <View ref={checkPop}
+            layout={{ width: 16, height: 16, flexShrink: 0, alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: scheme.primary, cornerRadius: shape.full }}>
+            <Icon name="check" size={12} color={scheme.onPrimary} />
+          </View>}
+        </View>
       </View>
     </Pressable>
   );
@@ -483,6 +483,7 @@ export function CityPicker() {
             cornerCurve: 'continuous',
             maskedCorners: first && last ? undefined : first ? ['topLeft', 'topRight'] : last ? ['bottomLeft', 'bottomRight'] : [],
           }}>
+          <CityIcon cityId={id} color={selected ? scheme.onPrimaryContainer : scheme.onSurfaceVariant} />
           <View layout={{ flex: 1, gap: 2 }}>
             <Text fontSize={15.5} fontWeight={selected ? 'bold' : 'medium'}
               color={selected ? scheme.onPrimaryContainer : scheme.onSurface}>{name}</Text>
