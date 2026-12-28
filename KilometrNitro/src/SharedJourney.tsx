@@ -145,7 +145,7 @@ export function SharedJourney() {
       {sameCity ? (
         <Page horizontal={0} gap={0} top={0} bottom={88 + insets.bottom}>
           <RouteMapHero connection={base ?? connection} onBack={nav.goBack} onOpenMap={openMap}
-            actions={shareAction} centerChip={contextChip} />
+            centerChip={contextChip} />
           <View layout={{ paddingHorizontal: 14, paddingTop: 12, gap: 12 }}>
             {progressCard}
             {loading && <KineticRail active height={2.5} />}
@@ -213,9 +213,16 @@ export function SharedJourney() {
       )}
 
       {sameCity && (() => {
+        const shareButton = (
+          <Pressable label={s.share.share} onPress={() => setSharing(true)}
+            layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+            <Icon name="share" size={20} color={scheme.onSurface} />
+          </Pressable>
+        );
         const detailsButton = (
           <Pressable label={s.routeDetails.title} onPress={() => nav.push('Connection', { connection })}
-            layout={{ minHeight: 52, paddingHorizontal: 18,
+            layout={{ minHeight: 48, paddingHorizontal: 14, flex: ended ? 1 : undefined,
               flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }}
             style={{
               background: ended ? scheme.primary : scheme.surfaceContainerHigh,
@@ -227,14 +234,25 @@ export function SharedJourney() {
             </Text>
           </Pressable>
         );
+        const trailing = (
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {detailsButton}
+            {shareButton}
+          </View>
+        );
         return (
           <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0,
             paddingTop: 10, paddingBottom: Math.max(insets.bottom, 12),
-            paddingLeft: insets.left + 16, paddingRight: insets.right + 16 }}
+            paddingLeft: insets.left + 14, paddingRight: insets.right + 14 }}
             style={{ background: scheme.surface }}>
             <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 0.5 }}
               style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
-            {!ended ? <TripTracking connection={connection} shared bar trailing={detailsButton} /> : detailsButton}
+            {!ended ? <TripTracking connection={connection} shared bar trailing={trailing} /> : (
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                {detailsButton}
+                {shareButton}
+              </View>
+            )}
           </View>
         );
       })()}

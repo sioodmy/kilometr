@@ -942,22 +942,36 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
     const hasWalkEntrance = Boolean(leg.fromEntrance || leg.toEntrance);
     const exitMetroLeg = prevLeg?.mode === 'subway' ? prevLeg : undefined;
     const entryMetroLeg = nextLeg?.mode === 'subway' ? nextLeg : undefined;
+    const alignWalkTop = Boolean(onStartWalkNav);
     return (
       <View layout={{ paddingHorizontal: LEG_INSET }}>
         <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP, minHeight: 56 }}>
-          <View layout={{ width: LEG_TIME_WIDTH, justifyContent: 'center', alignItems: 'flex-end' }}>
+          <View layout={{
+            width: LEG_TIME_WIDTH,
+            justifyContent: alignWalkTop ? 'flex-start' : 'center',
+            alignItems: 'flex-end',
+            paddingTop: alignWalkTop ? 11 : 0,
+          }}>
             <Text fontSize={12} fontWeight="semibold" numberOfLines={1} color={scheme.onSurfaceVariant}>{s.common.durMin(legDurationMin(leg))}</Text>
           </View>
-          <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center', justifyContent: 'center' }}>
+          <View layout={{
+            width: LEG_AXIS_WIDTH,
+            alignItems: 'center',
+            justifyContent: alignWalkTop ? 'flex-start' : 'center',
+          }}>
             {hasPrevious && (
-              <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: '50%', width: LEG_STEM_WIDTH }}
+              <View layout={alignWalkTop
+                ? { position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, height: 19 + LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }
+                : { position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, bottom: '50%', width: LEG_STEM_WIDTH }}
                 style={{ background: connector }} />
             )}
             {hasNext && (
-              <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: '50%', bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
+              <View layout={alignWalkTop
+                ? { position: 'absolute', left: LEG_STEM_LEFT, top: 19, bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }
+                : { position: 'absolute', left: LEG_STEM_LEFT, top: '50%', bottom: -LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
                 style={{ background: connector }} />
             )}
-            <View layout={{ width: 26, height: 26, alignItems: 'center', justifyContent: 'center' }}
+            <View layout={{ width: 26, height: 26, alignItems: 'center', justifyContent: 'center', marginTop: alignWalkTop ? 6 : 0 }}
               style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
               <Icon name="directions-walk" size={14} color={scheme.onSurfaceVariant} />
             </View>
