@@ -1648,7 +1648,6 @@ export const de: Strings = {
     alight: 'Aussteigen',
     mapLoadFail: 'Karte konnte nicht geladen werden',
     openFullscreen: 'Vollbild',
-    panPreviewHint: 'Karte gedrückt halten und ziehen',
     retryMap: 'Karte neu laden',
     fitRouteA11y: 'Ganze Route einpassen',
     myLocationA11y: 'Auf meinen Standort zentrieren',

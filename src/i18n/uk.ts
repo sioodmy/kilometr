@@ -2127,7 +2127,6 @@ export const uk: Strings = {
     alight: 'Виходь',
     mapLoadFail: 'Не вдалося завантажити мапу',
     openFullscreen: 'На весь екран',
-    panPreviewHint: 'Утримуйте й перетягуйте карту',
     retryMap: 'Оновити карту',
     fitRouteA11y: 'Вмістити весь маршрут',
     myLocationA11y: 'Центрувати на моїй позиції',

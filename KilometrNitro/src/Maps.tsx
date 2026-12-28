@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { TransitMap } from 'app-transitmap';
 import { SharedElement } from 'nitro-ui-navigation';
 import { Text, View, useRootContext, useSafeAreaInsets } from 'nitro-ui-renderer';
@@ -100,7 +100,7 @@ export const ROUTE_MAP_HERO_HEIGHT = 246;
 const ROUTE_MAP_SHARED_ID = 'connection-map';
 
 function routeMapPadding(preview: boolean, top: number): [number, number, number, number] {
-  return preview ? [top + 58, 28, 52, 28] : [top + 74, 72, 30, 28];
+  return preview ? [top + 58, 28, 30, 28] : [top + 74, 72, 30, 28];
 }
 
 function routeDocument(
@@ -704,11 +704,10 @@ function RouteMapSurface({
   );
 }
 
-export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onOpenMap, actions, centerChip }: {
+export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onOpenMap, centerChip }: {
   connection: Connection;
   onBack: () => void;
   onOpenMap: (params: TripMapOptions) => void;
-  actions?: ReactNode;
   centerChip?: string;
 }) {
   const s = useStrings();
@@ -717,9 +716,6 @@ export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onO
   const insets = useSafeAreaInsets();
   const [ready, setReady] = useState(false);
   const route = useMemo(() => buildMapRoute(connection), [connection]);
-  const stages = useMemo(() => buildMapStages(route), [route]);
-  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
-  const selected = stages.find((stage) => stage.id === selectedStageId) ?? null;
   const previewControls = useRef<RoutePreviewControls>(null);
   const heroHeight = ROUTE_MAP_HERO_HEIGHT + insets.top;
   const connectionRef = useRef(connection);
@@ -730,8 +726,8 @@ export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onO
     if (camera && warm?.map && warm.ready && canReuseRouteMap(warm, route, routeKey, city, false)) {
       mailMap(warm.map, { t: 'camera', camera });
     }
-    onOpenMap({ stageId: selected?.id, sharedId: ROUTE_MAP_SHARED_ID, camera });
-  }, [city, onOpenMap, route, routeKey, selected?.id]);
+    onOpenMap({ sharedId: ROUTE_MAP_SHARED_ID, camera });
+  }, [city, onOpenMap, route, routeKey]);
   useFocusEffect(useCallback(() => {
     if (!ready) return;
     const timer = setTimeout(() => {
@@ -741,49 +737,31 @@ export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onO
     return () => clearTimeout(timer);
   }, [city, insets.bottom, insets.top, ready, root, routeKey]));
   const preview = (
-    <RouteMapSurface connection={connection} preview selectedLegId={selected?.legId ?? null}
+    <RouteMapSurface connection={connection} preview selectedLegId={null}
       previewHeight={heroHeight} onPreviewReady={setReady} onPreviewExpand={expandPreview}
       previewControls={previewControls} />
   );
 
   return (
-    <View style={{ background: scheme.surfaceContainerLow }}>
-      <View layout={{ height: heroHeight, width: '100%', overflow: 'hidden' }}
-        style={{ background: scheme.surfaceContainerLowest }}>
-        <SharedElement id={ROUTE_MAP_SHARED_ID} layout={{ height: heroHeight }}>{preview}</SharedElement>
-        <View layout={{ position: 'absolute', top: insets.top + 8, left: 12, right: 12,
-          flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-            <IconButton grouped icon="arrow-back" label={s.map.backA11y} onPress={onBack} />
-          </View>
-          {centerChip && (
-            <View layout={{ flexShrink: 1, paddingHorizontal: 12, paddingVertical: 8 }}
-              style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-              <Text fontSize={12.5} fontWeight="semibold" numberOfLines={1} color={scheme.onSurface}>{centerChip}</Text>
-            </View>
-          )}
-          {actions && (
-            <View layout={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 2 }}
-              style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-              {actions}
-            </View>
-          )}
+    <View layout={{ height: heroHeight, width: '100%', overflow: 'hidden' }}
+      style={{ background: scheme.surfaceContainerLowest }}>
+      <SharedElement id={ROUTE_MAP_SHARED_ID} layout={{ height: heroHeight }}>{preview}</SharedElement>
+      <View layout={{ position: 'absolute', top: insets.top + 8, left: 12, right: 12,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+          <IconButton grouped icon="arrow-back" label={s.map.backA11y} onPress={onBack} />
         </View>
+        {centerChip && (
+          <View layout={{ flexShrink: 1, paddingHorizontal: 12, paddingVertical: 8 }}
+            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+            <Text fontSize={12.5} fontWeight="semibold" numberOfLines={1} color={scheme.onSurface}>{centerChip}</Text>
+          </View>
+        )}
+        <Pressable label={s.map.openFullscreen} onPress={() => previewControls.current?.openFullscreen()}
+          layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
+          <Icon name="open-in-full" size={22} color={scheme.onSurface} />
+        </Pressable>
       </View>
-      <View layout={{ paddingHorizontal: 12, paddingVertical: 8 }}>
-        <RouteStagePicker stages={stages} selected={selected} onSelect={setSelectedStageId}
-          action={
-            <Pressable label={s.map.openFullscreen} onPress={() => previewControls.current?.openFullscreen()}
-              layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44,
-                maxWidth: '43%', paddingHorizontal: 9 }}
-              style={{ background: scheme.primaryContainer, cornerRadius: shape.medium }}>
-              <Icon name="open-in-full" size={17} color={scheme.onPrimaryContainer} />
-              <Text fontSize={12.5} fontWeight="semibold" layout={{ flexShrink: 1 }}
-                color={scheme.onPrimaryContainer}>{s.map.openFullscreen}</Text>
-            </Pressable>
-          } />
-      </View>
-      <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant }} />
     </View>
   );
 });
