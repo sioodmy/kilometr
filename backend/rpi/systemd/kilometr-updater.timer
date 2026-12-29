@@ -1,0 +1,11 @@
+[Unit]
+Description=Codzienna aktualizacja binarki kilometr-api (03:45 + losowy jitter)
+
+[Timer]
+OnCalendar=*-*-* 03:45:00
+RandomizedDelaySec=1800
+Persistent=true
+Unit=kilometr-updater.service
+
+[Install]
+WantedBy=timers.target

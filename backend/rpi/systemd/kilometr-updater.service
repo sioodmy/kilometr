@@ -1,0 +1,8 @@
+[Unit]
+Description=Automatyczna aktualizacja binarki kilometr-api
+After=network-online.target time-sync.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kilometr-updater.sh

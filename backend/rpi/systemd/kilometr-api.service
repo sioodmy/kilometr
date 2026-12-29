@@ -1,0 +1,28 @@
+[Unit]
+Description=Kolektor telemetrii opoznien Kilometr
+After=network-online.target time-sync.target kilometr-firstboot.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=kilometr
+Group=kilometr
+WorkingDirectory=/var/lib/kilometr
+EnvironmentFile=/etc/kilometr/env
+ExecStart=/usr/local/bin/kilometr-api
+Restart=always
+RestartSec=5s
+MemoryMax=512M
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/kilometr
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=Jednorazowa konfiguracja startowa Kilometr na Raspberry Pi
+ConditionPathExists=!/var/lib/kilometr/.firstboot-done
+After=network-online.target time-sync.target userconfig.service
+Wants=network-online.target
+Before=kilometr-api.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/kilometr-firstboot.sh
+
+[Install]
+WantedBy=multi-user.target
