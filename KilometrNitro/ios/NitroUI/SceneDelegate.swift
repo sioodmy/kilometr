@@ -11,6 +11,15 @@ final class SceneDelegate: NitroUISceneDelegate {
       if let url = activity.webpageURL { JourneyUrlInbox.receive(url.absoluteString) }
     }
     super.scene(scene, willConnectTo: session, options: connectionOptions)
+    // Chroni przed jasną klatką między launch screenem a pierwszym widokiem Nitro.
+    let launchColor = UIColor(named: "LaunchBackground")
+      ?? UIColor(red: 17 / 255, green: 20 / 255, blue: 20 / 255, alpha: 1)
+    if let windowScene = scene as? UIWindowScene {
+      for window in windowScene.windows {
+        window.backgroundColor = launchColor
+        window.rootViewController?.view.backgroundColor = launchColor
+      }
+    }
   }
 
   func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
