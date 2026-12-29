@@ -42,6 +42,7 @@ detect_default_ssh_pubkey() {
 
 # Konfiguracja ze zmiennych srodowiskowych lub wartosci domyslnych.
 NON_INTERACTIVE="false"
+DEFER_SECRETS="false"
 SKIP_R2_CHECK="false"
 DRY_RUN_ROOTFS=""
 FLASH_DEVICE=""
@@ -127,6 +128,7 @@ dla Raspberry Pi 4B z kolektorem telemetrii Kilometr.
 
 Opcje glowne:
   --non-interactive           Uruchom bez pytan (dane z flag lub zmiennych srodowiskowych)
+  --defer-secrets             Zbuduj obraz bez sekretow i zapisz szablon kilometr-secrets.env na bootfs
   --dry-run-rootfs <katalog>  Wygeneruj pliki boot/ i rootfs/ w katalogu (bez losetup/sudo)
   --binary <sciezka>          Uzyj gotowej binarki kilometr-api (ELF64 aarch64)
   --base-image <sciezka>      Lokalny obraz bazowy (.img lub .img.xz) zamiast pobierania
@@ -170,6 +172,7 @@ parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --non-interactive) NON_INTERACTIVE="true"; shift ;;
+      --defer-secrets) DEFER_SECRETS="true"; SKIP_R2_CHECK="true"; shift ;;
       --skip-r2-check) SKIP_R2_CHECK="true"; shift ;;
       --dry-run-rootfs) DRY_RUN_ROOTFS="${2:?Brak katalogu dla --dry-run-rootfs}"; shift 2 ;;
       --binary) BINARY_PATH="${2:?Brak sciezki dla --binary}"; shift 2 ;;
@@ -350,10 +353,12 @@ validate_config() {
   RPI_SSH_USER="$(strip_crlf "$RPI_SSH_USER")"
   KILOMETR_UPDATE_REPO="$(strip_crlf "$KILOMETR_UPDATE_REPO")"
 
-  [[ -n "$CF_ACCOUNT_ID" ]] || die "Wymagane jest CF_ACCOUNT_ID (--account-id)."
-  [[ -n "$CF_R2_BUCKET" ]] || die "Wymagana jest nazwa bucketu CF_R2_BUCKET (--r2-bucket)."
-  [[ -n "$CF_R2_ACCESS_KEY_ID" ]] || die "Wymagane jest CF_R2_ACCESS_KEY_ID (--r2-access-key)."
-  [[ -n "$CF_R2_SECRET_ACCESS_KEY" ]] || die "Wymagane jest CF_R2_SECRET_ACCESS_KEY (--r2-secret-key)."
+  if [[ "$DEFER_SECRETS" != "true" ]]; then
+    [[ -n "$CF_ACCOUNT_ID" ]] || die "Wymagane jest CF_ACCOUNT_ID (--account-id)."
+    [[ -n "$CF_R2_BUCKET" ]] || die "Wymagana jest nazwa bucketu CF_R2_BUCKET (--r2-bucket)."
+    [[ -n "$CF_R2_ACCESS_KEY_ID" ]] || die "Wymagane jest CF_R2_ACCESS_KEY_ID (--r2-access-key)."
+    [[ -n "$CF_R2_SECRET_ACCESS_KEY" ]] || die "Wymagane jest CF_R2_SECRET_ACCESS_KEY (--r2-secret-key)."
+  fi
 
   [[ "$RPI_NETWORK_MODE" == "ethernet" || "$RPI_NETWORK_MODE" == "wifi" ]] \
     || die "Nieprawidlowy tryb sieci: ${RPI_NETWORK_MODE} (dozwolone: ethernet, wifi)."
@@ -692,6 +697,29 @@ populate_bootfs() {
   # Dopisanie opcji energooszczednosci i sprzetowego watchdoga w config.txt.
   # Oryginalny plik cmdline.txt (z PARTUUID) pozostaje nietkniety dla bootowania USB 3.0.
   update_boot_config_txt "${boot_dir}/config.txt"
+
+  if [[ "$DEFER_SECRETS" == "true" ]]; then
+    cat > "${boot_dir}/kilometr-secrets.env" <<EOF
+# Wypelnij klucze przed pierwszym uruchomieniem Raspberry Pi 4B i zapisz plik.
+# Przy starcie Pi automatycznie przeniesie je do /etc/kilometr/env (chmod 600)
+# i bezpiecznie usunie ten plik z partycji bootfs.
+
+# Wymagane: Cloudflare R2 (uprawnienie Object Read & Write na bucket ${CF_R2_BUCKET})
+KILOMETR_R2_ACCOUNT_ID=
+KILOMETR_R2_BUCKET=${CF_R2_BUCKET}
+KILOMETR_R2_ACCESS_KEY_ID=
+KILOMETR_R2_SECRET_ACCESS_KEY=
+
+# Opcjonalne: oficjalne API PKP PLK (https://pdp-api.plk-sa.pl)
+# Pozostaw puste, aby korzystac z fallbacku mkuran.pl
+KILOMETR_PDP_API_KEY=
+
+# Opcjonalne: Wi-Fi (pozostaw puste, jesli Pi jest podlaczone kablem Ethernet)
+WIFI_SSID=
+WIFI_PSK=
+WIFI_COUNTRY=PL
+EOF
+  fi
 }
 
 populate_rootfs() {
@@ -729,12 +757,13 @@ populate_rootfs() {
       printf 'KILOMETR_RAW_RETENTION_HOURS=6\n'
       printf 'KILOMETR_STORE_RAW_OBSERVATIONS=false\n'
       printf 'KILOMETR_MAX_DB_SIZE_MB=2048\n'
-      printf 'KILOMETR_R2_ENABLED=true\n'
-      printf 'KILOMETR_R2_ACCOUNT_ID=%s\n' "$CF_ACCOUNT_ID"
       printf 'KILOMETR_R2_BUCKET=%s\n' "$CF_R2_BUCKET"
-      printf 'KILOMETR_R2_ACCESS_KEY_ID=%s\n' "$CF_R2_ACCESS_KEY_ID"
-      printf 'KILOMETR_R2_SECRET_ACCESS_KEY=%s\n' "$CF_R2_SECRET_ACCESS_KEY"
-      printf 'KILOMETR_R2_ENDPOINT=https://%s.r2.cloudflarestorage.com\n' "$CF_ACCOUNT_ID"
+      if [[ -n "$CF_ACCOUNT_ID" && -n "$CF_R2_ACCESS_KEY_ID" && -n "$CF_R2_SECRET_ACCESS_KEY" ]]; then
+        printf 'KILOMETR_R2_ACCOUNT_ID=%s\n' "$CF_ACCOUNT_ID"
+        printf 'KILOMETR_R2_ACCESS_KEY_ID=%s\n' "$CF_R2_ACCESS_KEY_ID"
+        printf 'KILOMETR_R2_SECRET_ACCESS_KEY=%s\n' "$CF_R2_SECRET_ACCESS_KEY"
+        printf 'KILOMETR_R2_ENDPOINT=https://%s.r2.cloudflarestorage.com\n' "$CF_ACCOUNT_ID"
+      fi
       printf 'KILOMETR_R2_LIVE_INTERVAL_SECS=%s\n' "$KILOMETR_R2_LIVE_INTERVAL_SECS"
       printf 'KILOMETR_R2_NIGHT_LIVE_INTERVAL_SECS=%s\n' "$KILOMETR_R2_NIGHT_LIVE_INTERVAL_SECS"
       printf 'KILOMETR_R2_PROFILE_INTERVAL_SECS=21600\n'
@@ -832,6 +861,7 @@ EOF
   fi
 
   # 7. Skrypty runtime w /usr/local/sbin/.
+  install -m 0755 "${SCRIPT_DIR}/scripts/kilometr-import-secrets.sh" "${root_dir}/usr/local/sbin/kilometr-import-secrets.sh"
   install -m 0755 "${SCRIPT_DIR}/scripts/kilometr-firstboot.sh" "${root_dir}/usr/local/sbin/kilometr-firstboot.sh"
   install -m 0755 "${SCRIPT_DIR}/scripts/kilometr-watchdog.sh" "${root_dir}/usr/local/sbin/kilometr-watchdog.sh"
   install -m 0755 "${SCRIPT_DIR}/scripts/kilometr-updater.sh" "${root_dir}/usr/local/sbin/kilometr-updater.sh"
@@ -874,6 +904,7 @@ EOF
   # 9. Jednostki systemd oraz symlinki aktywujace uslugi i timery przy starcie.
   local unit
   for unit in \
+    kilometr-import-secrets.service \
     kilometr-firstboot.service \
     kilometr-api.service \
     kilometr-watchdog.service \
@@ -883,6 +914,8 @@ EOF
     install -m 0644 "${SCRIPT_DIR}/systemd/${unit}" "${root_dir}/etc/systemd/system/${unit}"
   done
 
+  ln -sf /etc/systemd/system/kilometr-import-secrets.service \
+    "${root_dir}/etc/systemd/system/multi-user.target.wants/kilometr-import-secrets.service"
   ln -sf /etc/systemd/system/kilometr-firstboot.service \
     "${root_dir}/etc/systemd/system/multi-user.target.wants/kilometr-firstboot.service"
   ln -sf /etc/systemd/system/kilometr-api.service \

@@ -1,6 +1,6 @@
 [Unit]
 Description=Kolektor telemetrii opoznien Kilometr
-After=network-online.target time-sync.target kilometr-firstboot.service
+After=network-online.target time-sync.target kilometr-firstboot.service kilometr-import-secrets.service
 Wants=network-online.target
 StartLimitIntervalSec=0
 
