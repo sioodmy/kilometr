@@ -1,6 +1,6 @@
 import { isFareBoundary, parseFareBoundary } from '../../src/gtfs/fareBoundary';
 import { describeRequestStop } from '../../src/gtfs/requestStop';
-import { reliabilityNotice } from '../../src/components/reliabilityNotice';
+import { reliabilityNoticeDetail } from '../../src/components/reliabilityNotice';
 import { resolveRailStrokeColor } from '../../src/theme/colorContrast';
 import { DisclosureIcon, KineticRail, SkeletonPulse, useEntrance, useValuePop } from './Motion';
 import { formatStopTitle } from './textFormat';
@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactN
 import { SystemPreferences } from 'app-systempreferences';
 import { SharedElement } from 'nitro-ui-navigation';
 import { Image, Text, View, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
-import { secondsToTimeString } from '../../src/gtfs/geo';
+import { secondsToTimeString, timeStringToSeconds } from '../../src/gtfs/geo';
 import { analyzeConnection, type ConnectionInsights } from '../../src/components/connectionInsights';
 import { interchangeStops, journeyStripModel } from '../../src/components/journeyStripModel';
 import { formatDistance, useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
@@ -453,11 +453,12 @@ function DeparturePill({ previews, active, fallback = null, compact = false }: {
 function DelayPill({ minutes, estimated = false }: { minutes: number; estimated?: boolean }) {
   const s = useStrings();
   const late = minutes > 0;
-  const foreground = late ? scheme.onErrorContainer : scheme.onWarningContainer;
+  const useErrorTone = late && !estimated;
+  const foreground = useErrorTone ? scheme.onErrorContainer : scheme.onWarningContainer;
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 3,
       minHeight: 18, maxWidth: '100%', paddingHorizontal: 4 }}
-      style={{ background: late ? scheme.errorContainer : scheme.warningContainer, cornerRadius: shape.full }}>
+      style={{ background: useErrorTone ? scheme.errorContainer : scheme.warningContainer, cornerRadius: shape.full }}>
       <Icon name={estimated ? 'schedule' : late ? 'more-time' : 'history'} size={12} color={foreground} />
       <Text fontSize={10.5} lineHeight={14} numberOfLines={1} fontWeight="bold"
         layout={{ flexShrink: 1, minWidth: 0 }} color={foreground}>
@@ -539,7 +540,14 @@ export function ConnectionCard({
   const walkOnly = connection.legs.every((leg) => leg.mode === 'walk');
   const transit = connection.legs.filter((leg) => leg.mode !== 'walk');
   const hasDeparture = !connection.boarded && transit.some((leg) => leg.mode !== 'bike');
-  const notice = reliabilityNotice(transit, s);
+  const notice = reliabilityNoticeDetail(transit, s);
+  const noticeColor = notice
+    ? notice.tone === 'error'
+      ? scheme.error
+      : notice.tone === 'warning'
+        ? scheme.warning
+        : scheme.onSurfaceVariant
+    : undefined;
   const first = transit[0];
   const last = transit.at(-1);
   const milliseconds = connection.departureSec >= 0 ? boardingDepartureMs(connection) - (now ?? Date.now())
@@ -589,12 +597,13 @@ export function ConnectionCard({
           </View>
         )}
         <JourneyStrip connection={connection} insights={insights} compact />
-        {notice && <Text fontSize={12} fontWeight="semibold" color={scheme.error}>{notice}</Text>}
+        {notice && <Text fontSize={12} fontWeight="semibold" color={noticeColor}>{notice.text}</Text>}
         <Pressable label={[departure, connection.arriveAt, s.common.durMin(connection.durationMin), contextRight,
           countdown ?? departedLabel, boardingAccess, delayDescription(s, departureDelay), delayDescription(s, arrivalDelay),
           planned != null && s.connection.plannedShort(secondsToTimeString(planned)),
           risk && s.connection.riskyTransferA11y(risk.stopName, risk.slackMin),
-          longWalk && s.connection.longWalkA11y(insights.destinationWalkMin)].filter(Boolean).join(', ')}
+          longWalk && s.connection.longWalkA11y(insights.destinationWalkMin),
+          notice?.text].filter(Boolean).join(', ')}
           haptic="light" onPress={onPress} onPreview={onPreview}
           layout={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }} />
       </View>
@@ -935,6 +944,37 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
   const arrivalDelayMin = liveDelay(leg, true);
   const scheduledDepart = delayMin && leg.scheduledDepartureSec !== undefined
     ? secondsToTimeString(leg.scheduledDepartureSec) : undefined;
+  const hasLiveOrEstimated = Boolean(leg.live || liveDetail?.minutes !== undefined || estimatedDelay);
+  const rawTypicalMin =
+    !hasLiveOrEstimated && leg.typicalDelaySec != null && Number.isFinite(leg.typicalDelaySec)
+      ? Math.round(leg.typicalDelaySec / 60)
+      : 0;
+  const typicalDelayMin =
+    (leg.delayConfidence === 'historical' && rawTypicalMin >= 2) ||
+    (train && (leg.typicalDelaySec ?? 0) >= 120 && rawTypicalMin >= 2)
+      ? rawTypicalMin
+      : undefined;
+  const nextTransit = !walking && !bike
+    ? legs.slice(index + 1).find((next) => next.mode !== 'walk' && next.mode !== 'bike')
+    : undefined;
+  let transferGap = nextTransit
+    ? timeStringToSeconds(nextTransit.departAt) - timeStringToSeconds(leg.arriveAt)
+    : Infinity;
+  if (transferGap < -43200) transferGap += 86400;
+  const p90DelaySec = leg.p90DelaySec != null && Number.isFinite(leg.p90DelaySec) ? leg.p90DelaySec : 0;
+  const recommendedBufferSec =
+    leg.recommendedTransferBufferSec != null && leg.recommendedTransferBufferSec >= 240
+      ? leg.recommendedTransferBufferSec
+      : p90DelaySec >= 180
+        ? p90DelaySec + 60
+        : 0;
+  const tightTransferText =
+    nextTransit && leg.line && recommendedBufferSec > 0 && transferGap >= 0 && transferGap < recommendedBufferSec
+      ? s.routeDetails.tightTransferByHistory(
+          leg.line,
+          Math.max(1, Math.round((p90DelaySec || recommendedBufferSec) / 60)),
+        )
+      : undefined;
   if (walking) {
     const sameStop = leg.fromStop.trim().toLowerCase() === leg.toStop.trim().toLowerCase();
     const headline = leg.walkM && leg.walkM > 0 ? `${s.leg.walkStep} · ${Math.round(leg.walkM)} m` : s.leg.walkStep;
@@ -1197,6 +1237,12 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
               {lineHeader}
             </View>
           )}
+          {typicalDelayMin !== undefined && (
+            <Text fontSize={12.5} lineHeight={17} fontWeight="medium"
+              color={typicalDelayMin >= 4 ? scheme.warning : scheme.onSurfaceVariant}>
+              {s.routeDetails.typicalDelay(typicalDelayMin)}
+            </Text>
+          )}
           {specParts ? (
             <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Icon name={modeIcons[leg.mode]} size={14} color={scheme.onSurfaceVariant} />
@@ -1268,6 +1314,11 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
             />
           )}
           {train && <TrainArrival leg={leg} stops={stops} />}
+          {tightTransferText && (
+            <Text fontSize={12.5} lineHeight={17} fontWeight="semibold" color={scheme.warning}>
+              {tightTransferText}
+            </Text>
+          )}
           {!bike && shouldShowStationAmenities(legs, index, speed) && <StationAmenities leg={leg} />}
         </View>
       </View>

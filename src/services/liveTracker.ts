@@ -66,6 +66,7 @@ import {
   fusedDelay,
 } from './liveQuality';
 import { buildRoutingSnapshot, type RoutingSnapshot } from './routing/reliability';
+import { ensureDelayTelemetry } from './delayTelemetry';
 import {
   fetchBackendLineDelays,
   fetchBackendVehicles,
@@ -315,6 +316,20 @@ class LiveTracker {
       this.persistTimer = null;
     }
     this.notify();
+    if (this.consumers > 0 || this.wantPoll || this.pinned > 0) {
+      this.refreshDelayTelemetry(safeCityId());
+    }
+  }
+
+  private refreshDelayTelemetry(cityId: string): void {
+    void ensureDelayTelemetry(cityId)
+      .then((changed) => {
+        if (changed && safeCityId() === cityId) {
+          this.snapshotVersion += 1;
+          this.routingSnapshotCache = null;
+        }
+      })
+      .catch(() => {});
   }
 
   /** Ustawia aktualny kadr mapy live (tylko widoczne pojazdy z backendu + szybsze odświeżanie). */
@@ -566,6 +581,7 @@ class LiveTracker {
    */
   async ensureFresh(): Promise<void> {
     void this.restoreSnapshot();
+    this.refreshDelayTelemetry(safeCityId());
     if (this.lastOk > 0 || this.inFlight) return;
     void this.poll();
   }
@@ -809,6 +825,8 @@ class LiveTracker {
     this.inFlight = true;
     this.pollStartedAt = now;
     const cityAtStart = safeCityId();
+    // Profile historyczne i migawki R2 odświeżamy w tle niezależnie od VPS i feedu GPS.
+    this.refreshDelayTelemetry(cityAtStart);
     try {
       // Miasto bez feedu pozycji (features.live): zbiorkom nie ma tu
       // endpointu, więc poll miejski byłby wiecznym „brakiem danych”.
@@ -1320,6 +1338,8 @@ class LiveTracker {
     if (this.restored) return;
     this.restored = true;
     const cityAtStart = safeCityId();
+    // Profile historyczne i migawki R2 odświeżamy w tle niezależnie od VPS i feedu GPS.
+    this.refreshDelayTelemetry(cityAtStart);
     try {
       const raw = await kvGet(snapshotKey(cityAtStart));
       if (!raw || safeCityId() !== cityAtStart) return;

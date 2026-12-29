@@ -22,6 +22,7 @@ use crate::cities::CityRegistry;
 use crate::collectors::SourceHealthRegistry;
 use crate::config::AppConfig;
 use crate::models::{Bbox, DelayEstimateRequest, RouteInsightsRequest, SystemStatus};
+use crate::r2_publisher::R2PublisherStatus;
 use crate::storage::StorageHandle;
 
 pub struct AppState {
@@ -30,6 +31,7 @@ pub struct AppState {
     pub engine: Arc<AnalyticsEngine>,
     pub storage: Arc<StorageHandle>,
     pub health: Arc<SourceHealthRegistry>,
+    pub r2_status: Arc<R2PublisherStatus>,
     pub started_at: Instant,
     pub total_requests: AtomicU64,
     pub rate_limiter: RateLimiter,
@@ -140,7 +142,8 @@ fn extract_client_ip(req: &Request) -> IpAddr {
         .unwrap_or_else(|| IpAddr::from([127, 0, 0, 1]))
 }
 
-async fn handle_health() -> impl IntoResponse {
+async fn handle_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let r2 = state.r2_status.snapshot();
     (
         StatusCode::OK,
         [(CACHE_CONTROL, "no-store")],
@@ -148,6 +151,9 @@ async fn handle_health() -> impl IntoResponse {
             "ok": true,
             "service": "kilometr-api",
             "version": env!("CARGO_PKG_VERSION"),
+            "r2_enabled": r2.enabled,
+            "r2_last_ok_ms": r2.last_ok_ms,
+            "r2_consecutive_errors": r2.consecutive_errors,
         })),
     )
 }
@@ -170,6 +176,7 @@ async fn handle_status(State(state): State<Arc<AppState>>) -> impl IntoResponse 
         historical_line_profiles: hist_lines,
         historical_hub_profiles: hist_hubs,
         sources: state.health.snapshot(now_ms),
+        r2: state.r2_status.snapshot(),
     };
     (StatusCode::OK, [(CACHE_CONTROL, "public, max-age=5")], Json(status))
 }
@@ -497,6 +504,8 @@ async fn handle_rail_delays(
 async fn handle_metrics(State(state): State<Arc<AppState>>) -> Response {
     let now_ms = jiff::Timestamp::now().as_millisecond();
     let (hist_lines, hist_hubs) = state.engine.historical_counts();
+    let hist_rails = state.engine.historical_rail_count();
+    let r2 = state.r2_status.snapshot();
     let body = format!(
         "# TYPE kilometr_uptime_seconds counter\n\
          kilometr_uptime_seconds {}\n\
@@ -513,7 +522,15 @@ async fn handle_metrics(State(state): State<Arc<AppState>>) -> Response {
          # TYPE kilometr_historical_line_profiles gauge\n\
          kilometr_historical_line_profiles {}\n\
          # TYPE kilometr_historical_hub_profiles gauge\n\
-         kilometr_historical_hub_profiles {}\n",
+         kilometr_historical_hub_profiles {}\n\
+         # TYPE kilometr_historical_rail_profiles gauge\n\
+         kilometr_historical_rail_profiles {}\n\
+         # TYPE kilometr_r2_uploads_ok_total counter\n\
+         kilometr_r2_uploads_ok_total {}\n\
+         # TYPE kilometr_r2_uploads_failed_total counter\n\
+         kilometr_r2_uploads_failed_total {}\n\
+         # TYPE kilometr_r2_uploads_skipped_total counter\n\
+         kilometr_r2_uploads_skipped_total {}\n",
         state.started_at.elapsed().as_secs(),
         state.total_requests.load(Ordering::Relaxed),
         state.engine.total_vehicles_in_memory(),
@@ -522,6 +539,10 @@ async fn handle_metrics(State(state): State<Arc<AppState>>) -> Response {
         state.storage.db_size_bytes(),
         hist_lines,
         hist_hubs,
+        hist_rails,
+        r2.uploads_ok,
+        r2.uploads_failed,
+        r2.uploads_skipped,
     );
     (
         StatusCode::OK,
@@ -547,14 +568,16 @@ mod tests {
         ));
         cfg.db_path = tmp;
         let cities = Arc::new(CityRegistry::load(None).expect("cities"));
-        let (storage, loaded) = StorageHandle::open(&cfg.db_path).expect("sqlite");
+        let (storage, loaded) = StorageHandle::open(&cfg.db_path, true).expect("sqlite");
         let engine = Arc::new(AnalyticsEngine::new(loaded));
+        let r2_status = Arc::new(R2PublisherStatus::new(false, cfg.r2_bucket.clone(), 0));
         Arc::new(AppState {
             config: Arc::new(cfg),
             cities,
             engine,
             storage: Arc::new(storage),
             health: Arc::new(SourceHealthRegistry::new()),
+            r2_status,
             started_at: Instant::now(),
             total_requests: AtomicU64::new(0),
             rate_limiter: RateLimiter::new(100, 200),

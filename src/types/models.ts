@@ -165,7 +165,7 @@ export interface VehiclePosition {
   model?: string;
 }
 
-export type DelayConfidence = 'live' | 'estimated' | 'untracked' | 'scheduled';
+export type DelayConfidence = 'live' | 'estimated' | 'historical' | 'untracked' | 'scheduled';
 
 export interface Leg {
   id: string;
@@ -186,6 +186,12 @@ export interface Leg {
   /** Opóźnienie już uwzględnione w godzinach tego odcinka. */
   delaySec?: number;
   arrivalDelaySec?: number;
+  /** Historyczne typowe opóźnienie linii o tej porze (sekundy, bez przesuwania rozkładu). */
+  typicalDelaySec?: number;
+  /** Historyczne p90 opóźnień linii o tej porze (sekundy). */
+  p90DelaySec?: number;
+  /** Zalecany bufor przesiadkowy wynikający z p90 (sekundy). */
+  recommendedTransferBufferSec?: number;
   stopsCount: number;
   /** metres for walk legs */
   walkM?: number;

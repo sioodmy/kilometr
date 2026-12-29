@@ -2,8 +2,15 @@ import { secondsToTimeString, timeStringToSeconds, warsawNow } from '../../gtfs/
 import { sharedJourneySeconds, sharedTimeMs } from '../../sharing/progress';
 import type { Connection, DelayConfidence, Leg } from '../../types/models';
 import { getActiveCityIdSync } from '../cityStore';
+import { getCachedRailLiveDelay, getCachedRailTypicalDelay } from '../delayTelemetry';
 import { toAbsoluteMs } from '../notifications/format';
 import { predictDelaySec } from './delays';
+
+export interface RefreshDelayMeta {
+  typicalDelays?: ReadonlyMap<string, number>;
+  p90Delays?: ReadonlyMap<string, number>;
+  transferBuffers?: ReadonlyMap<string, number>;
+}
 
 const DAY = 86400;
 const DAY_MS = DAY * 1000;
@@ -143,6 +150,7 @@ export function refreshConnectionTimes(
   now = new Date(),
   confidence: ReadonlyMap<string, DelayConfidence> = new Map(),
   arrivalDelays: ReadonlyMap<string, number> = new Map(),
+  meta?: RefreshDelayMeta,
 ): Connection {
   const firstVehicle = connection.legs.find((leg) => leg.mode !== 'walk');
   if (!firstVehicle) return connection;
@@ -176,28 +184,98 @@ export function refreshConnectionTimes(
     }
     const times = scheduledLegTimes(leg, oldDeparture);
     const liveAllowed = sameDay && (!leg.cityId || leg.cityId === currentCity);
-    const measured = liveAllowed && leg.tripId ? tripDelays.get(leg.tripId) : undefined;
-    const hasDelay = measured != null && Number.isFinite(measured);
-    const measuredArrival =
+    let measured = liveAllowed && leg.tripId ? tripDelays.get(leg.tripId) : undefined;
+    let hasDelay = measured != null && Number.isFinite(measured);
+    let measuredArrival =
       liveAllowed && leg.tripId ? (arrivalDelays.get(leg.tripId) ?? measured) : undefined;
-    const hasArrivalDelay = measuredArrival != null && Number.isFinite(measuredArrival);
-    const delayConfidence = liveAllowed ? (confidence.get(leg.tripId ?? '') ?? (hasDelay ? 'live' : 'scheduled')) : 'scheduled';
+    let hasArrivalDelay = measuredArrival != null && Number.isFinite(measuredArrival);
+    let delayConfidence: DelayConfidence = liveAllowed
+      ? (confidence.get(leg.tripId ?? '') ?? (hasDelay ? 'live' : 'scheduled'))
+      : 'scheduled';
+
+    // Profil historyczny nigdy nie przesuwa rozkładowego odjazdu ani przyjazdu.
+    if (delayConfidence === 'historical') {
+      measured = undefined;
+      hasDelay = false;
+      measuredArrival = undefined;
+      hasArrivalDelay = false;
+    }
+
+    let typicalDelaySec =
+      meta?.typicalDelays !== undefined
+        ? liveAllowed && leg.tripId
+          ? meta.typicalDelays.get(leg.tripId)
+          : undefined
+        : leg.typicalDelaySec;
+    let p90DelaySec =
+      meta?.p90Delays !== undefined
+        ? liveAllowed && leg.tripId
+          ? meta.p90Delays.get(leg.tripId)
+          : undefined
+        : leg.p90DelaySec;
+    const recommendedTransferBufferSec =
+      meta?.transferBuffers !== undefined
+        ? liveAllowed && leg.tripId
+          ? meta.transferBuffers.get(leg.tripId)
+          : undefined
+        : leg.recommendedTransferBufferSec;
+    let cancelled = leg.cancelled;
+
+    if (leg.mode === 'train' && !hasDelay && delayConfidence !== 'live') {
+      const railLive = sameDay
+        ? getCachedRailLiveDelay(leg.railAgency, leg.trainNumber ?? leg.line, now.getTime())
+        : null;
+      if (railLive) {
+        if (Number.isFinite(railLive.delaySec)) {
+          measured = railLive.delaySec;
+          hasDelay = true;
+          measuredArrival = railLive.delaySec;
+          hasArrivalDelay = true;
+          delayConfidence = 'estimated';
+        }
+        if (railLive.cancelled) {
+          cancelled = true;
+        }
+        if (
+          typicalDelaySec === undefined &&
+          typeof railLive.typicalDelaySec === 'number' &&
+          railLive.typicalDelaySec >= 120
+        ) {
+          typicalDelaySec = Math.round(railLive.typicalDelaySec);
+        }
+      } else {
+        const railTypical = getCachedRailTypicalDelay(
+          leg.railAgency,
+          leg.trainNumber ?? leg.line,
+          connection.serviceDate,
+          times.departure ?? leg.scheduledDepartureSec,
+        );
+        if (railTypical && railTypical.sampleCount >= 5 && railTypical.typicalDelaySec >= 120) {
+          typicalDelaySec = railTypical.typicalDelaySec;
+          p90DelaySec = railTypical.p90DelaySec;
+          if (delayConfidence === 'scheduled') {
+            delayConfidence = 'historical';
+          }
+        }
+      }
+    }
+
     const live = hasDelay && delayConfidence === 'live';
     const delaySec =
-      hasDelay && times.departure != null
+      hasDelay && measured !== undefined && times.departure != null
         ? predictDelaySec(measured, times.departure - (nowSec - measured), 'board', leg.mode)
-        : hasDelay
+        : hasDelay && measured !== undefined
           ? measured
           : 0;
     const arrivalDelaySec =
-      hasArrivalDelay && times.arrival != null
+      hasArrivalDelay && measuredArrival !== undefined && times.arrival != null
         ? predictDelaySec(
             measuredArrival,
             times.arrival - (nowSec - measuredArrival),
             'arrive',
             leg.mode,
           )
-        : hasArrivalDelay
+        : hasArrivalDelay && measuredArrival !== undefined
           ? measuredArrival
           : 0;
     const delayMin = Math.round(delaySec / 60);
@@ -225,10 +303,14 @@ export function refreshConnectionTimes(
       leg.departAt === departAt &&
       leg.arriveAt === arriveAt &&
       leg.scheduledDepartureSec === times.departure &&
-      leg.scheduledArrivalSec === times.arrival
+      leg.scheduledArrivalSec === times.arrival &&
+      leg.typicalDelaySec === typicalDelaySec &&
+      leg.p90DelaySec === p90DelaySec &&
+      leg.recommendedTransferBufferSec === recommendedTransferBufferSec &&
+      leg.cancelled === cancelled
     )
       return leg;
-    return {
+    const nextLeg: Leg = {
       ...leg,
       live,
       delayConfidence,
@@ -239,6 +321,18 @@ export function refreshConnectionTimes(
       departAt,
       arriveAt,
     };
+    if (typicalDelaySec !== undefined) nextLeg.typicalDelaySec = typicalDelaySec;
+    else delete nextLeg.typicalDelaySec;
+    if (p90DelaySec !== undefined) nextLeg.p90DelaySec = p90DelaySec;
+    else delete nextLeg.p90DelaySec;
+    if (recommendedTransferBufferSec !== undefined) {
+      nextLeg.recommendedTransferBufferSec = recommendedTransferBufferSec;
+    } else {
+      delete nextLeg.recommendedTransferBufferSec;
+    }
+    if (cancelled !== undefined) nextLeg.cancelled = cancelled;
+    else delete nextLeg.cancelled;
+    return nextLeg;
   });
   const firstTransitIndex = legs.findIndex((leg) => leg.mode !== 'walk');
   const shiftedLegs = legs.map((leg, index) => {

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpcomingStop {
@@ -46,6 +47,8 @@ pub struct RailStopUpdate {
     pub seq: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub station_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub arr: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,6 +75,8 @@ pub struct RailTripLive {
     pub delay_sec: i32,
     #[serde(rename = "lastConfirmedSeq", skip_serializing_if = "Option::is_none")]
     pub last_confirmed_seq: Option<i32>,
+    #[serde(rename = "lastStation", default, skip_serializing_if = "Option::is_none")]
+    pub last_station: Option<String>,
     pub stops: Vec<RailStopUpdate>,
 }
 
@@ -441,6 +446,27 @@ pub struct SourceHealthSummary {
     pub last_error: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct R2StatusSummary {
+    pub enabled: bool,
+    pub bucket: String,
+    pub target_cities: usize,
+    pub uploads_ok: u64,
+    pub uploads_failed: u64,
+    pub uploads_skipped: u64,
+    pub consecutive_errors: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_ok_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_live_publish_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_profile_publish_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_backup_ms: Option<i64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemStatus {
     pub service: String,
@@ -455,4 +481,213 @@ pub struct SystemStatus {
     pub historical_line_profiles: usize,
     pub historical_hub_profiles: usize,
     pub sources: Vec<SourceHealthSummary>,
+    pub r2: R2StatusSummary,
+}
+
+/// Aktywne utrudnienie kolejowe (z oficjalnego API PDP PKP PLK).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RailDisruption {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    /// "minor", "major", "blocking".
+    pub severity: String,
+    pub carriers: Vec<String>,
+    pub stations: Vec<String>,
+    pub started_at_ms: i64,
+}
+
+/// Eksport Warstwy A dla linii miejskiej (deterministyczny JSON pod R2).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityLineProfileExport {
+    pub mode: String,
+    /// dayType -> hour -> [sampleCount, shrunkDelaySec, p90DelaySec, lateRatePct]
+    pub buckets: BTreeMap<String, BTreeMap<String, (u64, i32, i32, u8)>>,
+}
+
+/// Eksport Warstwy A dla wezla miejskiego.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityHubProfileExport {
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    /// dayType -> hour -> [sampleCount, shrunkDelaySec, p90DelaySec]
+    pub buckets: BTreeMap<String, BTreeMap<String, (u64, i32, i32)>>,
+}
+
+/// Eksport Warstwy A dla miasta: `{city}/delay-profiles.json.gz`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityDelayProfilesExport {
+    pub schema_version: u32,
+    pub city: String,
+    pub generated_at: String,
+    pub generated_at_ms: i64,
+    pub min_samples: u64,
+    pub lines: BTreeMap<String, CityLineProfileExport>,
+    pub hubs: BTreeMap<String, CityHubProfileExport>,
+}
+
+/// Eksport Warstwy A dla zbiorczego przewoznika kolejowego.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RailCarrierProfileExport {
+    /// dayType -> hour -> [sampleCount, shrunkDelaySec, p90DelaySec, lateRatePct, cancelRatePct]
+    pub buckets: BTreeMap<String, BTreeMap<String, (u64, i32, i32, u8, u8)>>,
+}
+
+/// Eksport Warstwy A dla pojedynczego pociagu.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RailTrainProfileExport {
+    pub agency: String,
+    pub train_key: String,
+    /// dayType -> hour -> [sampleCount, shrunkDelaySec, p90DelaySec, lateRatePct, cancelRatePct]
+    pub buckets: BTreeMap<String, BTreeMap<String, (u64, i32, i32, u8, u8)>>,
+}
+
+/// Eksport Warstwy A dla kolei: `polska/rail-delay-profiles.json.gz`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RailDelayProfilesExport {
+    pub schema_version: u32,
+    pub generated_at: String,
+    pub generated_at_ms: i64,
+    pub min_samples: u64,
+    pub carriers: BTreeMap<String, RailCarrierProfileExport>,
+    pub trains: BTreeMap<String, RailTrainProfileExport>,
+}
+
+/// Eksport Warstwy B linii miejskiej (camelCase).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityLiveLineExport {
+    pub line: String,
+    pub mode: String,
+    pub active_vehicles: u32,
+    pub avg_delay_sec: i32,
+    pub median_delay_sec: i32,
+    pub p90_delay_sec: i32,
+    pub delayed_ratio: f32,
+    pub trend: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typical_delay_sec: Option<i32>,
+    pub estimated_untracked_delay_sec: i32,
+    pub estimate_confidence: f32,
+    pub recommended_transfer_buffer_sec: i32,
+}
+
+/// Eksport Warstwy B wezla miejskiego (camelCase).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityLiveHubExport {
+    pub id: String,
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub avg_delay_sec: i32,
+    pub p90_delay_sec: i32,
+    pub max_delay_sec: i32,
+    pub vehicle_count: u32,
+    pub delayed_count: u32,
+    pub severity: String,
+    pub top_lines: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typical_delay_sec: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delta_vs_typical_sec: Option<i32>,
+}
+
+/// Eksport Warstwy B anomalii ruchowej (camelCase).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityLiveAnomalyExport {
+    pub id: String,
+    pub city: String,
+    pub kind: String,
+    pub severity: String,
+    pub mode: String,
+    pub location_name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub lines: Vec<String>,
+    pub stalled_vehicles: u32,
+    pub affected_vehicles: u32,
+    pub avg_delay_sec: i32,
+    pub max_delay_sec: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typical_delay_sec: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delta_vs_normal_sec: Option<i32>,
+    pub detected_at_ms: i64,
+    pub updated_at_ms: i64,
+    pub duration_sec: u64,
+}
+
+/// Eksport Warstwy B dla miasta: `{city}/live-delays.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityLiveDelaysExport {
+    pub schema_version: u32,
+    pub city: String,
+    pub updated_at_ms: i64,
+    pub ttl_sec: u64,
+    pub day_type: String,
+    pub hour: u8,
+    pub active_vehicles: u32,
+    pub lines: Vec<CityLiveLineExport>,
+    pub hubs: Vec<CityLiveHubExport>,
+    pub anomalies: Vec<CityLiveAnomalyExport>,
+}
+
+/// Eksport Warstwy B: statystyki przewoznika kolejowego (camelCase).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RailLiveCarrierSummary {
+    pub agency: String,
+    pub active_trains: u32,
+    pub avg_delay_sec: i32,
+    pub p90_delay_sec: i32,
+    pub delayed_ratio: f32,
+    pub cancelled_count: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typical_delay_sec: Option<i32>,
+}
+
+/// Eksport Warstwy B: opozniony, odwolany lub objazdowy pociag (camelCase).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RailLiveTrainEntry {
+    pub agency: String,
+    pub number: String,
+    pub delay_sec: i32,
+    pub cancelled: bool,
+    pub detour: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_station: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typical_delay_sec: Option<i32>,
+}
+
+/// Eksport Warstwy B dla kolei: `polska/rail-live-delays.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RailLiveDelaysExport {
+    pub schema_version: u32,
+    pub updated_at_ms: i64,
+    pub ttl_sec: u64,
+    pub day_type: String,
+    pub hour: u8,
+    pub source: String,
+    pub active_trains: u32,
+    pub carriers: Vec<RailLiveCarrierSummary>,
+    pub trains: BTreeMap<String, RailLiveTrainEntry>,
+    pub disruptions: Vec<RailDisruption>,
 }

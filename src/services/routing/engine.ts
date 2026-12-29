@@ -13,15 +13,22 @@ import {
   warmupRaptorNet,
   type CostParams,
 } from './raptor';
-import { AllowedTransferModes, Connection, JourneySegment, Leg, LegMode, LegStop, RawJourney, TransitModePreference } from './types';
-import type { BoardedTripOrigin, DelayConfidence } from '../../types/models';
+import { AllowedTransferModes, JourneySegment, LegMode, LegStop, RawJourney, TransitModePreference } from './types';
+import type { BoardedTripOrigin, Connection, DelayConfidence, Leg } from '../../types/models';
 import { distanceMeters, secondsToTimeString, shiftWarsawDate, warsawNow } from '../../gtfs/geo';
+import { getActiveCityIdSync } from '../cityStore';
+import { getCachedRailTypicalDelay } from '../delayTelemetry';
+import { getCachedBackendDelayIntel } from '../kilometrApi';
 import { liveTracker } from '../liveTracker';
 import { MAX_DELAY_SEC } from '../liveQuality';
-import { emptyRoutingSnapshot, type RoutingSnapshot } from './reliability';
+import {
+  applyTelemetryToSnapshot,
+  emptyRoutingSnapshot,
+  type RoutingSnapshot,
+} from './reliability';
 import { deduplicateConnections, stableConnectionId } from './connectionIdentity';
 import { isFareBoundary } from '../../gtfs/fareBoundary';
-import { refreshConnectionTimes, scheduledLegTimes } from './connectionTimes';
+import { refreshConnectionTimes, scheduledLegTimes, type RefreshDelayMeta } from './connectionTimes';
 import { predictDelaySec } from './delays';
 import { projectRoutePoint } from '../routeGeometry';
 import { isLowFloorVehicle, wheelchairBoarding, wheelchairRidePenalty } from './accessibility';
@@ -441,6 +448,9 @@ export interface MapCtx {
   dayOffsetSec: number;
   tripDelays: Map<string, number>;
   confidence: RoutingSnapshot['confidence'];
+  typicalDelays?: RoutingSnapshot['typicalDelays'];
+  p90Delays?: RoutingSnapshot['p90Delays'];
+  transferBuffers?: RoutingSnapshot['transferBuffers'];
   serviceDate?: string;
 }
 
@@ -805,12 +815,34 @@ export function mapJourneysToConnections(
         intermediateStops,
       };
       if (seg.type === 'transit') {
+        const tripKey = seg.tripId ?? '';
         const scheduled = scheduledLegTimes(leg, adjDepartSec + ctx.dayOffsetSec);
         leg.scheduledDepartureSec = scheduled.departure;
         leg.scheduledArrivalSec = scheduled.arrival;
         leg.delaySec = scheduled.departure == null ? undefined : adjDepartSec + ctx.dayOffsetSec - scheduled.departure;
         leg.arrivalDelaySec = scheduled.arrival == null ? undefined : adjArriveSec + ctx.dayOffsetSec - scheduled.arrival;
-        const delayMin = Math.round((leg.delaySec ?? ctx.tripDelays.get(seg.tripId ?? '') ?? 0) / 60);
+        const typicalDelay = ctx.typicalDelays?.get(tripKey);
+        const p90Delay = ctx.p90Delays?.get(tripKey);
+        const transferBuffer = ctx.transferBuffers?.get(tripKey);
+        if (typicalDelay !== undefined) leg.typicalDelaySec = typicalDelay;
+        if (p90Delay !== undefined) leg.p90DelaySec = p90Delay;
+        if (transferBuffer !== undefined) leg.recommendedTransferBufferSec = transferBuffer;
+        if (leg.mode === 'train' && !legLive && !ctx.tripDelays.has(tripKey) && leg.typicalDelaySec === undefined) {
+          const railTypical = getCachedRailTypicalDelay(
+            leg.railAgency,
+            leg.trainNumber ?? leg.line,
+            ctx.serviceDate,
+            scheduled.departure,
+          );
+          if (railTypical && railTypical.sampleCount >= 5 && railTypical.typicalDelaySec >= 120) {
+            leg.typicalDelaySec = railTypical.typicalDelaySec;
+            leg.p90DelaySec = railTypical.p90DelaySec;
+            if (leg.delayConfidence === 'scheduled') {
+              leg.delayConfidence = 'historical';
+            }
+          }
+        }
+        const delayMin = Math.round((leg.delaySec ?? ctx.tripDelays.get(tripKey) ?? 0) / 60);
         if (Math.abs(delayMin) > Math.abs(maxDelayMin)) maxDelayMin = delayMin;
       }
       legs.push(leg);
@@ -900,24 +932,36 @@ export function applyLiveDelays(
   }
 
   // Gdy wszystkie kursy z listy mają już bezpośrednie opóźnienie live (lub brak
-  // feedu), omijamy budowanie snapshotu estymacji dla całego miasta.
-  if (hasMissingTrips && tripDelays.size > 0) {
+  // feedu i brak profili R2), omijamy budowanie snapshotu dla całego miasta.
+  let meta: RefreshDelayMeta | undefined;
+  const hasCachedIntel = Boolean(getCachedBackendDelayIntel(getActiveCityIdSync()));
+  if (hasMissingTrips && (tripDelays.size > 0 || hasCachedIntel)) {
     const snapshot = liveTracker.getRoutingSnapshot(
       undefined,
       undefined,
       missingRouteIds.size > 0 ? missingRouteIds : undefined,
     );
+    const typicalDelays = new Map<string, number>();
+    const p90Delays = new Map<string, number>();
+    const transferBuffers = new Map<string, number>();
     for (const tripId of neededTripIds) {
+      const typical = snapshot.typicalDelays.get(tripId);
+      if (typical !== undefined) typicalDelays.set(tripId, typical);
+      const p90 = snapshot.p90Delays.get(tripId);
+      if (p90 !== undefined) p90Delays.set(tripId, p90);
+      const buffer = snapshot.transferBuffers.get(tripId);
+      if (buffer !== undefined) transferBuffers.set(tripId, buffer);
       if (delays.has(tripId)) continue;
       const snapDelay = snapshot.delays.get(tripId);
       if (snapDelay !== undefined) delays.set(tripId, snapDelay);
       const snapConfidence = snapshot.confidence.get(tripId);
       if (snapConfidence !== undefined) confidence.set(tripId, snapConfidence);
     }
+    meta = { typicalDelays, p90Delays, transferBuffers };
   }
   const now = new Date();
   const updated = connections.map((connection) =>
-    refreshConnectionTimes(connection, delays, now, confidence, arrivalDelays),
+    refreshConnectionTimes(connection, delays, now, confidence, arrivalDelays, meta),
   );
   return updated.every((connection, index) => connection === connections[index]) ? connections : updated;
 }
@@ -1054,11 +1098,70 @@ interface BoardedStopFeed {
   readySec: number;
 }
 
+function resolveTelemetryCityId(store: LocalGtfsStore): string {
+  if (store === polskaStore) return 'polska';
+  return store.cityId ?? getActiveCityIdSync();
+}
+
+function buildPlanSnapshot(
+  store: LocalGtfsStore,
+  searchIndex: DayIndex,
+  patternOffsets: Map<string, number> | undefined,
+  dayOffsetSec: number,
+  targetIsoDate: string,
+  arriveBy: boolean,
+): RoutingSnapshot {
+  const base =
+    dayOffsetSec === 0 && !store.cityId && store !== polskaStore
+      ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets)
+      : emptyRoutingSnapshot();
+  return applyTelemetryToSnapshot(base, searchIndex, store, {
+    cityId: resolveTelemetryCityId(store),
+    targetIsoDate,
+    dayOffsetSec,
+    arriveBy,
+    patternOffsets,
+  });
+}
+
+function mergeRoutingSnapshots(prev: RoutingSnapshot, next: RoutingSnapshot): RoutingSnapshot {
+  const delays = new Map(prev.delays);
+  for (const [k, v] of next.delays) delays.set(k, v);
+  const confidence = new Map(prev.confidence);
+  for (const [k, v] of next.confidence) confidence.set(k, v);
+  const transferBuffers = new Map(prev.transferBuffers);
+  for (const [k, v] of next.transferBuffers) {
+    transferBuffers.set(k, Math.max(transferBuffers.get(k) ?? 0, v));
+  }
+  const typicalDelays = new Map(prev.typicalDelays);
+  for (const [k, v] of next.typicalDelays) typicalDelays.set(k, v);
+  const p90Delays = new Map(prev.p90Delays);
+  for (const [k, v] of next.p90Delays) {
+    p90Delays.set(k, Math.max(p90Delays.get(k) ?? 0, v));
+  }
+  const blockedTripIds = new Set(prev.blockedTripIds);
+  for (const id of next.blockedTripIds) blockedTripIds.add(id);
+  const tripPenalties = new Map(prev.tripPenalties);
+  for (const [k, v] of next.tripPenalties) {
+    tripPenalties.set(k, Math.max(tripPenalties.get(k) ?? 0, v));
+  }
+  return {
+    delays,
+    confidence,
+    transferBuffers,
+    typicalDelays,
+    p90Delays,
+    blockedTripIds,
+    tripPenalties,
+  };
+}
+
 function selectBoardedJourneys(
   journeys: RawJourney[],
   refSec: number,
   cost: CostParams,
   uncertaintyPenalty: ReadonlyMap<string, number>,
+  p90Delays?: ReadonlyMap<string, number>,
   limit = 12,
 ): RawJourney[] {
   const walkSecOf = (j: RawJourney) =>
@@ -1066,12 +1169,37 @@ function selectBoardedJourneys(
   const scored = journeys.map((j) => {
     const walk = walkSecOf(j);
     const transit = j.segments.filter((s) => s.type === "transit");
+    let transferP90Pen = 0;
+    if (p90Delays && p90Delays.size > 0) {
+      let prevTransit: JourneySegment | null = null;
+      let transferWalkSec = 0;
+      for (let i = 0; i < j.segments.length; i++) {
+        const s = j.segments[i];
+        if (s.type === "walk") {
+          if (prevTransit !== null) transferWalkSec += Math.max(0, s.arriveSec - s.departSec);
+          continue;
+        }
+        if (prevTransit !== null && prevTransit.tripId) {
+          const feederP90 = p90Delays.get(prevTransit.tripId) ?? 0;
+          if (feederP90 >= 180) {
+            const slack = s.departSec - prevTransit.arriveSec - transferWalkSec;
+            const effectiveSlack = slack - Math.round(feederP90 * 0.5);
+            const rawPen = transferComfortPenaltySec(slack, transferWalkSec, prevTransit.mode, s.mode);
+            const adjPen = transferComfortPenaltySec(effectiveSlack, transferWalkSec, prevTransit.mode, s.mode);
+            transferP90Pen += Math.max(0, adjPen - rawPen);
+          }
+        }
+        prevTransit = s;
+        transferWalkSec = 0;
+      }
+    }
     const c =
       j.arrivalSec -
       refSec +
       (Math.max(1, cost.walkReluctance) - 1) * walk +
       j.transfers * cost.transferPenaltySec +
-      transit.reduce((sum, s) => sum + (uncertaintyPenalty.get(s.tripId ?? "") ?? 0), 0);
+      transit.reduce((sum, s) => sum + (uncertaintyPenalty.get(s.tripId ?? "") ?? 0), 0) +
+      transferP90Pen;
     return {
       j,
       cost: c,
@@ -1175,10 +1303,14 @@ async function planFromBoardedTrip(
   const vehicleModels = options.wheelchairMode && dayOffsetSec === 0 && store === gtfsStore
     ? currentVehicleModels()
     : undefined;
-  const snapshot =
-    dayOffsetSec === 0 && !store.cityId
-      ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets)
-      : emptyRoutingSnapshot();
+  const snapshot = buildPlanSnapshot(
+    store,
+    searchIndex,
+    patternOffsets,
+    dayOffsetSec,
+    targetWarsaw.isoDate,
+    options.arriveBySec !== undefined && Number.isFinite(options.arriveBySec),
+  );
 
   const tripStops = await buildTripStops(boarded.tripId, store);
   if (tripStops.length < 2) return [];
@@ -1502,6 +1634,8 @@ async function planFromBoardedTrip(
           dayIndex: searchIndex,
           tripDelays,
           transferBuffers: snapshot.transferBuffers,
+          blockedTripIds: snapshot.blockedTripIds,
+          tripPenalties: snapshot.tripPenalties,
           nowSec: currentSec,
           allowedModes: modes,
           patternTimeOffsets: patternOffsets,
@@ -1561,13 +1695,22 @@ async function planFromBoardedTrip(
 
   if (combinedJourneys.length === 0) return [];
 
-  const uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map((id) => [id, 120]));
-  const selected = selectBoardedJourneys(combinedJourneys, searchStartSec, cost, uncertaintyPenalty);
+  const uncertaintyPenalty = snapshot.tripPenalties;
+  const selected = selectBoardedJourneys(
+    combinedJourneys,
+    searchStartSec,
+    cost,
+    uncertaintyPenalty,
+    snapshot.p90Delays,
+  );
   const mapCtx: MapCtx = {
     currentSec,
     dayOffsetSec,
     tripDelays,
     confidence,
+    typicalDelays: snapshot.typicalDelays,
+    p90Delays: snapshot.p90Delays,
+    transferBuffers: snapshot.transferBuffers,
     serviceDate: targetWarsaw.isoDate,
   };
   const connections = mapJourneysToConnections(selected, options, mapCtx, store, true);
@@ -1721,9 +1864,16 @@ export async function planConnections(
   const vehicleModels = options.wheelchairMode && dayOffsetSec === 0 && store === gtfsStore
     ? currentVehicleModels()
     : undefined;
-  let snapshot = dayOffsetSec === 0 && !store.cityId ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets) : emptyRoutingSnapshot();
+  let snapshot = buildPlanSnapshot(
+    store,
+    searchIndex,
+    patternOffsets,
+    dayOffsetSec,
+    targetWarsaw.isoDate,
+    arrivalMode,
+  );
   let tripDelays = snapshot.delays;
-  let uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map(id => [id, 120]));
+  let uncertaintyPenalty = snapshot.tripPenalties;
   const rawJourneys: RawJourney[] = [];
   // Jedno okno 1h daje w Ruście ~8 ms (szybciej niż podwójny split [0,900]+[900,2700]
   // i re-render), a przy pełnym cache bez onProgress liczymy cały horyzont jednym przebiegiem.
@@ -1778,7 +1928,16 @@ export async function planConnections(
     }
     return out;
   };
-  const mapCtx: MapCtx = { currentSec, dayOffsetSec, tripDelays, confidence: snapshot.confidence, serviceDate: targetWarsaw.isoDate };
+  const mapCtx: MapCtx = {
+    currentSec,
+    dayOffsetSec,
+    tripDelays,
+    confidence: snapshot.confidence,
+    typicalDelays: snapshot.typicalDelays,
+    p90Delays: snapshot.p90Delays,
+    transferBuffers: snapshot.transferBuffers,
+    serviceDate: targetWarsaw.isoDate,
+  };
   const sortPartial = (list: Connection[]) =>
     sortConnectionsByCost(list, userWalkSpeed, arrivalMode ? rawTarget : undefined, cost);
   const select = (list: RawJourney[]) => {
@@ -1786,6 +1945,7 @@ export async function planConnections(
     const selection = {
       cost,
       uncertaintyPenalty,
+      p90Delays: snapshot.p90Delays,
       arriveBySec: arrivalMode ? departureSec : undefined,
     };
     const primary = selectJourneys(allowed, searchStartSec, selection);
@@ -1804,7 +1964,7 @@ export async function planConnections(
   // żeby takie kursy nie psuły listy wariantów (też częściowej w onProgress).
   // Kolej (searchAheadSec) sięga dalej: pociągi dalekobieżne jeżdżą rzadko.
   const MAX_BOARD_AHEAD_SEC = Math.max(7200, horizonSec);
-  const costOpts = { cost, uncertaintyPenalty };
+  const costOpts = { cost, uncertaintyPenalty, p90Delays: snapshot.p90Delays };
   let finalSelected: RawJourney[] | null = null;
 
   for (let wi = 0; wi < timeWindows.length; wi++) {
@@ -1830,31 +1990,33 @@ export async function planConnections(
         patternOffsets = fullSlices.patternOffsets;
       }
       loadedHorizonSec = horizonSec;
-      if (dayOffsetSec === 0 && !store.cityId) {
-        const nextSnap = liveTracker.getRoutingSnapshot(searchIndex, patternOffsets);
-        if (usedTail) {
-          // Zachowujemy opóźnienia i pewność z pierwszego okna (10:00..11:00), żeby
-          // końcowe mapowanie podróży sprzed granicy ogona nie traciło flag live.
-          const mergedDelays = new Map(tripDelays);
-          for (const [k, v] of nextSnap.delays) mergedDelays.set(k, v);
-          const mergedConfidence = new Map(mapCtx.confidence);
-          for (const [k, v] of nextSnap.confidence) mergedConfidence.set(k, v);
-          const mergedBuffers = new Map(snapshot.transferBuffers);
-          for (const [k, v] of nextSnap.transferBuffers) mergedBuffers.set(k, v);
-          const mergedPenalty = new Map(uncertaintyPenalty);
-          for (const id of nextSnap.transferBuffers.keys()) mergedPenalty.set(id, 120);
-          snapshot = { delays: mergedDelays, confidence: mergedConfidence, transferBuffers: mergedBuffers };
-          tripDelays = mergedDelays;
-          uncertaintyPenalty = mergedPenalty;
-        } else {
-          snapshot = nextSnap;
-          tripDelays = snapshot.delays;
-          uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map((id) => [id, 120]));
-        }
-        mapCtx.tripDelays = tripDelays;
-        mapCtx.confidence = snapshot.confidence;
-        costOpts.uncertaintyPenalty = uncertaintyPenalty;
+      const tailDayShift = Math.round(dayOffsetSec / 86400);
+      const tailTargetIso =
+        tailDayShift === 0 ? nowWarsaw.isoDate : shiftWarsawDate(nowWarsaw, tailDayShift).isoDate;
+      const nextSnap = buildPlanSnapshot(
+        store,
+        searchIndex,
+        patternOffsets,
+        dayOffsetSec,
+        tailTargetIso,
+        arrivalMode,
+      );
+      if (usedTail) {
+        // Zachowujemy opóźnienia i pewność z pierwszego okna, żeby
+        // końcowe mapowanie podróży sprzed granicy ogona nie traciło flag live.
+        snapshot = mergeRoutingSnapshots(snapshot, nextSnap);
+      } else {
+        snapshot = nextSnap;
       }
+      tripDelays = snapshot.delays;
+      uncertaintyPenalty = snapshot.tripPenalties;
+      mapCtx.tripDelays = tripDelays;
+      mapCtx.confidence = snapshot.confidence;
+      mapCtx.typicalDelays = snapshot.typicalDelays;
+      mapCtx.p90Delays = snapshot.p90Delays;
+      mapCtx.transferBuffers = snapshot.transferBuffers;
+      costOpts.uncertaintyPenalty = uncertaintyPenalty;
+      costOpts.p90Delays = snapshot.p90Delays;
     }
     const batch = await runRaptorAsync(store, origins, destinations, (arrivalMode ? departureSec : searchStartSec) + offsetSec, {
       wheelchairMode: options.wheelchairMode,
@@ -1867,6 +2029,8 @@ export async function planConnections(
       dayIndex: searchIndex,
       tripDelays,
       transferBuffers: snapshot.transferBuffers,
+      blockedTripIds: snapshot.blockedTripIds,
+      tripPenalties: snapshot.tripPenalties,
       nowSec: currentSec,
       allowedModes: modes,
       patternTimeOffsets: patternOffsets,

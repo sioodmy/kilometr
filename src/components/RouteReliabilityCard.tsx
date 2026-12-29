@@ -92,7 +92,7 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
 
   const hasChartData = Boolean(
     insights?.ready &&
-      insights.hourlyProfile.some((p) => p.sampleCount > 0 && p.avgDelaySec > 0),
+      insights.hourlyProfile.some((p) => p.sampleCount > 0 && p.avgDelaySec >= 60),
   );
   const chartReady = useDeferredReveal(hasChartData, 2);
 
@@ -102,6 +102,15 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
   const tone = riskTone(insights.riskLevel);
   const expectedMin = Math.max(0, Math.round(insights.expectedDelaySec / 60));
   const p90Min = Math.max(expectedMin, Math.round(insights.p90DelaySec / 60));
+  if (
+    expectedMin < 2 &&
+    p90Min < 4 &&
+    !insights.activeAnomaly &&
+    !insights.hotspot &&
+    insights.transferRisks.length === 0
+  ) {
+    return null;
+  }
   const dayLabel =
     insights.dayType === 'saturday'
       ? t.daySaturday
@@ -286,7 +295,7 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
               <Clock3 size={15} color={scheme.warning} />
               <Text style={styles.factorTextNeutral}>
                 {insights.hotspot.deltaVsTypicalSec != null &&
-                Math.round(insights.hotspot.deltaVsTypicalSec / 60) >= 2
+                insights.hotspot.deltaVsTypicalSec >= 120
                   ? t.hotspotWithDelta(
                       insights.hotspot.name,
                       Math.max(1, Math.round(insights.hotspot.avgDelaySec / 60)),

@@ -69,6 +69,10 @@ export interface RaptorOptions {
   /** znane opóźnienia kursów (GPS): tripId -> sekundy, zmierzone teraz. */
   tripDelays?: Map<string, number>;
   transferBuffers?: Map<string, number>;
+  /** Zablokowane kursy (np. odwołane pociągi z PKP PLK PDP). */
+  blockedTripIds?: ReadonlySet<string>;
+  /** Miękkie kary niezawodności (sekundy, 0..1800) przekazywane do Rust RAPTOR-a. */
+  tripPenalties?: ReadonlyMap<string, number>;
   /**
    * Teraz (sekundy od północy, zegar zapytania). Z nim opóźnienia są
    * prognozowane per przystanek (pojazd nadrabia, patrz delays.ts); bez niego
@@ -279,6 +283,7 @@ function packRaptorQuery(
 
   const blockedStops: number[] = [];
   const blockedTrips: number[] = [];
+  const blockedTripLocs = options.blockedTripIds?.size ? new Set<number>() : null;
   if (options.wheelchairMode) {
     let allowedTrips = 0;
     let rejectedTrips = 0;
@@ -288,11 +293,17 @@ function packRaptorQuery(
       const mode = classifyTransitMode(route?.route_type, route?.route_short_name);
       for (let j = 0; j < pattern.tripIds.length; j++) {
         const id = pattern.tripIds[j];
+        if (options.blockedTripIds?.has(id)) {
+          blockedTrips.push(p, j);
+          blockedTripLocs?.add(p * TRIP_LOC_STRIDE + j);
+          continue;
+        }
         const accessible = store.trips.get(id)?.wheelchair_accessible;
         const lowFloor = pattern.offset === 0 && isLowFloorVehicle(options.vehicleModels?.get(id), mode);
         if (accessible === 2 || (requireAccessible === 'low-floor' && !lowFloor) ||
           (requireAccessible === 'wheelchair' && accessible !== 1 && !lowFloor)) {
           blockedTrips.push(p, j);
+          blockedTripLocs?.add(p * TRIP_LOC_STRIDE + j);
           rejectedTrips++;
         } else {
           allowedTrips++;
@@ -305,11 +316,46 @@ function packRaptorQuery(
       if (store.stops.get(net.base.stopIds[i])?.wheelchair_boarding === 2) blockedStops.push(i);
     }
   }
+  if (options.blockedTripIds && options.blockedTripIds.size > 0) {
+    for (const id of options.blockedTripIds) {
+      const loc = net.tripLoc.get(id);
+      if (loc === undefined || blockedTripLocs?.has(loc)) continue;
+      blockedTripLocs?.add(loc);
+      const pi = Math.floor(loc / TRIP_LOC_STRIDE);
+      blockedTrips.push(pi, loc - pi * TRIP_LOC_STRIDE);
+    }
+  }
+
+  const penaltyEntries: number[] = [];
+  if (options.tripPenalties && options.tripPenalties.size > 0) {
+    for (const [id, rawPen] of options.tripPenalties) {
+      const pen = Math.min(1800, Math.max(0, Math.round(rawPen)));
+      if (pen <= 0) continue;
+      const loc = net.tripLoc.get(id);
+      if (loc !== undefined) {
+        const pi = Math.floor(loc / TRIP_LOC_STRIDE);
+        penaltyEntries.push(pi, loc - pi * TRIP_LOC_STRIDE, pen);
+      }
+    }
+  }
+
+  const hasBlockedSection =
+    Boolean(options.wheelchairMode) ||
+    blockedStops.length > 0 ||
+    blockedTrips.length > 0 ||
+    penaltyEntries.length > 0;
+  const hasPenaltySection = penaltyEntries.length > 0;
 
   const headerWords = 22;
   const totalWords =
-    headerWords + validOrigins.length + validDests.length + delayEntries.length + 1 + bufferEntries.length +
-    (options.wheelchairMode ? 2 + blockedStops.length + blockedTrips.length : 0);
+    headerWords +
+    validOrigins.length +
+    validDests.length +
+    delayEntries.length +
+    1 +
+    bufferEntries.length +
+    (hasBlockedSection ? 2 + blockedStops.length + blockedTrips.length : 0) +
+    (hasPenaltySection ? 1 + penaltyEntries.length : 0);
   const buf = new ArrayBuffer(totalWords * 4);
   const i32 = new Int32Array(buf);
   const view = new DataView(buf);
@@ -344,12 +390,21 @@ function packRaptorQuery(
   i32[w++] = nBuffers;
   for (let i = 0; i < bufferEntries.length; i++) i32[w++] = bufferEntries[i];
 
-  if (options.wheelchairMode) {
+  if (hasBlockedSection) {
     i32[w++] = blockedStops.length;
-    i32.set(blockedStops, w);
-    w += blockedStops.length;
+    if (blockedStops.length > 0) {
+      i32.set(blockedStops, w);
+      w += blockedStops.length;
+    }
     i32[w++] = blockedTrips.length / 2;
-    i32.set(blockedTrips, w);
+    if (blockedTrips.length > 0) {
+      i32.set(blockedTrips, w);
+      w += blockedTrips.length;
+    }
+  }
+  if (hasPenaltySection) {
+    i32[w++] = penaltyEntries.length / 3;
+    i32.set(penaltyEntries, w);
   }
   return new Uint8Array(buf);
 }
@@ -622,6 +677,7 @@ export interface SelectOptions {
   arriveBySec?: number;
   limit?: number;
   uncertaintyPenalty?: ReadonlyMap<string, number>;
+  p90Delays?: ReadonlyMap<string, number>;
 }
 
 export function walkPenaltySec(walkSec: number, walkReluctance: number, isTransfer: boolean): number {
@@ -674,6 +730,7 @@ export function journeyCost(j: RawJourney, refSec: number, opts: SelectOptions =
   let microLegPen = 0;
   let uncertainty = 0;
   const penalty = opts.uncertaintyPenalty;
+  const p90Delays = opts.p90Delays;
   const segs = j.segments;
 
   let prevTransit: JourneySegment | null = null;
@@ -706,7 +763,9 @@ export function journeyCost(j: RawJourney, refSec: number, opts: SelectOptions =
     if (prevTransit !== null) {
       walkPen += walkPenaltySec(transferWalkSec, cost.walkReluctance, true);
       const slack = s.departSec - prevTransit.arriveSec - transferWalkSec;
-      comfortPen += transferComfortPenaltySec(slack, transferWalkSec, prevTransit.mode, s.mode);
+      const feederP90 = prevTransit.tripId ? (p90Delays?.get(prevTransit.tripId) ?? 0) : 0;
+      const effectiveSlack = feederP90 >= 180 ? slack - Math.round(feederP90 * 0.5) : slack;
+      comfortPen += transferComfortPenaltySec(effectiveSlack, transferWalkSec, prevTransit.mode, s.mode);
       if (
         prevTransit.mode === s.mode &&
         prevTransit.line &&
@@ -790,7 +849,12 @@ export function selectJourneys(
     }
     scored.push({
       j,
-      cost: journeyCost(j, refSec, { cost, arriveBySec, uncertaintyPenalty: opts.uncertaintyPenalty }),
+      cost: journeyCost(j, refSec, {
+        cost,
+        arriveBySec,
+        uncertaintyPenalty: opts.uncertaintyPenalty,
+        p90Delays: opts.p90Delays,
+      }),
       walk,
       chain,
       combo,

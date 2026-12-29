@@ -5,6 +5,7 @@ import {
   type BikeFetchResult,
   type BikeStation,
 } from '../bikeShare';
+import { getActiveCityIdSync } from '../cityStore';
 import { liveTracker } from '../liveTracker';
 import { SETTINGS_LIMITS } from '../settings';
 import {
@@ -18,8 +19,8 @@ import {
 import { deduplicateConnections, stableConnectionId } from './connectionIdentity';
 import { classifyTransitMode } from './network';
 import { DEFAULT_COST, runRaptorAsync } from './raptor';
-import { emptyRoutingSnapshot } from './reliability';
-import { gtfsStore, type DayIndex, type LocalGtfsStore } from './store';
+import { applyTelemetryToSnapshot, emptyRoutingSnapshot } from './reliability';
+import { gtfsStore, polskaStore, type DayIndex, type LocalGtfsStore } from './store';
 import type { Connection, Leg, TransitModePreference } from './types';
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -1260,15 +1261,25 @@ export async function planBikeConnections(
         const modes: TransitModePreference =
           options.modes === 'tram' || options.modes === 'bus' ? options.modes : 'all';
 
-        const snapshot =
-          slices.dayOffsetSec === 0 && !store.cityId
+        const baseSnapshot =
+          slices.dayOffsetSec === 0 && !store.cityId && store !== polskaStore
             ? liveTracker.getRoutingSnapshot(slices.searchIndex, slices.patternOffsets)
             : emptyRoutingSnapshot();
+        const snapshot = applyTelemetryToSnapshot(baseSnapshot, slices.searchIndex, store, {
+          cityId: store === polskaStore ? 'polska' : (store.cityId ?? getActiveCityIdSync()),
+          targetIsoDate: targetWarsaw.isoDate,
+          dayOffsetSec: slices.dayOffsetSec,
+          arriveBy: arrivalMode,
+          patternOffsets: slices.patternOffsets,
+        });
         const mapCtx: MapCtx = {
           currentSec,
           dayOffsetSec: slices.dayOffsetSec,
           tripDelays: snapshot.delays,
           confidence: snapshot.confidence,
+          typicalDelays: snapshot.typicalDelays,
+          p90Delays: snapshot.p90Delays,
+          transferBuffers: snapshot.transferBuffers,
           serviceDate: targetWarsaw.isoDate,
         };
         // Bez kary 1.8x na czas jazdy rowerem przekazany jako access/egress w RAPTOR.
@@ -1299,6 +1310,8 @@ export async function planBikeConnections(
           dayIndex: slices.searchIndex,
           tripDelays: snapshot.delays,
           transferBuffers: snapshot.transferBuffers,
+          blockedTripIds: snapshot.blockedTripIds,
+          tripPenalties: snapshot.tripPenalties,
           nowSec: currentSec,
           allowedModes: modes,
           patternTimeOffsets: slices.patternOffsets,

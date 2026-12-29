@@ -3,6 +3,13 @@
 // obwód z backoffem, aby telefon nie marnował baterii ani czasu na timeouty.
 
 import type { Connection } from '../types/models';
+import {
+  ensureDelayTelemetry,
+  getCachedR2DelayIntel,
+  getR2Anomalies,
+  getR2DelayHubs,
+  getR2RouteInsights,
+} from './delayTelemetry';
 import { KILOMETR_API } from './gtfsConfig';
 import { withTimeout } from './net';
 import { kvGet, kvSet } from './storage';
@@ -11,7 +18,7 @@ import type { ZbKdVehicle } from './zbiorkom';
 
 export type ViewportBbox = [number, number, number, number]; // [minLon, minLat, maxLon, maxLat]
 
-interface BackendLineDelayProfile {
+export interface BackendLineDelayProfile {
   line: string;
   mode: string;
   activeVehicles: number;
@@ -24,6 +31,8 @@ interface BackendLineDelayProfile {
   estimatedUntrackedDelaySec: number;
   estimateConfidence: number;
   recommendedTransferBufferSec: number;
+  source?: 'live_api' | 'r2_live' | 'r2_history';
+  sampleCount?: number;
 }
 
 export interface BackendDelayIntel {
@@ -413,12 +422,13 @@ function lineIntelStorageKey(cityId: string): string {
 /** Zwraca ostatnio pobrane profile opóźnień linii dla miasta (synchronicznie z pamięci). */
 export function getCachedBackendDelayIntel(cityId: string): BackendDelayIntel | null {
   const hit = lineIntelCache.get(cityId);
-  if (!hit) return null;
-  if (Date.now() - hit.updatedAt > LINE_INTEL_PERSIST_MAX_AGE_MS) return null;
-  return hit;
+  if (hit && Date.now() - hit.updatedAt <= LINE_INTEL_PERSIST_MAX_AGE_MS) {
+    return hit;
+  }
+  return getCachedR2DelayIntel(cityId);
 }
 
-/** Pobiera profile opóźnień linii i estymacje dla pojazdów bez GPS (z cache i persist). */
+/** Pobiera profile opóźnień linii i estymacje dla pojazdów bez GPS (z cache i fallbackiem R2). */
 export async function fetchBackendLineDelays(
   cityId: string,
   baseUrl?: string,
@@ -432,29 +442,32 @@ export async function fetchBackendLineDelays(
 
   const task = (async () => {
     try {
-      const raw = await fetchJson<{
-        city?: string;
-        updated_at?: number;
-        lines?: Array<{
-          line: string;
-          mode: string;
-          active_vehicles: number;
-          avg_delay_sec: number;
-          median_delay_sec: number;
-          p90_delay_sec: number;
-          delayed_ratio: number;
-          trend: 'rising' | 'falling' | 'stable';
-          typical_delay_sec?: number;
-          estimated_untracked_delay_sec: number;
-          estimate_confidence: number;
-          recommended_transfer_buffer_sec: number;
-        }>;
-      }>(
-        `/v1/delays/lines?city=${encodeURIComponent(cityId)}`,
-        KILOMETR_API.analyticsTimeoutMs,
-        undefined,
-        baseUrl,
-      );
+      const effectiveBaseUrl = baseUrl ?? KILOMETR_API.baseUrl;
+      const raw = effectiveBaseUrl
+        ? await fetchJson<{
+            city?: string;
+            updated_at?: number;
+            lines?: Array<{
+              line: string;
+              mode: string;
+              active_vehicles: number;
+              avg_delay_sec: number;
+              median_delay_sec: number;
+              p90_delay_sec: number;
+              delayed_ratio: number;
+              trend: 'rising' | 'falling' | 'stable';
+              typical_delay_sec?: number;
+              estimated_untracked_delay_sec: number;
+              estimate_confidence: number;
+              recommended_transfer_buffer_sec: number;
+            }>;
+          }>(
+            `/v1/delays/lines?city=${encodeURIComponent(cityId)}`,
+            KILOMETR_API.analyticsTimeoutMs,
+            undefined,
+            effectiveBaseUrl,
+          )
+        : null;
 
       if (raw && Array.isArray(raw.lines)) {
         const byLine = new Map<string, BackendLineDelayProfile>();
@@ -473,6 +486,7 @@ export async function fetchBackendLineDelays(
             estimatedUntrackedDelaySec: item.estimated_untracked_delay_sec,
             estimateConfidence: item.estimate_confidence,
             recommendedTransferBufferSec: item.recommended_transfer_buffer_sec,
+            source: 'live_api',
           });
         }
         const intel: BackendDelayIntel = {
@@ -487,6 +501,11 @@ export async function fetchBackendLineDelays(
         ).catch(() => {});
         return intel;
       }
+
+      // Gdy VPS jest wyłączony lub nie odpowiada, przełączamy cicho na telemetrię R2.
+      await ensureDelayTelemetry(cityId);
+      const r2Intel = getCachedR2DelayIntel(cityId);
+      if (r2Intel) return r2Intel;
 
       // Fallback do ostatniego zapisu z dysku (np. przejazd przez tunel).
       if (!cached) {
@@ -527,57 +546,69 @@ export async function fetchBackendLineDelays(
   return task;
 }
 
-/** Pobiera podsumowania węzłów opóźnień (w tym normy historyczne) z backendu dla wzbogacenia korytarzy live. */
+/** Pobiera podsumowania węzłów opóźnień (w tym normy historyczne) z VPS albo z R2. */
 export async function fetchBackendDelayHubs(
   cityId: string,
   bbox?: ViewportBbox | null,
   signal?: AbortSignal,
   baseUrl?: string,
 ): Promise<DelayHubSummary[] | null> {
-  const params = new URLSearchParams();
-  params.set('city', cityId);
-  if (bbox) params.set('bbox', bbox.map((n) => n.toFixed(5)).join(','));
+  const effectiveBaseUrl = baseUrl ?? KILOMETR_API.baseUrl;
+  if (effectiveBaseUrl) {
+    const params = new URLSearchParams();
+    params.set('city', cityId);
+    if (bbox) params.set('bbox', bbox.map((n) => n.toFixed(5)).join(','));
 
-  const raw = await fetchJson<{
-    hubs?: Array<{
-      id: string;
-      name: string;
-      lat: number;
-      lon: number;
-      avg_delay_sec: number;
-      p90_delay_sec: number;
-      max_delay_sec: number;
-      vehicle_count: number;
-      delayed_count: number;
-      severity: 'normal' | 'moderate' | 'heavy' | 'severe';
-      top_lines: string[];
-      typical_delay_sec?: number;
-      delta_vs_typical_sec?: number;
-    }>;
-  }>(
-    `/v1/delays/heatmap?${params.toString()}`,
-    KILOMETR_API.analyticsTimeoutMs,
-    signal ? { signal } : undefined,
-    baseUrl,
+    const raw = await fetchJson<{
+      hubs?: Array<{
+        id: string;
+        name: string;
+        lat: number;
+        lon: number;
+        avg_delay_sec: number;
+        p90_delay_sec: number;
+        max_delay_sec: number;
+        vehicle_count: number;
+        delayed_count: number;
+        severity: 'normal' | 'moderate' | 'heavy' | 'severe';
+        top_lines: string[];
+        typical_delay_sec?: number;
+        delta_vs_typical_sec?: number;
+      }>;
+    }>(
+      `/v1/delays/heatmap?${params.toString()}`,
+      KILOMETR_API.analyticsTimeoutMs,
+      signal ? { signal } : undefined,
+      effectiveBaseUrl,
+    );
+
+    if (raw && Array.isArray(raw.hubs)) {
+      return raw.hubs.map((h) => ({
+        id: h.id,
+        name: h.name,
+        lat: h.lat,
+        lon: h.lon,
+        avgDelaySec: h.avg_delay_sec,
+        p90DelaySec: h.p90_delay_sec,
+        maxDelaySec: h.max_delay_sec,
+        vehicleCount: h.vehicle_count,
+        delayedCount: h.delayed_count,
+        severity: h.severity,
+        topLines: h.top_lines ?? [],
+        typicalDelaySec: h.typical_delay_sec,
+        deltaVsTypicalSec: h.delta_vs_typical_sec,
+      }));
+    }
+  }
+
+  const r2Hubs = await getR2DelayHubs(cityId, new Date(), signal);
+  if (!r2Hubs) return null;
+  if (!bbox) return r2Hubs;
+  const [minLon, minLat, maxLon, maxLat] = bbox;
+  const filtered = r2Hubs.filter(
+    (h) => h.lon >= minLon && h.lon <= maxLon && h.lat >= minLat && h.lat <= maxLat,
   );
-
-  if (!raw || !Array.isArray(raw.hubs)) return null;
-
-  return raw.hubs.map((h) => ({
-    id: h.id,
-    name: h.name,
-    lat: h.lat,
-    lon: h.lon,
-    avgDelaySec: h.avg_delay_sec,
-    p90DelaySec: h.p90_delay_sec,
-    maxDelaySec: h.max_delay_sec,
-    vehicleCount: h.vehicle_count,
-    delayedCount: h.delayed_count,
-    severity: h.severity,
-    topLines: h.top_lines ?? [],
-    typicalDelaySec: h.typical_delay_sec,
-    deltaVsTypicalSec: h.delta_vs_typical_sec,
-  }));
+  return filtered.length > 0 ? filtered : null;
 }
 
 /** Batchowe pobranie opóźnień live i estymacji dla udostępnionego połączenia lub trasy. */
@@ -726,23 +757,28 @@ function mapAnomaly(raw: RawBackendAnomaly): BackendTrafficAnomaly {
   };
 }
 
-/** Pobiera automatycznie wykryte zatory komunikacyjne z backendu (GPS, bez AI). */
+/** Pobiera automatycznie wykryte zatory komunikacyjne z VPS albo ze świeżej Warstwy B R2. */
 export async function fetchBackendAnomalies(
   cityId: string,
   signal?: AbortSignal,
   baseUrl?: string,
 ): Promise<BackendTrafficAnomaly[] | null> {
-  const raw = await fetchJson<{ anomalies?: RawBackendAnomaly[] }>(
-    `/v1/anomalies?city=${encodeURIComponent(cityId)}`,
-    2500,
-    signal ? { signal } : undefined,
-    baseUrl,
-  );
-  if (!raw || !Array.isArray(raw.anomalies)) return null;
-  return raw.anomalies.map(mapAnomaly);
+  const effectiveBaseUrl = baseUrl ?? KILOMETR_API.baseUrl;
+  if (effectiveBaseUrl) {
+    const raw = await fetchJson<{ anomalies?: RawBackendAnomaly[] }>(
+      `/v1/anomalies?city=${encodeURIComponent(cityId)}`,
+      2500,
+      signal ? { signal } : undefined,
+      effectiveBaseUrl,
+    );
+    if (raw && Array.isArray(raw.anomalies)) {
+      return raw.anomalies.map(mapAnomaly);
+    }
+  }
+  return getR2Anomalies(cityId, signal);
 }
 
-/** Pobiera kartę prognozy punktualności i wykres godzinowy dla szczegółów połączenia. */
+/** Pobiera kartę prognozy punktualności z VPS albo oblicza ją lokalnie z profili R2. */
 export async function fetchBackendRouteInsights(
   cityId: string,
   connection: Connection,
@@ -752,115 +788,121 @@ export async function fetchBackendRouteInsights(
   const transitLegs = connection.legs.filter((l) => l.mode !== 'walk');
   if (transitLegs.length === 0) return null;
 
-  const payload = {
-    city: cityId,
-    date: connection.serviceDate,
-    departure_sec: connection.departureSec,
-    legs: transitLegs.map((l) => ({
-      id: l.id,
-      mode: l.mode,
-      line: l.line,
-      trip_id: l.tripId,
-      train_number: l.trainNumber,
-      direction: l.direction,
-      from_stop: l.fromStop,
-      to_stop: l.toStop,
-      from_lat: l.fromLat,
-      from_lon: l.fromLon,
-      to_lat: l.toLat,
-      to_lon: l.toLon,
-      scheduled_departure_sec: l.scheduledDepartureSec,
-      scheduled_arrival_sec: l.scheduledArrivalSec,
-    })),
-  };
-
-  const raw = await fetchJson<{
-    city?: string;
-    updated_at?: number;
-    ready?: boolean;
-    risk_level?: 'low' | 'moderate' | 'high';
-    day_type?: 'weekday' | 'saturday' | 'sunday';
-    focus_hour?: number;
-    focus_line?: string;
-    focus_mode?: string;
-    expected_delay_sec?: number;
-    p90_delay_sec?: number;
-    late_probability?: number;
-    sample_count?: number;
-    hourly_profile?: Array<{
-      hour: number;
-      avg_delay_sec: number;
-      p90_delay_sec: number;
-      sample_count: number;
-      is_departure_hour: boolean;
-    }>;
-    hotspot?: {
-      name: string;
-      avg_delay_sec: number;
-      typical_delay_sec?: number;
-      delta_vs_typical_sec?: number;
-      delayed_count: number;
+  const effectiveBaseUrl = baseUrl ?? KILOMETR_API.baseUrl;
+  if (effectiveBaseUrl) {
+    const payload = {
+      city: cityId,
+      date: connection.serviceDate,
+      departure_sec: connection.departureSec,
+      legs: transitLegs.map((l) => ({
+        id: l.id,
+        mode: l.mode,
+        line: l.line,
+        trip_id: l.tripId,
+        train_number: l.trainNumber,
+        direction: l.direction,
+        from_stop: l.fromStop,
+        to_stop: l.toStop,
+        from_lat: l.fromLat,
+        from_lon: l.fromLon,
+        to_lat: l.toLat,
+        to_lon: l.toLon,
+        scheduled_departure_sec: l.scheduledDepartureSec,
+        scheduled_arrival_sec: l.scheduledArrivalSec,
+      })),
     };
-    transfer_risks?: Array<{
-      stop_name: string;
-      from_line: string;
-      to_line: string;
-      margin_sec: number;
-      feeder_p90_delay_sec: number;
-      risk: 'tight' | 'risky';
-    }>;
-    active_anomaly?: RawBackendAnomaly;
-  }>(
-    '/v1/routes/insights',
-    KILOMETR_API.analyticsTimeoutMs,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    },
-    baseUrl,
-  );
 
-  if (!raw || raw.ready !== true) return null;
+    const raw = await fetchJson<{
+      city?: string;
+      updated_at?: number;
+      ready?: boolean;
+      risk_level?: 'low' | 'moderate' | 'high';
+      day_type?: 'weekday' | 'saturday' | 'sunday';
+      focus_hour?: number;
+      focus_line?: string;
+      focus_mode?: string;
+      expected_delay_sec?: number;
+      p90_delay_sec?: number;
+      late_probability?: number;
+      sample_count?: number;
+      hourly_profile?: Array<{
+        hour: number;
+        avg_delay_sec: number;
+        p90_delay_sec: number;
+        sample_count: number;
+        is_departure_hour: boolean;
+      }>;
+      hotspot?: {
+        name: string;
+        avg_delay_sec: number;
+        typical_delay_sec?: number;
+        delta_vs_typical_sec?: number;
+        delayed_count: number;
+      };
+      transfer_risks?: Array<{
+        stop_name: string;
+        from_line: string;
+        to_line: string;
+        margin_sec: number;
+        feeder_p90_delay_sec: number;
+        risk: 'tight' | 'risky';
+      }>;
+      active_anomaly?: RawBackendAnomaly;
+    }>(
+      '/v1/routes/insights',
+      KILOMETR_API.analyticsTimeoutMs,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal,
+      },
+      effectiveBaseUrl,
+    );
 
-  return {
-    city: raw.city ?? cityId,
-    updatedAt: raw.updated_at ?? Date.now(),
-    ready: true,
-    riskLevel: raw.risk_level ?? 'low',
-    dayType: raw.day_type ?? 'weekday',
-    focusHour: raw.focus_hour ?? 0,
-    focusLine: raw.focus_line,
-    focusMode: raw.focus_mode,
-    expectedDelaySec: raw.expected_delay_sec ?? 0,
-    p90DelaySec: raw.p90_delay_sec ?? 0,
-    lateProbability: raw.late_probability ?? 0,
-    sampleCount: raw.sample_count ?? 0,
-    hourlyProfile: (raw.hourly_profile ?? []).map((p) => ({
-      hour: p.hour,
-      avgDelaySec: p.avg_delay_sec,
-      p90DelaySec: p.p90_delay_sec,
-      sampleCount: p.sample_count,
-      isDepartureHour: p.is_departure_hour,
-    })),
-    hotspot: raw.hotspot
-      ? {
-          name: raw.hotspot.name,
-          avgDelaySec: raw.hotspot.avg_delay_sec,
-          typicalDelaySec: raw.hotspot.typical_delay_sec,
-          deltaVsTypicalSec: raw.hotspot.delta_vs_typical_sec,
-          delayedCount: raw.hotspot.delayed_count,
-        }
-      : undefined,
-    transferRisks: (raw.transfer_risks ?? []).map((t) => ({
-      stopName: t.stop_name,
-      fromLine: t.from_line,
-      toLine: t.to_line,
-      marginSec: t.margin_sec,
-      feederP90DelaySec: t.feeder_p90_delay_sec,
-      risk: t.risk,
-    })),
-    activeAnomaly: raw.active_anomaly ? mapAnomaly(raw.active_anomaly) : undefined,
-  };
+    if (raw !== null) {
+      if (raw.ready !== true) return null;
+      return {
+        city: raw.city ?? cityId,
+        updatedAt: raw.updated_at ?? Date.now(),
+        ready: true,
+        riskLevel: raw.risk_level ?? 'low',
+        dayType: raw.day_type ?? 'weekday',
+        focusHour: raw.focus_hour ?? 0,
+        focusLine: raw.focus_line,
+        focusMode: raw.focus_mode,
+        expectedDelaySec: raw.expected_delay_sec ?? 0,
+        p90DelaySec: raw.p90_delay_sec ?? 0,
+        lateProbability: raw.late_probability ?? 0,
+        sampleCount: raw.sample_count ?? 0,
+        hourlyProfile: (raw.hourly_profile ?? []).map((p) => ({
+          hour: p.hour,
+          avgDelaySec: p.avg_delay_sec,
+          p90DelaySec: p.p90_delay_sec,
+          sampleCount: p.sample_count,
+          isDepartureHour: p.is_departure_hour,
+        })),
+        hotspot: raw.hotspot
+          ? {
+              name: raw.hotspot.name,
+              avgDelaySec: raw.hotspot.avg_delay_sec,
+              typicalDelaySec: raw.hotspot.typical_delay_sec,
+              deltaVsTypicalSec: raw.hotspot.delta_vs_typical_sec,
+              delayedCount: raw.hotspot.delayed_count,
+            }
+          : undefined,
+        transferRisks: (raw.transfer_risks ?? []).map((t) => ({
+          stopName: t.stop_name,
+          fromLine: t.from_line,
+          toLine: t.to_line,
+          marginSec: t.margin_sec,
+          feederP90DelaySec: t.feeder_p90_delay_sec,
+          risk: t.risk,
+        })),
+        activeAnomaly: raw.active_anomaly ? mapAnomaly(raw.active_anomaly) : undefined,
+      };
+    }
+  }
+
+  return getR2RouteInsights(cityId, connection, signal);
 }
