@@ -1133,6 +1133,8 @@ export const de: Strings = {
     openErrorBody: 'Prüfe die Verbindung und versuche es erneut.',
   },
   settings: {
+    wheelchairTitle: 'Routen für Rollstuhlfahrende',
+    wheelchairHint: 'Bevorzugt barrierefreie Haltestellen und Fahrzeuge sowie weniger Umstiege.',
     offlineTimetableShort: 'Fahrplan',
     offlineMapShort: 'Karte',
     offlineRailShort: 'Bahn',
@@ -1964,6 +1966,10 @@ export const de: Strings = {
     switchTomorrow: 'Auf morgen umstellen',
   },
   routesBar: {
+    lowFloor: 'Niederflur',
+    lowFloorA11y: 'Nur Niederflurfahrzeuge',
+    lowFloorEmpty: 'Keine Verbindung mit bestätigten Niederflurfahrzeugen auf allen Teilstrecken.',
+    wheelchairCoverage: 'Angaben zu Bordsteinen und Haltestellen können unvollständig sein.',
     modeTram: 'Tram',
     modeBus: 'Bus',
     reverse: 'Umkehr',

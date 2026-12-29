@@ -1,5 +1,4 @@
-import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
-import { SystemPreferences } from 'app-systempreferences';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
 import { Keyboard, ScrollView, ScrollViewContent, Text, TextInput, View, useRootContext, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
 import { type CityId } from '../../src/cities';
 import { defaultLocationForCity } from '../../src/config';
@@ -40,7 +39,7 @@ import { liveTracker } from '../../src/services/liveTracker';
 import { fetchCityNews, getCachedNews, loadNewsCache, subscribeNewsCache, type MpkNewsItem } from '../../src/services/mpkNews';
 import { ONBOARD_MIN_SPEED_MPS, detectBoardedVehicles } from '../../src/services/onboardDetector';
 import { ensureNotificationPermission, openNotificationSettings } from '../../src/services/notifications/permissions';
-import { getTrackedTripSync, stopTracking, updateTrackedConnection } from '../../src/services/notifications/tripMonitor';
+import { stopTracking, updateTrackedConnection } from '../../src/services/notifications/tripMonitor';
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
 import { isTrainLeg } from '../../src/services/railIdentity';
 import { getSmartDestinationsForLocation, loadCachedSmartDestinations, recordTripSearch, saveCachedSmartDestinations } from '../../src/services/smartRanker';
@@ -54,7 +53,7 @@ import { isOutsideServiceArea } from '../../src/services/serviceArea';
 import { useRoutingSettings, useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
 import { useRailLiveConnections } from '../../src/services/useRailLiveConnections';
 import { buildRoutesLink, mergeWidgetSnapshot } from '../../src/services/widgetSnapshot';
-import { FavoritesService, LocationService, RoutingService, SearchService, isIntercityRouteQuery, rememberPlannedConnection, subscribeSavedRoutes } from '../../src/services/api';
+import { FavoritesService, LocationService, RoutingService, SearchService, isIntercityRouteQuery, rememberPlannedConnection } from '../../src/services/api';
 import type { SavedPlace, SavedRoute, SmartDestination } from '../../src/types/models';
 import type { BoardedTripOrigin, Connection, RouteQuery, Suggestion } from '../../src/types/models';
 import { scheme } from '../../src/theme/scheme';
@@ -63,7 +62,7 @@ import { Action, IconButton, Page, Pressable } from './layout';
 import { Card, IconWell } from './Controls';
 import { Toggle } from './Controls';
 import { useStrings } from './locale';
-import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
+import { buildLegNavParams, useKilometrNavigation, useKilometrRoute, type TripMapOptions } from './navigation';
 import { getForegroundPermissionsAsync, requestForegroundPermissionsAsync } from './platform/location';
 import { useFocusEffect } from './platform/focus';
 import { AppState } from './platform/runtime';
@@ -74,6 +73,7 @@ import { startConnectionTracking, TripTracking } from './TripTracking';
 import { routeQuery } from './routeQuery';
 import { departurePreview, getDeparturePreviews, refreshDeparturePreview, rememberDeparturePreviews, subscribeDepartureClock } from './departurePreview';
 import { boardingDepartureMs } from '../../src/services/routing/connectionTimes';
+import { isLowFloorConnection } from '../../src/services/routing/accessibility';
 import { availableTransitModes, filterConnections, type ModeFilter, type TransferFilter } from '../../src/services/routing/routeFilters';
 import { RouteSheet } from './RouteSheet';
 import { TripTime } from './TripTime';
@@ -882,7 +882,8 @@ export function Connections() {
   const [bikeLoading, setBikeLoading] = useState(false);
   const [bikeNotice, setBikeNotice] = useState<'none' | 'offline' | 'limit' | null>(null);
   const { settings: routingSettings } = useRoutingSettings();
-  const maxBikeM = routingSettings.maxBikeM;
+  const { maxBikeM, wheelchairMode } = routingSettings;
+  const [lowFloorOnly, setLowFloorOnly] = useState(false);
   const revision = useRef(0);
   const paginationInFlight = useRef<number | undefined>(undefined);
   const recorded = useRef(false);
@@ -907,7 +908,7 @@ export function Connections() {
     revision.current++;
     setMore('idle');
     setOlder('idle');
-    const query = route.current;
+    const query = route.current = { ...route.current, wheelchairMode };
     const update = (value: ResultState) => {
       if (active) startTransition(() => setResult(value));
     };
@@ -964,7 +965,7 @@ export function Connections() {
       }
     })().catch(() => update({ connections: [], loading: false, issue: 'failed' }));
     return () => { active = false; revision.current++; };
-  }, [retry, cityTimetableReady]);
+  }, [retry, wheelchairMode, cityTimetableReady]);
 
   async function selectGpsOrigin() {
     const ticket = ++gpsTicket.current;
@@ -1013,7 +1014,9 @@ export function Connections() {
           RoutingService.getConnections({ ...query, departureTimeSec, searchAheadSec }), () => revision.current !== ticket)
         : mergeConnections(connections, await RoutingService.getConnections({
           ...query,
-          departureTimeSec: query.arriveBySec === undefined ? connections.at(-1)!.departureSec + 60 : undefined,
+          departureTimeSec: query.arriveBySec === undefined
+            ? Math.max(...connections.map((connection) => connection.departureSec)) + 60
+            : undefined,
           arriveBySec: query.arriveBySec === undefined ? undefined
             : Math.min(...connections.map((connection) => connection.arrivalSec ?? connection.departureSec + connection.durationMin * 60)) - 1,
         }));
@@ -1068,7 +1071,7 @@ export function Connections() {
   }, [query.arriveBySec, query.departureTimeSec]);
   const citywideNotices = useMemo(() => extractCitywideNotices(news, queryTimeMs), [news, queryTimeMs]);
   const topCitywideNotice = citywideNotices[0];
-  const bikeEligible = !query.boardedTrip;
+  const bikeEligible = !wheelchairMode && !query.boardedTrip;
   const bikeBaselineKey = result.connections.length > 0 ? `${result.connections.length}:${result.connections[0].id}` : '0';
   const transitConnectionsRef = useRef(result.connections);
   transitConnectionsRef.current = result.connections;
@@ -1123,8 +1126,11 @@ export function Connections() {
     if (modeFilter !== 'all' && modes.length && !modes.includes(modeFilter)) setModeFilter('all');
   }, [modes, modeFilter]);
   const groups = useMemo(() => groupConnections(
-    filterConnections(liveConnections, transferFilter, liveOnly, modeFilter), walkMps, thresholds,
-  ), [liveConnections, transferFilter, liveOnly, modeFilter, walkMps, thresholds]);
+    filterConnections(
+      wheelchairMode && lowFloorOnly ? liveConnections.filter(isLowFloorConnection) : liveConnections,
+      transferFilter, liveOnly, modeFilter,
+    ), walkMps, thresholds, wheelchairMode,
+  ), [liveConnections, transferFilter, liveOnly, modeFilter, walkMps, thresholds, wheelchairMode, lowFloorOnly]);
   const [departureNow, setDepartureNow] = useState(Date.now);
   const notifiedDepartures = useRef(new Set<string>());
   const resultsScrollY = useRef(0);
@@ -1204,6 +1210,8 @@ export function Connections() {
           loading={result.loading}
           directOnly={transferFilter === 'direct'}
           onToggleDirect={() => setTransferFilter((prev) => prev === 'direct' ? 'all' : 'direct')}
+          lowFloorOnly={wheelchairMode && lowFloorOnly}
+          onToggleLowFloor={wheelchairMode ? () => setLowFloorOnly((prev) => !prev) : undefined}
           bikeMode={bikeMode}
           bikeLoading={bikeLoading}
           onToggleBike={bikeEligible ? () => setBikeMode((prev) => !prev) : undefined}
@@ -1288,7 +1296,13 @@ export function Connections() {
         {!result.loading && !result.issue && !combinedConnections.length && (isIntercityRouteQuery(query)
           ? <Action icon="train" title={s.intercity.noTrainsTitle} detail={s.intercity.noTrainsHint} onPress={() => setChoosingTime(true)} />
           : <Caption text={s.routes.emptyNone} />)}
-        {filterCount > 0 && combinedConnections.length > 0 && !groups.length && <Caption text={s.routes.emptyFiltered} />}
+        {wheelchairMode && combinedConnections.length > 0 && <Caption text={s.routesBar.wheelchairCoverage} />}
+        {wheelchairMode && lowFloorOnly && !result.loading && !result.issue &&
+          combinedConnections.length > 0 && !liveConnections.some(isLowFloorConnection) &&
+          <Caption text={s.routesBar.lowFloorEmpty} />}
+        {filterCount > 0 && combinedConnections.length > 0 && !groups.length &&
+          (!wheelchairMode || !lowFloorOnly || liveConnections.some(isLowFloorConnection)) &&
+          <Caption text={s.routes.emptyFiltered} />}
         {groups.map((group, index) => {
           const isTracked = Boolean(trip && normalizeConnectionId(trip.id) === normalizeConnectionId(group.primary.id));
           return (
@@ -1513,9 +1527,8 @@ export function ConnectionDetails() {
   const s = useStrings();
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
-  const [saved, setSaved] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
-  const [pinError, setPinError] = useState<'storage' | 'notification' | 'tracking'>();
+  const [pinError, setPinError] = useState<'notification' | 'tracking'>();
   const [expandLineAlerts, setExpandLineAlerts] = useState(false);
   const news = useCachedCityNews(city);
   const tripStartMs = useMemo(() => boardingDepartureMs(connection), [connection]);
@@ -1537,28 +1550,11 @@ export function ConnectionDetails() {
     [matchedDisruptions],
   );
   const pinInFlight = useRef(false);
-  const pinButton = useRef<ViewRef>(null);
-  const pinned = saved || Boolean(isTracked);
-  const previousPinned = useRef(pinned);
-  useLayoutEffect(() => {
-    const changed = previousPinned.current !== pinned;
-    previousPinned.current = pinned;
-    const view = pinButton.current;
-    if (!changed || !view || !SystemPreferences.motionEnabled()) return;
-    view.setScale(pinned ? 1.18 : 0.88, pinned ? 1.18 : 0.88, 1);
-    view.setRotation(pinned ? -24 : 14);
-    const animation = view.animateSpring(0.28, 0.65, () => {
-      view.setScale(1, 1, 1);
-      view.setRotation(0);
-    });
-    animation.startAnimation();
-    return () => animation.stopAnimation(false);
-  }, [pinned]);
   const alarm = useDepartureAlarm();
   const currentAlarm = alarm?.connectionId === connection.id ? alarm : null;
-  const openMap = useCallback((stageId?: string) => nav.push('TripMap', {
-    connection, stageId, sharedId: 'connection-map',
-  }), [connection, nav]);
+  const openMap = useCallback((options: TripMapOptions) => {
+    nav.push('TripMap', { connection, ...options });
+  }, [connection, nav]);
   const stopScrolling = useCallback(() => {
     if (scrollIdleTimer.current === undefined) return;
     clearTimeout(scrollIdleTimer.current);
@@ -1601,54 +1597,6 @@ export function ConnectionDetails() {
       liveTracker.release();
     };
   }, [stopScrolling]));
-  useEffect(() => {
-    let active = true;
-    setSaved(false);
-    const refresh = () => {
-      void RoutingService.isRouteSaved(connection.id).then((value) => {
-        if (active) setSaved(value);
-      }).catch(() => undefined);
-    };
-    refresh();
-    const unsubscribe = subscribeSavedRoutes(refresh);
-    return () => { active = false; unsubscribe(); };
-  }, [connection.id]);
-
-  async function togglePin() {
-    if (pinInFlight.current) return;
-    pinInFlight.current = true;
-    setPinBusy(true);
-    setPinError(undefined);
-    try {
-      try {
-        if (pinned) await RoutingService.deleteSavedRoute(connection.id);
-        else await RoutingService.saveRoute(connection);
-      } catch {
-        setPinError('storage');
-        haptic('error');
-        return;
-      }
-      if (pinned) {
-        if (isTracked && normalizeConnectionId(getTrackedTripSync()?.id ?? '') === normalizeConnectionId(trip?.id ?? '')) {
-          await stopTracking();
-        }
-        haptic('light');
-      } else if (await ensureNotificationPermission()) {
-        await startConnectionTracking(connection);
-        trackedAlias.current = connection.id;
-        haptic('success');
-      } else {
-        setPinError('notification');
-        haptic('warning');
-      }
-    } catch {
-      setPinError('tracking');
-      haptic('error');
-    } finally {
-      pinInFlight.current = false;
-      setPinBusy(false);
-    }
-  }
 
   const hasShared = Boolean(params.sharedId);
   const sectionDelay = hasShared ? 0.055 : 0.015;
@@ -1681,31 +1629,19 @@ export function ConnectionDetails() {
     }
   }
 
-  const heroActions = (
-    <>
-      <IconButton grouped icon="share" label={s.share.title} onPress={() => {
-        try { setSharing(createSharedConnection(connection, city)); }
-        catch { nav.push('LinkError', { title: s.share.title, message: s.share.error }); }
-      }} />
-      {connection.legs.length > 0 && (
-        <View ref={pinButton}>
-          <IconButton grouped icon="push-pin" haptic="none"
-            label={pinned ? s.home.unpinRouteA11y(formatStopTitle(connection.toTitle)) : s.home.pinRouteA11y(formatStopTitle(connection.toTitle))}
-            selected={pinned} disabled={pinBusy} onPress={() => { void togglePin(); }} />
-        </View>
-      )}
-    </>
-  );
+  function openShare() {
+    try { setSharing(createSharedConnection(connection, city)); }
+    catch { nav.push('LinkError', { title: s.share.title, message: s.share.error }); }
+  }
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <Page onScroll={focused ? onDetailsScroll : undefined} showsVerticalScrollIndicator={false}
         horizontal={0} gap={0} top={0} bottom={88 + insets.bottom}>
         {connection.legs.length > 0 ? (
-          <RouteMapHero connection={connection} onBack={nav.goBack} onOpenMap={openMap}
-            sharedId="connection-map" actions={heroActions} />
+          <RouteMapHero connection={connection} onBack={nav.goBack} onOpenMap={openMap} />
         ) : (
-          <ScreenHeader title={s.routeDetails.title} back={nav.goBack}>{heroActions}</ScreenHeader>
+          <ScreenHeader title={s.routeDetails.title} back={nav.goBack} />
         )}
         <View layout={{ paddingHorizontal: 14, paddingTop: 12, gap: 12 }}>
           {hasShared
@@ -1714,7 +1650,6 @@ export function ConnectionDetails() {
           {pinError === 'notification' &&
             <Action icon="notifications" title={s.routes.notifOffTitle} detail={s.compass.openSettingsA11y}
               onPress={() => { void openNotificationSettings(); }} />}
-          {pinError === 'storage' && <Caption text={s.common.storageFailTitle} />}
           {pinError === 'tracking' && <Caption text={s.routes.trackFailTitle} />}
           {currentAlarm && <Action icon="alarm" title={s.alarm.title} detail={s.alarm.ringsAt(currentAlarm.time)} selected
             onPress={() => nav.push('DepartureAlarm', { connection })} />}
@@ -1883,15 +1818,15 @@ export function ConnectionDetails() {
       </Page>
       <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0,
         paddingTop: 10, paddingBottom: Math.max(insets.bottom, 12),
-        paddingLeft: insets.left + 16, paddingRight: insets.right + 16,
-        flexDirection: 'row', alignItems: 'center', gap: 10 }}
+        paddingLeft: insets.left + 12, paddingRight: insets.right + 12,
+        flexDirection: 'row', alignItems: 'center', gap: 8 }}
         style={{ background: scheme.surface }}>
         <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 0.5 }}
           style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
         <Pressable label={isTracked ? s.routes.stopTrackingTripA11y : s.routes.trackTripA11y}
           disabled={pinBusy} selected={Boolean(isTracked)}
           onPress={() => { void toggleTracking(); }}
-          layout={{ flex: 1, minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16 }}
+          layout={{ flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 14 }}
           style={{
             background: isTracked ? scheme.secondaryContainer : scheme.primary,
             cornerRadius: shape.full,
@@ -1904,20 +1839,26 @@ export function ConnectionDetails() {
             {isTracked ? s.share.followActiveTitle : s.routes.trackTripA11y}
           </Text>
         </Pressable>
+        <Pressable label={s.share.title}
+          onPress={openShare}
+          layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+          <Icon name="share" size={20} color={scheme.onSurface} />
+        </Pressable>
         {isDepartureAlarmSupported() && hasTransit && (
           <Pressable label={currentAlarm ? s.alarm.edit : s.alarm.set}
             onPress={() => nav.push('DepartureAlarm', { connection })}
-            layout={{ width: 52, height: 52, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+            layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
             style={{ background: currentAlarm ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-            <Icon name="alarm" size={22} color={currentAlarm ? scheme.onPrimaryContainer : scheme.onSurface} />
+            <Icon name="alarm" size={21} color={currentAlarm ? scheme.onPrimaryContainer : scheme.onSurface} />
           </Pressable>
         )}
         {hasStops && (
           <Pressable label={s.map.title}
             onPress={() => nav.push('Guide', { connection })}
-            layout={{ width: 52, height: 52, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+            layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
             style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-            <Icon name="explore" size={22} color={scheme.onSurface} />
+            <Icon name="explore" size={21} color={scheme.onSurface} />
           </Pressable>
         )}
       </View>

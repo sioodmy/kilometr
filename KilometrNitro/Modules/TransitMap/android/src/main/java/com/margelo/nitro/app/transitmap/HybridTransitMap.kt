@@ -1,9 +1,12 @@
 package com.margelo.nitro.app.transitmap
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Color
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.widget.ScrollView
 import android.widget.FrameLayout
 import android.webkit.WebChromeClient
 import android.webkit.ConsoleMessage
@@ -24,7 +27,42 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private class MapTouchHost(context: Context) : FrameLayout(context) {
+  private val holdMillis = 300L
+  private val slop = ViewConfiguration.get(context).scaledTouchSlop
+  private var decidingDirection = false
+  private var startX = 0f
+  private var startY = 0f
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (!isEnabled) return false
+    var allowScroll = false
+    when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        startX = event.x
+        startY = event.y
+        decidingDirection = generateSequence(parent) { it.parent }.any { it is ScrollView }
+        // Przewijanie musi poczekać na kierunek ruchu lub drugi palec.
+        if (decidingDirection) parent?.requestDisallowInterceptTouchEvent(true)
+      }
+      MotionEvent.ACTION_POINTER_DOWN -> decidingDirection = false
+      MotionEvent.ACTION_MOVE -> if (decidingDirection) {
+        val dx = abs(event.x - startX)
+        val dy = event.y - startY
+        if (maxOf(dx, abs(dy)) > slop) {
+          allowScroll = dy < -dx && event.eventTime - event.downTime < holdMillis
+          decidingDirection = false
+        }
+      }
+    }
+    val handled = super.dispatchTouchEvent(event)
+    if (allowScroll) parent?.requestDisallowInterceptTouchEvent(false)
+    return handled
+  }
+}
 
 class HybridTransitMap private constructor(
   private val webView: WebView,
@@ -129,10 +167,7 @@ class HybridTransitMap private constructor(
     @SuppressLint("SetJavaScriptEnabled")
     override fun constructor(): HybridTransitMap {
       // Przed renderem dokumentu WebView odsłania powierzchnię ekranu Nitro.
-      val host = object : FrameLayout(AndroidHost.context) {
-        override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
-          !isEnabled || super.onInterceptTouchEvent(event)
-      }
+      val host = MapTouchHost(AndroidHost.context)
       val view = WebView(AndroidHost.context)
       view.setBackgroundColor(Color.TRANSPARENT)
       host.addView(view, FrameLayout.LayoutParams(-1, -1))

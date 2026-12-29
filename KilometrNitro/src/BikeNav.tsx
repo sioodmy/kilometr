@@ -268,6 +268,8 @@ export function BikeNav() {
           from: [leg.fromLat, leg.fromLon],
           to: [leg.toLat, leg.toLon],
           cityId: leg.cityId ?? city,
+          wheelchairMode: leg.wheelchairPath,
+          geometry: leg.geometry,
           walkMeta: { ...walkMeta, stopHint: targetStopHintRef.current },
           signal: ctrl.signal,
         })
@@ -328,7 +330,7 @@ export function BikeNav() {
       }
     });
     return () => ctrl.abort();
-  }, [city, dropoffMeta, focused, isWalk, leg.cityId, leg.fromLat, leg.fromLon, leg.toLat, leg.toLon, pickupMeta, revision, walkMeta]);
+  }, [city, dropoffMeta, focused, isWalk, leg.cityId, leg.fromLat, leg.fromLon, leg.geometry, leg.toLat, leg.toLon, leg.wheelchairPath, pickupMeta, revision, walkMeta]);
 
   // Ładowanie dokumentu mapy MapLibre 3D heading-up.
   useEffect(() => {
@@ -424,6 +426,7 @@ export function BikeNav() {
             from: [location.lat, location.lon],
             to: [leg.toLat, leg.toLon],
             cityId: leg.cityId ?? city,
+            wheelchairMode: leg.wheelchairPath,
             walkMeta: { ...walkMeta, stopHint: targetStopHintRef.current },
           })
         : loadBikeNavigationPlan({
@@ -453,7 +456,7 @@ export function BikeNav() {
         reroutingRef.current = false;
       });
     }
-  }, [city, dropoffMeta, focused, isWalk, leg.cityId, leg.toLat, leg.toLon, loading,
+  }, [city, dropoffMeta, focused, isWalk, leg.cityId, leg.toLat, leg.toLon, leg.wheelchairPath, loading,
     location, pickupMeta, plan, releaseInitialCue, walkMeta]);
 
   const publishHeading = useCallback(() => {

@@ -276,6 +276,7 @@ export class PassiveWalkNavController {
         from: [fix.lat, fix.lon],
         to: [destLat, destLon],
         cityId: leg.cityId,
+        wheelchairMode: leg.wheelchairPath,
         walkMeta: {
           fromName: leg.fromStop,
           toName: nextTransit?.fromStop ?? leg.toStop,
@@ -322,6 +323,8 @@ export class PassiveWalkNavController {
       from: [leg.fromLat, leg.fromLon],
       to: [leg.toLat, leg.toLon],
       cityId: leg.cityId,
+      wheelchairMode: leg.wheelchairPath,
+      geometry: leg.geometry,
       walkMeta: {
         fromName: leg.fromStop,
         toName: nextTransit?.fromStop ?? leg.toStop,

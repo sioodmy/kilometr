@@ -19,6 +19,8 @@ export interface MapStop extends LatLon {
 
 export interface MapLeg {
   id: string;
+  cityId?: string;
+  wheelchairPath?: boolean;
   geometry?: [number, number][];
   mode: LegMode;
   line?: string;
@@ -103,9 +105,19 @@ export interface MapPoiFeature {
   minZoom: number;
 }
 
+export type RouteMapCamera = {
+  center: [number, number];
+  zoom: number;
+  bearing: number;
+  pitch: number;
+};
+
 /** Komunikat mapa -> aplikacja (RouteMap -> rodzic). */
 export type MapOutMessage =
   | { t: 'ready' }
+  | { t: 'expandPreview'; camera: RouteMapCamera; gesture?: boolean }
+  | { t: 'previewCamera'; camera: RouteMapCamera }
+  | { t: 'previewPanReady' }
   | { t: 'error'; message: string }
   | {
       t: 'stopTap';
@@ -140,7 +152,11 @@ export type MapInMessage =
       stopRange?: [number, number] | null;
       maxZoom?: number | null;
       pad?: [number, number, number, number];
+      camera?: RouteMapCamera;
+      preserveCamera?: boolean;
     }
+  | { t: 'expandPreview' }
+  | { t: 'camera'; camera: RouteMapCamera }
   | { t: 'fit'; pad?: [number, number, number, number] }
   | { t: 'incidents'; items: RouteIncident[] }
   | { t: 'vehicle'; vehicle: MapVehicle | null }

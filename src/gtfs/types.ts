@@ -1,3 +1,5 @@
+export type WheelchairAccess = 0 | 1 | 2;
+
 // Pure TS typy GTFS - współdzielone między telefonem a skryptami.
 // Bez żadnych importów node:, żeby działały w Expo (Hermes).
 
@@ -8,6 +10,7 @@ export interface GtfsStop {
   stop_lat: number;
   stop_lon: number;
   normalized_name: string;
+  wheelchair_boarding?: WheelchairAccess;
 }
 
 export interface GtfsRoute {
@@ -25,6 +28,7 @@ export interface GtfsTrip {
   direction_id: number;
   shape_id: string;
   brigade_id?: string;
+  wheelchair_accessible?: WheelchairAccess;
 }
 
 export interface GtfsStopTime {

@@ -39,3 +39,17 @@ test('pusty plik wymaganego rodzaju daje zero rekordów', async () => {
   });
   assert.equal(parsed.stopTimesRows, 0);
 });
+
+test('import odróżnia nieznaną dostępność od zakazu i dziedziczy dostępność stacji', async () => {
+  const parsed = await parseRequiredGtfsFiles({
+    stops: 'stop_id,stop_name,stop_lat,stop_lon,parent_station,wheelchair_boarding\n' +
+      'S1,Stacja,51.1,17.0,,1\n' +
+      'P1,Peron 1,51.1,17.0,S1,0\n' +
+      'P2,Peron 2,51.1,17.0,S1,2\n' +
+      'S2,Przystanek,51.2,17.0,,\n',
+    trips: 'route_id,service_id,trip_id,wheelchair_accessible\nR1,WK,T1,2\nR1,WK,T2,1\nR1,WK,T3,\n',
+    stopTimes: STOP_TIMES,
+  });
+  assert.deepEqual(parsed.stops.map((stop) => stop.wheelchair_boarding), [1, 1, 2, 0]);
+  assert.deepEqual(parsed.trips.map((trip) => trip.wheelchair_accessible), [2, 1, 0]);
+});

@@ -16,6 +16,8 @@ import {
   type RaptorNet,
 } from './network';
 
+import { isLowFloorVehicle, wheelchairBoarding, wheelchairRidePenalty } from './accessibility';
+
 export { classifyTransitMode };
 
 const INF = 0x3fffffff;
@@ -44,6 +46,7 @@ export interface CostParams {
   walkReluctance: number;
   /** Kara za każdą przesiadkę. */
   transferPenaltySec: number;
+  wheelchairMode?: boolean;
 }
 
 /** Domyślny koszt uogólniony: zrównoważony spacer i przesiadki. */
@@ -52,7 +55,11 @@ export const DEFAULT_COST: CostParams = {
   transferPenaltySec: 300,
 };
 
+export const WHEELCHAIR_COST: CostParams = { ...DEFAULT_COST, transferPenaltySec: 720, wheelchairMode: true };
+
 export interface RaptorOptions {
+  wheelchairMode?: boolean;
+  vehicleModels?: ReadonlyMap<string, string>;
   /** maksymalna liczba przesiadek (0 = tylko bezpośrednie). Default 2. */
   maxTransfers?: number;
   /** Minimalny odstęp między przyjazdem a kolejnym odjazdem, domyślnie 120 s. */
@@ -188,11 +195,13 @@ function allowedModeToCode(mode: TransitModePreference | undefined): number {
 }
 
 function packRaptorQuery(
+  store: GtfsStore,
   net: RaptorNet,
   origins: BoardingStop[],
   destinations: AlightingStop[],
   departureTimeSec: number,
   options: RaptorOptions,
+  requireAccessible?: 'wheelchair' | 'low-floor',
 ): Uint8Array | null {
   const stopIdx = net.base.stopIndex;
 
@@ -268,9 +277,39 @@ function packRaptorQuery(
   const nDelays = delayEntries.length / 3;
   const nBuffers = bufferEntries.length / 3;
 
+  const blockedStops: number[] = [];
+  const blockedTrips: number[] = [];
+  if (options.wheelchairMode) {
+    let allowedTrips = 0;
+    let rejectedTrips = 0;
+    for (let p = 0; p < net.patterns.length; p++) {
+      const pattern = net.patterns[p];
+      const route = store.routes.get(pattern.routeId);
+      const mode = classifyTransitMode(route?.route_type, route?.route_short_name);
+      for (let j = 0; j < pattern.tripIds.length; j++) {
+        const id = pattern.tripIds[j];
+        const accessible = store.trips.get(id)?.wheelchair_accessible;
+        const lowFloor = pattern.offset === 0 && isLowFloorVehicle(options.vehicleModels?.get(id), mode);
+        if (accessible === 2 || (requireAccessible === 'low-floor' && !lowFloor) ||
+          (requireAccessible === 'wheelchair' && accessible !== 1 && !lowFloor)) {
+          blockedTrips.push(p, j);
+          rejectedTrips++;
+        } else {
+          allowedTrips++;
+        }
+      }
+    }
+    // Bez danych dodatkowy przebieg zwróciłby te same wyniki albo pustą listę.
+    if (!allowedTrips || (requireAccessible && !rejectedTrips)) return null;
+    for (let i = 0; i < net.base.stopIds.length; i++) {
+      if (store.stops.get(net.base.stopIds[i])?.wheelchair_boarding === 2) blockedStops.push(i);
+    }
+  }
+
   const headerWords = 22;
   const totalWords =
-    headerWords + validOrigins.length + validDests.length + delayEntries.length + 1 + bufferEntries.length;
+    headerWords + validOrigins.length + validDests.length + delayEntries.length + 1 + bufferEntries.length +
+    (options.wheelchairMode ? 2 + blockedStops.length + blockedTrips.length : 0);
   const buf = new ArrayBuffer(totalWords * 4);
   const i32 = new Int32Array(buf);
   const view = new DataView(buf);
@@ -305,6 +344,13 @@ function packRaptorQuery(
   i32[w++] = nBuffers;
   for (let i = 0; i < bufferEntries.length; i++) i32[w++] = bufferEntries[i];
 
+  if (options.wheelchairMode) {
+    i32[w++] = blockedStops.length;
+    i32.set(blockedStops, w);
+    w += blockedStops.length;
+    i32[w++] = blockedTrips.length / 2;
+    i32.set(blockedTrips, w);
+  }
   return new Uint8Array(buf);
 }
 
@@ -330,7 +376,7 @@ function unpackJourneys(
   net: RaptorNet,
   t0: number,
   bytes: Uint8Array | null,
-  arriveBy = false,
+  options: RaptorOptions,
 ): RawJourney[] {
   if (!bytes || bytes.byteLength < 4) return [];
   const words =
@@ -341,6 +387,7 @@ function unpackJourneys(
   let w = 0;
 
   const count = words[w++];
+  const { arriveBy } = options;
   if (count <= 0) return [];
 
   const P = net.patterns;
@@ -414,6 +461,14 @@ function unpackJourneys(
       segments.push({
         type: 'transit',
         tripId,
+        vehicleModel: pat.offset === 0 && tripId ? options.vehicleModels?.get(tripId) : undefined,
+        wheelchairAccessibility: options.wheelchairMode
+          ? wheelchairBoarding(
+              trip?.wheelchair_accessible,
+              store.stops.get(ids[from])?.wheelchair_boarding,
+              store.stops.get(ids[to])?.wheelchair_boarding,
+            )
+          : undefined,
         routeId: route?.route_id ?? pat.routeId,
         line,
         mode: classifyTransitMode(route?.route_type, line),
@@ -522,10 +577,21 @@ export async function runRaptorAsync(
   if (!isRaptorNetworkLoaded(net.id)) {
     await packRaptorNetAsync(net);
   }
-  const packedQuery = packRaptorQuery(net, origins, destinations, departureTimeSec, options);
+  const packedQuery = packRaptorQuery(store, net, origins, destinations, departureTimeSec, options);
   if (!packedQuery) return [];
   const res = await runRaptorQueryAsync(net.id, () => packRaptorNet(net), packedQuery);
-  return unpackJourneys(store, net, Math.round(departureTimeSec), res, options.arriveBy);
+  const journeys = unpackJourneys(store, net, Math.round(departureTimeSec), res, options);
+  if (options.wheelchairMode) {
+    for (const requireAccessible of ['wheelchair', 'low-floor'] as const) {
+      if (requireAccessible === 'low-floor' && !options.vehicleModels?.size) continue;
+      const preferred = packRaptorQuery(store, net, origins, destinations, departureTimeSec, options, requireAccessible);
+      if (preferred) {
+        const data = await runRaptorQueryAsync(net.id, () => packRaptorNet(net), preferred);
+        journeys.push(...unpackJourneys(store, net, Math.round(departureTimeSec), data, options));
+      }
+    }
+  }
+  return journeys;
 }
 
 export function runRaptor(
@@ -544,10 +610,10 @@ export function runRaptor(
     options.patternTimeOffsets,
     Math.round(options.timeOffsetSec ?? 0),
   );
-  const packedQuery = packRaptorQuery(net, origins, destinations, departureTimeSec, options);
+  const packedQuery = packRaptorQuery(store, net, origins, destinations, departureTimeSec, options);
   if (!packedQuery) return [];
   const res = runRaptorQuerySync(net.id, () => packRaptorNet(net), packedQuery);
-  return unpackJourneys(store, net, Math.round(departureTimeSec), res, options.arriveBy);
+  return unpackJourneys(store, net, Math.round(departureTimeSec), res, options);
 }
 
 export interface SelectOptions {
@@ -631,6 +697,9 @@ export function journeyCost(j: RawJourney, refSec: number, opts: SelectOptions =
       continue;
     }
     transitSeen++;
+    if (cost.wheelchairMode) {
+      uncertainty += wheelchairRidePenalty(s.wheelchairAccessibility, isLowFloorVehicle(s.vehicleModel, s.mode));
+    }
     if (penalty && s.tripId) {
       uncertainty += penalty.get(s.tripId) ?? 0;
     }

@@ -67,6 +67,7 @@ export function findOptimalMetroEntrance(
   refLat: number,
   refLon: number,
   dataset?: StopHintsDataset | null,
+  wheelchairMode = false,
 ): { entrance: MetroEntrance; distanceM: number } | null {
   if (!Number.isFinite(refLat) || !Number.isFinite(refLon)) return null;
   const stationId = extractMetroStationId(stopIdOrStationId);
@@ -80,6 +81,7 @@ export function findOptimalMetroEntrance(
   let bestDist = Infinity;
 
   for (const e of candidates) {
+    if (wheelchairMode && !e.wheelchair) continue;
     const d = distanceMeters(refLat, refLon, e.lat, e.lon);
     if (
       d + 3 < bestDist ||
@@ -103,6 +105,7 @@ export function findReachableMetroStationsByEntrance(
   lon: number,
   maxDistanceM: number,
   dataset?: StopHintsDataset | null,
+  wheelchairMode = false,
 ): Array<{ stationId: string; entrance: MetroEntrance; distanceM: number }> {
   const ds = dataset ?? getCachedStopHints('warszawa');
   const list = ds?.metroEntrances;
@@ -110,6 +113,7 @@ export function findReachableMetroStationsByEntrance(
 
   const byStation = new Map<string, { stationId: string; entrance: MetroEntrance; distanceM: number }>();
   for (const e of list) {
+    if (wheelchairMode && !e.wheelchair) continue;
     const d = Math.round(distanceMeters(lat, lon, e.lat, e.lon));
     if (d > maxDistanceM) continue;
     const prev = byStation.get(e.stationId);

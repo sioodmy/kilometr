@@ -5,8 +5,11 @@ import type { MpkNewsItem } from '../../src/services/mpkNews';
 import type { LiveMapDisruptionMarker } from '../../src/services/liveMapDisruptions';
 import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
 import type { AttachedRailTicket } from '../../src/services/ticketStorage';
+import type { RouteMapCamera } from '../../src/map/types';
 import { isLegNavigable } from '../../src/services/bikeNavigation/eligibility';
 import { computeLegTimeline } from '../../src/services/notifications/tripProgress';
+
+export type TripMapOptions = { stageId?: string; sharedId?: string; camera?: RouteMapCamera };
 
 export type Routes = {
   Welcome: undefined;
@@ -30,7 +33,7 @@ export type Routes = {
   };
   News: { sharedId?: string } | undefined;
   Article: { item: MpkNewsItem; fromMap?: boolean };
-  TripMap: { connection: Connection; stageId?: string; sharedId?: string };
+  TripMap: { connection: Connection } & TripMapOptions;
   Guide: { connection: Connection };
   BikeNav: {
     leg: Leg;

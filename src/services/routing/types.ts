@@ -25,6 +25,7 @@ export interface LegStop {
 
 export interface Leg {
   id: string;
+  geometry?: [number, number][];
   cityId?: string;
   mode: LegMode;
   line?: string;
@@ -58,6 +59,9 @@ export interface Leg {
   trainName?: string;
   tripId?: string;
   routeId?: string;
+  vehicleModel?: string;
+  wheelchairAccessibility?: import('../../gtfs/types').WheelchairAccess;
+  wheelchairPath?: boolean;
   intermediateStops?: LegStop[];
   bikeSystemName?: string;
   bikeSystemColor?: string;
@@ -100,6 +104,8 @@ export interface JourneySegment {
   arriveSec: number;
   stopsCount: number;
   walkMeters?: number;
+  wheelchairAccessibility?: import('../../gtfs/types').WheelchairAccess;
+  vehicleModel?: string;
 }
 
 export interface RawJourney {

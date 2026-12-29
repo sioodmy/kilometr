@@ -127,7 +127,10 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { ADDRESSES_DB_SCHEMA, addressSnapshotIsFresh, importAddresses, loadAddressSnapshot } from './build-addresses.mjs';
 import { importPois, loadPoiSnapshot } from './build-pois.mjs';
+import { importCrossings, loadCrossings } from './build-crossings.mjs';
 import { getKpFingerprint, scrapeKpToGtfsDir } from './kp-gtfs.mjs';
+
+const DB_SCHEMA = ADDRESSES_DB_SCHEMA + 1;
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -633,6 +636,22 @@ function eachRow(content, fn) {
   return { idx, rows: n };
 }
 
+function wheelchairAccess(value) {
+  const code = value?.trim();
+  return code === '1' ? 1 : code === '2' ? 2 : 0;
+}
+
+function stopWheelchairAccess(content) {
+  const access = new Map();
+  if (!splitHeader(content).header.includes('wheelchair_boarding')) return () => 0;
+  eachRow(content, (cells, idx) => {
+    const value = wheelchairAccess(cells[idx.wheelchair_boarding]);
+    if (value) access.set(cells[idx.stop_id]?.trim(), value);
+  });
+  return (cells, idx) => wheelchairAccess(cells[idx.wheelchair_boarding])
+    || access.get(cells[idx.parent_station]?.trim()) || 0;
+}
+
 function normalizePolish(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ł/g, 'l').replace(/Ł/g, 'l').trim();
 }
@@ -974,6 +993,7 @@ async function headVersion(url, headers = {}) {
 const SCHEMA_SQL = `
 PRAGMA journal_mode = DELETE;
 CREATE TABLE stops (
+  wheelchair_boarding INTEGER NOT NULL DEFAULT 0,
   stop_id TEXT PRIMARY KEY NOT NULL,
   code TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL,
@@ -994,6 +1014,7 @@ CREATE TABLE routes (
 );
 CREATE INDEX idx_routes_short ON routes (short);
 CREATE TABLE trips (
+  wheelchair_accessible INTEGER NOT NULL DEFAULT 0,
   trip_id TEXT PRIMARY KEY NOT NULL,
   route_id TEXT NOT NULL,
   service_id TEXT NOT NULL,
@@ -1259,7 +1280,8 @@ function importGzmMerged(db, txtDirs, readers, counts, cityStops, cityStopIds) {
     const readTxt = readers[fi];
     const stopsTxt = readTxt('stops.txt');
     if (!stopsTxt) throw new Error(`ZIP ${txtDirs[fi].label} bez stops.txt, przerywam (nie nadpisuję R2 pustką).`);
-    const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm) VALUES (?, ?, ?, ?, ?, ?)');
+    const boardingAccess = stopWheelchairAccess(stopsTxt);
+    const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm, wheelchair_boarding) VALUES (?, ?, ?, ?, ?, ?, ?)');
     db.exec('BEGIN');
     eachRow(stopsTxt, (c, idx) => {
       const id = (c[idx.stop_id] || '').trim();
@@ -1268,7 +1290,7 @@ function importGzmMerged(db, txtDirs, readers, counts, cityStops, cityStopIds) {
       const lat = Number(c[idx.stop_lat]) || 0;
       const lon = Number(c[idx.stop_lon]) || 0;
       const norm = normalizePolish(name);
-      ins.run(id, (c[idx.stop_code] || '').trim(), name, lat, lon, norm);
+      ins.run(id, (c[idx.stop_code] || '').trim(), name, lat, lon, norm, boardingAccess(c, idx));
       if (lat && lon && !cityStopIds.has(id)) {
         cityStopIds.add(id);
         cityStops.push({ id, norm, lat, lon });
@@ -1310,6 +1332,7 @@ function importGzmMerged(db, txtDirs, readers, counts, cityStops, cityStopIds) {
         fi,
         route: rid,
         headsign: (c[idx.trip_headsign] || '').trim(),
+        wheelchair: wheelchairAccess(c[idx.wheelchair_accessible]),
         direction: Number(c[idx.direction_id]) || 0,
         shape: (c[idx.shape_id] || '').trim(),
         dates,
@@ -1333,9 +1356,9 @@ function importGzmMerged(db, txtDirs, readers, counts, cityStops, cityStopIds) {
     const byTrip = parseStopTimesByTrip(stTxt);
     for (const [tid, rows] of byTrip) {
       if (!occ.has(tid)) continue;
-      const sig = hashTripRows(rows);
       const list = occ.get(tid);
       const o = list.find((e) => e.fi === fi) ?? list[0];
+      const sig = `${hashTripRows(rows)}|${o.wheelchair}`;
       let bySig = variants.get(tid);
       if (!bySig) { bySig = new Map(); variants.set(tid, bySig); }
       const known = bySig.get(sig);
@@ -1359,7 +1382,7 @@ function importGzmMerged(db, txtDirs, readers, counts, cityStops, cityStopIds) {
   const svcByDates = new Map(); // klucz dat -> service_id
   const insCal = db.prepare('INSERT OR REPLACE INTO calendar (service_id, mon, tue, wed, thu, fri, sat, sun, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const insCalDate = db.prepare('INSERT INTO calendar_dates (service_id, date, exc) VALUES (?, ?, ?)');
-  const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape) VALUES (?, ?, ?, ?, ?, ?)');
+  const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape, wheelchair_accessible) VALUES (?, ?, ?, ?, ?, ?, ?)');
   db.exec('BEGIN');
   for (const [key, k] of kept) {
     const sorted = [...k.dates].sort();
@@ -1371,7 +1394,7 @@ function importGzmMerged(db, txtDirs, readers, counts, cityStops, cityStopIds) {
       insCal.run(svc, 0, 0, 0, 0, 0, 0, 0, sorted[0] ?? '', sorted[sorted.length - 1] ?? '');
       for (const d of sorted) insCalDate.run(svc, d, 1);
     }
-    insTrip.run(key, k.data.route, svc, k.data.headsign, k.data.direction, k.data.shape);
+    insTrip.run(key, k.data.route, svc, k.data.headsign, k.data.direction, k.data.shape, k.data.wheelchair);
     counts.trips++;
   }
   db.exec('COMMIT');
@@ -1391,7 +1414,9 @@ function importGzmMerged(db, txtDirs, readers, counts, cityStops, cityStopIds) {
     for (const [tid, rows] of byTrip) {
       const bySig = variants.get(tid);
       if (!bySig) continue;
-      const key = bySig.get(hashTripRows(rows));
+      const list = occ.get(tid);
+      const o = list.find((e) => e.fi === fi) ?? list[0];
+      const key = bySig.get(`${hashTripRows(rows)}|${o.wheelchair}`);
       if (!key || inserted.has(key)) continue;
       inserted.add(key);
       for (const r of rows) {
@@ -1577,6 +1602,7 @@ function importStaticRailFeed(db, o) {
   // title-case'ują zawsze, więc opcja wyrównuje stacje do reszty UI.
   const nameOf = o.titleCase ? titleCasePl : (s) => s;
   const stopGeo = new Map();
+  const boardingAccess = stopWheelchairAccess(stopsTxt);
   eachRow(stopsTxt, (c, idx) => {
     const id = (c[idx.stop_id] || '').trim();
     const name = (c[idx.stop_name] || '').trim();
@@ -1584,7 +1610,7 @@ function importStaticRailFeed(db, o) {
     const lat = Number(c[idx.stop_lat]) || 0;
     const lon = Number(c[idx.stop_lon]) || 0;
     if (!lat || !lon) return;
-    stopGeo.set(id, { name: nameOf(name), lat, lon });
+    stopGeo.set(id, { name: nameOf(name), lat, lon, wheelchair: boardingAccess(c, idx) });
   });
 
   const routesTxt = readTxt('routes.txt');
@@ -1646,6 +1672,7 @@ function importStaticRailFeed(db, o) {
     occ.set(tid, {
       num,
       headsign: (c[idx.trip_headsign] || '').trim(),
+      wheelchair: wheelchairAccess(c[idx.wheelchair_accessible]),
       direction: Number(c[idx.direction_id]) || 0,
       type: routeTypeById.get(rid) ?? 2,
       dates,
@@ -1667,7 +1694,7 @@ function importStaticRailFeed(db, o) {
       if (!touches) { stat.skippedOutside++; return; }
     }
     const sig = hashTripRows(rows);
-    const gkey = `${e.num}|${e.headsign}|${e.direction}|${sig}`;
+    const gkey = `${e.num}|${e.headsign}|${e.direction}|${sig}|${e.wheelchair}`;
     let key = keyOf.get(gkey);
     if (!key) {
       // Klucz z numeru pociągu i sygnatury czasów: stabilny między buildami
@@ -1682,9 +1709,9 @@ function importStaticRailFeed(db, o) {
     for (const d of e.dates) kept.get(key).dates.add(d);
   });
 
-  const insStop = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm) VALUES (?, ?, ?, ?, ?, ?)');
+  const insStop = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm, wheelchair_boarding) VALUES (?, ?, ?, ?, ?, ?, ?)');
   const insRoute = db.prepare('INSERT OR REPLACE INTO routes (route_id, short, long_name, type) VALUES (?, ?, ?, ?)');
-  const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape) VALUES (?, ?, ?, ?, ?, ?)');
+  const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape, wheelchair_accessible) VALUES (?, ?, ?, ?, ?, ?, ?)');
   const insSt = db.prepare('INSERT INTO stop_times (trip_id, stop_id, arr_sec, dep_sec, seq, pickup_type, drop_off_type) VALUES (?, ?, ?, ?, ?, ?, ?)');
   const insCal = db.prepare('INSERT OR REPLACE INTO calendar (service_id, mon, tue, wed, thu, fri, sat, sun, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const insCalDate = db.prepare('INSERT INTO calendar_dates (service_id, date, exc) VALUES (?, ?, ?)');
@@ -1695,7 +1722,7 @@ function importStaticRailFeed(db, o) {
     const g = stopGeo.get(id);
     if (!g) continue;
     const stopId = `${o.prefix}:S:${id}`;
-    insStop.run(stopId, id, g.name, g.lat, g.lon, normalizePolish(g.name));
+    insStop.run(stopId, id, g.name, g.lat, g.lon, normalizePolish(g.name), g.wheelchair);
     o.railGeo.set(stopId, { stopId, name: g.name, lat: g.lat, lon: g.lon });
     o.counts.stops++;
     stat.stations++;
@@ -1721,7 +1748,7 @@ function importStaticRailFeed(db, o) {
       o.counts.routes++;
       stat.routes++;
     }
-    insTrip.run(key, routeId, svc, k.data.headsign, k.data.direction, '');
+    insTrip.run(key, routeId, svc, k.data.headsign, k.data.direction, '', k.data.wheelchair);
     o.counts.trips++;
     stat.trips++;
     for (const r of k.rows) {
@@ -1796,7 +1823,8 @@ function importWawCompact(db, txtDir, counts, cityStops, cityStopIds) {
   const stopsTxt = readTxt('stops.txt');
   if (!stopsTxt) throw new Error('WTP bez stops.txt, przerywam (nie nadpisuję R2 pustką).');
   {
-    const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm) VALUES (?, ?, ?, ?, ?, ?)');
+    const boardingAccess = stopWheelchairAccess(stopsTxt);
+    const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm, wheelchair_boarding) VALUES (?, ?, ?, ?, ?, ?, ?)');
     db.exec('BEGIN');
     eachRow(stopsTxt, (c, idx) => {
       const id = (c[idx.stop_id] || '').trim();
@@ -1804,7 +1832,7 @@ function importWawCompact(db, txtDir, counts, cityStops, cityStopIds) {
       if (!id || !name) return;
       const lat = Number(c[idx.stop_lat]) || 0;
       const lon = Number(c[idx.stop_lon]) || 0;
-      ins.run(id, (c[idx.stop_code] || '').trim(), name, lat, lon, normalizePolish(name));
+      ins.run(id, (c[idx.stop_code] || '').trim(), name, lat, lon, normalizePolish(name), boardingAccess(c, idx));
       if (lat && lon && !cityStopIds.has(id)) {
         cityStopIds.add(id);
         cityStops.push({ id, norm: normalizePolish(name), lat, lon });
@@ -1846,6 +1874,7 @@ function importWawCompact(db, txtDir, counts, cityStops, cityStopIds) {
     occ.set(tid, {
       route: rid,
       headsign: (c[idx.trip_headsign] || '').trim(),
+      wheelchair: wheelchairAccess(c[idx.wheelchair_accessible]),
       direction: Number(c[idx.direction_id]) || 0,
       shape: (c[idx.shape_id] || '').trim(),
       dates,
@@ -1863,7 +1892,7 @@ function importWawCompact(db, txtDir, counts, cityStops, cityStopIds) {
   const absorb = (o, rows) => {
     if (!rows || rows.length < 2) return;
     const sig = hashTripRows(rows);
-    const gkey = `${o.route}|${o.headsign}|${o.direction}|${sig}`;
+    const gkey = `${o.route}|${o.headsign}|${o.direction}|${sig}|${o.wheelchair}`;
     let key = keyOf.get(gkey);
     if (!key) {
       // Klucz z trasy i sygnatury czasów, NIE z trip_id feedu: id WTP noszą
@@ -1931,7 +1960,7 @@ function importWawCompact(db, txtDir, counts, cityStops, cityStopIds) {
   const svcByDates = new Map();
   const insCal = db.prepare('INSERT OR REPLACE INTO calendar (service_id, mon, tue, wed, thu, fri, sat, sun, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const insCalDate = db.prepare('INSERT INTO calendar_dates (service_id, date, exc) VALUES (?, ?, ?)');
-  const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape) VALUES (?, ?, ?, ?, ?, ?)');
+  const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape, wheelchair_accessible) VALUES (?, ?, ?, ?, ?, ?, ?)');
   db.exec('BEGIN');
   for (const [key, k] of kept) {
     const sorted = [...k.dates].sort();
@@ -1943,7 +1972,7 @@ function importWawCompact(db, txtDir, counts, cityStops, cityStopIds) {
       insCal.run(svc, 0, 0, 0, 0, 0, 0, 0, sorted[0] ?? '', sorted[sorted.length - 1] ?? '');
       for (const d of sorted) insCalDate.run(svc, d, 1);
     }
-    insTrip.run(key, k.data.route, svc, k.data.headsign, k.data.direction, k.data.shape);
+    insTrip.run(key, k.data.route, svc, k.data.headsign, k.data.direction, k.data.shape, k.data.wheelchair);
     counts.trips++;
   }
   db.exec('COMMIT');
@@ -2020,7 +2049,8 @@ function importRadomCompact(db, txtDir, counts, cityStops, cityStopIds) {
   const stopsTxt = readTxt('stops.txt');
   if (!stopsTxt) throw new Error('MZDiK bez stops.txt, przerywam (nie nadpisuję R2 pustką).');
   {
-    const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm) VALUES (?, ?, ?, ?, ?, ?)');
+    const boardingAccess = stopWheelchairAccess(stopsTxt);
+    const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm, wheelchair_boarding) VALUES (?, ?, ?, ?, ?, ?, ?)');
     db.exec('BEGIN');
     eachRow(stopsTxt, (c, idx) => {
       const id = (c[idx.stop_id] || '').trim();
@@ -2028,7 +2058,7 @@ function importRadomCompact(db, txtDir, counts, cityStops, cityStopIds) {
       if (!id || !name) return;
       const lat = Number(c[idx.stop_lat]) || 0;
       const lon = Number(c[idx.stop_lon]) || 0;
-      ins.run(id, (c[idx.stop_code] || '').trim(), name, lat, lon, normalizePolish(name));
+      ins.run(id, (c[idx.stop_code] || '').trim(), name, lat, lon, normalizePolish(name), boardingAccess(c, idx));
       if (lat && lon && !cityStopIds.has(id)) {
         cityStopIds.add(id);
         cityStops.push({ id, norm: normalizePolish(name), lat, lon });
@@ -2068,6 +2098,7 @@ function importRadomCompact(db, txtDir, counts, cityStops, cityStopIds) {
     occ.set(tid, {
       route: rid,
       headsign: (c[idx.trip_headsign] || '').trim(),
+      wheelchair: wheelchairAccess(c[idx.wheelchair_accessible]),
       direction: Number(c[idx.direction_id]) || 0,
       shape: (c[idx.shape_id] || '').trim(),
       dates,
@@ -2082,7 +2113,7 @@ function importRadomCompact(db, txtDir, counts, cityStops, cityStopIds) {
   const absorb = (o, rows) => {
     if (!rows || rows.length < 2) return;
     const sig = hashTripRows(rows);
-    const gkey = `${o.route}|${o.headsign}|${o.direction}|${sig}`;
+    const gkey = `${o.route}|${o.headsign}|${o.direction}|${sig}|${o.wheelchair}`;
     let key = keyOf.get(gkey);
     if (!key) {
       // Klucz z trasy i sygnatury czasów, NIE z trip_id feedu: id MZDiK noszą
@@ -2107,7 +2138,7 @@ function importRadomCompact(db, txtDir, counts, cityStops, cityStopIds) {
   const svcByDates = new Map();
   const insCal = db.prepare('INSERT OR REPLACE INTO calendar (service_id, mon, tue, wed, thu, fri, sat, sun, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const insCalDate = db.prepare('INSERT INTO calendar_dates (service_id, date, exc) VALUES (?, ?, ?)');
-  const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape) VALUES (?, ?, ?, ?, ?, ?)');
+  const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape, wheelchair_accessible) VALUES (?, ?, ?, ?, ?, ?, ?)');
   db.exec('BEGIN');
   for (const [key, k] of kept) {
     const sorted = [...k.dates].sort();
@@ -2119,7 +2150,7 @@ function importRadomCompact(db, txtDir, counts, cityStops, cityStopIds) {
       insCal.run(svc, 0, 0, 0, 0, 0, 0, 0, sorted[0] ?? '', sorted[sorted.length - 1] ?? '');
       for (const d of sorted) insCalDate.run(svc, d, 1);
     }
-    insTrip.run(key, k.data.route, svc, k.data.headsign, k.data.direction, k.data.shape);
+    insTrip.run(key, k.data.route, svc, k.data.headsign, k.data.direction, k.data.shape, k.data.wheelchair);
     counts.trips++;
   }
   db.exec('COMMIT');
@@ -2196,7 +2227,8 @@ function importGdaCompact(db, txtDir, counts, cityStops, cityStopIds) {
   const stopsTxt = readTxt('stops.txt');
   if (!stopsTxt) throw new Error('GDA bez stops.txt, przerywam (nie nadpisuję R2 pustką).');
   {
-    const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm) VALUES (?, ?, ?, ?, ?, ?)');
+    const boardingAccess = stopWheelchairAccess(stopsTxt);
+    const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm, wheelchair_boarding) VALUES (?, ?, ?, ?, ?, ?, ?)');
     db.exec('BEGIN');
     eachRow(stopsTxt, (c, idx) => {
       const id = (c[idx.stop_id] || '').trim();
@@ -2204,7 +2236,7 @@ function importGdaCompact(db, txtDir, counts, cityStops, cityStopIds) {
       if (!id || !name) return;
       const lat = Number(c[idx.stop_lat]) || 0;
       const lon = Number(c[idx.stop_lon]) || 0;
-      ins.run(P(id), (c[idx.stop_code] || '').trim(), name, lat, lon, normalizePolish(name));
+      ins.run(P(id), (c[idx.stop_code] || '').trim(), name, lat, lon, normalizePolish(name), boardingAccess(c, idx));
       if (lat && lon && !cityStopIds.has(P(id))) {
         cityStopIds.add(P(id));
         cityStops.push({ id: P(id), norm: normalizePolish(name), lat, lon });
@@ -2248,6 +2280,7 @@ function importGdaCompact(db, txtDir, counts, cityStops, cityStopIds) {
     occ.set(tid, {
       route: P(rid),
       headsign: (c[idx.trip_headsign] || '').trim(),
+      wheelchair: wheelchairAccess(c[idx.wheelchair_accessible]),
       direction: Number(c[idx.direction_id]) || 0,
       shape: (c[idx.shape_id] || '').trim(),
       dates,
@@ -2262,7 +2295,7 @@ function importGdaCompact(db, txtDir, counts, cityStops, cityStopIds) {
   const absorb = (o, rows) => {
     if (!rows || rows.length < 2) return;
     const sig = hashTripRows(rows);
-    const gkey = `${o.route}|${o.headsign}|${o.direction}|${sig}`;
+    const gkey = `${o.route}|${o.headsign}|${o.direction}|${sig}|${o.wheelchair}`;
     let key = keyOf.get(gkey);
     if (!key) {
       // Klucz z trasy i sygnatury czasów, NIE z trip_id feedu: id Gdańska
@@ -2286,7 +2319,7 @@ function importGdaCompact(db, txtDir, counts, cityStops, cityStopIds) {
   const svcByDates = new Map();
   const insCal = db.prepare('INSERT OR REPLACE INTO calendar (service_id, mon, tue, wed, thu, fri, sat, sun, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
   const insCalDate = db.prepare('INSERT INTO calendar_dates (service_id, date, exc) VALUES (?, ?, ?)');
-  const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape) VALUES (?, ?, ?, ?, ?, ?)');
+  const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape, wheelchair_accessible) VALUES (?, ?, ?, ?, ?, ?, ?)');
   db.exec('BEGIN');
   for (const [key, k] of kept) {
     const sorted = [...k.dates].sort();
@@ -2298,7 +2331,7 @@ function importGdaCompact(db, txtDir, counts, cityStops, cityStopIds) {
       insCal.run(svc, 0, 0, 0, 0, 0, 0, 0, sorted[0] ?? '', sorted[sorted.length - 1] ?? '');
       for (const d of sorted) insCalDate.run(svc, d, 1);
     }
-    insTrip.run(key, k.data.route, svc, k.data.headsign, k.data.direction, k.data.shape);
+    insTrip.run(key, k.data.route, svc, k.data.headsign, k.data.direction, k.data.shape, k.data.wheelchair);
     counts.trips++;
   }
   db.exec('COMMIT');
@@ -2335,7 +2368,8 @@ function importGdyniaGeneric(db, txtDir, counts, cityStops, cityStopIds) {
   const stopsTxt = readTxt('stops.txt');
   if (!stopsTxt) throw new Error('GDY bez stops.txt, przerywam (nie nadpisuję R2 pustką).');
   {
-    const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm) VALUES (?, ?, ?, ?, ?, ?)');
+    const boardingAccess = stopWheelchairAccess(stopsTxt);
+    const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm, wheelchair_boarding) VALUES (?, ?, ?, ?, ?, ?, ?)');
     db.exec('BEGIN');
     let i = 0;
     eachRow(stopsTxt, (c, idx) => {
@@ -2344,7 +2378,7 @@ function importGdyniaGeneric(db, txtDir, counts, cityStops, cityStopIds) {
       if (!id || !name) return;
       const lat = Number(c[idx.stop_lat]) || 0;
       const lon = Number(c[idx.stop_lon]) || 0;
-      ins.run(P(id), (c[idx.stop_code] || '').trim(), name, lat, lon, normalizePolish(name));
+      ins.run(P(id), (c[idx.stop_code] || '').trim(), name, lat, lon, normalizePolish(name), boardingAccess(c, idx));
       if (lat && lon && !cityStopIds.has(P(id))) {
         cityStopIds.add(P(id));
         cityStops.push({ id: P(id), norm: normalizePolish(name), lat, lon });
@@ -2417,7 +2451,7 @@ function importGdyniaGeneric(db, txtDir, counts, cityStops, cityStopIds) {
   const tripsTxt = readTxt('trips.txt');
   if (!tripsTxt) throw new Error('GDY bez trips.txt, przerywam.');
   {
-    const ins = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape) VALUES (?, ?, ?, ?, ?, ?)');
+    const ins = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape, wheelchair_accessible) VALUES (?, ?, ?, ?, ?, ?, ?)');
     db.exec('BEGIN');
     let i = 0;
     eachRow(tripsTxt, (c, idx) => {
@@ -2425,7 +2459,7 @@ function importGdyniaGeneric(db, txtDir, counts, cityStops, cityStopIds) {
       const rid = (c[idx.route_id] || '').trim();
       const sid = (c[idx.service_id] || '').trim();
       if (!tid || !rid || !sid) return;
-      ins.run(P(tid), P(rid), P(sid), (c[idx.trip_headsign] || '').trim(), Number(c[idx.direction_id]) || 0, (c[idx.shape_id] || '').trim());
+      ins.run(P(tid), P(rid), P(sid), (c[idx.trip_headsign] || '').trim(), Number(c[idx.direction_id]) || 0, (c[idx.shape_id] || '').trim(), wheelchairAccess(c[idx.wheelchair_accessible]));
       if (++i % 5000 === 0) { db.exec('COMMIT'); db.exec('BEGIN'); }
       counts.trips++;
     });
@@ -2805,7 +2839,7 @@ async function main() {
   const kaliszVersionReliable = CITY !== 'kalisz' || (gtfsSources.length > 0 && gtfsSources.every((s) => !!s.version));
 
 
-  if (!FORCE && remote?.sources && remote.dbSchema === ADDRESSES_DB_SCHEMA && addressSnapshotIsFresh(remote.addresses)) {
+  if (!FORCE && remote?.sources && remote.dbSchema === DB_SCHEMA && addressSnapshotIsFresh(remote.addresses)) {
     if (CITY === 'krakow' && remote.sources.ztp?.fingerprint === ztpFingerprint && ztpFingerprint) {
       // Ten sam ZTP wystarczy do skipu tylko wtedy, gdy zdalna baza faktycznie
       // ma Koleje Małopolskie. Manifest sprzed ich wdrożenia ma zgodny odcisk
@@ -3185,7 +3219,8 @@ async function main() {
     const stopsTxt = readTxt('stops.txt');
     if (!stopsTxt) throw new Error(`ZIP ${label} bez stops.txt, przerywam (nie nadpisuję R2 pustką).`);
     {
-      const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm) VALUES (?, ?, ?, ?, ?, ?)');
+      const boardingAccess = stopWheelchairAccess(stopsTxt);
+      const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm, wheelchair_boarding) VALUES (?, ?, ?, ?, ?, ?, ?)');
       db.exec('BEGIN');
       let i = 0;
       eachRow(stopsTxt, (c, idx) => {
@@ -3195,7 +3230,7 @@ async function main() {
         const lat = Number(c[idx.stop_lat]) || 0;
         const lon = Number(c[idx.stop_lon]) || 0;
         const norm = normalizePolish(name);
-        ins.run(id, (c[idx.stop_code] || '').trim(), name, lat, lon, norm);
+        ins.run(id, (c[idx.stop_code] || '').trim(), name, lat, lon, norm, boardingAccess(c, idx));
         if (lat && lon && !cityStopIds.has(id)) {
           cityStopIds.add(id);
           cityStops.push({ id, norm, lat, lon });
@@ -3290,7 +3325,7 @@ async function main() {
     const tripsTxt = readTxt('trips.txt');
     if (!tripsTxt) throw new Error(`ZIP ${label} bez trips.txt, przerywam.`);
     {
-      const ins = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape) VALUES (?, ?, ?, ?, ?, ?)');
+      const ins = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape, wheelchair_accessible) VALUES (?, ?, ?, ?, ?, ?, ?)');
       db.exec('BEGIN');
       let i = 0;
       eachRow(tripsTxt, (c, idx) => {
@@ -3298,7 +3333,7 @@ async function main() {
         const rid = (c[idx.route_id] || '').trim();
         const sid = (c[idx.service_id] || '').trim();
         if (!tid || !rid || !sid) return;
-        ins.run(P(tid), P(rid), P(sid), (c[idx.trip_headsign] || '').trim(), Number(c[idx.direction_id]) || 0, (c[idx.shape_id] || '').trim());
+        ins.run(P(tid), P(rid), P(sid), (c[idx.trip_headsign] || '').trim(), Number(c[idx.direction_id]) || 0, (c[idx.shape_id] || '').trim(), wheelchairAccess(c[idx.wheelchair_accessible]));
         if (++i % 5000 === 0) { db.exec('COMMIT'); db.exec('BEGIN'); }
         counts.trips++;
       });
@@ -3531,7 +3566,8 @@ async function main() {
     const stopsTxt = readKml('stops.txt');
     if (!stopsTxt) throw new Error('ZIP KMŁ bez stops.txt, przerywam (nie nadpisuję R2 pustką).');
     {
-      const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm) VALUES (?, ?, ?, ?, ?, ?)');
+      const boardingAccess = stopWheelchairAccess(stopsTxt);
+      const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm, wheelchair_boarding) VALUES (?, ?, ?, ?, ?, ?, ?)');
       db.exec('BEGIN');
       eachRow(stopsTxt, (c, idx) => {
         const id = (c[idx.stop_id] || '').trim();
@@ -3540,7 +3576,7 @@ async function main() {
         const lat = Number(c[idx.stop_lat]) || 0;
         const lon = Number(c[idx.stop_lon]) || 0;
         if (!lat || !lon) { unresolvedCount++; return; }
-        ins.run(PS(id), (c[idx.stop_code] || '').trim(), titleCasePl(name), lat, lon, normalizePolish(name));
+        ins.run(PS(id), (c[idx.stop_code] || '').trim(), titleCasePl(name), lat, lon, normalizePolish(name), boardingAccess(c, idx));
         railGeo.set(id, { name: titleCasePl(name), lat, lon });
         counts.stops++;
         counts.kmlStations++;
@@ -3553,7 +3589,7 @@ async function main() {
     let skippedNoNumber = 0;
     {
       const insRoute = db.prepare('INSERT OR REPLACE INTO routes (route_id, short, long_name, type) VALUES (?, ?, ?, ?)');
-      const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape) VALUES (?, ?, ?, ?, ?, ?)');
+      const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape, wheelchair_accessible) VALUES (?, ?, ?, ?, ?, ?, ?)');
       const insCal = db.prepare('INSERT OR REPLACE INTO calendar (service_id, mon, tue, wed, thu, fri, sat, sun, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
       db.exec('BEGIN');
       eachRow(tripsTxt, (c, idx) => {
@@ -3577,7 +3613,7 @@ async function main() {
           counts.kmlRoutes++;
         }
         insCal.run(PR(sid), 0, 0, 0, 0, 0, 0, 0, '', '');
-        insTrip.run(PR(tid), routeId, PR(sid), headsign, Number(c[idx.direction_id]) || 0, (c[idx.shape_id] || '').trim());
+        insTrip.run(PR(tid), routeId, PR(sid), headsign, Number(c[idx.direction_id]) || 0, (c[idx.shape_id] || '').trim(), wheelchairAccess(c[idx.wheelchair_accessible]));
         counts.trips++;
         counts.kmlTrips++;
       });
@@ -3661,7 +3697,8 @@ async function main() {
     const stopsTxt = readKs('stops.txt');
     if (!stopsTxt) throw new Error('ZIP KŚ bez stops.txt, przerywam (nie nadpisuję R2 pustką).');
     {
-      const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm) VALUES (?, ?, ?, ?, ?, ?)');
+      const boardingAccess = stopWheelchairAccess(stopsTxt);
+      const ins = db.prepare('INSERT OR REPLACE INTO stops (stop_id, code, name, lat, lon, norm, wheelchair_boarding) VALUES (?, ?, ?, ?, ?, ?, ?)');
       db.exec('BEGIN');
       eachRow(stopsTxt, (c, idx) => {
         const id = (c[idx.stop_id] || '').trim();
@@ -3670,7 +3707,7 @@ async function main() {
         const lat = Number(c[idx.stop_lat]) || 0;
         const lon = Number(c[idx.stop_lon]) || 0;
         if (!lat || !lon) { unresolvedCount++; return; }
-        ins.run(PS(id), (c[idx.stop_code] || '').trim(), titleCasePl(name), lat, lon, normalizePolish(name));
+        ins.run(PS(id), (c[idx.stop_code] || '').trim(), titleCasePl(name), lat, lon, normalizePolish(name), boardingAccess(c, idx));
         railGeo.set(id, { name: titleCasePl(name), lat, lon });
         counts.stops++;
         counts.ksStations++;
@@ -3707,7 +3744,7 @@ async function main() {
     let skippedNoNumber = 0;
     {
       const insRoute = db.prepare('INSERT OR REPLACE INTO routes (route_id, short, long_name, type) VALUES (?, ?, ?, ?)');
-      const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape) VALUES (?, ?, ?, ?, ?, ?)');
+      const insTrip = db.prepare('INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction, shape, wheelchair_accessible) VALUES (?, ?, ?, ?, ?, ?, ?)');
       db.exec('BEGIN');
       eachRow(tripsTxt, (c, idx) => {
         const tid = (c[idx.trip_id] || '').trim();
@@ -3728,7 +3765,7 @@ async function main() {
             counts.routes++;
             counts.ksRoutes++;
           }
-          insTrip.run(PR(tripId), routeId, PR(sid), headsign, direction, shape);
+          insTrip.run(PR(tripId), routeId, PR(sid), headsign, direction, shape, wheelchairAccess(c[idx.wheelchair_accessible]));
           counts.trips++;
           counts.ksTrips++;
         };
@@ -4465,6 +4502,7 @@ async function main() {
   db.exec('ANALYZE');
   const addressMetadata = importAddresses(db, addressSnapshot);
   const poiMetadata = importPois(db, poiSnapshot);
+  const crossingVersion = importCrossings(db, await loadCrossings(CITY, join(ROOT, 'dist', 'crossing-cache')));
   const transitVersion = CITY === 'krakow'
     ? `${todayCompact()}-krk${createHash('sha256').update(`${ztpFingerprint}|${kmlVersion}`).digest('hex').slice(0, 8)}`
     : CITY === 'gzm'
@@ -4500,7 +4538,7 @@ async function main() {
             : KP_CITY_FEEDS[CITY]
               ? `${todayCompact()}-${CITY}${createHash('sha256').update(`${kpFingerprint}`).digest('hex').slice(0, 8)}`
               : `${todayCompact()}-mpk${(mpk.effectiveDate || 'unknown').replace(/-/g, '')}${(mpk.upcoming || []).length ? `-next${mpk.upcoming.map((u) => u.effectiveDate.replace(/-/g, '')).join('_')}` : ''}-kd${String(kdVersion).slice(0, 8)}`;
-  const version = `${transitVersion}-addr${addressMetadata?.fingerprint.slice(0, 8) ?? 'none'}-poi${poiMetadata?.fingerprint.slice(0, 8) ?? 'none'}`;
+  const version = `${transitVersion}-addr${addressMetadata?.fingerprint.slice(0, 8) ?? 'none'}-poi${poiMetadata?.fingerprint.slice(0, 8) ?? 'none'}-cross${crossingVersion}`;
   const meta = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
   meta.run('timetable_version', version);
   meta.run('gtfs_imported_at', new Date().toISOString());
@@ -4546,7 +4584,7 @@ async function main() {
 
   const manifest = {
     version,
-    dbSchema: ADDRESSES_DB_SCHEMA,
+    dbSchema: DB_SCHEMA,
     addresses: addressMetadata,
     pois: poiMetadata,
     builtAt: new Date().toISOString(),

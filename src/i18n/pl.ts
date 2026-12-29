@@ -1550,6 +1550,8 @@ export const pl = {
     openErrorBody: 'Sprawdź połączenie i spróbuj ponownie.',
   },
   settings: {
+    wheelchairTitle: 'Trasy dla osób na wózkach',
+    wheelchairHint: 'Preferuje dostępne przystanki, dostępne pojazdy i mniej przesiadek.',
     offlineTimetableShort: 'Rozkład',
     offlineMapShort: 'Mapa',
     offlineRailShort: 'Kolej',
@@ -2427,6 +2429,10 @@ export const pl = {
     switchTomorrow: 'Przełącz na jutro',
   },
   routesBar: {
+    lowFloor: 'Niska podłoga',
+    lowFloorA11y: 'Tylko pojazdy niskopodłogowe',
+    lowFloorEmpty: 'Brak połączeń z potwierdzoną niską podłogą na każdym odcinku.',
+    wheelchairCoverage: 'Dane o krawężnikach i dostępie do przystanków mogą być niepełne.',
     modeTram: 'Tram',
     modeBus: 'Bus',
     reverse: 'Odwróć',

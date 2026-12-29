@@ -22,6 +22,7 @@ export function profileWalkSpeedMps(pace: WalkPaceProfile): number {
 }
 
 export interface RoutingSettings {
+  wheelchairMode?: boolean;
   /** 0–3, default 2 */
   maxTransfers: number;
   /** sekundy, default 120 */
@@ -67,6 +68,7 @@ const DEFAULT_ALLOWED_MODES: AllowedTransferModes = {
 };
 
 const DEFAULT_SETTINGS: RoutingSettings = {
+  wheelchairMode: false,
   maxTransfers: 2,
   minTransferSec: 120,
   maxWalkM: 800,
@@ -147,6 +149,7 @@ function clampSettings(s: StoredSettings): RoutingSettings {
     typeof s.cableEnabled === 'boolean' ? s.cableEnabled : DEFAULT_SETTINGS.cableEnabled;
   const allowedModes = clampAllowedModes(s.allowedModes, trainsEnabled, cableEnabled);
   return {
+    wheelchairMode: s.wheelchairMode === true,
     maxTransfers: clampInt(s.maxTransfers, DEFAULT_SETTINGS.maxTransfers, SETTINGS_LIMITS.maxTransfers.min, SETTINGS_LIMITS.maxTransfers.max),
     minTransferSec: clampInt(s.minTransferSec, DEFAULT_SETTINGS.minTransferSec, SETTINGS_LIMITS.minTransferSec.min, SETTINGS_LIMITS.minTransferSec.max),
     maxWalkM: clampInt(s.maxWalkM, DEFAULT_SETTINGS.maxWalkM, SETTINGS_LIMITS.maxWalkM.min, SETTINGS_LIMITS.maxWalkM.max),
