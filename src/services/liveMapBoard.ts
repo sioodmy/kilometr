@@ -6,6 +6,7 @@
 import { bearingDegrees, distanceMeters, shiftWarsawDate, warsawNow } from '../gtfs/geo';
 import { isFareBoundary } from '../gtfs/fareBoundary';
 import { inferTransitMode, mapLineColor, resolveLineBadgeIdentity } from './lineIdentity';
+import { getCachedBackendDelayIntel } from './kilometrApi';
 import type { TrackedVehicle } from './liveTracker';
 import { projectRoutePoint } from './routeGeometry';
 import { classifyTransitMode, mergeDayIndexes } from './routing/raptor';
@@ -24,6 +25,8 @@ export interface StopDepartureItem {
   scheduledSec: number;
   expectedSec: number;
   delayMin: number | null;
+  /** Historyczne typowe opóźnienie (min) dla kursów bez GPS, bez zmiany rozkładowego odjazdu. */
+  typicalDelayMin?: number;
   live: boolean;
   vehicleId?: string;
 }
@@ -259,6 +262,7 @@ export function getStopDepartureBoard(
   const items: StopDepartureItem[] = [];
   const minSec = nowSec - 60;
   const maxSec = nowSec + 3 * 3600;
+  const delayIntel = getCachedBackendDelayIntel(cityId);
 
   for (const patternId of patternIds) {
     const pattern = dayIndex.patterns.get(patternId);
@@ -272,6 +276,13 @@ export function getStopDepartureBoard(
     const inferred = inferTransitMode(rawMode, line, cityId);
     const mode: Exclude<LegMode, 'walk'> = inferred === 'walk' ? 'bus' : inferred;
     const { bg, fg } = getLiveMapModeColors(mode, line, cityId);
+    const lineIntel = delayIntel?.byLine.get(line.toUpperCase());
+    const typicalSec =
+      lineIntel?.source === 'r2_live' && lineIntel.estimatedUntrackedDelaySec >= 180
+        ? lineIntel.estimatedUntrackedDelaySec
+        : typeof lineIntel?.typicalDelaySec === 'number' && lineIntel.typicalDelaySec >= 180
+          ? lineIntel.typicalDelaySec
+          : undefined;
 
     for (let sIdx = 0; sIdx < pattern.stopSequence.length - 1; sIdx++) {
       if (pattern.stopSequence[sIdx] !== stopId) continue;
@@ -308,6 +319,7 @@ export function getStopDepartureBoard(
           trip.trip_headsign?.trim() ||
           store.stops.get(lastStopId)?.stop_name?.trim() ||
           line;
+        const isLive = Boolean(veh || (tripDelays && tripDelays.has(trip.trip_id)));
 
         items.push({
           tripId: trip.trip_id,
@@ -320,7 +332,10 @@ export function getStopDepartureBoard(
           scheduledSec,
           expectedSec,
           delayMin: delaySec != null ? Math.round(delaySec / 60) : null,
-          live: Boolean(veh || (tripDelays && tripDelays.has(trip.trip_id))),
+          ...(!isLive && typicalSec !== undefined
+            ? { typicalDelayMin: Math.round(typicalSec / 60) }
+            : {}),
+          live: isLive,
           vehicleId: veh?.vehicleId,
         });
       }
