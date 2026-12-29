@@ -1,7 +1,8 @@
-use rusqlite::{params, Connection};
+use rusqlite::{backup::Backup, params, Connection};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use tokio::sync::mpsc;
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
 use tracing::{error, info, warn};
 
 /// Profil historyczny (per linia lub wezel dla danego day_type i godziny).
@@ -15,7 +16,27 @@ pub struct HistoricalProfile {
 }
 
 impl HistoricalProfile {
-    /// Bayesowskie wygładzenie (shrinkage) w strone 0 dla małych probek.
+    /// Bayesowskie wygladzenie (shrinkage) w strone 0 dla malych probek.
+    pub fn shrunk_delay_sec(&self) -> f64 {
+        let weight = (self.sample_count as f64) / ((self.sample_count as f64) + 20.0);
+        let blended = 0.65 * self.ema_delay_sec + 0.35 * self.mean_delay_sec;
+        blended * weight
+    }
+}
+
+/// Profil historyczny dla pociagu lub zbiorczego przewoznika kolejowego.
+#[derive(Debug, Clone)]
+pub struct RailHistoricalProfile {
+    pub sample_count: u64,
+    pub mean_delay_sec: f64,
+    pub p90_delay_sec: f64,
+    pub late_rate: f64,
+    pub cancel_rate: f64,
+    pub ema_delay_sec: f64,
+}
+
+impl RailHistoricalProfile {
+    /// Bayesowskie wygladzenie (shrinkage) w strone 0 dla malych probek.
     pub fn shrunk_delay_sec(&self) -> f64 {
         let weight = (self.sample_count as f64) / ((self.sample_count as f64) + 20.0);
         let blended = 0.65 * self.ema_delay_sec + 0.35 * self.mean_delay_sec;
@@ -101,12 +122,16 @@ impl PersistenceBatch {
 pub type LineProfileKey = (String, String, String, u8);
 pub type HubProfileKey = (String, String, String, u8);
 pub type CellProfileKey = (String, i32, i32, String, u8);
+pub type RailProfileKey = (String, String, String, u8);
+pub type HubMetaKey = (String, String);
 
 #[derive(Debug, Default)]
 pub struct LoadedProfiles {
     pub lines: HashMap<LineProfileKey, HistoricalProfile>,
     pub hubs: HashMap<HubProfileKey, HistoricalProfile>,
     pub cells: HashMap<CellProfileKey, HistoricalProfile>,
+    pub rails: HashMap<RailProfileKey, RailHistoricalProfile>,
+    pub hub_meta: HashMap<HubMetaKey, (String, f64, f64)>,
 }
 
 pub enum StorageCommand {
@@ -114,6 +139,10 @@ pub enum StorageCommand {
     Maintenance {
         raw_retention_hours: i64,
         max_db_size_mb: u64,
+    },
+    Backup {
+        dest_path: PathBuf,
+        reply: oneshot::Sender<Result<u64, String>>,
     },
     Shutdown,
 }
@@ -124,7 +153,7 @@ pub struct StorageHandle {
 }
 
 impl StorageHandle {
-    pub fn open(db_path: &Path) -> Result<(Self, LoadedProfiles), String> {
+    pub fn open(db_path: &Path, store_raw_observations: bool) -> Result<(Self, LoadedProfiles), String> {
         if let Some(parent) = db_path.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)
@@ -150,7 +179,7 @@ impl StorageHandle {
                 while let Some(cmd) = rx.blocking_recv() {
                     match cmd {
                         StorageCommand::WriteBatch(batch) => {
-                            if let Err(e) = apply_batch(&mut conn, &batch) {
+                            if let Err(e) = apply_batch(&mut conn, &batch, store_raw_observations) {
                                 warn!("Blad zapisu batcha SQLite: {e}");
                             }
                         }
@@ -166,6 +195,10 @@ impl StorageHandle {
                             ) {
                                 warn!("Blad konserwacji SQLite: {e}");
                             }
+                        }
+                        StorageCommand::Backup { dest_path, reply } => {
+                            let res = run_online_backup(&conn, &dest_path);
+                            let _ = reply.send(res);
                         }
                         StorageCommand::Shutdown => {
                             let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
@@ -204,6 +237,21 @@ impl StorageHandle {
             .await;
     }
 
+    /// Wykonuje bezpieczny online backup SQLite bez blokowania WAL, z atomowym rename z pliku .tmp.
+    pub async fn backup_to_path(&self, dest: PathBuf) -> Result<u64, String> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.tx
+            .send(StorageCommand::Backup {
+                dest_path: dest,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| "Kanal SQLite zostal zamkniety przed wykonaniem backupu".to_string())?;
+        reply_rx
+            .await
+            .map_err(|_| "Watek SQLite przerwal wykonywanie backupu".to_string())?
+    }
+
     pub async fn shutdown(&self) {
         let _ = self.tx.send(StorageCommand::Shutdown).await;
     }
@@ -211,6 +259,42 @@ impl StorageHandle {
     pub fn db_size_bytes(&self) -> u64 {
         sqlite_db_size_bytes(&self.db_path)
     }
+}
+
+fn run_online_backup(src: &Connection, dest_path: &Path) -> Result<u64, String> {
+    if let Some(parent) = dest_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Nie mozna utworzyc katalogu backupu: {e}"))?;
+        }
+    }
+    let tmp_path = PathBuf::from(format!("{}.tmp", dest_path.display()));
+    let _ = std::fs::remove_file(&tmp_path);
+
+    let copy_result = (|| -> Result<(), String> {
+        let mut dst = Connection::open(&tmp_path)
+            .map_err(|e| format!("Nie mozna otworzyc pliku tymczasowego backupu: {e}"))?;
+        let backup = Backup::new(src, &mut dst)
+            .map_err(|e| format!("Blad inicjalizacji SQLite Backup: {e}"))?;
+        backup
+            .run_to_completion(200, Duration::from_millis(20), None)
+            .map_err(|e| format!("Blad kopiowania stron SQLite: {e}"))?;
+        Ok(())
+    })();
+
+    if let Err(err) = copy_result {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    std::fs::rename(&tmp_path, dest_path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        format!("Blad atomowej podmiany backupu: {e}")
+    })?;
+
+    std::fs::metadata(dest_path)
+        .map(|m| m.len())
+        .map_err(|e| format!("Nie mozna odczytac rozmiaru backupu: {e}"))
 }
 
 fn sqlite_db_size_bytes(db_path: &Path) -> u64 {
@@ -222,7 +306,7 @@ fn sqlite_db_size_bytes(db_path: &Path) -> u64 {
 
 fn open_sqlite(path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|e| format!("Blad otwarcia SQLite: {e}"))?;
-    // Konfiguracja pod VPS 4GB RAM / 40GB SSD: WAL, maly cache 32MB, auto_vacuum incremental.
+    // Konfiguracja pod VPS 4GB RAM / Raspberry Pi: WAL, maly cache 32MB, auto_vacuum incremental.
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          PRAGMA synchronous = NORMAL;
@@ -347,33 +431,41 @@ fn load_all_profiles(conn: &Connection) -> Result<LoadedProfiles, String> {
     }
 
     {
+        // Sortowanie po updated_at gwarantuje, ze hub_meta zachowa najaktualniejsza nazwe i wspolrzedne.
         let mut stmt = conn
             .prepare(
-                "SELECT city, hub_key, day_type, hour_bucket, sample_count, mean_delay_sec, p90_delay_sec, late_rate, ema_delay_sec
-                 FROM hub_delay_profiles",
+                "SELECT city, hub_key, hub_name, lat, lon, day_type, hour_bucket, sample_count, mean_delay_sec, p90_delay_sec, late_rate, ema_delay_sec
+                 FROM hub_delay_profiles
+                 ORDER BY updated_at ASC",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |row| {
-                Ok((
-                    (
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, u8>(3)?,
-                    ),
-                    HistoricalProfile {
-                        sample_count: row.get::<_, i64>(4)?.max(0) as u64,
-                        mean_delay_sec: row.get(5)?,
-                        p90_delay_sec: row.get(6)?,
-                        late_rate: row.get(7)?,
-                        ema_delay_sec: row.get(8)?,
-                    },
-                ))
+                let city: String = row.get(0)?;
+                let hub_key: String = row.get(1)?;
+                let hub_name: String = row.get(2)?;
+                let lat: f64 = row.get(3)?;
+                let lon: f64 = row.get(4)?;
+                let day_type: String = row.get(5)?;
+                let hour_bucket: u8 = row.get(6)?;
+                let profile = HistoricalProfile {
+                    sample_count: row.get::<_, i64>(7)?.max(0) as u64,
+                    mean_delay_sec: row.get(8)?,
+                    p90_delay_sec: row.get(9)?,
+                    late_rate: row.get(10)?,
+                    ema_delay_sec: row.get(11)?,
+                };
+                Ok((city, hub_key, hub_name, lat, lon, day_type, hour_bucket, profile))
             })
             .map_err(|e| e.to_string())?;
         for r in rows.flatten() {
-            loaded.hubs.insert(r.0, r.1);
+            let (city, hub_key, hub_name, lat, lon, day_type, hour_bucket, profile) = r;
+            loaded
+                .hub_meta
+                .insert((city.clone(), hub_key.clone()), (hub_name, lat, lon));
+            loaded
+                .hubs
+                .insert((city, hub_key, day_type, hour_bucket), profile);
         }
     }
 
@@ -409,10 +501,46 @@ fn load_all_profiles(conn: &Connection) -> Result<LoadedProfiles, String> {
         }
     }
 
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT agency, train_key, day_type, hour_bucket, sample_count, mean_delay_sec, p90_delay_sec, late_rate, cancel_rate, ema_delay_sec
+                 FROM rail_delay_profiles",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    (
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, u8>(3)?,
+                    ),
+                    RailHistoricalProfile {
+                        sample_count: row.get::<_, i64>(4)?.max(0) as u64,
+                        mean_delay_sec: row.get(5)?,
+                        p90_delay_sec: row.get(6)?,
+                        late_rate: row.get(7)?,
+                        cancel_rate: row.get(8)?,
+                        ema_delay_sec: row.get(9)?,
+                    },
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for r in rows.flatten() {
+            loaded.rails.insert(r.0, r.1);
+        }
+    }
+
     Ok(loaded)
 }
 
-fn apply_batch(conn: &mut Connection, batch: &PersistenceBatch) -> Result<(), String> {
+fn apply_batch(
+    conn: &mut Connection,
+    batch: &PersistenceBatch,
+    store_raw_observations: bool,
+) -> Result<(), String> {
     let now = jiff::Timestamp::now().as_second();
     let tx = conn.transaction().map_err(|e| e.to_string())?;
 
@@ -555,7 +683,7 @@ fn apply_batch(conn: &mut Connection, batch: &PersistenceBatch) -> Result<(), St
         }
     }
 
-    if !batch.observations.is_empty() {
+    if store_raw_observations && !batch.observations.is_empty() {
         let mut stmt = tx
             .prepare_cached(
                 "INSERT INTO delay_observations (ts_sec, city, line, hub_key, cell_lat, cell_lon, delay_sec)
@@ -588,10 +716,13 @@ fn run_maintenance(
 ) -> Result<(), String> {
     let cutoff = jiff::Timestamp::now().as_second() - raw_retention_hours.max(1) * 3600;
     let deleted = conn
-        .execute("DELETE FROM delay_observations WHERE ts_sec < ?1", params![cutoff])
+        .execute(
+            "DELETE FROM delay_observations WHERE ts_sec < ?1",
+            params![cutoff],
+        )
         .map_err(|e| e.to_string())?;
 
-    // Twarde zabezpieczenie dysku VPS 40GB: jesli baza przekroczy prog, skracamy surowe obserwacje.
+    // Twarde zabezpieczenie dysku: jesli baza przekroczy prog, skracamy surowe obserwacje.
     let size_mb = sqlite_db_size_bytes(db_path) / (1024 * 1024);
     if size_mb > max_db_size_mb {
         let aggressive_cutoff = jiff::Timestamp::now().as_second() - 6 * 3600;
@@ -609,4 +740,106 @@ fn run_maintenance(
         info!("Konserwacja SQLite: usunieto {deleted} starych obserwacji, rozmiar DB={size_mb} MB");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn storage_loads_rails_and_hub_meta_skips_raw_when_disabled_and_runs_online_backup() {
+        let base = std::env::temp_dir().join(format!(
+            "kilometr-storage-test-{}",
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        let db_path = base.join("delays.db");
+        let backup_path = base.join("backup.db");
+
+        let (handle, initial) = StorageHandle::open(&db_path, false).expect("open db");
+        assert!(initial.rails.is_empty());
+        assert!(initial.hub_meta.is_empty());
+
+        let batch = PersistenceBatch {
+            lines: vec![LineProfileDelta {
+                city: "wroclaw".to_string(),
+                line: "D".to_string(),
+                day_type: "weekday".to_string(),
+                hour_bucket: 8,
+                delay_sec: 240.0,
+                is_late: true,
+            }],
+            hubs: vec![HubProfileDelta {
+                city: "wroclaw".to_string(),
+                hub_key: "pl grunwaldzki".to_string(),
+                hub_name: "pl. Grunwaldzki".to_string(),
+                lat: 51.1112,
+                lon: 17.0604,
+                day_type: "weekday".to_string(),
+                hour_bucket: 8,
+                delay_sec: 210.0,
+                is_late: true,
+            }],
+            cells: Vec::new(),
+            rails: vec![RailProfileDelta {
+                agency: "KD".to_string(),
+                train_key: "69102".to_string(),
+                day_type: "weekday".to_string(),
+                hour_bucket: 8,
+                delay_sec: 300.0,
+                is_late: true,
+                cancelled: false,
+            }],
+            observations: vec![ObservationRecord {
+                ts_sec: 1_798_560_000,
+                city: "wroclaw".to_string(),
+                line: "D".to_string(),
+                hub_key: Some("pl grunwaldzki".to_string()),
+                cell_lat: 16225,
+                cell_lon: 3412,
+                delay_sec: 240,
+            }],
+        };
+
+        handle.send_batch(batch).await;
+        // Online backup wykonuje sie w kolejce za WriteBatch, wiec gwarantuje zapisanie batcha.
+        let backup_len = handle
+            .backup_to_path(backup_path.clone())
+            .await
+            .expect("online backup");
+        assert!(backup_len > 0);
+        assert!(backup_path.exists());
+        assert!(!PathBuf::from(format!("{}.tmp", backup_path.display())).exists());
+
+        handle.shutdown().await;
+
+        // Otwieramy plik backupu i weryfikujemy wczytanie rails, hub_meta oraz brak surowych obserwacji.
+        let conn = open_sqlite(&backup_path).expect("open backup");
+        let obs_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM delay_observations", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(obs_count, 0);
+
+        let loaded = load_all_profiles(&conn).expect("load backup profiles");
+        assert_eq!(loaded.lines.len(), 1);
+        assert_eq!(loaded.hubs.len(), 1);
+        assert_eq!(loaded.rails.len(), 1);
+        let meta = loaded
+            .hub_meta
+            .get(&("wroclaw".to_string(), "pl grunwaldzki".to_string()))
+            .expect("hub_meta");
+        assert_eq!(meta.0, "pl. Grunwaldzki");
+        let rail = loaded
+            .rails
+            .get(&(
+                "KD".to_string(),
+                "69102".to_string(),
+                "weekday".to_string(),
+                8,
+            ))
+            .expect("rail profile");
+        assert_eq!(rail.sample_count, 1);
+        assert!(rail.shrunk_delay_sec() > 0.0);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

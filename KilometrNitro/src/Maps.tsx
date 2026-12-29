@@ -1190,27 +1190,48 @@ export function LiveMap() {
             <IconButton grouped icon="close" label={s.liveMap.closeSheetA11y} onPress={() => setDisruptionId(null)} />
           </View>
         )}
-        {delay && (
-          <View style={{
-            background: scheme.surfaceContainerLow,
-            cornerRadius: 24,
-            cornerCurve: 'continuous',
-            boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 22, color: '#00000066' }],
-          }}>
-            <Pressable label={delay.title} onPress={() => setDelayId(null)}
-              layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
-              <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-                style={{ background: scheme.surfaceContainerHigh, cornerRadius: 13 }}>
-                <Icon name="traffic" size={19} color={scheme.warning} />
-              </View>
-              <View layout={{ flex: 1, gap: 2 }}>
-                <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>{formatStopTitle(delay.title)}</Text>
-                <Text fontSize={type.bodySmall.fontSize} color={scheme.warning}>{s.liveMap.delayAvgNow(Math.round(delay.avgDelaySec / 60))}</Text>
-              </View>
-              <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
-            </Pressable>
-          </View>
-        )}
+        {delay && (() => {
+          const avgMin = Math.round(delay.avgDelaySec / 60);
+          const typicalMin =
+            delay.typicalDelaySec != null && delay.typicalDelaySec >= 60
+              ? Math.round(delay.typicalDelaySec / 60)
+              : null;
+          const deltaSec =
+            delay.deltaVsTypicalSec ??
+            (delay.typicalDelaySec != null ? delay.avgDelaySec - delay.typicalDelaySec : null);
+          const comparison =
+            typicalMin != null
+              ? deltaSec != null && deltaSec >= 120
+                ? s.liveMap.delayVsTypicalHigher(Math.round(deltaSec / 60))
+                : deltaSec != null && deltaSec <= -120
+                  ? s.liveMap.delayVsTypicalLower(Math.round(-deltaSec / 60))
+                  : s.liveMap.delayTypicalInline(typicalMin)
+              : null;
+          const summary = comparison
+            ? `${s.liveMap.delayAvgNow(avgMin)} · ${comparison}`
+            : s.liveMap.delayAvgNow(avgMin);
+          return (
+            <View style={{
+              background: scheme.surfaceContainerLow,
+              cornerRadius: 24,
+              cornerCurve: 'continuous',
+              boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 22, color: '#00000066' }],
+            }}>
+              <Pressable label={`${formatStopTitle(delay.title)}. ${summary}`} onPress={() => setDelayId(null)}
+                layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
+                <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                  style={{ background: scheme.surfaceContainerHigh, cornerRadius: 13 }}>
+                  <Icon name="traffic" size={19} color={scheme.warning} />
+                </View>
+                <View layout={{ flex: 1, gap: 2 }}>
+                  <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>{formatStopTitle(delay.title)}</Text>
+                  <Text fontSize={type.bodySmall.fontSize} color={scheme.warning}>{summary}</Text>
+                </View>
+                <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
+              </Pressable>
+            </View>
+          );
+        })()}
         {poi && (
           <View style={{
             background: scheme.surfaceContainerLow,

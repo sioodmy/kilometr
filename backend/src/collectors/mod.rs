@@ -1,5 +1,6 @@
 pub mod kiedyprzyjedzie;
 pub mod mpk_wroclaw;
+pub mod pdp_plk;
 pub mod rail_plk;
 pub mod zbiorkom;
 
@@ -18,6 +19,7 @@ use crate::storage::StorageHandle;
 
 use self::kiedyprzyjedzie::KpCollectorCache;
 use self::mpk_wroclaw::fetch_mpk_wroclaw_fallback;
+use self::pdp_plk::{fetch_pdp_disruptions, fetch_pdp_operations, PdpOperationsOutcome};
 use self::rail_plk::{fetch_plk_updates, RailFetchOutcome};
 use self::zbiorkom::{fetch_city_positions, fetch_city_rail_positions};
 
@@ -254,15 +256,114 @@ pub fn spawn_background_tasks(
         });
     }
 
-    // Kolektor ogolnopolski kolei PKP PLK (updates.json z ETag).
+    // Kolektor oficjalnego API PKP PLK (PDP): zrodlo glowne gdy ustawiono KILOMETR_PDP_API_KEY.
     if config.enable_rail_collector {
+        if let Some(pdp_key) = config.pdp_api_key.clone() {
+            let cfg = config.clone();
+            let eng = engine.clone();
+            let hlt = health.clone();
+            let http = client.clone();
+            let mut rx = shutdown_rx.clone();
+
+            tokio::spawn(async move {
+                let poll_secs = cfg.pdp_poll_secs.max(30);
+                let mut ops_ticker = tokio::time::interval(Duration::from_secs(poll_secs));
+                let mut disr_ticker = tokio::time::interval(Duration::from_secs(300));
+                ops_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                disr_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                let mut last_dv: Option<String> = None;
+                let mut last_full_ms: i64 = 0;
+
+                info!(
+                    base_url = %cfg.pdp_base_url,
+                    poll_secs,
+                    "Uruchomiono kolektor kolejowy PDP PKP PLK"
+                );
+
+                loop {
+                    tokio::select! {
+                        _ = rx.changed() => break,
+                        _ = ops_ticker.tick() => {
+                            let now_ms = jiff::Timestamp::now().as_millisecond();
+                            if hlt.should_skip("pdp_plk", now_ms) {
+                                continue;
+                            }
+                            // Co 15 min wymuszamy pelny zrzut, zeby wyczyscic zakonczone kursy.
+                            let since = if now_ms - last_full_ms >= 900_000 {
+                                None
+                            } else {
+                                last_dv.as_deref()
+                            };
+                            match fetch_pdp_operations(&http, &cfg.pdp_base_url, &pdp_key, since).await {
+                                Ok(PdpOperationsOutcome::NotModified) => {
+                                    hlt.record_ok("pdp_plk", now_ms);
+                                    debug!("PDP operations bez zmian");
+                                }
+                                Ok(PdpOperationsOutcome::Updated {
+                                    by_trip_id,
+                                    by_number,
+                                    data_version,
+                                    is_incremental,
+                                    timestamp_iso,
+                                }) => {
+                                    let count = by_trip_id.len();
+                                    if !is_incremental {
+                                        last_full_ms = now_ms;
+                                    }
+                                    if let Some(dv) = data_version.clone() {
+                                        last_dv = Some(dv);
+                                    }
+                                    eng.ingest_rail_updates(
+                                        by_trip_id,
+                                        by_number,
+                                        timestamp_iso,
+                                        data_version.unwrap_or_default(),
+                                        "pdp_plk",
+                                        is_incremental,
+                                        now_ms,
+                                    );
+                                    hlt.record_ok("pdp_plk", now_ms);
+                                    debug!("PDP operations zaktualizowane: {count} indeksow (delta={is_incremental})");
+                                }
+                                Err(err) => {
+                                    hlt.record_err("pdp_plk", now_ms, err.clone());
+                                    warn!("Blad pobierania PDP operations: {err}");
+                                }
+                            }
+                        }
+                        _ = disr_ticker.tick() => {
+                            let now_ms = jiff::Timestamp::now().as_millisecond();
+                            if hlt.should_skip("pdp_plk_disruptions", now_ms) {
+                                continue;
+                            }
+                            match fetch_pdp_disruptions(&http, &cfg.pdp_base_url, &pdp_key, now_ms).await {
+                                Ok(list) => {
+                                    let count = list.len();
+                                    eng.ingest_rail_disruptions(list, now_ms);
+                                    hlt.record_ok("pdp_plk_disruptions", now_ms);
+                                    debug!("PDP disruptions zaktualizowane: {count}");
+                                }
+                                Err(err) => {
+                                    hlt.record_err("pdp_plk_disruptions", now_ms, err.clone());
+                                    warn!("Blad pobierania PDP disruptions: {err}");
+                                }
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // Kolektor mkuran.pl: zrodlo glowne bez klucza PDP lub automatyczny zapas przy awarii PDP.
         let cfg = config.clone();
         let eng = engine.clone();
         let hlt = health.clone();
         let http = client.clone();
         let mut rx = shutdown_rx;
+        let pdp_configured = cfg.pdp_api_key.is_some();
 
         tokio::spawn(async move {
+            let started_ms = jiff::Timestamp::now().as_millisecond();
             let mut ticker = tokio::time::interval(Duration::from_secs(cfg.rail_poll_secs.max(15)));
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
@@ -270,6 +371,17 @@ pub fn spawn_background_tasks(
                     _ = rx.changed() => break,
                     _ = ticker.tick() => {
                         let now_ms = jiff::Timestamp::now().as_millisecond();
+                        if pdp_configured {
+                            let pdp_circuit_open = hlt.should_skip("pdp_plk", now_ms);
+                            let pdp_fresh = eng.has_fresh_pdp_rail_data(
+                                now_ms,
+                                (cfg.pdp_poll_secs.max(30) as i64) * 3_000,
+                            );
+                            let warming_up = now_ms - started_ms < 30_000;
+                            if !pdp_circuit_open && (pdp_fresh || warming_up) {
+                                continue;
+                            }
+                        }
                         if hlt.should_skip("plk_updates", now_ms) {
                             continue;
                         }
@@ -281,7 +393,15 @@ pub fn spawn_background_tasks(
                             }
                             Ok(RailFetchOutcome::Updated { by_trip_id, by_number, timestamp_iso, etag }) => {
                                 let count = by_trip_id.len();
-                                eng.ingest_rail_updates(by_trip_id, by_number, timestamp_iso, etag, now_ms);
+                                eng.ingest_rail_updates(
+                                    by_trip_id,
+                                    by_number,
+                                    timestamp_iso,
+                                    etag,
+                                    "mkuran_plk",
+                                    false,
+                                    now_ms,
+                                );
                                 hlt.record_ok("plk_updates", now_ms);
                                 debug!("PLK updates zaktualizowane: {count} indeksow");
                             }

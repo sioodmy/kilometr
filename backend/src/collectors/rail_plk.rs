@@ -177,6 +177,7 @@ fn summarize(trip_id: &str, u: &RawTripUpdate) -> RailTripLive {
             RailStopUpdate {
                 seq: st.stop_sequence,
                 stop_id: st.stop_id.clone(),
+                station_name: None,
                 arr: st.arrival.clone(),
                 dep: st.departure.clone(),
                 platform: st.platform.clone().filter(|p| !p.is_empty()),
@@ -196,6 +197,7 @@ fn summarize(trip_id: &str, u: &RawTripUpdate) -> RailTripLive {
         detour: u.detour,
         delay_sec: 0,
         last_confirmed_seq,
+        last_station: None,
         stops,
     }
 }

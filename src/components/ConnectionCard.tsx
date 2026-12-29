@@ -50,7 +50,7 @@ import {
   boardingDepartureSec,
   scheduledLegTimes,
 } from '../services/routing/connectionTimes';
-import { reliabilityNotice } from './reliabilityNotice';
+import { reliabilityNoticeDetail } from './reliabilityNotice';
 import { transfersLabel } from './connectionLabels';
 import { secondsToTimeString } from '../gtfs/geo';
 
@@ -241,7 +241,7 @@ function useConnectionCardModel(item: Connection, dimmed: boolean, tick: number)
   const departureMs = boardingDepartureMs(item, now);
   const departAt = walkOnly ? item.departAt : secondsToTimeString(boardingDepartureSec(item));
   const firstVehicle = boarding[0];
-  const notice = reliabilityNotice(boarding, s);
+  const notice = reliabilityNoticeDetail(boarding, s);
   const scheduledDeparture =
     !item.boarded &&
     firstVehicle?.live &&
@@ -325,7 +325,7 @@ function useConnectionCardModel(item: Connection, dimmed: boolean, tick: number)
     ),
     riskA11yText,
     longWalkA11yText,
-    notice,
+    notice?.text,
   ]
     .filter(Boolean)
     .join('. ');
@@ -524,7 +524,23 @@ function ConnectionCardBody({
         )
       ) : null}
 
-      {!!notice && <Text style={styles.noticeText}>{notice}</Text>}
+      {notice && (
+        <Text
+          style={[
+            styles.noticeText,
+            {
+              color:
+                notice.tone === 'error'
+                  ? scheme.error
+                  : notice.tone === 'warning'
+                    ? scheme.warning
+                    : scheme.onSurfaceVariant,
+            },
+          ]}
+        >
+          {notice.text}
+        </Text>
+      )}
     </>
   );
 }

@@ -1,0 +1,114 @@
+name: Backend Release (Raspberry Pi aarch64)
+
+# Buduje natywnie binarke kilometr-api dla linux/aarch64 (Debian Bookworm glibc 2.36)
+# i publikuje ja wraz z SHA256SUMS.txt jako GitHub Release dla kilometr-updater.sh.
+on:
+  push:
+    tags:
+      - 'backend-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Opcjonalny tag wydania (np. backend-v0.1.0; pusty = tylko artefakt bez publikacji Release)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: "backend-release-${{ github.ref }}"
+  cancel-in-progress: false
+
+jobs:
+  build-aarch64:
+    name: Build kilometr-api (linux/aarch64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Cache Cargo i target Bookworm
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cargo-cache/registry
+            .cargo-cache/git
+            backend/target
+          key: backend-bookworm-arm64-${{ hashFiles('backend/Cargo.lock', 'backend/Cargo.toml') }}
+          restore-keys: |
+            backend-bookworm-arm64-
+
+      - name: Kompilacja release w kontenerze rust:1-bookworm (glibc 2.36)
+        run: |
+          set -euo pipefail
+          mkdir -p .cargo-cache/registry .cargo-cache/git dist
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -e CARGO_HOME=/cargo-cache \
+            -v "${PWD}:/workspace" \
+            -v "${PWD}/.cargo-cache:/cargo-cache" \
+            -w /workspace/backend \
+            rust:1-bookworm \
+            cargo build --release --locked
+
+      - name: Weryfikacja ELF aarch64 oraz wygenerowanie SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cp backend/target/release/kilometr-api dist/kilometr-api-linux-aarch64
+          chmod 0755 dist/kilometr-api-linux-aarch64
+
+          file dist/kilometr-api-linux-aarch64
+          magic="$(od -An -tx1 -N6 dist/kilometr-api-linux-aarch64 | tr -d ' \n')"
+          arch_bytes="$(od -An -tx1 -j18 -N2 dist/kilometr-api-linux-aarch64 | tr -d ' \n')"
+          test "$magic" = "7f454c460201"
+          test "$arch_bytes" = "b700"
+
+          (
+            cd dist
+            sha256sum kilometr-api-linux-aarch64 > SHA256SUMS.txt
+          )
+          cat dist/SHA256SUMS.txt
+
+      - name: Zapis artefaktow workflow
+        uses: actions/upload-artifact@v4
+        with:
+          name: kilometr-api-linux-aarch64
+          path: |
+            dist/kilometr-api-linux-aarch64
+            dist/SHA256SUMS.txt
+          retention-days: 30
+
+      - name: Publikacja GitHub Release (tag backend-v*)
+        if: startsWith(github.ref, 'refs/tags/backend-v') || startsWith(inputs.tag, 'backend-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/backend-v* ]]; then
+            RELEASE_TAG="${GITHUB_REF#refs/tags/}"
+          else
+            RELEASE_TAG="${INPUT_TAG}"
+          fi
+
+          if [[ ! "$RELEASE_TAG" =~ ^backend-v[0-9A-Za-z._-]+$ ]]; then
+            echo "Nieprawidlowy tag wydania: ${RELEASE_TAG}" >&2
+            exit 1
+          fi
+
+          NOTES="Automatyczna paczka binarna kilometr-api dla Raspberry Pi 4B (linux/aarch64, Debian Bookworm)."
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" \
+              dist/kilometr-api-linux-aarch64 \
+              dist/SHA256SUMS.txt \
+              --clobber
+          else
+            gh release create "$RELEASE_TAG" \
+              dist/kilometr-api-linux-aarch64 \
+              dist/SHA256SUMS.txt \
+              --title "Kilometr Backend ${RELEASE_TAG}" \
+              --notes "$NOTES"
+          fi

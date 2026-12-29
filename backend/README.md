@@ -94,4 +94,21 @@ nix develop .#ci -c npx tsx scripts/sync-backend-cities.ts
 
 - **RAM**: ok. 50 do 120 MB podczas normalnej pracy (limit kontenera 1.5 GB).
 - **Dysk**: ok. 150 MB obraz Docker + 50 do 500 MB baza SQLite (twardy limit 4 GB + rotacja logow 3 x 10 MB).
-- **Backup**: dodaj do crona `0 4 * * * /opt/kilometr-api/backup.sh`.
+- **Backup**: dodaj do crona `0 4 * * * /opt/kilometr-api/backup.sh` albo wlacz automatyczny backup SQLite do Cloudflare R2 (`KILOMETR_R2_BACKUP_INTERVAL_HOURS=24`).
+
+## Publikacja do Cloudflare R2 i oficjalne API PKP PLK (PDP)
+
+Backend moze pracowac jako bezobslugowy kolektor (np. na Raspberry Pi) publikujacy gotowe pliki telemetrii prosto do bucketu Cloudflare R2 przez podpis AWS SigV4:
+
+- **Warstwa B (live)**: `{miasto}/live-delays.json` oraz `polska/rail-live-delays.json` co 180 s w dzien (05:00..23:00 czasu Europe/Warsaw) i co 600 s w nocy.
+- **Warstwa A (profile historyczne)**: `{miasto}/delay-profiles.json.gz` oraz `polska/rail-delay-profiles.json.gz` co 6 h z pomijaniem identycznych zrzutow (SHA-256) oraz kalendarzem polskich swiat ustawowych.
+- **Zdrowie i backup**: `telemetry/health.json` co 5 min oraz codzienny online backup SQLite do `_private/backups/kilometr-delays-latest.db.gz`.
+- **Ochrona karty SD/pendrive**: ustaw `KILOMETR_STORE_RAW_OBSERVATIONS=false`, zeby nie zapisywac surowych obserwacji do tabeli `delay_observations`.
+- **Oficjalne API PKP PLK (PDP)**: po ustawieniu `KILOMETR_PDP_API_KEY` kolektor PDP pobiera `/api/v1/operations` i `/api/v1/disruptions` jako glowne zrodlo kolejowe, z automatycznym powrotem na `mkuran.pl` przy awarii.
+
+Weryfikacja polaczenia przed uruchomieniem uslugi:
+
+```bash
+kilometr-api --check-r2
+kilometr-api --check-pdp
+```
