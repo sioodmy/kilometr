@@ -227,7 +227,7 @@ export function HomePlanner({ origin, originRequestStop, customOrigin, needsOrig
                 layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                 <View layout={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center' }}
                   style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-                  <Icon name="my-location" size={16} color={scheme.primary} />
+                  <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
                 </View>
               </Pressable>
             )}
