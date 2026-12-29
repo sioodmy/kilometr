@@ -1,0 +1,5 @@
+<resources>
+  <style name="NitroUITheme" parent="BaseNitroUITheme">
+    <item name="android:windowSplashScreenBackground">#111414</item>
+  </style>
+</resources>
