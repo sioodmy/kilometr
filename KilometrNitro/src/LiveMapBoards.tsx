@@ -18,8 +18,16 @@ import { formatStopTitle } from './textFormat';
 
 function useDelayStatus() {
   const { liveMap: s } = useStrings();
-  return (delay: number | null, scheduled = false) => {
-    if (scheduled) return { text: s.scheduledOnly, color: scheme.onSurfaceVariant };
+  return (delay: number | null, scheduled = false, typicalDelayMin?: number) => {
+    if (scheduled) {
+      if (typicalDelayMin != null && typicalDelayMin >= 3) {
+        return {
+          text: s.scheduledTypicalDelay(typicalDelayMin),
+          color: typicalDelayMin >= 5 ? scheme.warning : scheme.onSurfaceVariant,
+        };
+      }
+      return { text: s.scheduledOnly, color: scheme.onSurfaceVariant };
+    }
     if (delay === null) return { text: s.delayUnknown, color: scheme.onSurfaceVariant };
     if (delay > 0) return { text: s.delayLate(delay), color: scheme.warning };
     if (delay < 0) return { text: s.delayEarly(-delay), color: scheme.primary };
@@ -179,9 +187,10 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
     </View>
   ) : undefined;
   const rows = departures.map((item, index) => {
-    const delay = status(item.delayMin ?? 0, !item.live);
+    const delay = status(item.delayMin ?? 0, !item.live, item.typicalDelayMin);
     const time = secondsToTimeString(item.expectedSec);
     const countdown = s.departInMin(Math.round((item.expectedSec - now) / 60));
+    const countdownColor = item.live ? delay.color : scheme.onSurfaceVariant;
     const info = (
       <>
         {index > 0 && <RowDivider />}
@@ -192,7 +201,7 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
           </Text>
           <Text fontSize={type.labelSmall.fontSize} color={delay.color} numberOfLines={1}>{delay.text} · {time}</Text>
         </View>
-        <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={delay.color}>{countdown}</Text>
+        <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={countdownColor}>{countdown}</Text>
       </>
     );
     const key = `${item.tripId}:${index}`;
