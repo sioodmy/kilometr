@@ -44,6 +44,10 @@ Kreator zada kolejno pytania po polsku o:
 
 Gotowy obraz trafia domyślnie do `backend/rpi/out/kilometr-rpi4b-<hostname>-<data>.img`.
 
+### Tryb bez podawania sekretów przy budowie (`--defer-secrets`)
+
+Jeśli nie chcesz podawać kluczy w trakcie budowania obrazu, użyj `--defer-secrets`. Skrypt utworzy gotowy szablon `kilometr-secrets.env` na partycji `bootfs` (FAT32). Po wgraniu obrazu na pendrive otwórz tę partycję, wklej swoje klucze R2 / PKP PLK / Wi-Fi i włóż nośnik do Pi: przy starcie usługa `kilometr-import-secrets.service` przeniesie je do `/etc/kilometr/env` (`chmod 600`) i bezpiecznie usunie plik z partycji FAT32.
+
 ### Tryb bez pytań (`--non-interactive`)
 
 ```bash
@@ -79,9 +83,9 @@ Podłącz Ethernet (albo poczekaj na Wi-Fi) i zasilanie (zasilacz 5V 3A USB-C). 
 1. **Sprawdzenie przez Cloudflare Worker** (po ok. 3 do 5 minutach od startu):
 
 ```bash
-curl -sS https://timetable.kilometr.app/telemetry/health.json | jq .
-curl -sS https://timetable.kilometr.app/wroclaw/live-delays.json | jq '{city, activeVehicles, updatedAtMs}'
-curl -sS https://timetable.kilometr.app/polska/rail-live-delays.json | jq '{source, activeTrains, updatedAtMs}'
+curl -sS https://data.kilometr.app/telemetry/health.json | jq .
+curl -sS https://data.kilometr.app/wroclaw/live-delays.json | jq '{city, activeVehicles, updatedAtMs}'
+curl -sS https://data.kilometr.app/polska/rail-live-delays.json | jq '{source, activeTrains, updatedAtMs}'
 ```
 
 2. **Sprawdzenie przez SSH**:
