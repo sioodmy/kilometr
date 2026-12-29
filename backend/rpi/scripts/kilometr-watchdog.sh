@@ -16,6 +16,12 @@ log() {
 
 mkdir -p "$STATE_DIR"
 
+# Nie restartuj kilometr-api w trakcie jednorazowego firstboot (unikamy deadlocku w systemd).
+if [[ ! -f /var/lib/kilometr/.firstboot-done ]]; then
+  log "Firstboot jeszcze trwa, pomijam sprawdzenie."
+  exit 0
+fi
+
 API_PORT="8080"
 if [[ -r "$ENV_FILE" ]]; then
   parsed_port="$(awk -F= '/^KILOMETR_PORT=/{gsub(/[[:space:]]/, "", $2); print $2; exit}' "$ENV_FILE" || true)"
