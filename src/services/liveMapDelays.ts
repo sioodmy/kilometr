@@ -401,6 +401,33 @@ function mergeAdjacentEdges(edges: ClassifiedEdge[]): LiveMapDelayCorridor[] {
   return corridors;
 }
 
+/** Wykrywa kursy zjazdowe do zajezdni i przejazdy techniczne po normalizacji polskich znakow. */
+function isDepotLabel(raw: string | undefined): boolean {
+  if (!raw) return false;
+  const norm = normalizePolish(raw).trim();
+  if (!norm) return false;
+  if (
+    norm.includes('zajezdni') ||
+    norm.includes('przejazd techniczny') ||
+    norm.includes('kurs techniczny') ||
+    norm.includes('kurs sluzbowy') ||
+    norm.includes('przejazd sluzbowy') ||
+    norm.includes('baza mpk') ||
+    norm.includes('baza ztm') ||
+    norm.includes('baza mzk') ||
+    norm.includes('baza pkm') ||
+    norm.includes('stacja postojowa') ||
+    norm.includes('tor postojowy') ||
+    norm.includes('stacja obslugi') ||
+    norm.includes('wyjazd z ') ||
+    norm.includes('wyjazd do ') ||
+    norm.includes('zjazd do ')
+  ) {
+    return true;
+  }
+  return /\b(zjazd|zjazdowy|zjazdowa|depot|betriebshof)\b/.test(norm);
+}
+
 /**
  * Buduje korytarze opóźnień na podstawie aktywnych pojazdów i lokalnego GTFS.
  * Uwzględnia również punktualne pojazdy na tym samym odcinku, aby pojedynczy
@@ -441,11 +468,17 @@ export function buildLiveMapDelayCorridors(
     if (!Number.isFinite(v.lat) || !Number.isFinite(v.lon)) continue;
     if (v.delaySec == null || !Number.isFinite(v.delaySec)) continue;
     if (v.delaySec > MAX_PLAUSIBLE_DELAY_SEC) continue;
+    if (isDepotLabel(v.nextStopName)) continue;
+    const matchedHeadsign = v.matchedTripId
+      ? store.trips.get(v.matchedTripId)?.trip_headsign
+      : undefined;
+    if (isDepotLabel(matchedHeadsign)) continue;
 
     const resolved = resolveVehicleEdge(v, store, patternsByLine, cityId);
     if (!resolved) continue;
 
     const { from, to, mode } = resolved;
+    if (isDepotLabel(from.name) || isDepotLabel(to.name)) continue;
     const isDir0 = from.normName < to.normName;
     const canonKey = isDir0
       ? `${mode}:${from.normName}|${to.normName}`

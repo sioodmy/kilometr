@@ -45,9 +45,11 @@ const ANOMALY_HOLD_MS: i64 = 180_000;
 const HIST_STATIONARY_RADIUS_M: f64 = 40.0;
 /// Minimalny odstep [ms] miedzy probkami historycznymi stojacego pojazdu (5 min).
 const HIST_STATIONARY_THROTTLE_MS: i64 = 300_000;
-/// Po 10 min postoju z delay <= 30 s pomijamy zapis historyczny (prawdopodobna petla lub zajezdnia).
+/// Po 10 min postoju z delay <= 30 s pomijamy zapis historyczny (prawdopodobna petla).
 const HIST_TERMINUS_MIN_MS: i64 = 600_000;
 const HIST_TERMINUS_MAX_DELAY_SEC: i32 = 30;
+/// Na ostatnim przystanku (upcoming_stops == 1) opoznienie >= 15 min to zwykle niezamknieta sesja po kursie.
+const STALE_FINAL_STOP_DELAY_SEC: i32 = 900;
 /// Progi i limity eksportu Warstwy A do R2.
 const EXPORT_MIN_BUCKET_SAMPLES: u64 = 3;
 const EXPORT_MIN_HUB_TOTAL_SAMPLES: u64 = 10;
@@ -302,6 +304,12 @@ impl AnalyticsEngine {
                         .insert((city.to_string(), line_upper.clone()), v.mode.clone());
                 }
 
+                // Zjazdy do zajezdni i przejazdy techniczne nie sa ruchem pasazerskim:
+                // pomijamy je w oknie live, profilach historycznych, wezlach i anomaliach.
+                if !is_rail && is_depot_or_out_of_service(v) {
+                    continue;
+                }
+
                 let Some(delay_sec) = v.delay_sec else {
                     continue;
                 };
@@ -312,8 +320,15 @@ impl AnalyticsEngine {
                 }
                 bucket.last_recorded_min.insert(dedup_key.clone(), current_min);
 
+                // Na ostatnim przystanku (1 przystanek przed koncem) stale rosnace opoznienie po zakonczeniu kursu
+                // nie moze zatruwac profili historycznych linii ani wezlow.
+                let final_stop_only = !is_rail && is_final_stop_only(v);
+                if final_stop_only && delay_sec >= STALE_FINAL_STOP_DELAY_SEC {
+                    continue;
+                }
+
                 // Anti-bias: stojacy pojazd (< 40 m) trafia do historii max co 5 min,
-                // a po > 10 min postoju z delay <= 30 s (petla/zajezdnia) jest pomijany.
+                // a po > 10 min postoju z delay <= 30 s lub postoju na koncowce jest pomijany.
                 let record_history = match bucket.hist_state.get_mut(&dedup_key) {
                     Some(st) => {
                         let moved =
@@ -327,8 +342,9 @@ impl AnalyticsEngine {
                             true
                         } else {
                             let stationary_ms = now_ms - st.stationary_since_ms;
-                            if stationary_ms > HIST_TERMINUS_MIN_MS
-                                && delay_sec <= HIST_TERMINUS_MAX_DELAY_SEC
+                            if (final_stop_only && stationary_ms >= STALL_MIN_MS)
+                                || (stationary_ms > HIST_TERMINUS_MIN_MS
+                                    && delay_sec <= HIST_TERMINUS_MAX_DELAY_SEC)
                             {
                                 false
                             } else if now_ms - st.last_recorded_ms >= HIST_STATIONARY_THROTTLE_MS {
@@ -1690,15 +1706,26 @@ impl AnalyticsEngine {
             let Some(delay) = v.delay_sec else {
                 continue;
             };
+            // Pomijamy zjazdy do zajezdni i przejazdy techniczne.
+            if is_depot_or_out_of_service(v) {
+                continue;
+            }
+            // Na petli koncowej (upcoming_stops == 1) niezamknieta sesja po kursie
+            // nabija duze dodatnie opoznienie mimo braku realnego zatoru.
+            let final_stop_only = is_final_stop_only(v);
+            if final_stop_only && delay >= STALE_FINAL_STOP_DELAY_SEC {
+                continue;
+            }
             // Odrzucamy postoje na petli: pojazd na petli ma opoznienie bliskie 0 lub ujemne.
             if delay < LATE_THRESHOLD_SEC {
                 continue;
             }
-            let stalled = bucket
-                .motion
-                .get(&v.vehicle_id)
-                .map(|m| now_ms - m.stationary_since_ms >= STALL_MIN_MS)
-                .unwrap_or(false);
+            let stalled = !final_stop_only
+                && bucket
+                    .motion
+                    .get(&v.vehicle_id)
+                    .map(|m| now_ms - m.stationary_since_ms >= STALL_MIN_MS)
+                    .unwrap_or(false);
 
             let (clat, clon) = cell_coords(v.lat, v.lon);
             let probe = zones.entry((clat, clon)).or_insert_with(|| ZoneProbe {
@@ -1736,6 +1763,8 @@ impl AnalyticsEngine {
         }
 
         let mut detected_ids: HashSet<String> = HashSet::new();
+        let mut best_by_hub: HashMap<String, TrafficAnomaly> = HashMap::new();
+        let mut unhubbed: Vec<TrafficAnomaly> = Vec::new();
         for ((clat, clon), mut p) in zones {
             if p.count < 2 {
                 continue;
@@ -1748,6 +1777,13 @@ impl AnalyticsEngine {
                 .iter()
                 .max_by_key(|(_, (_, cnt))| *cnt)
                 .map(|(k, (name, _))| (k.clone(), name.clone()));
+            if best_hub
+                .as_ref()
+                .map(|(_, name)| is_depot_label(name))
+                .unwrap_or(false)
+            {
+                continue;
+            }
             let typical = best_hub
                 .as_ref()
                 .and_then(|(hkey, _)| {
@@ -1806,10 +1842,8 @@ impl AnalyticsEngine {
             };
 
             let id = format!("jam:{city}:{kind}:{clat}:{clon}");
-            detected_ids.insert(id.clone());
-
             let line_list = top_line_names(p.lines, 8);
-
+            let hub_key_opt = best_hub.as_ref().map(|(k, _)| k.clone());
             let location_name = best_hub
                 .map(|(_, name)| name)
                 .unwrap_or_else(|| format!("{:.4}, {:.4}", p.lat_sum / p.count as f64, p.lon_sum / p.count as f64));
@@ -1822,35 +1856,62 @@ impl AnalyticsEngine {
                 .unwrap_or(now_ms);
             let duration_sec = ((now_ms - detected_at_ms).max(0) / 1000) as u64;
 
-            bucket.anomalies.insert(
-                id.clone(),
-                TrafficAnomaly {
-                    id,
-                    city: city.to_string(),
-                    kind: kind.to_string(),
-                    severity: severity.to_string(),
-                    mode: mode.to_string(),
-                    location_name,
-                    lat: p.lat_sum / p.count as f64,
-                    lon: p.lon_sum / p.count as f64,
-                    lines: line_list,
-                    stalled_vehicles: stalled_total,
-                    affected_vehicles: p.count,
-                    avg_delay_sec: avg,
-                    max_delay_sec: max_d,
-                    typical_delay_sec: typical,
-                    delta_vs_normal_sec: delta,
-                    detected_at_ms,
-                    updated_at_ms: now_ms,
-                    duration_sec,
-                },
-            );
+            let anomaly = TrafficAnomaly {
+                id,
+                city: city.to_string(),
+                kind: kind.to_string(),
+                severity: severity.to_string(),
+                mode: mode.to_string(),
+                location_name,
+                lat: p.lat_sum / p.count as f64,
+                lon: p.lon_sum / p.count as f64,
+                lines: line_list,
+                stalled_vehicles: stalled_total,
+                affected_vehicles: p.count,
+                avg_delay_sec: avg,
+                max_delay_sec: max_d,
+                typical_delay_sec: typical,
+                delta_vs_normal_sec: delta,
+                detected_at_ms,
+                updated_at_ms: now_ms,
+                duration_sec,
+            };
+
+            // Scalamy anomalie tego samego wezla przecietego granica siatki ~350 m.
+            if let Some(hkey) = hub_key_opt {
+                let replace = match best_by_hub.get(&hkey) {
+                    None => true,
+                    Some(existing) => {
+                        (
+                            severity_rank(&anomaly.severity),
+                            anomaly.affected_vehicles,
+                            anomaly.avg_delay_sec,
+                        ) > (
+                            severity_rank(&existing.severity),
+                            existing.affected_vehicles,
+                            existing.avg_delay_sec,
+                        )
+                    }
+                };
+                if replace {
+                    best_by_hub.insert(hkey, anomaly);
+                }
+            } else {
+                unhubbed.push(anomaly);
+            }
         }
 
-        // Histereza: utrzymujemy anomalie przez ANOMALY_HOLD_MS po ostatnim potwierdzeniu.
-        bucket
-            .anomalies
-            .retain(|id, a| detected_ids.contains(id) || now_ms - a.updated_at_ms <= ANOMALY_HOLD_MS);
+        for anomaly in best_by_hub.into_values().chain(unhubbed.into_iter()) {
+            detected_ids.insert(anomaly.id.clone());
+            bucket.anomalies.insert(anomaly.id.clone(), anomaly);
+        }
+
+        // Histereza: utrzymujemy anomalie przez ANOMALY_HOLD_MS po ostatnim potwierdzeniu,
+        // ale od razu kasujemy niepoprawne wpisy zajezdniowe.
+        bucket.anomalies.retain(|id, a| {
+            !is_depot_label(&a.location_name)
+                && (detected_ids.contains(id) || now_ms - a.updated_at_ms <= ANOMALY_HOLD_MS)
+        });
     }
 
     pub fn query_anomalies(&self, city: &str, now_ms: i64) -> AnomaliesResponse {
@@ -3127,6 +3188,74 @@ fn lookup_hub_delay(
     max_found
 }
 
+/// Wykrywa nazwy zajezdni i kursow technicznych/zjazdowych po normalizacji polskich znakow.
+pub fn is_depot_label(raw: &str) -> bool {
+    let norm = normalize_hub_name(raw);
+    if norm.is_empty() {
+        return false;
+    }
+    if norm.contains("zajezdni")
+        || norm.contains("przejazd techniczny")
+        || norm.contains("kurs techniczny")
+        || norm.contains("kurs sluzbowy")
+        || norm.contains("przejazd sluzbowy")
+        || norm.contains("baza mpk")
+        || norm.contains("baza ztm")
+        || norm.contains("baza mzk")
+        || norm.contains("baza pkm")
+        || norm.contains("stacja postojowa")
+        || norm.contains("tor postojowy")
+        || norm.contains("stacja obslugi")
+        || norm.contains("wyjazd z ")
+        || norm.contains("wyjazd do ")
+        || norm.contains("zjazd do ")
+    {
+        return true;
+    }
+    norm.split_whitespace().any(|tok| {
+        matches!(
+            tok,
+            "zjazd" | "zjazdowy" | "zjazdowa" | "depot" | "betriebshof"
+        )
+    })
+}
+
+fn is_depot_or_out_of_service(v: &VehicleSnapshot) -> bool {
+    if v.headsign.as_deref().map(is_depot_label).unwrap_or(false) {
+        return true;
+    }
+    if v.current_stop.as_deref().map(is_depot_label).unwrap_or(false) {
+        return true;
+    }
+    if v.next_stop.as_deref().map(is_depot_label).unwrap_or(false) {
+        return true;
+    }
+    if v.upcoming_stops
+        .first()
+        .map(|s| is_depot_label(&s.name))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    false
+}
+
+/// Prawda, gdy pojazd stoi na ostatnim przystanku (1 przystanek zgodny z kierunkiem headsign)
+/// lub ma 1 przystanek bez headsignu (ryzyko niezamknietej sesji na petli).
+fn is_final_stop_only(v: &VehicleSnapshot) -> bool {
+    if v.upcoming_stops.len() != 1 {
+        return false;
+    }
+    let only_stop = normalize_hub_name(&v.upcoming_stops[0].name);
+    if only_stop.is_empty() {
+        return false;
+    }
+    match v.headsign.as_deref().map(normalize_hub_name) {
+        Some(ref hs) if !hs.is_empty() => hs == &only_stop || only_stop.starts_with(hs) || hs.starts_with(&only_stop),
+        _ => true,
+    }
+}
+
 fn hub_from_vehicle(v: &VehicleSnapshot) -> (Option<String>, Option<String>) {
     let raw = v
         .current_stop
@@ -3135,6 +3264,9 @@ fn hub_from_vehicle(v: &VehicleSnapshot) -> (Option<String>, Option<String>) {
         .or_else(|| v.upcoming_stops.first().map(|s| s.name.as_str()));
     match raw {
         Some(name) => {
+            if is_depot_label(name) {
+                return (None, None);
+            }
             let norm = normalize_hub_name(name);
             if norm.len() >= 2 {
                 (Some(norm), Some(name.trim().to_string()))
@@ -3409,6 +3541,116 @@ mod tests {
         assert_eq!(res.anomalies[0].kind, "tram_stall");
         assert_eq!(res.anomalies[0].stalled_vehicles, 2);
         assert_eq!(res.anomalies[0].location_name, "Rondo Reagana");
+    }
+
+    #[test]
+    fn ignores_depot_returns_and_stale_final_stop_sessions_and_dedupes_hubs() {
+        let t0 = 1_795_518_000_000;
+        let t1 = t0 + 210_000;
+        let engine = AnalyticsEngine::new(LoadedProfiles::default());
+
+        assert!(is_depot_label("Zajezdnia Ołbin"));
+        assert!(is_depot_label("Zajezdnia Borek"));
+        assert!(is_depot_label("Zajezdnia Tyska"));
+        assert!(is_depot_label("Zajezdnia Pogodno"));
+        assert!(is_depot_label("Zjazd do zajezdni"));
+        assert!(is_depot_label("Kurs zjazdowy"));
+        assert!(is_depot_label("Przejazd techniczny"));
+        assert!(is_depot_label("Tram Depot"));
+        assert!(!is_depot_label("Rondo Reagana"));
+        assert!(!is_depot_label("Arkady (Capitol)"));
+        assert!(!is_depot_label("Dworzec Główny"));
+
+        // Pojazdy zjazdowe z duzym opoznieniem i postojem nie tworza anomalii ani profili.
+        let mut depot_t0 = vec![
+            sample_vehicle("wroclaw", "d1", "13", 51.1252, 17.0418, 540, Some("Zajezdnia Ołbin"), t0),
+            sample_vehicle("wroclaw", "d2", "22", 51.1253, 17.0419, 660, Some("Zajezdnia Ołbin"), t0),
+            sample_vehicle("wroclaw", "d3", "19", 51.0788, 17.0060, 840, Some("Zajezdnia Borek"), t0),
+            sample_vehicle("wroclaw", "d4", "23", 51.0789, 17.0061, 900, Some("Zajezdnia Borek"), t0),
+        ];
+        depot_t0[0].headsign = Some("Zajezdnia Ołbin".to_string());
+        depot_t0[1].headsign = Some("Zjazd do zajezdni".to_string());
+        depot_t0[2].headsign = Some("Zajezdnia Borek".to_string());
+        depot_t0[3].headsign = Some("Zajezdnia Borek".to_string());
+        engine.ingest_city_vehicles("wroclaw", depot_t0.clone(), false, t0);
+        let depot_t1: Vec<_> = depot_t0
+            .into_iter()
+            .map(|mut v| {
+                v.timestamp_ms = t1;
+                v.delay_sec = v.delay_sec.map(|d| d + 210);
+                v
+            })
+            .collect();
+        engine.ingest_city_vehicles("wroclaw", depot_t1, false, t1);
+        assert!(engine.query_anomalies("wroclaw", t1).anomalies.is_empty());
+        assert!(engine.query_heatmap("wroclaw", None, t1).hubs.is_empty());
+        assert!(engine.drain_persistence_batch().lines.is_empty());
+
+        // Pojazdy na ostatnim przystanku (upcoming_stops == 1 oraz nazwa zgodna z headsign)
+        // z duzym dodatnim opoznieniem nie powinny wywolywac tram_stall ani zatruwac profili historycznych.
+        let mut final_t0 = vec![
+            sample_vehicle("krakow", "f1", "18", 50.012, 19.892, 540, Some("Czerwone Maki P+R"), t0),
+            sample_vehicle("krakow", "f2", "12", 50.0121, 19.8921, 480, Some("Czerwone Maki P+R"), t0),
+        ];
+        for v in &mut final_t0 {
+            v.headsign = Some("Czerwone Maki P+R".to_string());
+            v.upcoming_stops = vec![UpcomingStop {
+                name: "Czerwone Maki P+R".to_string(),
+                sched_sec: 12 * 3600,
+            }];
+        }
+        engine.ingest_city_vehicles("krakow", final_t0.clone(), false, t0);
+        let final_t1: Vec<_> = final_t0
+            .into_iter()
+            .map(|mut v| {
+                v.timestamp_ms = t1;
+                v.delay_sec = v.delay_sec.map(|d| d + 210);
+                v
+            })
+            .collect();
+        engine.ingest_city_vehicles("krakow", final_t1, false, t1);
+        assert!(engine.query_anomalies("krakow", t1).anomalies.is_empty());
+        let batch_t1 = engine.drain_persistence_batch();
+        // Po 3.5 min postoju na ostatnim przystanku probka z t1 zostaje odrzucona z historii.
+        assert!(
+            batch_t1
+                .hubs
+                .iter()
+                .filter(|h| h.city == "krakow" && h.hub_key == "czerwone maki p+r")
+                .count()
+                <= 2
+        );
+
+        // Stara niezamknieta sesja po kursie (1 przystanek zgodny z headsign, opoznienie >= 900 s) jest od razu odrzucana.
+        let mut stale = sample_vehicle("krakow", "f3", "18", 50.0122, 19.8922, 1200, Some("Czerwone Maki P+R"), t1);
+        stale.headsign = Some("Czerwone Maki P+R".to_string());
+        stale.upcoming_stops = vec![UpcomingStop {
+            name: "Czerwone Maki P+R".to_string(),
+            sched_sec: 11 * 3600,
+        }];
+        engine.ingest_city_vehicles("krakow", vec![stale], false, t1);
+        assert!(engine.drain_persistence_batch().lines.is_empty());
+
+        // Dwie sasiednie komorki siatki z tym samym wezlem scalaja sie w jedna anomalie.
+        let split_t0 = vec![
+            sample_vehicle("poznan", "p1", "1", 52.4000, 16.9249, 420, Some("Most Teatralny"), t0),
+            sample_vehicle("poznan", "p2", "2", 52.4001, 16.9249, 460, Some("Most Teatralny"), t0),
+            sample_vehicle("poznan", "p3", "1", 52.4000, 16.9252, 540, Some("Most Teatralny"), t0),
+            sample_vehicle("poznan", "p4", "2", 52.4001, 16.9252, 580, Some("Most Teatralny"), t0),
+        ];
+        engine.ingest_city_vehicles("poznan", split_t0.clone(), false, t0);
+        let split_t1: Vec<_> = split_t0
+            .into_iter()
+            .map(|mut v| {
+                v.timestamp_ms = t1;
+                v
+            })
+            .collect();
+        engine.ingest_city_vehicles("poznan", split_t1, false, t1);
+        let poznan_anoms = engine.query_anomalies("poznan", t1).anomalies;
+        assert_eq!(poznan_anoms.len(), 1);
+        assert_eq!(poznan_anoms[0].location_name, "Most Teatralny");
+        assert!(poznan_anoms[0].avg_delay_sec >= 540);
     }
 
     #[test]
