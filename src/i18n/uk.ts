@@ -3281,6 +3281,8 @@ export const uk: Strings = {
     basisLine: (line: string, day: string, n: number) =>
       `Лінія ${line} · ${day} (${n} вимірів)`,
     basisGeneric: (day: string, n: number) => `На основі ${n} вимірів (${day})`,
+    historicalEstimateNote:
+      'Оцінка на основі історичних даних. Фактична затримка невідома й може відрізнятися.',
     upToMin: (min: number) => `p90 +${min}хв`,
     chartCaption: 'Середня затримка за годиною',
     yourDeparture: 'Твій виїзд',
