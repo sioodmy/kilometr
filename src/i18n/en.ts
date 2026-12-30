@@ -2749,6 +2749,8 @@ export const en: Strings = {
     basisLine: (line: string, day: string, n: number) =>
       `Line ${line} · ${day} (${n} samples)`,
     basisGeneric: (day: string, n: number) => `Based on ${n} samples (${day})`,
+    historicalEstimateNote:
+      'Estimated from historical data. Actual delay is unknown and may differ.',
     upToMin: (min: number) => `p90 +${min}m`,
     chartCaption: 'Average delay by hour',
     yourDeparture: 'Your trip',

@@ -2772,6 +2772,8 @@ export const de: Strings = {
     basisLine: (line: string, day: string, n: number) =>
       `Linie ${line} · ${day} (${n} Messungen)`,
     basisGeneric: (day: string, n: number) => `Basierend auf ${n} Messungen (${day})`,
+    historicalEstimateNote:
+      'Geschätzt aus historischen Daten. Die tatsächliche Verspätung ist unbekannt und kann abweichen.',
     upToMin: (min: number) => `p90 +${min}m`,
     chartCaption: 'Ø Verspätung nach Uhrzeit',
     yourDeparture: 'Deine Abfahrt',

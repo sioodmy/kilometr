@@ -3266,6 +3266,8 @@ export const pl = {
     basisLine: (line: string, day: string, n: number) =>
       `Linia ${line} · ${day} (${n} pomiarów)`,
     basisGeneric: (day: string, n: number) => `Na podstawie ${n} pomiarów (${day})`,
+    historicalEstimateNote:
+      'Oszacowane na podstawie danych historycznych. Rzeczywiste opóźnienie nie jest znane i może się różnić.',
     upToMin: (min: number) => `p90 +${min}m`,
     chartCaption: 'Średnie opóźnienie wg godziny',
     yourDeparture: 'Twój wyjazd',

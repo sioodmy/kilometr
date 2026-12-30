@@ -85,11 +85,14 @@ export function RouteReliability({ connection, city }: { connection: Connection;
         {expected > 0 && (
           <View layout={{ paddingHorizontal: 11, paddingVertical: 7, alignItems: 'flex-end' }}
             style={{ background, cornerRadius: 16 }}>
-            <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={foreground}>{`+${s.common.durMin(expected)}`}</Text>
+            <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={foreground}>{`~${s.common.durMin(expected)}`}</Text>
             {p90 > expected && <Text fontSize={type.labelSmall.fontSize} color={foreground}>{labels.upToMin(p90)}</Text>}
           </View>
         )}
       </View>
+      <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>
+        {labels.historicalEstimateNote}
+      </Text>
       {hasChartData && (
         <View layout={{ padding: 12, gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}>
           <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.onSurface}>{labels.chartCaption}</Text>

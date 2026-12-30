@@ -172,7 +172,7 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
         {expectedMin >= 1 ? (
           <View style={[styles.metricPill, { backgroundColor: tone.container }]}>
             <Text style={[styles.metricValue, { color: tone.onContainer }]}>
-              {`+${expectedMin} min`}
+              {`~${expectedMin} min`}
             </Text>
             {p90Min > expectedMin ? (
               <Text style={[styles.metricSub, { color: tone.onContainer }]}>
@@ -182,6 +182,7 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
           </View>
         ) : null}
       </View>
+      <Text style={styles.subtitle}>{t.historicalEstimateNote}</Text>
 
       {hasChartData && profile.length > 0 && (
         <View style={styles.chartBox}>
