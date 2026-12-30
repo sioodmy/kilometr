@@ -187,7 +187,7 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
     </View>
   ) : undefined;
   const rows = departures.map((item, index) => {
-    const delay = status(item.delayMin ?? 0, !item.live, item.typicalDelayMin);
+    const delay = status(item.delayMin ?? null, !item.live, item.typicalDelayMin);
     const time = secondsToTimeString(item.expectedSec);
     const countdown = s.departInMin(Math.round((item.expectedSec - now) / 60));
     const countdownColor = item.live ? delay.color : scheme.onSurfaceVariant;
