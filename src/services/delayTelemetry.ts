@@ -23,9 +23,24 @@ type LineBucketTuple = [number, number, number, number];
 type HubBucketTuple = [number, number, number];
 type RailBucketTuple = [number, number, number, number, number];
 
+interface R2CityLineDirectionProfile {
+  name: string;
+  buckets: Partial<Record<DayType, Record<string, LineBucketTuple>>>;
+}
+
 interface R2CityLineProfile {
   mode: string;
   buckets: Partial<Record<DayType, Record<string, LineBucketTuple>>>;
+  directions?: Record<string, R2CityLineDirectionProfile>;
+}
+
+interface R2CityWeather {
+  tempC: number;
+  condition: 'dry' | 'rain' | 'snow' | 'freezing';
+  precipMm?: number;
+  snowfallCm?: number;
+  bufferMultiplier: number;
+  updatedAtMs?: number;
 }
 
 interface R2CityHubProfile {
@@ -102,6 +117,7 @@ interface R2CityLiveDelays {
     deltaVsTypicalSec?: number;
   }>;
   anomalies: BackendTrafficAnomaly[];
+  weather?: R2CityWeather;
 }
 
 interface R2RailLiveTrain {
@@ -186,9 +202,15 @@ interface LayerBState<T> {
   inFlight: Promise<boolean> | null;
 }
 
+interface IndexedCityLineProfile {
+  entry: R2CityLineProfile;
+  directionsByNorm: Map<string, R2CityLineDirectionProfile>;
+}
+
 interface CityProfileIndex {
   source: R2CityDelayProfiles;
   linesByUpper: Map<string, R2CityLineProfile>;
+  lineMetaByUpper: Map<string, IndexedCityLineProfile>;
   hubsByNorm: Map<string, { id: string; hub: R2CityHubProfile }>;
 }
 
@@ -449,12 +471,32 @@ function isLayerBFresh(updatedAtMs: number, ttlSec: number, nowMs = Date.now()):
   return nowMs - updatedAtMs <= maxAgeMs;
 }
 
+const MIN_DIRECTION_SAMPLES = 3;
+const MAX_WEATHER_BUFFER_SEC = 600;
+
 function computeTransferBuffer(p90Sec: number, estDelaySec: number): number {
   const worst = Math.max(p90Sec, estDelaySec);
   if (worst >= 480) return 300;
   if (worst >= 240) return 240;
   if (worst >= 120) return 180;
   return 0;
+}
+
+function extractWeatherBufferMultiplier(live: R2CityLiveDelays | null): number {
+  const raw = live?.weather?.bufferMultiplier;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 1) return 1;
+  return raw;
+}
+
+function applyWeatherBuffer(bufferSec: number, multiplier: number): number {
+  if (bufferSec <= 0 || multiplier <= 1) return bufferSec;
+  return Math.min(MAX_WEATHER_BUFFER_SEC, Math.round(bufferSec * multiplier));
+}
+
+function normalizeDirectionName(raw: string): string {
+  return normalizePolish(raw)
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }
 
 function normalizeHubName(raw: string): string {
@@ -510,10 +552,27 @@ function getCityIndex(cityId: string, data: R2CityDelayProfiles): CityProfileInd
   const cached = cityIndexCache.get(cityId);
   if (cached && cached.source === data) return cached;
   const linesByUpper = new Map<string, R2CityLineProfile>();
+  const lineMetaByUpper = new Map<string, IndexedCityLineProfile>();
   for (const [rawLine, entry] of Object.entries(data.lines)) {
     if (!entry || !isPlainObject(entry.buckets)) continue;
     const key = rawLine.trim().toUpperCase();
-    if (key) linesByUpper.set(key, entry);
+    if (!key) continue;
+    linesByUpper.set(key, entry);
+    const directionsByNorm = new Map<string, R2CityLineDirectionProfile>();
+    if (isPlainObject(entry.directions)) {
+      for (const [rawDirKey, dirEntry] of Object.entries(entry.directions)) {
+        if (!dirEntry || !isPlainObject(dirEntry.buckets)) continue;
+        const normName = typeof dirEntry.name === 'string' ? normalizeDirectionName(dirEntry.name) : '';
+        if (normName && !directionsByNorm.has(normName)) {
+          directionsByNorm.set(normName, dirEntry);
+        }
+        const normKey = normalizeDirectionName(rawDirKey);
+        if (normKey && !directionsByNorm.has(normKey)) {
+          directionsByNorm.set(normKey, dirEntry);
+        }
+      }
+    }
+    lineMetaByUpper.set(key, { entry, directionsByNorm });
   }
   const hubsByNorm = new Map<string, { id: string; hub: R2CityHubProfile }>();
   for (const [hubId, hub] of Object.entries(data.hubs)) {
@@ -523,9 +582,47 @@ function getCityIndex(cityId: string, data: R2CityDelayProfiles): CityProfileInd
       hubsByNorm.set(norm, { id: hubId, hub });
     }
   }
-  const built: CityProfileIndex = { source: data, linesByUpper, hubsByNorm };
+  const built: CityProfileIndex = { source: data, linesByUpper, lineMetaByUpper, hubsByNorm };
   cityIndexCache.set(cityId, built);
   return built;
+}
+
+function readCityLineBucket(
+  index: CityProfileIndex,
+  lineKey: string,
+  dayType: DayType,
+  hourKey: string,
+  minAggSamples: number,
+  direction?: string,
+): { bucket: LineBucketTuple; minSamples: number } | null {
+  const meta = index.lineMetaByUpper.get(lineKey);
+  if (!meta) return null;
+
+  if (direction && meta.directionsByNorm.size > 0) {
+    const normDir = normalizeDirectionName(direction);
+    const dirProfile = normDir ? meta.directionsByNorm.get(normDir) : undefined;
+    const dirBucket = dirProfile?.buckets?.[dayType]?.[hourKey];
+    if (
+      Array.isArray(dirBucket) &&
+      dirBucket.length >= 4 &&
+      Number.isFinite(dirBucket[0]) &&
+      dirBucket[0] >= MIN_DIRECTION_SAMPLES
+    ) {
+      return { bucket: dirBucket, minSamples: MIN_DIRECTION_SAMPLES };
+    }
+  }
+
+  const aggBucket = meta.entry.buckets?.[dayType]?.[hourKey];
+  if (
+    Array.isArray(aggBucket) &&
+    aggBucket.length >= 4 &&
+    Number.isFinite(aggBucket[0]) &&
+    aggBucket[0] >= minAggSamples
+  ) {
+    return { bucket: aggBucket, minSamples: minAggSamples };
+  }
+
+  return null;
 }
 
 function getRailProfileIndex(data: R2RailDelayProfiles): RailProfileIndex {
@@ -861,8 +958,9 @@ export function getCachedR2DelayIntel(
     const dayType = polishDayTypeForDate(now);
     const hour = Math.floor(w.sec / 3600) % 24;
     const hourKey = String(hour);
+    const weatherMultiplier = extractWeatherBufferMultiplier(live);
 
-    const memoKey = `${dayType}:${hour}:${live?.updatedAtMs ?? 0}:${hist?.generatedAtMs ?? 0}:${hist ? 1 : 0}`;
+    const memoKey = `${dayType}:${hour}:${live?.updatedAtMs ?? 0}:${hist?.generatedAtMs ?? 0}:${hist ? 1 : 0}:${weatherMultiplier}`;
     const memoHit = intelMemo.get(cleanCity);
     if (memoHit && memoHit.key === memoKey) {
       return memoHit.intel;
@@ -893,7 +991,10 @@ export function getCachedR2DelayIntel(
           typicalDelaySec: typical,
           estimatedUntrackedDelaySec: 0,
           estimateConfidence: 0,
-          recommendedTransferBufferSec: computeTransferBuffer(p90, typical),
+          recommendedTransferBufferSec: applyWeatherBuffer(
+            computeTransferBuffer(p90, typical),
+            weatherMultiplier,
+          ),
           source: 'r2_history',
           sampleCount,
         });
@@ -919,7 +1020,7 @@ export function getCachedR2DelayIntel(
           estimatedUntrackedDelaySec: item.estimatedUntrackedDelaySec,
           estimateConfidence: item.estimateConfidence,
           recommendedTransferBufferSec: Math.max(
-            item.recommendedTransferBufferSec,
+            applyWeatherBuffer(item.recommendedTransferBufferSec, weatherMultiplier),
             histEntry?.recommendedTransferBufferSec ?? 0,
           ),
           source: 'r2_live',
@@ -1392,12 +1493,16 @@ export async function getR2RouteInsights(
 
       if (!candidate && leg.line) {
         const lineKey = leg.line.trim().toUpperCase();
+        const direction = leg.direction?.trim() || undefined;
+        const resolved = histIndex
+          ? readCityLineBucket(histIndex, lineKey, dayType, focusHourKey, 5, direction)
+          : null;
+        const bucket = resolved?.bucket;
+        const samples = bucket ? bucket[0] : 0;
+        const meanDelay = bucket ? Math.max(0, Math.round(bucket[1])) : 0;
+        const p90Delay = bucket ? Math.max(0, Math.round(bucket[2])) : 0;
+        const lateProb = bucket ? Math.max(0, Math.min(1, bucket[3] / 100)) : 0;
         const lineProfile = histIndex?.linesByUpper.get(lineKey);
-        const bucket = lineProfile?.buckets?.[dayType]?.[focusHourKey];
-        const samples = Array.isArray(bucket) && bucket.length >= 4 ? bucket[0] : 0;
-        const meanDelay = samples >= 5 ? Math.max(0, Math.round(bucket![1])) : 0;
-        const p90Delay = samples >= 5 ? Math.max(0, Math.round(bucket![2])) : 0;
-        const lateProb = samples >= 5 ? Math.max(0, Math.min(1, bucket![3] / 100)) : 0;
         candidate = {
           focusLine: lineKey,
           focusMode: leg.mode,
@@ -1405,17 +1510,20 @@ export async function getR2RouteInsights(
           meanDelay,
           p90Delay,
           lateProb,
-          minBucketSamples: 5,
+          minBucketSamples: resolved?.minSamples ?? 5,
           readHour: (hk) => {
+            if (histIndex) {
+              const hit = readCityLineBucket(histIndex, lineKey, dayType, hk, 5, direction);
+              if (hit) {
+                return {
+                  avg: Math.max(0, Math.round(hit.bucket[1])),
+                  p90: Math.max(0, Math.round(hit.bucket[2])),
+                  cnt: hit.bucket[0],
+                };
+              }
+            }
             const row = lineProfile?.buckets?.[dayType]?.[hk];
             if (!Array.isArray(row) || row.length < 4) return { avg: 0, p90: 0, cnt: 0 };
-            if (row[0] >= 5) {
-              return {
-                avg: Math.max(0, Math.round(row[1])),
-                p90: Math.max(0, Math.round(row[2])),
-                cnt: row[0],
-              };
-            }
             return { avg: 0, p90: 0, cnt: row[0] };
           },
           score: meanDelay + (samples >= 15 ? 1000 : samples * 10),
@@ -1604,13 +1712,15 @@ export async function getR2RouteInsights(
 
 /**
  * Synchroniczny odczyt historycznego bucketu linii z Warstwy A dla wskazanej
- * kategorii dnia i godziny odjazdu (m.in. dla planowania na jutro i trybu „bądź na”).
+ * kategorii dnia, godziny odjazdu i opcjonalnego kierunku (z fallbackiem na
+ * zbiorczy profil linii).
  */
 export function getCachedHistoricalLineBucket(
   cityId: string,
   line: string,
   dayType: DayType,
   hour: number,
+  direction?: string,
 ): {
   sampleCount: number;
   typicalDelaySec: number;
@@ -1626,13 +1736,17 @@ export function getCachedHistoricalLineBucket(
     if (!hist) return null;
     const minSamples = Math.max(5, Number.isFinite(hist.minSamples) ? hist.minSamples : 5);
     const index = getCityIndex(cleanCity, hist);
-    const entry = index.linesByUpper.get(cleanLine);
-    if (!entry) return null;
     const normHour = ((Math.floor(hour) % 24) + 24) % 24;
-    const bucket = entry.buckets?.[dayType]?.[String(normHour)];
-    if (!Array.isArray(bucket) || bucket.length < 4) return null;
-    const [sampleCount, shrunkDelaySec, p90DelaySec, lateRatePct] = bucket;
-    if (!Number.isFinite(sampleCount) || sampleCount < minSamples) return null;
+    const resolved = readCityLineBucket(
+      index,
+      cleanLine,
+      dayType,
+      String(normHour),
+      minSamples,
+      direction,
+    );
+    if (!resolved) return null;
+    const [sampleCount, shrunkDelaySec, p90DelaySec, lateRatePct] = resolved.bucket;
     const typicalDelaySec = Math.max(0, Math.round(shrunkDelaySec));
     const p90 = Math.max(0, Math.round(p90DelaySec));
     return {
@@ -1693,6 +1807,132 @@ export function getCachedRailDisruptions(
     }));
   } catch {
     return [];
+  }
+}
+
+export interface LinePulseHour {
+  hour: number;
+  sampleCount: number;
+  typicalDelaySec: number;
+  p90DelaySec: number;
+  lateRatePct: number;
+}
+
+export interface LinePulseData {
+  hours: Array<LinePulseHour | null>;
+  startHour: number;
+  totalSamples: number;
+  populatedHours: number;
+  onTimePct: number;
+  live: {
+    avgDelaySec: number;
+    p90DelaySec: number;
+    activeVehicles: number;
+    updatedAtMs: number;
+  } | null;
+  weather: {
+    tempC: number;
+    condition: 'dry' | 'rain' | 'snow' | 'freezing';
+    bufferMultiplier: number;
+  } | null;
+}
+
+/**
+ * Synchroniczny odczyt godzinowego rytmu opóźnień linii (05:00-22:00) z Warstwy A,
+ * wzbogacony o świeżą Warstwę B (live delta i pogoda). Zwraca null przy zbyt małej próbie.
+ */
+export function getCachedLinePulse(
+  cityId: string,
+  line: string,
+  dayType: DayType,
+  direction?: string,
+  nowMs: number = Date.now(),
+): LinePulseData | null {
+  try {
+    const cleanCity = (cityId || '').trim();
+    const cleanLine = (line || '').trim().toUpperCase();
+    if (!cleanCity || !cleanLine) return null;
+    const hist = cityProfileStates.get(cleanCity)?.data ?? null;
+    if (!hist) return null;
+
+    const minSamples = Math.max(5, Number.isFinite(hist.minSamples) ? hist.minSamples : 5);
+    const index = getCityIndex(cleanCity, hist);
+    const startHour = 5;
+    const endHour = 22;
+    const hours: Array<LinePulseHour | null> = [];
+    let totalSamples = 0;
+    let populatedHours = 0;
+    let weightedLate = 0;
+
+    for (let hour = startHour; hour <= endHour; hour += 1) {
+      const resolved = readCityLineBucket(
+        index,
+        cleanLine,
+        dayType,
+        String(hour),
+        minSamples,
+        direction,
+      );
+      if (!resolved) {
+        hours.push(null);
+        continue;
+      }
+      const [sampleCount, shrunkDelaySec, p90DelaySec, lateRatePct] = resolved.bucket;
+      const safeSamples = Math.max(0, Math.round(sampleCount));
+      const clampedLate = Math.max(0, Math.min(100, lateRatePct));
+      hours.push({
+        hour,
+        sampleCount: safeSamples,
+        typicalDelaySec: Math.max(0, Math.round(shrunkDelaySec)),
+        p90DelaySec: Math.max(0, Math.round(p90DelaySec)),
+        lateRatePct: Math.round(clampedLate * 100) / 100,
+      });
+      totalSamples += safeSamples;
+      populatedHours += 1;
+      weightedLate += clampedLate * safeSamples;
+    }
+
+    if (totalSamples < 15 || populatedHours < 2) return null;
+
+    const onTimePct = Math.max(0, Math.min(100, Math.round(100 - weightedLate / totalSamples)));
+    const liveCandidate = cityLiveStates.get(cleanCity)?.data ?? null;
+    const freshLive =
+      liveCandidate && isLayerBFresh(liveCandidate.updatedAtMs, liveCandidate.ttlSec, nowMs)
+        ? liveCandidate
+        : null;
+    const liveLine = freshLive?.lines.find(
+      (item) => item?.line && item.line.trim().toUpperCase() === cleanLine,
+    );
+    const weatherRaw = freshLive?.weather;
+    const weather =
+      weatherRaw &&
+      Number.isFinite(weatherRaw.tempC) &&
+      Number.isFinite(weatherRaw.bufferMultiplier)
+        ? {
+            tempC: Math.round(weatherRaw.tempC),
+            condition: weatherRaw.condition,
+            bufferMultiplier: weatherRaw.bufferMultiplier,
+          }
+        : null;
+
+    return {
+      hours,
+      startHour,
+      totalSamples,
+      populatedHours,
+      onTimePct,
+      live: liveLine
+        ? {
+            avgDelaySec: Math.max(0, Math.round(liveLine.avgDelaySec)),
+            p90DelaySec: Math.max(0, Math.round(liveLine.p90DelaySec)),
+            activeVehicles: Math.max(0, Math.round(liveLine.activeVehicles)),
+            updatedAtMs: freshLive!.updatedAtMs,
+          }
+        : null,
+      weather,
+    };
+  } catch {
+    return null;
   }
 }
 

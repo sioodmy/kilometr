@@ -133,6 +133,21 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
 
   const slotW = profile.length > 0 ? chartWidth / profile.length : chartWidth;
   const barW = Math.min(44, Math.max(20, Math.round(slotW * 0.44)));
+  const departureIdx = profile.findIndex((point) => point.isDepartureHour);
+  const currentPoint = departureIdx >= 0 ? profile[departureIdx] : undefined;
+  const nextPoint = departureIdx >= 0 ? profile[departureIdx + 1] : undefined;
+  const betterLater =
+    currentPoint &&
+    nextPoint &&
+    nextPoint.hour === ((currentPoint.hour + 1) % 24 + 24) % 24 &&
+    currentPoint.avgDelaySec >= 240 &&
+    nextPoint.sampleCount >= 5 &&
+    currentPoint.avgDelaySec - nextPoint.avgDelaySec >= 180
+      ? {
+          hour: formatHour(nextPoint.hour),
+          savingMin: Math.round((currentPoint.avgDelaySec - nextPoint.avgDelaySec) / 60),
+        }
+      : null;
 
   return (
     <View style={styles.card} accessible={false}>
@@ -348,6 +363,11 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
           ))}
         </View>
       )}
+      {betterLater && (
+        <Text style={styles.betterLaterHint}>
+          {t.betterLaterHour(betterLater.hour, betterLater.savingMin)}
+        </Text>
+      )}
     </View>
   );
 });
@@ -482,5 +502,9 @@ const styles = StyleSheet.create({
     ...type.bodySmall,
     color: scheme.onSurface,
     fontWeight: '500',
+  },
+  betterLaterHint: {
+    ...type.bodySmall,
+    color: scheme.onSurfaceVariant,
   },
 });
