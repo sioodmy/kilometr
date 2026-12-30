@@ -4,20 +4,24 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, RwLock};
 
 use crate::models::{
-    AnomaliesResponse, Bbox, CityDelayProfilesExport, CityHubProfileExport, CityLineProfileExport,
-    CityLiveAnomalyExport, CityLiveDelaysExport, CityLiveHubExport, CityLiveLineExport,
-    DelayEstimateLegInput, DelayEstimateLegOutput, DelayEstimateRequest, DelayEstimateResponse,
-    HeatmapCitySummary, HeatmapResponse, HeatmapZone, HourlyDelayPoint, HubDelaySummary,
-    HubsDelayResponse, LineDelaySummary, LinesDelayResponse, MatchedVehicleInfo,
-    RailCarrierProfileExport, RailDelayProfilesExport, RailDisruption, RailLiveCarrierSummary,
-    RailLiveDelaysExport, RailLiveTrainEntry, RailTrainProfileExport, RailTripLive,
-    RouteHotspotInsight, RouteInsightsRequest, RouteInsightsResponse, TrafficAnomaly,
-    TransferRiskInsight, VehicleSnapshot, VehiclesResponse,
+    AnomaliesResponse, Bbox, CityDelayCoverage, CityDelayProfilesExport, CityHubProfileExport,
+    CityLineDirectionProfileExport, CityLineProfileExport, CityLiveAnomalyExport,
+    CityLiveDelaysExport, CityLiveHubExport, CityLiveLineExport, CityWeatherSnapshot,
+    CoverageExport, DelayEstimateLegInput, DelayEstimateLegOutput, DelayEstimateRequest,
+    DelayEstimateResponse, HeatmapCitySummary, HeatmapResponse, HeatmapZone, HourlyDelayPoint,
+    HubDelaySummary, HubsDelayResponse, LineDelaySummary, LinesDelayResponse,
+    MatchedVehicleInfo, ModeCalibrationExport, NetworkSummaryCarrier, NetworkSummaryCity,
+    NetworkSummaryExport, NetworkSummaryHub, NetworkSummaryWeather, RailCarrierProfileExport,
+    RailDelayProfilesExport, RailDisruption, RailLiveCarrierSummary, RailLiveDelaysExport,
+    RailLiveTrainEntry, RailTrainProfileExport, RailTripLive, RouteHotspotInsight,
+    RouteInsightsRequest, RouteInsightsResponse, TrafficAnomaly, TransferRiskInsight,
+    VehicleSnapshot, VehiclesResponse,
 };
 use crate::storage::{
     CellProfileDelta, CellProfileKey, HistoricalProfile, HubMetaKey, HubProfileDelta,
-    HubProfileKey, LineProfileDelta, LineProfileKey, LoadedProfiles, ObservationRecord,
-    PersistenceBatch, RailHistoricalProfile, RailProfileDelta, RailProfileKey,
+    HubProfileKey, LineDirMetaKey, LineDirProfileDelta, LineDirProfileKey, LineProfileDelta,
+    LineProfileKey, LoadedProfiles, ObservationRecord, PersistenceBatch, RailHistoricalProfile,
+    RailProfileDelta, RailProfileKey,
 };
 
 /// Krok siatki przestrzennej (~350m w Polsce).
@@ -54,9 +58,34 @@ const STALE_FINAL_STOP_DELAY_SEC: i32 = 900;
 const EXPORT_MIN_BUCKET_SAMPLES: u64 = 3;
 const EXPORT_MIN_HUB_TOTAL_SAMPLES: u64 = 10;
 const EXPORT_MAX_HUBS: usize = 250;
+const EXPORT_MAX_DIRECTIONS_PER_LINE: usize = 6;
 const EXPORT_MAX_TRAINS: usize = 1500;
 /// Maksymalny wiek aktywnych utrudnien kolejowych w pamieci [ms] (30 min).
 const MAX_DISRUPTION_AGE_MS: i64 = 1_800_000;
+/// Maksymalny wiek migawki pogody, po ktorym mnoznik bufora wraca do 1.0 [ms] (2 h).
+const MAX_WEATHER_AGE_MS: i64 = 7_200_000;
+/// Maksymalny bufor przesiadki po uwzglednieniu pogody [s].
+const MAX_TRANSFER_BUFFER_SEC: i32 = 600;
+/// Progi kalibracji wygasania opoznien (half-life) dla pojazdow w ruchu.
+const CALIB_MIN_DT_MS: i64 = 5 * 60_000;
+const CALIB_MAX_DT_MS: i64 = 20 * 60_000;
+const CALIB_MIN_DISTANCE_M: f64 = 500.0;
+const CALIB_MIN_PREV_DELAY_SEC: i32 = 180;
+const CALIB_MAX_RATIO: f64 = 2.5;
+
+#[derive(Debug, Clone)]
+struct PrevMovingDelay {
+    lat: f64,
+    lon: f64,
+    delay_sec: i32,
+    ts_ms: i64,
+}
+
+#[derive(Debug, Clone, Default)]
+struct CalibrationAccum {
+    sample_count: u64,
+    ratio_sum: f64,
+}
 
 #[derive(Debug, Clone)]
 struct VehicleMotionState {
@@ -103,6 +132,8 @@ struct WindowSample {
     cell_lon: i32,
     hub_key: Option<String>,
     hub_name: Option<String>,
+    direction_key: Option<String>,
+    direction_name: Option<String>,
     record_history: bool,
 }
 
@@ -122,11 +153,16 @@ pub struct AnalyticsEngine {
     rail_feed: RwLock<RailFeedCache>,
     rail_disruptions: RwLock<(i64, Vec<RailDisruption>)>,
     line_profiles: DashMap<LineProfileKey, HistoricalProfile>,
+    line_dir_profiles: DashMap<LineDirProfileKey, HistoricalProfile>,
+    line_dir_meta: DashMap<LineDirMetaKey, String>,
     hub_profiles: DashMap<HubProfileKey, HistoricalProfile>,
     cell_profiles: DashMap<CellProfileKey, HistoricalProfile>,
     rail_profiles: DashMap<RailProfileKey, RailHistoricalProfile>,
     hub_meta: DashMap<HubMetaKey, (String, f64, f64)>,
     line_modes: DashMap<(String, String), String>,
+    weather: DashMap<String, CityWeatherSnapshot>,
+    prev_moving_delay: DashMap<(String, String), PrevMovingDelay>,
+    calibration: DashMap<String, CalibrationAccum>,
     pending_batch: Mutex<PersistenceBatch>,
     boosted_cities: DashMap<String, i64>,
 }
@@ -136,6 +172,14 @@ impl AnalyticsEngine {
         let line_profiles = DashMap::with_capacity(loaded.lines.len());
         for (k, v) in loaded.lines {
             line_profiles.insert(k, v);
+        }
+        let line_dir_profiles = DashMap::with_capacity(loaded.line_dirs.len());
+        for (k, v) in loaded.line_dirs {
+            line_dir_profiles.insert(k, v);
+        }
+        let line_dir_meta = DashMap::with_capacity(loaded.line_dir_meta.len());
+        for (k, v) in loaded.line_dir_meta {
+            line_dir_meta.insert(k, v);
         }
         let hub_profiles = DashMap::with_capacity(loaded.hubs.len());
         for (k, v) in loaded.hubs {
@@ -160,14 +204,39 @@ impl AnalyticsEngine {
             rail_feed: RwLock::new(RailFeedCache::default()),
             rail_disruptions: RwLock::new((0, Vec::new())),
             line_profiles,
+            line_dir_profiles,
+            line_dir_meta,
             hub_profiles,
             cell_profiles,
             rail_profiles,
             hub_meta,
             line_modes: DashMap::new(),
+            weather: DashMap::new(),
+            prev_moving_delay: DashMap::new(),
+            calibration: DashMap::new(),
             pending_batch: Mutex::new(PersistenceBatch::default()),
             boosted_cities: DashMap::new(),
         }
+    }
+
+    pub fn set_city_weather(&self, city: &str, snapshot: CityWeatherSnapshot) {
+        self.weather.insert(city.to_string(), snapshot);
+    }
+
+    pub fn city_weather(&self, city: &str, now_ms: i64) -> Option<CityWeatherSnapshot> {
+        self.weather.get(city).and_then(|w| {
+            if now_ms - w.updated_at_ms <= MAX_WEATHER_AGE_MS {
+                Some(w.clone())
+            } else {
+                None
+            }
+        })
+    }
+
+    pub fn weather_buffer_multiplier(&self, city: &str, now_ms: i64) -> f64 {
+        self.city_weather(city, now_ms)
+            .map(|w| w.buffer_multiplier)
+            .unwrap_or(1.0)
     }
 
     pub fn mark_city_demand(&self, city: &str, now_ms: i64) {
@@ -370,8 +439,14 @@ impl AnalyticsEngine {
                     }
                 };
 
+                // Kalibracja wygasania opoznien (half-life) z dala od zajezdni i koncowek.
+                if !final_stop_only {
+                    self.record_calibration_sample(city, &v.vehicle_id, &v.mode, v.lat, v.lon, delay_sec, now_ms);
+                }
+
                 let (cell_lat, cell_lon) = cell_coords(v.lat, v.lon);
                 let (hub_key, hub_name) = hub_from_vehicle(v);
+                let (direction_key, direction_name) = direction_from_vehicle(v);
 
                 new_samples.push(WindowSample {
                     ts_sec: now_sec,
@@ -384,6 +459,8 @@ impl AnalyticsEngine {
                     cell_lon,
                     hub_key,
                     hub_name,
+                    direction_key,
+                    direction_name,
                     record_history,
                 });
             }
@@ -468,6 +545,29 @@ impl AnalyticsEngine {
                 delay_sec: pos_delay,
                 is_late,
             });
+
+            if let (Some(dkey), Some(dname)) = (s.direction_key.clone(), s.direction_name.clone()) {
+                let dir_key = (
+                    city.to_string(),
+                    s.line.clone(),
+                    dkey.clone(),
+                    day_type.clone(),
+                    hour_bucket,
+                );
+                update_in_memory_profile(&self.line_dir_profiles, dir_key, pos_delay, is_late);
+                self.line_dir_meta
+                    .insert((city.to_string(), s.line.clone(), dkey.clone()), dname.clone());
+                batch.line_dirs.push(LineDirProfileDelta {
+                    city: city.to_string(),
+                    line: s.line.clone(),
+                    direction_key: dkey,
+                    direction_name: dname,
+                    day_type: day_type.clone(),
+                    hour_bucket,
+                    delay_sec: pos_delay,
+                    is_late,
+                });
+            }
 
             if let (Some(hkey), Some(hname)) = (s.hub_key.clone(), s.hub_name.clone()) {
                 let display_name = clean_hub_display_name(&hname);
@@ -1122,7 +1222,8 @@ impl AnalyticsEngine {
             // Wyznaczenie estymacji dla pojazdow tej linii bez nadajnika GPS.
             let (est_delay, est_conf) =
                 compute_line_untracked_estimate(acc.active_vehicles, median, hist.as_ref());
-            let buffer = compute_transfer_buffer(p90, est_delay);
+            let weather_mult = self.weather_buffer_multiplier(city, now_ms);
+            let buffer = compute_transfer_buffer_with_weather(p90, est_delay, weather_mult);
 
             lines.push(LineDelaySummary {
                 line,
@@ -1412,7 +1513,11 @@ impl AnalyticsEngine {
                             day_type,
                             hour_bucket,
                         ),
-                        recommended_transfer_buffer_sec: compute_transfer_buffer(delay.max(0), delay.max(0)),
+                        recommended_transfer_buffer_sec: compute_transfer_buffer_with_weather(
+                            delay.max(0),
+                            delay.max(0),
+                            self.weather_buffer_multiplier(city, now_ms),
+                        ),
                         cancelled: false,
                         detour: false,
                         platform: None,
@@ -1524,7 +1629,11 @@ impl AnalyticsEngine {
             line_avg_delay_sec: line_avg,
             hub_avg_delay_sec: hub_delay,
             typical_delay_sec: typical,
-            recommended_transfer_buffer_sec: compute_transfer_buffer(p90_ref, estimated_delay),
+            recommended_transfer_buffer_sec: compute_transfer_buffer_with_weather(
+                p90_ref,
+                estimated_delay,
+                self.weather_buffer_multiplier(city, now_ms),
+            ),
             cancelled: false,
             detour: false,
             platform: None,
@@ -2322,6 +2431,7 @@ impl AnalyticsEngine {
                 .or_insert_with(|| CityLineProfileExport {
                     mode,
                     buckets: BTreeMap::new(),
+                    directions: BTreeMap::new(),
                 });
             let tuple = (
                 p.sample_count,
@@ -2334,6 +2444,64 @@ impl AnalyticsEngine {
                 .entry(day_type.clone())
                 .or_default()
                 .insert(hour_bucket.to_string(), tuple);
+        }
+
+        // Dolaczamy do 6 najczesciej obserwowanych kierunkow per linia (min 3 probki w kubelku).
+        struct DirAccum {
+            total_samples: u64,
+            buckets: BTreeMap<String, BTreeMap<String, (u64, i32, i32, u8)>>,
+        }
+        let mut dir_by_line: HashMap<String, HashMap<String, DirAccum>> = HashMap::new();
+        for entry in self.line_dir_profiles.iter() {
+            let (entry_city, line, dkey, day_type, hour_bucket) = entry.key();
+            if entry_city != city {
+                continue;
+            }
+            let p = entry.value();
+            if p.sample_count < EXPORT_MIN_BUCKET_SAMPLES {
+                continue;
+            }
+            let tuple = (
+                p.sample_count,
+                p.shrunk_delay_sec().round() as i32,
+                p.p90_delay_sec.round() as i32,
+                (p.late_rate * 100.0).round().clamp(0.0, 100.0) as u8,
+            );
+            let acc = dir_by_line
+                .entry(line.clone())
+                .or_default()
+                .entry(dkey.clone())
+                .or_insert_with(|| DirAccum {
+                    total_samples: 0,
+                    buckets: BTreeMap::new(),
+                });
+            acc.total_samples = acc.total_samples.saturating_add(p.sample_count);
+            acc.buckets
+                .entry(day_type.clone())
+                .or_default()
+                .insert(hour_bucket.to_string(), tuple);
+        }
+        for (line, dirs_map) in dir_by_line {
+            let Some(line_entry) = lines.get_mut(&line) else {
+                continue;
+            };
+            let mut ranked: Vec<(String, DirAccum)> = dirs_map.into_iter().collect();
+            ranked.sort_by(|a, b| {
+                b.1.total_samples
+                    .cmp(&a.1.total_samples)
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            ranked.truncate(EXPORT_MAX_DIRECTIONS_PER_LINE);
+            for (dkey, acc) in ranked {
+                let name = self
+                    .line_dir_meta
+                    .get(&(city.to_string(), line.clone(), dkey.clone()))
+                    .map(|m| m.clone())
+                    .unwrap_or_else(|| dkey.clone());
+                line_entry
+                    .directions
+                    .insert(dkey, CityLineDirectionProfileExport { name, buckets: acc.buckets });
+            }
         }
 
         // Zbieramy wszystkie probki wezlow miasta, filtrujemy >= 10 lacznie i bierzemy top 250.
@@ -2577,6 +2745,7 @@ impl AnalyticsEngine {
             day_type,
             hour,
             active_vehicles: hm.summary.active_vehicles,
+            weather: self.city_weather(city, now_ms),
             lines,
             hubs,
             anomalies,
@@ -2737,6 +2906,250 @@ impl AnalyticsEngine {
             carriers,
             trains,
             disruptions,
+        }
+    }
+
+    fn record_calibration_sample(
+        &self,
+        city: &str,
+        vehicle_id: &str,
+        mode: &str,
+        lat: f64,
+        lon: f64,
+        delay_sec: i32,
+        now_ms: i64,
+    ) {
+        if !matches!(mode, "bus" | "tram" | "trolleybus" | "train") {
+            return;
+        }
+        if self.prev_moving_delay.len() > 6000 {
+            self.prev_moving_delay
+                .retain(|_, st| now_ms - st.ts_ms <= CALIB_MAX_DT_MS * 2);
+        }
+        let key = (city.to_string(), vehicle_id.to_string());
+        let prev = self.prev_moving_delay.get(&key).map(|r| r.clone());
+        match prev {
+            Some(st) => {
+                let dt_ms = now_ms - st.ts_ms;
+                if (CALIB_MIN_DT_MS..=CALIB_MAX_DT_MS).contains(&dt_ms) {
+                    let moved_m = distance_meters_approx(st.lat, st.lon, lat, lon);
+                    if moved_m >= CALIB_MIN_DISTANCE_M
+                        && st.delay_sec >= CALIB_MIN_PREV_DELAY_SEC
+                        && delay_sec >= 0
+                    {
+                        let raw_ratio = (delay_sec as f64) / (st.delay_sec as f64);
+                        if raw_ratio <= CALIB_MAX_RATIO {
+                            let dt_min = (dt_ms as f64) / 60_000.0;
+                            let ratio_10 = raw_ratio.powf(10.0 / dt_min);
+                            if ratio_10.is_finite() && ratio_10 <= CALIB_MAX_RATIO {
+                                self.calibration
+                                    .entry(mode.to_string())
+                                    .and_modify(|acc| {
+                                        acc.sample_count += 1;
+                                        acc.ratio_sum += ratio_10;
+                                    })
+                                    .or_insert(CalibrationAccum {
+                                        sample_count: 1,
+                                        ratio_sum: ratio_10,
+                                    });
+                            }
+                        }
+                    }
+                    self.prev_moving_delay.insert(
+                        key,
+                        PrevMovingDelay {
+                            lat,
+                            lon,
+                            delay_sec,
+                            ts_ms: now_ms,
+                        },
+                    );
+                } else if dt_ms > CALIB_MAX_DT_MS {
+                    self.prev_moving_delay.insert(
+                        key,
+                        PrevMovingDelay {
+                            lat,
+                            lon,
+                            delay_sec,
+                            ts_ms: now_ms,
+                        },
+                    );
+                }
+            }
+            None if delay_sec >= CALIB_MIN_PREV_DELAY_SEC => {
+                self.prev_moving_delay.insert(
+                    key,
+                    PrevMovingDelay {
+                        lat,
+                        lon,
+                        delay_sec,
+                        ts_ms: now_ms,
+                    },
+                );
+            }
+            None => {}
+        }
+    }
+
+    /// Pokrycie pola delay_sec w aktywnych pojazdach per miasto.
+    pub fn city_delay_coverage(&self, now_ms: i64) -> Vec<CityDelayCoverage> {
+        let mut out = Vec::new();
+        for entry in self.cities.iter() {
+            let bucket = entry.value();
+            let mut total = 0u32;
+            let mut with_delay = 0u32;
+            for v in bucket.urban.iter().chain(bucket.rail.iter()) {
+                if now_ms - v.timestamp_ms > MAX_VEHICLE_AGE_MS {
+                    continue;
+                }
+                if !v.is_rail && is_depot_or_out_of_service(v) {
+                    continue;
+                }
+                total += 1;
+                if v.delay_sec.is_some() {
+                    with_delay += 1;
+                }
+            }
+            if total == 0 {
+                continue;
+            }
+            let ratio = ((with_delay as f32 / total as f32) * 100.0).round() / 100.0;
+            out.push(CityDelayCoverage {
+                city: entry.key().clone(),
+                total_vehicles: total,
+                with_delay_count: with_delay,
+                with_delay_ratio: ratio,
+            });
+        }
+        out.sort_by(|a, b| a.city.cmp(&b.city));
+        out
+    }
+
+    /// Eksport pokrycia GPS i kalibracji wygasania opoznien: `telemetry/coverage.json`.
+    pub fn export_coverage(&self, now_ms: i64) -> CoverageExport {
+        let cities = self.city_delay_coverage(now_ms);
+        let mut calibration: BTreeMap<String, ModeCalibrationExport> = BTreeMap::new();
+        for entry in self.calibration.iter() {
+            let acc = entry.value();
+            if acc.sample_count == 0 {
+                continue;
+            }
+            let avg_ratio = acc.ratio_sum / acc.sample_count as f64;
+            let half_life = if avg_ratio > 0.01 && avg_ratio < 0.99 {
+                let raw = -10.0 * std::f64::consts::LN_2 / avg_ratio.ln();
+                if raw.is_finite() && raw > 0.0 {
+                    Some((raw * 10.0).round() / 10.0)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            calibration.insert(
+                entry.key().clone(),
+                ModeCalibrationExport {
+                    sample_count: acc.sample_count,
+                    avg_ratio_per_10_min: (avg_ratio * 1000.0).round() / 1000.0,
+                    estimated_half_life_min: half_life,
+                },
+            );
+        }
+        CoverageExport {
+            schema_version: 1,
+            updated_at_ms: now_ms,
+            cities,
+            calibration,
+        }
+    }
+
+    /// Publiczne zbiorcze podsumowanie calej sieci: `telemetry/network-summary.json`.
+    pub fn export_network_summary(&self, now_ms: i64, uptime_secs: u64) -> NetworkSummaryExport {
+        let rail = self.export_rail_live_delays(now_ms, 180);
+        let rail_carriers: Vec<NetworkSummaryCarrier> = rail
+            .carriers
+            .into_iter()
+            .map(|c| NetworkSummaryCarrier {
+                agency: c.agency,
+                active_trains: c.active_trains,
+                avg_delay_sec: c.avg_delay_sec,
+                p90_delay_sec: c.p90_delay_sec,
+                delayed_ratio: c.delayed_ratio,
+            })
+            .collect();
+
+        let cov_by_city: HashMap<String, f32> = self
+            .city_delay_coverage(now_ms)
+            .into_iter()
+            .map(|c| (c.city, c.with_delay_ratio))
+            .collect();
+
+        let city_ids: Vec<String> = self.cities.iter().map(|e| e.key().clone()).collect();
+        let mut cities = Vec::new();
+        let mut total_vehicles = 0u32;
+        let mut total_anomalies = 0u32;
+
+        for city_id in city_ids {
+            let hm = self.compute_heatmap(&city_id, None, now_ms);
+            let active = hm.summary.active_vehicles;
+            if active == 0 {
+                continue;
+            }
+            let anomalies = self.compute_anomalies(&city_id, now_ms);
+            let anomalies_count = anomalies.anomalies.len() as u32;
+            total_vehicles = total_vehicles.saturating_add(active);
+            total_anomalies = total_anomalies.saturating_add(anomalies_count);
+
+            let delayed_ratio = ((hm.summary.delayed_vehicles as f32 / active as f32) * 100.0)
+                .round()
+                / 100.0;
+            let with_delay_ratio = cov_by_city.get(&city_id).copied().unwrap_or(0.0);
+            let weather = self.city_weather(&city_id, now_ms).map(|w| NetworkSummaryWeather {
+                temp_c: w.temp_c,
+                condition: w.condition,
+                buffer_multiplier: w.buffer_multiplier,
+            });
+            let mut top_hubs: Vec<NetworkSummaryHub> = hm
+                .hubs
+                .into_iter()
+                .map(|h| NetworkSummaryHub {
+                    name: h.name,
+                    avg_delay_sec: h.avg_delay_sec,
+                    severity: h.severity,
+                })
+                .collect();
+            top_hubs.sort_by(|a, b| b.avg_delay_sec.cmp(&a.avg_delay_sec));
+            top_hubs.truncate(3);
+
+            cities.push(NetworkSummaryCity {
+                city: city_id,
+                active_vehicles: active,
+                with_delay_ratio,
+                avg_delay_sec: hm.summary.avg_delay_sec,
+                p90_delay_sec: hm.summary.p90_delay_sec,
+                delayed_ratio,
+                anomalies_count,
+                weather,
+                top_hubs,
+            });
+        }
+
+        cities.sort_by(|a, b| {
+            b.active_vehicles
+                .cmp(&a.active_vehicles)
+                .then_with(|| a.city.cmp(&b.city))
+        });
+
+        NetworkSummaryExport {
+            schema_version: 1,
+            updated_at_ms: now_ms,
+            uptime_secs,
+            total_vehicles,
+            total_trains: rail.active_trains,
+            active_cities: cities.len() as u32,
+            total_anomalies,
+            rail_source: rail.source,
+            rail_carriers,
+            cities,
         }
     }
 }
@@ -3142,6 +3555,25 @@ fn compute_transfer_buffer(p90_sec: i32, est_delay_sec: i32) -> i32 {
     }
 }
 
+fn compute_transfer_buffer_with_weather(
+    p90_sec: i32,
+    est_delay_sec: i32,
+    weather_multiplier: f64,
+) -> i32 {
+    let base = compute_transfer_buffer(p90_sec, est_delay_sec);
+    if base == 0 {
+        return 0;
+    }
+    let mult = if weather_multiplier.is_finite() && weather_multiplier > 0.0 {
+        weather_multiplier
+    } else {
+        1.0
+    };
+    ((base as f64) * mult)
+        .round()
+        .clamp(0.0, MAX_TRANSFER_BUFFER_SEC as f64) as i32
+}
+
 fn weighted_mean(samples: &[(i32, f64)]) -> Option<i32> {
     if samples.is_empty() {
         return None;
@@ -3256,6 +3688,18 @@ fn is_final_stop_only(v: &VehicleSnapshot) -> bool {
     }
 }
 
+fn direction_from_vehicle(v: &VehicleSnapshot) -> (Option<String>, Option<String>) {
+    let Some(raw) = v.headsign.as_deref() else {
+        return (None, None);
+    };
+    let norm = normalize_hub_name(raw);
+    if norm.len() >= 2 {
+        (Some(norm), Some(clean_hub_display_name(raw)))
+    } else {
+        (None, None)
+    }
+}
+
 fn hub_from_vehicle(v: &VehicleSnapshot) -> (Option<String>, Option<String>) {
     let raw = v
         .current_stop
@@ -3304,7 +3748,7 @@ fn wrapped_time_diff(a: i32, b: i32) -> i32 {
     direct.min(86_400 - direct)
 }
 
-fn wrapped_time_delta(a: i32, b: i32) -> i32 {
+pub(crate) fn wrapped_time_delta(a: i32, b: i32) -> i32 {
     let delta = (a - b).rem_euclid(86_400);
     if delta > 43_200 {
         delta - 86_400
@@ -3313,7 +3757,7 @@ fn wrapped_time_delta(a: i32, b: i32) -> i32 {
     }
 }
 
-fn parse_iso_sec_of_day(iso: &str) -> Option<i32> {
+pub(crate) fn parse_iso_sec_of_day(iso: &str) -> Option<i32> {
     let trimmed = iso.trim();
     if let Ok(ts) = trimmed.parse::<jiff::Timestamp>() {
         let dt = ts
@@ -3950,5 +4394,152 @@ mod tests {
         // Punktualny pociag (30 s < 120 s) nie trafia do mapy trains.
         assert!(rail_b_json["trains"].get("KD:69102").is_none());
         assert_eq!(rail_b_json["disruptions"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn exports_line_directions_with_min_samples_and_cap_of_6() {
+        let mut loaded = LoadedProfiles::default();
+        loaded.lines.insert(
+            ("wroclaw".to_string(), "10".to_string(), "weekday".to_string(), 8),
+            HistoricalProfile {
+                sample_count: 50,
+                mean_delay_sec: 120.0,
+                p90_delay_sec: 240.0,
+                late_rate: 0.2,
+                ema_delay_sec: 120.0,
+            },
+        );
+        // 7 kierunkow z >= 3 probkami + 1 z 2 probkami (powinien zostac pominiety).
+        for i in 1..=8 {
+            let dkey = format!("kierunek {i}");
+            let dname = format!("Kierunek {i}");
+            let samples = if i == 8 { 2 } else { i * 5 };
+            loaded.line_dir_meta.insert(
+                ("wroclaw".to_string(), "10".to_string(), dkey.clone()),
+                dname,
+            );
+            loaded.line_dirs.insert(
+                (
+                    "wroclaw".to_string(),
+                    "10".to_string(),
+                    dkey,
+                    "weekday".to_string(),
+                    8,
+                ),
+                HistoricalProfile {
+                    sample_count: samples,
+                    mean_delay_sec: 100.0 + i as f64 * 10.0,
+                    p90_delay_sec: 200.0,
+                    late_rate: 0.25,
+                    ema_delay_sec: 100.0 + i as f64 * 10.0,
+                },
+            );
+        }
+
+        let engine = AnalyticsEngine::new(loaded);
+        let export = engine.export_city_delay_profiles("wroclaw", 1_798_600_000_000);
+        let line10 = export.lines.get("10").expect("line 10");
+        assert_eq!(line10.directions.len(), 6);
+        assert!(!line10.directions.contains_key("kierunek 8"));
+        assert!(!line10.directions.contains_key("kierunek 1"));
+        assert!(line10.directions.contains_key("kierunek 7"));
+        assert_eq!(line10.directions["kierunek 7"].name, "Kierunek 7");
+    }
+
+    #[test]
+    fn weather_multiplier_scales_buffer_and_caps_at_600() {
+        assert_eq!(compute_transfer_buffer_with_weather(0, 0, 1.25), 0);
+        assert_eq!(compute_transfer_buffer_with_weather(240, 240, 1.0), 240);
+        assert_eq!(compute_transfer_buffer_with_weather(240, 240, 1.12), 269);
+        assert_eq!(compute_transfer_buffer_with_weather(480, 480, 1.25), 375);
+        assert_eq!(compute_transfer_buffer_with_weather(480, 480, 3.0), 600);
+    }
+
+    #[test]
+    fn calibration_coverage_and_network_summary_work_end_to_end() {
+        let engine = AnalyticsEngine::new(LoadedProfiles::default());
+        let t0 = "2026-06-03T12:00:00Z"
+            .parse::<jiff::Timestamp>()
+            .unwrap()
+            .as_millisecond();
+
+        engine.set_city_weather(
+            "wroclaw",
+            CityWeatherSnapshot {
+                temp_c: 1.5,
+                condition: "rain".to_string(),
+                precip_mm: 1.2,
+                snowfall_cm: 0.0,
+                buffer_multiplier: 1.12,
+                updated_at_ms: t0,
+            },
+        );
+
+        let v1 = VehicleSnapshot {
+            city: "wroclaw".to_string(),
+            vehicle_id: "V1".to_string(),
+            line: "D".to_string(),
+            mode: "bus".to_string(),
+            lat: 51.1000,
+            lon: 17.0300,
+            bearing: None,
+            delay_sec: Some(300),
+            timestamp_ms: t0,
+            headsign: Some("Os. Sobieskiego".to_string()),
+            brigade: None,
+            model: None,
+            agency: None,
+            current_stop: Some("Rondo Reagana".to_string()),
+            next_stop: Some("pl. Grunwaldzki".to_string()),
+            upcoming_stops: Vec::new(),
+            source: "zbiorkom".to_string(),
+            is_rail: false,
+        };
+        let v_no_delay = VehicleSnapshot {
+            vehicle_id: "V2".to_string(),
+            delay_sec: None,
+            ..v1.clone()
+        };
+        engine.ingest_city_vehicles("wroclaw", vec![v1.clone(), v_no_delay], false, t0);
+
+        // Po 10 min pojazd przesunal sie o ~1.1 km i opoznienie spadlo z 300 s do 150 s (half-life = 10 min).
+        let t1 = t0 + 10 * 60_000;
+        let v1_moved = VehicleSnapshot {
+            lat: 51.1100,
+            lon: 17.0300,
+            delay_sec: Some(150),
+            timestamp_ms: t1,
+            ..v1
+        };
+        engine.ingest_city_vehicles("wroclaw", vec![v1_moved], false, t1);
+
+        // Sprawdzamy, ze profil kierunku trafil do pamieci i batcha.
+        assert!(!engine.line_dir_profiles.is_empty());
+
+        let cov = engine.export_coverage(t1);
+        assert_eq!(cov.cities.len(), 1);
+        assert_eq!(cov.cities[0].city, "wroclaw");
+        assert_eq!(cov.cities[0].total_vehicles, 1);
+        assert_eq!(cov.cities[0].with_delay_count, 1);
+        assert_eq!(cov.cities[0].with_delay_ratio, 1.0);
+        let bus_cal = cov.calibration.get("bus").expect("bus calibration");
+        assert_eq!(bus_cal.sample_count, 1);
+        assert!((bus_cal.avg_ratio_per_10_min - 0.5).abs() < 0.01);
+        assert!((bus_cal.estimated_half_life_min.unwrap() - 10.0).abs() < 0.2);
+
+        let live = engine.export_city_live_delays("wroclaw", t1, 180);
+        assert_eq!(live.weather.as_ref().unwrap().condition, "rain");
+
+        let summary = engine.export_network_summary(t1, 1234);
+        assert_eq!(summary.schema_version, 1);
+        assert_eq!(summary.uptime_secs, 1234);
+        assert_eq!(summary.active_cities, 1);
+        assert_eq!(summary.total_vehicles, 1);
+        assert_eq!(summary.cities[0].city, "wroclaw");
+        assert_eq!(
+            summary.cities[0].weather.as_ref().unwrap().condition,
+            "rain"
+        );
+        assert!(summary.cities[0].top_hubs.len() <= 3);
     }
 }

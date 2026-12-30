@@ -4,6 +4,8 @@ import test from 'node:test';
 import { gzipSync, strToU8 } from 'fflate';
 import {
   ensureDelayTelemetry,
+  getCachedHistoricalLineBucket,
+  getCachedLinePulse,
   getCachedR2DelayIntel,
   getCachedRailLiveDelay,
   getCachedRailTypicalDelay,
@@ -1022,6 +1024,311 @@ test('getStopDepartureBoard oraz fetchBackendDelayHubs korzystaja z fallbacku R2
     assert.equal(board[0].live, false);
     assert.equal(board[0].expectedSec, 36600);
     assert.equal(board[0].typicalDelayMin, 4);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await clearTelemetryAndKv([city]);
+  }
+});
+
+test('getCachedHistoricalLineBucket wybiera profil directions (>=3) i spada na zbiorczy buckets linii', async () => {
+  const city = 'test_directions_city';
+  await clearTelemetryAndKv([city]);
+  const originalFetch = globalThis.fetch;
+
+  const profiles = {
+    schemaVersion: 1,
+    city,
+    generatedAt: '2026-04-07T04:00:00Z',
+    generatedAtMs: Date.now() - 3_600_000,
+    minSamples: 5,
+    lines: {
+      '145': {
+        mode: 'bus',
+        buckets: {
+          weekday: {
+            '14': [40, 200, 390, 42],
+          },
+        },
+        directions: {
+          biskupin: {
+            name: 'Biskupin',
+            buckets: {
+              weekday: {
+                '14': [4, 320, 540, 62],
+              },
+            },
+          },
+          sempolno: {
+            name: 'Sępolno',
+            buckets: {
+              weekday: {
+                '14': [2, 90, 140, 10],
+              },
+            },
+          },
+        },
+      },
+    },
+    hubs: {},
+  };
+
+  try {
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/${city}/delay-profiles.json.gz`)) return makeGzipResponse(profiles);
+      return new Response('', { status: 404 });
+    };
+
+    await ensureDelayTelemetry(city);
+
+    // 1. Kierunek z >=3 probkami (mimo ze <5) wygrywa ze zbiorczym profilem linii.
+    const dirHit = getCachedHistoricalLineBucket(city, '145', 'weekday', 14, 'BISKUPIN');
+    assert.ok(dirHit);
+    assert.equal(dirHit.sampleCount, 4);
+    assert.equal(dirHit.typicalDelaySec, 320);
+    assert.equal(dirHit.p90DelaySec, 540);
+
+    // 2. Kierunek z <3 probkami spada na zbiorczy bucket linii (40 probek).
+    const sparseDirFallback = getCachedHistoricalLineBucket(city, '145', 'weekday', 14, 'Sepolno');
+    assert.ok(sparseDirFallback);
+    assert.equal(sparseDirFallback.sampleCount, 40);
+    assert.equal(sparseDirFallback.typicalDelaySec, 200);
+
+    // 3. Nieznany kierunek lub brak kierunku spada na zbiorczy bucket linii.
+    const unknownFallback = getCachedHistoricalLineBucket(city, '145', 'weekday', 14, 'Gaj');
+    assert.ok(unknownFallback);
+    assert.equal(unknownFallback.sampleCount, 40);
+    assert.equal(unknownFallback.typicalDelaySec, 200);
+
+    const agg = getCachedHistoricalLineBucket(city, '145', 'weekday', 14);
+    assert.ok(agg);
+    assert.equal(agg.sampleCount, 40);
+    assert.equal(agg.typicalDelaySec, 200);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await clearTelemetryAndKv([city]);
+  }
+});
+
+test('getCachedR2DelayIntel mnozy recommendedTransferBufferSec przez weather.bufferMultiplier z limitem 600 s', async () => {
+  const city = 'test_weather_city';
+  await clearTelemetryAndKv([city]);
+  const originalFetch = globalThis.fetch;
+  const nowMs = Date.now();
+  const nowDate = new Date(nowMs);
+  const currentDayType = polishDayTypeForDate(nowDate);
+  const currentHour = String(
+    Number(
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Warsaw',
+        hour: '2-digit',
+        hourCycle: 'h23',
+      }).format(nowDate),
+    ) % 24,
+  );
+
+  const histPayload = {
+    schemaVersion: 1,
+    city,
+    generatedAt: nowDate.toISOString(),
+    generatedAtMs: nowMs - 3_600_000,
+    minSamples: 5,
+    lines: {
+      '4': {
+        mode: 'tram',
+        buckets: {
+          [currentDayType]: {
+            [currentHour]: [30, 260, 490, 50], // bazowy bufor 300 s
+          },
+        },
+      },
+      '10': {
+        mode: 'tram',
+        buckets: {
+          [currentDayType]: {
+            [currentHour]: [25, 180, 300, 35], // bazowy bufor 240 s
+          },
+        },
+      },
+    },
+    hubs: {},
+  };
+
+  let multiplier = 1.25;
+  let updatedAtMs = nowMs - 60_000;
+  const makeLivePayload = () => ({
+    schemaVersion: 1,
+    city,
+    updatedAtMs,
+    ttlSec: 180,
+    dayType: currentDayType,
+    hour: Number(currentHour),
+    activeVehicles: 8,
+    weather: {
+      tempC: -2,
+      condition: 'snow',
+      snowfallCm: 3.2,
+      bufferMultiplier: multiplier,
+      updatedAtMs,
+    },
+    lines: [
+      {
+        line: '10',
+        mode: 'tram',
+        activeVehicles: 3,
+        avgDelaySec: 250,
+        medianDelaySec: 240,
+        p90DelaySec: 360,
+        delayedRatio: 0.6,
+        trend: 'rising',
+        estimatedUntrackedDelaySec: 210,
+        estimateConfidence: 0.7,
+        recommendedTransferBufferSec: 240,
+      },
+    ],
+    hubs: [],
+    anomalies: [],
+  });
+
+  try {
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/${city}/delay-profiles.json.gz`)) return makeGzipResponse(histPayload);
+      if (url.endsWith(`/${city}/live-delays.json`)) return makeJsonResponse(makeLivePayload());
+      return new Response('', { status: 404 });
+    };
+
+    // 1. Snieg (1.25): linia historyczna 4 -> 375 s, linia live 10 -> 300 s.
+    await ensureDelayTelemetry(city);
+    const snowIntel = getCachedR2DelayIntel(city, nowDate);
+    assert.ok(snowIntel);
+    assert.equal(snowIntel.byLine.get('4')?.source, 'r2_history');
+    assert.equal(snowIntel.byLine.get('4')?.recommendedTransferBufferSec, 375);
+    assert.equal(snowIntel.byLine.get('10')?.source, 'r2_live');
+    assert.equal(snowIntel.byLine.get('10')?.recommendedTransferBufferSec, 300);
+
+    // 2. Limit 600 s przy bardzo duzym mnozniku.
+    await clearTelemetryAndKv([city]);
+    multiplier = 2.5;
+    await ensureDelayTelemetry(city);
+    const cappedIntel = getCachedR2DelayIntel(city, nowDate);
+    assert.ok(cappedIntel);
+    assert.equal(cappedIntel.byLine.get('4')?.recommendedTransferBufferSec, 600);
+    assert.equal(cappedIntel.byLine.get('10')?.recommendedTransferBufferSec, 600);
+
+    // 3. Przeterminowana Warstwa B: mnoznik nie jest stosowany.
+    await clearTelemetryAndKv([city]);
+    multiplier = 1.25;
+    updatedAtMs = nowMs - 15 * 60_000;
+    await ensureDelayTelemetry(city);
+    const staleIntel = getCachedR2DelayIntel(city, nowDate);
+    assert.ok(staleIntel);
+    assert.equal(staleIntel.byLine.get('4')?.recommendedTransferBufferSec, 300);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await clearTelemetryAndKv([city]);
+  }
+});
+
+test('getCachedLinePulse: kierunek, prog probek, live i pogoda', async () => {
+  const city = 'test_line_pulse';
+  await clearTelemetryAndKv([city]);
+  const originalFetch = globalThis.fetch;
+  const nowMs = Date.now();
+  const histPayload = {
+    schemaVersion: 1,
+    city,
+    generatedAt: '2026-04-07T04:00:00Z',
+    generatedAtMs: nowMs - 60_000,
+    minSamples: 5,
+    lines: {
+      '10': {
+        mode: 'tram',
+        buckets: {
+          weekday: {
+            '8': [10, 120, 240, 20],
+            '17': [20, 360, 540, 55],
+          },
+        },
+        directions: {
+          biskupin: {
+            name: 'Biskupin',
+            buckets: {
+              weekday: {
+                '8': [8, 60, 120, 10],
+                '17': [12, 300, 480, 40],
+              },
+            },
+          },
+        },
+      },
+      '99': {
+        mode: 'bus',
+        buckets: {
+          weekday: {
+            '8': [10, 60, 120, 10], // tylko 10 probek i 1 godzina -> null
+          },
+        },
+      },
+    },
+    hubs: {},
+  };
+  const livePayload = {
+    schemaVersion: 1,
+    city,
+    updatedAtMs: nowMs - 30_000,
+    ttlSec: 180,
+    dayType: 'weekday',
+    hour: 17,
+    activeVehicles: 12,
+    weather: {
+      tempC: 4.2,
+      condition: 'rain',
+      precipMm: 1.5,
+      bufferMultiplier: 1.12,
+      updatedAtMs: nowMs - 30_000,
+    },
+    lines: [
+      {
+        line: '10',
+        mode: 'tram',
+        activeVehicles: 4,
+        avgDelaySec: 420,
+        medianDelaySec: 390,
+        p90DelaySec: 600,
+        delayedRatio: 0.75,
+        trend: 'rising',
+        estimatedUntrackedDelaySec: 360,
+        estimateConfidence: 0.8,
+        recommendedTransferBufferSec: 420,
+      },
+    ],
+    hubs: [],
+    anomalies: [],
+  };
+
+  try {
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/${city}/delay-profiles.json.gz`)) return makeGzipResponse(histPayload);
+      if (url.endsWith(`/${city}/live-delays.json`)) return makeJsonResponse(livePayload);
+      return new Response('', { status: 404 });
+    };
+    await ensureDelayTelemetry(city);
+
+    const pulseDir = getCachedLinePulse(city, '10', 'weekday', 'Biskupin', nowMs);
+    assert.ok(pulseDir);
+    assert.equal(pulseDir.totalSamples, 20);
+    assert.equal(pulseDir.populatedHours, 2);
+    assert.equal(pulseDir.hours[8 - 5]?.typicalDelaySec, 60);
+    assert.equal(pulseDir.hours[17 - 5]?.typicalDelaySec, 300);
+    // Wazone onTimePct: 100 - (10*8 + 40*12) / 20 = 100 - 28 = 72
+    assert.equal(pulseDir.onTimePct, 72);
+    assert.equal(pulseDir.live?.avgDelaySec, 420);
+    assert.equal(pulseDir.weather?.condition, 'rain');
+    assert.equal(pulseDir.weather?.tempC, 4);
+
+    assert.equal(getCachedLinePulse(city, '99', 'weekday', undefined, nowMs), null);
   } finally {
     globalThis.fetch = originalFetch;
     await clearTelemetryAndKv([city]);

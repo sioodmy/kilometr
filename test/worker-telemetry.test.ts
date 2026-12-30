@@ -293,6 +293,106 @@ test('GET /telemetry/health.json zwraca 200 z danymi z R2', async () => {
   assert.deepEqual(await res.json(), payload);
 });
 
+test('GET /telemetry/network-summary.json zwraca 200 gdy w R2 i 404 gdy brak', async () => {
+  const { ctx } = createMockCtx();
+
+  const emptyMock = createMockBucket();
+  const res404 = await worker.fetch(
+    new Request('https://timetable.kilometr.app/telemetry/network-summary.json'),
+    { TIMETABLE_BUCKET: emptyMock.bucket } as any,
+    ctx as any,
+  );
+  assert.equal(res404.status, 404);
+  assert.deepEqual(await res404.json(), { error: 'not-built-yet' });
+  assert.equal(res404.headers.get('Cache-Control'), 'public, max-age=60');
+
+  const payload = {
+    schemaVersion: 1,
+    updatedAtMs: 1735488300000,
+    uptimeSecs: 3600,
+    totalVehicles: 420,
+    totalTrains: 185,
+    activeCities: 2,
+    totalAnomalies: 3,
+    railSource: 'pdp',
+    railCarriers: [
+      { agency: 'IC', activeTrains: 90, avgDelaySec: 240, p90DelaySec: 480, delayedRatio: 0.35 },
+    ],
+    cities: [
+      {
+        city: 'wroclaw',
+        activeVehicles: 210,
+        withDelayRatio: 0.92,
+        avgDelaySec: 95,
+        p90DelaySec: 240,
+        delayedRatio: 0.25,
+        anomaliesCount: 2,
+        weather: { tempC: 8.5, condition: 'rain', bufferMultiplier: 1.15 },
+        topHubs: [{ name: 'Plac Dominikański', avgDelaySec: 180, severity: 'medium' }],
+      },
+    ],
+  };
+  const fullMock = createMockBucket({
+    'telemetry/network-summary.json': {
+      bytes: jsonBytes(payload),
+      etag: 'etag-net-summary-1',
+    },
+  });
+  const res200 = await worker.fetch(
+    new Request('https://timetable.kilometr.app/telemetry/network-summary.json'),
+    { TIMETABLE_BUCKET: fullMock.bucket } as any,
+    ctx as any,
+  );
+  assert.equal(res200.status, 200);
+  assert.equal(res200.headers.get('Content-Type'), 'application/json; charset=utf-8');
+  assert.equal(res200.headers.get('Cache-Control'), 'public, max-age=60, s-maxage=60');
+  assert.equal(res200.headers.get('ETag'), '"etag-net-summary-1"');
+  assert.equal(res200.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.deepEqual(await res200.json(), payload);
+});
+
+test('GET /telemetry/coverage.json zwraca 200 gdy w R2 i 404 gdy brak', async () => {
+  const { ctx } = createMockCtx();
+
+  const emptyMock = createMockBucket();
+  const res404 = await worker.fetch(
+    new Request('https://timetable.kilometr.app/telemetry/coverage.json'),
+    { TIMETABLE_BUCKET: emptyMock.bucket } as any,
+    ctx as any,
+  );
+  assert.equal(res404.status, 404);
+  assert.deepEqual(await res404.json(), { error: 'not-built-yet' });
+  assert.equal(res404.headers.get('Cache-Control'), 'public, max-age=60');
+
+  const payload = {
+    schemaVersion: 1,
+    updatedAtMs: 1735488400000,
+    cities: [
+      { city: 'wroclaw', totalVehicles: 210, withDelayCount: 193, withDelayRatio: 0.92 },
+    ],
+    calibration: {
+      tram: { sampleCount: 1200, avgRatioPer10Min: 0.72, estimatedHalfLifeMin: 21.1 },
+    },
+  };
+  const fullMock = createMockBucket({
+    'telemetry/coverage.json': {
+      bytes: jsonBytes(payload),
+      etag: 'etag-coverage-1',
+    },
+  });
+  const res200 = await worker.fetch(
+    new Request('https://timetable.kilometr.app/telemetry/coverage.json'),
+    { TIMETABLE_BUCKET: fullMock.bucket } as any,
+    ctx as any,
+  );
+  assert.equal(res200.status, 200);
+  assert.equal(res200.headers.get('Content-Type'), 'application/json; charset=utf-8');
+  assert.equal(res200.headers.get('Cache-Control'), 'public, max-age=300, s-maxage=300');
+  assert.equal(res200.headers.get('ETag'), '"etag-coverage-1"');
+  assert.equal(res200.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.deepEqual(await res200.json(), payload);
+});
+
 test('GET /_private/backups/kilometr-delays-latest.db.gz zawsze zwraca 404 nawet gdy obiekt istnieje w R2', async () => {
   const { bucket, getCalls } = createMockBucket({
     '_private/backups/kilometr-delays-latest.db.gz': {

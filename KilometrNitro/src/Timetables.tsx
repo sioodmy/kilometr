@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import { getLocaleSync } from '../../src/i18n/locale';
 import { useActiveCityId } from '../../src/services/cityStore';
+import { polishDayTypeForDate } from '../../src/services/delayTelemetry';
 import { matchDisruptionsToStop } from '../../src/services/disruptionMatching';
 import { getCachedNews, loadNewsCache, subscribeNewsCache, type MpkNewsItem } from '../../src/services/mpkNews';
 import {
@@ -20,6 +21,7 @@ import { Button } from './Controls';
 import { Icon } from './icons';
 import { SheetHandle, IconButton, Page, Pressable } from './layout';
 import { RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
+import { LinePulseCard } from './LinePulseCard';
 import { useStrings } from './locale';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { SearchField } from './Planner';
@@ -97,6 +99,7 @@ function StopCode({ label, primary }: { label: string; primary?: boolean }) {
 
 export function LineTimetable() {
   const s = useStrings();
+  const city = useActiveCityId();
   const navigation = useKilometrNavigation();
   const { params } = useKilometrRoute<'Line'>();
   const [date, setDate] = useState(timetableToday);
@@ -105,6 +108,9 @@ export function LineTimetable() {
   const [patternId, setPatternId] = useState<string>();
   const [status, setStatus] = useState<'loading' | 'error' | 'ready'>('loading');
   const today = date === timetableToday();
+  const isNationalRail = Boolean(
+    params.leg?.tripId?.startsWith('pl:') || params.vehicle?.tripId?.startsWith('pl:'),
+  );
 
   useEffect(() => {
     let current = true;
@@ -256,6 +262,16 @@ export function LineTimetable() {
         {status === 'loading' && <Text color={scheme.onSurfaceVariant}>{s.lineTimetable.loading}</Text>}
         {status === 'error' && <Text color={scheme.error}>{s.lineTimetable.error}</Text>}
         {status === 'ready' && !patterns.length && <Text color={scheme.onSurfaceVariant}>{s.lineTimetable.empty}</Text>}
+
+        {status === 'ready' && selected && !isNationalRail && (
+          <LinePulseCard
+            city={city}
+            line={line?.shortName ?? params.line}
+            dayType={polishDayTypeForDate(date)}
+            direction={selected.headsign || undefined}
+            isToday={today}
+          />
+        )}
 
         {status === 'ready' && selected && (
           <View layout={{ gap: 10 }}>

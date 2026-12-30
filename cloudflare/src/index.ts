@@ -22,6 +22,8 @@
  * - GET /polska/rail-live-delays.json
  * - GET /polska/db/kilometr-gtfs-polska.db.gz
  * - GET /telemetry/health.json            → status kolektora telemetrii z R2
+ * - GET /telemetry/network-summary.json   → publiczne podsumowanie stanu sieci z R2
+ * - GET /telemetry/coverage.json          → pokrycie telemetrii z R2
  *
  * - GET /api/kd/departures     → PDP /operations (sekret po stronie serwera,
  *                                 wymaga nagłówka X-Proxy-Token, cache 120 s -
@@ -516,6 +518,28 @@ async function handleRequest(req: Request, env: Env, ctx: WorkerExecutionContext
         'telemetry/health.json',
         'application/json; charset=utf-8',
         60,
+      );
+    }
+
+    if (url.pathname === '/telemetry/network-summary.json') {
+      return serveCachedObject(
+        req,
+        env,
+        ctx,
+        'telemetry/network-summary.json',
+        'application/json; charset=utf-8',
+        60,
+      );
+    }
+
+    if (url.pathname === '/telemetry/coverage.json') {
+      return serveCachedObject(
+        req,
+        env,
+        ctx,
+        'telemetry/coverage.json',
+        'application/json; charset=utf-8',
+        300,
       );
     }
 

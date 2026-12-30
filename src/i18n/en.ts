@@ -869,6 +869,27 @@ export const en: Strings = {
     fromOrigin: (name: string) => `From: ${name}`,
     openFullScreen: 'Open full screen',
   },
+  linePulse: {
+    chartLabel: 'Delays through the day',
+    verdictOnTime: 'Usually on time',
+    verdictPeak: (hour: string) => `Delays around ${hour}`,
+    verdictBusy: (hour: string) => `Slightly busy around ${hour}`,
+    verdictSlowerNow: 'Slower than usual',
+    onTimeBadge: 'on time',
+    nowTag: 'Now',
+    readoutQuiet: (hour: string) => `${hour} · Usually calm`,
+    readoutDelay: (hour: string, avgMin: number) => `${hour} · Usually +${avgMin} min`,
+    readoutDelayRange: (hour: string, avgMin: number, upperMin: number) =>
+      `${hour} · Usually +${avgMin} min, up to +${upperMin} min`,
+    readoutNoData: (hour: string) => `${hour} · Little data`,
+    betterLater: (hour: string, savingMin: number) =>
+      `Around ${hour} is usually ${savingMin} min faster.`,
+    liveDeltaNow: (min: number) => `Now +${min} min slower than usual.`,
+    weatherRain: (tempC: number) => `Rain (${tempC}°C): leave a small buffer.`,
+    weatherSnow: (tempC: number) => `Snow (${tempC}°C): longer delays possible.`,
+    weatherFreezing: (tempC: number) => `Ice (${tempC}°C): leave an extra buffer.`,
+    barA11y: (summary: string) => summary,
+  },
   transferGuard: {
     enabled: 'On',
     disabled: 'Off',
@@ -2741,6 +2762,8 @@ export const en: Strings = {
       `${place}: slowdown on route, currently +${min} min.`,
     transferRisk: (stop: string, marginMin: number, fromLine: string, p90Min: number) =>
       `Tight transfer (${stop}): ${marginMin} min buffer, while line ${fromLine} reaches +${p90Min} min.`,
+    betterLaterHour: (hour: string, savingMin: number) =>
+      `At ${hour}, delays are usually about ${savingMin} min shorter.`,
   },
   widgets: {
     journeyTitle: 'Your destinations',

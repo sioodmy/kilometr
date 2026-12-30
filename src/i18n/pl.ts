@@ -1291,6 +1291,27 @@ export const pl = {
     fromOrigin: (name: string) => `Z: ${name}`,
     openFullScreen: 'Otwórz na pełnym ekranie',
   },
+  linePulse: {
+    chartLabel: 'Opóźnienia w ciągu dnia',
+    verdictOnTime: 'Zwykle punktualna',
+    verdictPeak: (hour: string) => `Korki wokół ${hour}`,
+    verdictBusy: (hour: string) => `Lekko tłoczno ok. ${hour}`,
+    verdictSlowerNow: 'Wolniej niż zwykle',
+    onTimeBadge: 'na czas',
+    nowTag: 'Teraz',
+    readoutQuiet: (hour: string) => `${hour} · Zwykle spokojnie`,
+    readoutDelay: (hour: string, avgMin: number) => `${hour} · Zwykle +${avgMin} min`,
+    readoutDelayRange: (hour: string, avgMin: number, upperMin: number) =>
+      `${hour} · Zwykle +${avgMin} min, czasem +${upperMin} min`,
+    readoutNoData: (hour: string) => `${hour} · Mało danych`,
+    betterLater: (hour: string, savingMin: number) =>
+      `O ${hour} zwykle ${savingMin} min szybciej.`,
+    liveDeltaNow: (min: number) => `Teraz +${min} min wolniej niż zwykle.`,
+    weatherRain: (tempC: number) => `Deszcz (${tempC}°C): zostaw mały zapas.`,
+    weatherSnow: (tempC: number) => `Śnieg (${tempC}°C): możliwe dłuższe przestoje.`,
+    weatherFreezing: (tempC: number) => `Gołoledź (${tempC}°C): zostaw większy zapas.`,
+    barA11y: (summary: string) => summary,
+  },
   transferGuard: {
     enabled: 'Włączona',
     disabled: 'Wyłączona',
@@ -3258,6 +3279,8 @@ export const pl = {
       `${place}: spowolnienie na trasie, obecnie +${min} min.`,
     transferRisk: (stop: string, marginMin: number, fromLine: string, p90Min: number) =>
       `Ciasna przesiadka (${stop}): ${marginMin} min zapasu, a linia ${fromLine} miewa do +${p90Min} min.`,
+    betterLaterHour: (hour: string, savingMin: number) =>
+      `O ${hour} zwykle ok. ${savingMin} min mniej opóźnienia.`,
   },
   widgets: {
     journeyTitle: 'Twoje kierunki',

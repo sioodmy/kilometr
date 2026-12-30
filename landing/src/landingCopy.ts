@@ -48,6 +48,30 @@ export type ReleaseCopy = {
     cta: string;
     note: string;
   };
+  networkStatus: {
+    title: string;
+    footerLink: string;
+    updatedAt: (time: string) => string;
+    metrics: {
+      vehicles: string;
+      trains: string;
+      cities: string;
+      congestions: string;
+    };
+    city: {
+      vehicles: string;
+      avgDelay: string;
+      onTime: string;
+      topHub: string;
+    };
+    weather: {
+      dry: string;
+      rain: string;
+      snow: string;
+      freezing: string;
+    };
+    railTitle: string;
+  };
 };
 
 const COPY: Record<Locale, ReleaseCopy> = {
@@ -131,6 +155,30 @@ const COPY: Record<Locale, ReleaseCopy> = {
       cta: 'Postaw mi kawę',
       note: 'Jednorazowo przez BuyCoffee, bez konta.',
     },
+    networkStatus: {
+      title: 'Stan sieci',
+      footerLink: 'Status sieci',
+      updatedAt: (time) => `Aktualizacja: ${time}`,
+      metrics: {
+        vehicles: 'Pojazdy miejskie',
+        trains: 'Pociągi',
+        cities: 'Aktywne miasta',
+        congestions: 'Bieżące zatory',
+      },
+      city: {
+        vehicles: 'poj.',
+        avgDelay: 'śr. opóźnienie',
+        onTime: 'punktualnie',
+        topHub: 'Węzeł',
+      },
+      weather: {
+        dry: 'Sucho',
+        rain: 'Deszcz',
+        snow: 'Śnieg',
+        freezing: 'Mróz',
+      },
+      railTitle: 'Przewoźnicy kolejowi z opóźnieniami',
+    },
   },
 
   en: {
@@ -212,6 +260,30 @@ const COPY: Record<Locale, ReleaseCopy> = {
       body: 'I build this app after hours, with no ads and no paywalls. Every coffee helps pay for timetable servers and funds new features.',
       cta: 'Buy me a coffee',
       note: 'One-time support via BuyCoffee, no account needed.',
+    },
+    networkStatus: {
+      title: 'Network status',
+      footerLink: 'Network status',
+      updatedAt: (time) => `Updated: ${time}`,
+      metrics: {
+        vehicles: 'City vehicles',
+        trains: 'Trains',
+        cities: 'Active cities',
+        congestions: 'Active bottlenecks',
+      },
+      city: {
+        vehicles: 'veh.',
+        avgDelay: 'avg delay',
+        onTime: 'on time',
+        topHub: 'Hub',
+      },
+      weather: {
+        dry: 'Dry',
+        rain: 'Rain',
+        snow: 'Snow',
+        freezing: 'Freezing',
+      },
+      railTitle: 'Rail carriers with delays',
     },
   },
 
@@ -295,6 +367,30 @@ const COPY: Record<Locale, ReleaseCopy> = {
       cta: 'Spendiere einen Kaffee',
       note: 'Einmalig über BuyCoffee, ganz ohne Konto.',
     },
+    networkStatus: {
+      title: 'Netzstatus',
+      footerLink: 'Netzstatus',
+      updatedAt: (time) => `Stand: ${time}`,
+      metrics: {
+        vehicles: 'Stadtverkehr',
+        trains: 'Züge',
+        cities: 'Aktive Städte',
+        congestions: 'Aktuelle Engpässe',
+      },
+      city: {
+        vehicles: 'Fzg.',
+        avgDelay: 'Ø Verspätung',
+        onTime: 'pünktlich',
+        topHub: 'Knoten',
+      },
+      weather: {
+        dry: 'Trocken',
+        rain: 'Regen',
+        snow: 'Schnee',
+        freezing: 'Frost',
+      },
+      railTitle: 'Bahnunternehmen mit Verspätungen',
+    },
   },
 
   uk: {
@@ -376,6 +472,30 @@ const COPY: Record<Locale, ReleaseCopy> = {
       body: 'Я створюю цей застосунок у вільний час, без реклами та підписок. Кожна кава допомагає оплачувати сервери розкладів і додавати нові функції.',
       cta: 'Пригостити кавою',
       note: 'Разова підтримка через BuyCoffee, без реєстрації.',
+    },
+    networkStatus: {
+      title: 'Стан мережі',
+      footerLink: 'Статус мережі',
+      updatedAt: (time) => `Оновлено: ${time}`,
+      metrics: {
+        vehicles: 'Міський транспорт',
+        trains: 'Поїзди',
+        cities: 'Активні міста',
+        congestions: 'Поточні затори',
+      },
+      city: {
+        vehicles: 'од.',
+        avgDelay: 'сер. запізнення',
+        onTime: 'вчасно',
+        topHub: 'Вузол',
+      },
+      weather: {
+        dry: 'Сухо',
+        rain: 'Дощ',
+        snow: 'Сніг',
+        freezing: 'Мороз',
+      },
+      railTitle: 'Залізничні перевізники із запізненнями',
     },
   },
 };

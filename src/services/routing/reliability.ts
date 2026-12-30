@@ -624,7 +624,7 @@ export function applyTelemetryToSnapshot(
     if (!isUrbanCity && !lineAnomaly) continue;
 
     const bucketByHour = new Map<
-      number,
+      string,
       ReturnType<typeof getCachedHistoricalLineBucket>
     >();
 
@@ -651,10 +651,12 @@ export function applyTelemetryToSnapshot(
 
       const start = times[0].departure_sec;
       const hour = Math.floor((((start % 86400) + 86400) % 86400) / 3600);
-      let bucket = bucketByHour.get(hour);
+      const direction = store.trips?.get(tripId)?.trip_headsign?.trim() || undefined;
+      const bucketKey = direction ? `${hour}|${direction}` : String(hour);
+      let bucket = bucketByHour.get(bucketKey);
       if (bucket === undefined) {
-        bucket = getCachedHistoricalLineBucket(cityId, lineKey, targetDayType, hour);
-        bucketByHour.set(hour, bucket);
+        bucket = getCachedHistoricalLineBucket(cityId, lineKey, targetDayType, hour, direction);
+        bucketByHour.set(bucketKey, bucket);
       }
       if (!bucket) continue;
 

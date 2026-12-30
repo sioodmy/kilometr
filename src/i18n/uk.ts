@@ -1290,6 +1290,27 @@ export const uk: Strings = {
     fromOrigin: (name: string) => `Від: ${name}`,
     openFullScreen: 'Відкрити на весь екран',
   },
+  linePulse: {
+    chartLabel: 'Затримки протягом дня',
+    verdictOnTime: 'Зазвичай вчасно',
+    verdictPeak: (hour: string) => `Затори близько ${hour}`,
+    verdictBusy: (hour: string) => `Трохи щільно близько ${hour}`,
+    verdictSlowerNow: 'Повільніше, ніж зазвичай',
+    onTimeBadge: 'вчасно',
+    nowTag: 'Зараз',
+    readoutQuiet: (hour: string) => `${hour} · Зазвичай спокійно`,
+    readoutDelay: (hour: string, avgMin: number) => `${hour} · Зазвичай +${avgMin} хв`,
+    readoutDelayRange: (hour: string, avgMin: number, upperMin: number) =>
+      `${hour} · Зазвичай +${avgMin} хв, іноді +${upperMin} хв`,
+    readoutNoData: (hour: string) => `${hour} · Мало даних`,
+    betterLater: (hour: string, savingMin: number) =>
+      `О ${hour} зазвичай на ${savingMin} хв швидше.`,
+    liveDeltaNow: (min: number) => `Зараз на ${min} хв повільніше, ніж зазвичай.`,
+    weatherRain: (tempC: number) => `Дощ (${tempC}°C): закладіть невеликий запас.`,
+    weatherSnow: (tempC: number) => `Сніг (${tempC}°C): можливі довші затримки.`,
+    weatherFreezing: (tempC: number) => `Ожеледиця (${tempC}°C): закладіть більший запас.`,
+    barA11y: (summary: string) => summary,
+  },
   transferGuard: {
     enabled: 'Увімкнено',
     disabled: 'Вимкнено',
@@ -3273,6 +3294,8 @@ export const uk: Strings = {
       `${place}: уповільнення на маршруті, зараз +${min} хв.`,
     transferRisk: (stop: string, marginMin: number, fromLine: string, p90Min: number) =>
       `Тісна пересадка (${stop}): запас ${marginMin} хв, а лінія ${fromLine} має до +${p90Min} хв.`,
+    betterLaterHour: (hour: string, savingMin: number) =>
+      `О ${hour} зазвичай приблизно на ${savingMin} хв менше затримок.`,
   },
   widgets: {
     journeyTitle: 'Твої напрямки',

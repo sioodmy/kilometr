@@ -55,6 +55,18 @@ pub struct LineProfileDelta {
 }
 
 #[derive(Debug, Clone)]
+pub struct LineDirProfileDelta {
+    pub city: String,
+    pub line: String,
+    pub direction_key: String,
+    pub direction_name: String,
+    pub day_type: String,
+    pub hour_bucket: u8,
+    pub delay_sec: f64,
+    pub is_late: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct HubProfileDelta {
     pub city: String,
     pub hub_key: String,
@@ -103,6 +115,7 @@ pub struct ObservationRecord {
 #[derive(Debug, Default)]
 pub struct PersistenceBatch {
     pub lines: Vec<LineProfileDelta>,
+    pub line_dirs: Vec<LineDirProfileDelta>,
     pub hubs: Vec<HubProfileDelta>,
     pub cells: Vec<CellProfileDelta>,
     pub rails: Vec<RailProfileDelta>,
@@ -112,6 +125,7 @@ pub struct PersistenceBatch {
 impl PersistenceBatch {
     pub fn is_empty(&self) -> bool {
         self.lines.is_empty()
+            && self.line_dirs.is_empty()
             && self.hubs.is_empty()
             && self.cells.is_empty()
             && self.rails.is_empty()
@@ -120,6 +134,8 @@ impl PersistenceBatch {
 }
 
 pub type LineProfileKey = (String, String, String, u8);
+pub type LineDirProfileKey = (String, String, String, String, u8);
+pub type LineDirMetaKey = (String, String, String);
 pub type HubProfileKey = (String, String, String, u8);
 pub type CellProfileKey = (String, i32, i32, String, u8);
 pub type RailProfileKey = (String, String, String, u8);
@@ -128,6 +144,8 @@ pub type HubMetaKey = (String, String);
 #[derive(Debug, Default)]
 pub struct LoadedProfiles {
     pub lines: HashMap<LineProfileKey, HistoricalProfile>,
+    pub line_dirs: HashMap<LineDirProfileKey, HistoricalProfile>,
+    pub line_dir_meta: HashMap<LineDirMetaKey, String>,
     pub hubs: HashMap<HubProfileKey, HistoricalProfile>,
     pub cells: HashMap<CellProfileKey, HistoricalProfile>,
     pub rails: HashMap<RailProfileKey, RailHistoricalProfile>,
@@ -335,6 +353,22 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             PRIMARY KEY (city, line, day_type, hour_bucket)
         ) WITHOUT ROWID;
 
+        CREATE TABLE IF NOT EXISTS line_dir_delay_profiles (
+            city TEXT NOT NULL,
+            line TEXT NOT NULL,
+            direction_key TEXT NOT NULL,
+            direction_name TEXT NOT NULL,
+            day_type TEXT NOT NULL,
+            hour_bucket INTEGER NOT NULL,
+            sample_count INTEGER NOT NULL DEFAULT 0,
+            mean_delay_sec REAL NOT NULL DEFAULT 0,
+            p90_delay_sec REAL NOT NULL DEFAULT 0,
+            late_rate REAL NOT NULL DEFAULT 0,
+            ema_delay_sec REAL NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (city, line, direction_key, day_type, hour_bucket)
+        ) WITHOUT ROWID;
+
         CREATE TABLE IF NOT EXISTS hub_delay_profiles (
             city TEXT NOT NULL,
             hub_key TEXT NOT NULL,
@@ -427,6 +461,52 @@ fn load_all_profiles(conn: &Connection) -> Result<LoadedProfiles, String> {
             .map_err(|e| e.to_string())?;
         for r in rows.flatten() {
             loaded.lines.insert(r.0, r.1);
+        }
+    }
+
+    {
+        // Sortowanie po updated_at zachowuje najnowsza czytelna nazwe kierunku.
+        let mut stmt = conn
+            .prepare(
+                "SELECT city, line, direction_key, direction_name, day_type, hour_bucket, sample_count, mean_delay_sec, p90_delay_sec, late_rate, ema_delay_sec
+                 FROM line_dir_delay_profiles
+                 ORDER BY updated_at ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                let city: String = row.get(0)?;
+                let line: String = row.get(1)?;
+                let direction_key: String = row.get(2)?;
+                let direction_name: String = row.get(3)?;
+                let day_type: String = row.get(4)?;
+                let hour_bucket: u8 = row.get(5)?;
+                let profile = HistoricalProfile {
+                    sample_count: row.get::<_, i64>(6)?.max(0) as u64,
+                    mean_delay_sec: row.get(7)?,
+                    p90_delay_sec: row.get(8)?,
+                    late_rate: row.get(9)?,
+                    ema_delay_sec: row.get(10)?,
+                };
+                Ok((
+                    city,
+                    line,
+                    direction_key,
+                    direction_name,
+                    day_type,
+                    hour_bucket,
+                    profile,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for r in rows.flatten() {
+            let (city, line, direction_key, direction_name, day_type, hour_bucket, profile) = r;
+            loaded
+                .line_dir_meta
+                .insert((city.clone(), line.clone(), direction_key.clone()), direction_name);
+            loaded
+                .line_dirs
+                .insert((city, line, direction_key, day_type, hour_bucket), profile);
         }
     }
 
@@ -578,6 +658,42 @@ fn apply_batch(
         }
     }
 
+    if !batch.line_dirs.is_empty() {
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT INTO line_dir_delay_profiles
+                    (city, line, direction_key, direction_name, day_type, hour_bucket, sample_count, mean_delay_sec, p90_delay_sec, late_rate, ema_delay_sec, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?7, ?8, ?7, ?9)
+                 ON CONFLICT(city, line, direction_key, day_type, hour_bucket) DO UPDATE SET
+                    direction_name = ?4,
+                    sample_count = sample_count + 1,
+                    mean_delay_sec = mean_delay_sec + (?7 - mean_delay_sec) / (sample_count + 1),
+                    p90_delay_sec = CASE
+                        WHEN ?7 > p90_delay_sec THEN p90_delay_sec + 0.12 * (?7 - p90_delay_sec)
+                        ELSE p90_delay_sec - 0.015 * (p90_delay_sec - ?7)
+                    END,
+                    late_rate = late_rate + (?8 - late_rate) / (sample_count + 1),
+                    ema_delay_sec = 0.92 * ema_delay_sec + 0.08 * ?7,
+                    updated_at = ?9",
+            )
+            .map_err(|e| e.to_string())?;
+        for d in &batch.line_dirs {
+            let late = if d.is_late { 1.0_f64 } else { 0.0_f64 };
+            stmt.execute(params![
+                d.city,
+                d.line,
+                d.direction_key,
+                d.direction_name,
+                d.day_type,
+                d.hour_bucket,
+                d.delay_sec,
+                late,
+                now
+            ])
+            .map_err(|e| e.to_string())?;
+        }
+    }
+
     if !batch.hubs.is_empty() {
         let mut stmt = tx
             .prepare_cached(
@@ -714,7 +830,8 @@ fn run_maintenance(
     raw_retention_hours: i64,
     max_db_size_mb: u64,
 ) -> Result<(), String> {
-    let cutoff = jiff::Timestamp::now().as_second() - raw_retention_hours.max(1) * 3600;
+    let now_sec = jiff::Timestamp::now().as_second();
+    let cutoff = now_sec - raw_retention_hours.max(1) * 3600;
     let deleted = conn
         .execute(
             "DELETE FROM delay_observations WHERE ts_sec < ?1",
@@ -722,10 +839,19 @@ fn run_maintenance(
         )
         .map_err(|e| e.to_string())?;
 
+    // Usuwamy jednorazowe komorki szumu starsze niz 14 dni, zeby baza i backup R2 nie puchly.
+    let stale_cell_cutoff = now_sec - 14 * 86_400;
+    let deleted_cells = conn
+        .execute(
+            "DELETE FROM cell_delay_profiles WHERE sample_count <= 2 AND updated_at < ?1",
+            params![stale_cell_cutoff],
+        )
+        .map_err(|e| e.to_string())?;
+
     // Twarde zabezpieczenie dysku: jesli baza przekroczy prog, skracamy surowe obserwacje.
     let size_mb = sqlite_db_size_bytes(db_path) / (1024 * 1024);
     if size_mb > max_db_size_mb {
-        let aggressive_cutoff = jiff::Timestamp::now().as_second() - 6 * 3600;
+        let aggressive_cutoff = now_sec - 6 * 3600;
         let extra = conn
             .execute(
                 "DELETE FROM delay_observations WHERE ts_sec < ?1",
@@ -736,8 +862,10 @@ fn run_maintenance(
     }
 
     let _ = conn.execute_batch("PRAGMA incremental_vacuum(500); PRAGMA wal_checkpoint(PASSIVE);");
-    if deleted > 0 {
-        info!("Konserwacja SQLite: usunieto {deleted} starych obserwacji, rozmiar DB={size_mb} MB");
+    if deleted > 0 || deleted_cells > 0 {
+        info!(
+            "Konserwacja SQLite: usunieto {deleted} starych obserwacji, {deleted_cells} komorek szumu, rozmiar DB={size_mb} MB"
+        );
     }
     Ok(())
 }
@@ -766,6 +894,16 @@ mod tests {
                 day_type: "weekday".to_string(),
                 hour_bucket: 8,
                 delay_sec: 240.0,
+                is_late: true,
+            }],
+            line_dirs: vec![LineDirProfileDelta {
+                city: "wroclaw".to_string(),
+                line: "D".to_string(),
+                direction_key: "os sobieskiego".to_string(),
+                direction_name: "Os. Sobieskiego".to_string(),
+                day_type: "weekday".to_string(),
+                hour_bucket: 8,
+                delay_sec: 260.0,
                 is_late: true,
             }],
             hubs: vec![HubProfileDelta {
@@ -821,6 +959,18 @@ mod tests {
 
         let loaded = load_all_profiles(&conn).expect("load backup profiles");
         assert_eq!(loaded.lines.len(), 1);
+        assert_eq!(loaded.line_dirs.len(), 1);
+        assert_eq!(
+            loaded
+                .line_dir_meta
+                .get(&(
+                    "wroclaw".to_string(),
+                    "D".to_string(),
+                    "os sobieskiego".to_string()
+                ))
+                .map(String::as_str),
+            Some("Os. Sobieskiego")
+        );
         assert_eq!(loaded.hubs.len(), 1);
         assert_eq!(loaded.rails.len(), 1);
         let meta = loaded
@@ -839,6 +989,48 @@ mod tests {
             .expect("rail profile");
         assert_eq!(rail.sample_count, 1);
         assert!(rail.shrunk_delay_sec() > 0.0);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn maintenance_prunes_stale_low_sample_cells_only() {
+        let base = std::env::temp_dir().join(format!(
+            "kilometr-maint-test-{}",
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let db_path = base.join("delays.db");
+        let mut conn = open_sqlite(&db_path).expect("open");
+        init_schema(&conn).expect("schema");
+
+        let now = jiff::Timestamp::now().as_second();
+        let old = now - 20 * 86_400;
+        let fresh = now - 2 * 86_400;
+
+        conn.execute(
+            "INSERT INTO cell_delay_profiles VALUES ('wroclaw', 1, 1, 'weekday', 8, 1, 100.0, 0.0, 100.0, ?1)",
+            params![old],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO cell_delay_profiles VALUES ('wroclaw', 1, 2, 'weekday', 8, 2, 120.0, 0.0, 120.0, ?1)",
+            params![old],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO cell_delay_profiles VALUES ('wroclaw', 1, 3, 'weekday', 8, 3, 120.0, 0.0, 120.0, ?1)",
+            params![old],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO cell_delay_profiles VALUES ('wroclaw', 1, 4, 'weekday', 8, 1, 120.0, 0.0, 120.0, ?1)",
+            params![fresh],
+        ).unwrap();
+
+        run_maintenance(&mut conn, &db_path, 48, 4096).expect("maintenance");
+
+        let remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM cell_delay_profiles", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining, 2);
 
         let _ = std::fs::remove_dir_all(&base);
     }
