@@ -498,6 +498,15 @@ pub struct RailDisruption {
     pub started_at_ms: i64,
 }
 
+/// Eksport Warstwy A dla pojedynczego kierunku linii miejskiej.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityLineDirectionProfileExport {
+    pub name: String,
+    /// dayType -> hour -> [sampleCount, shrunkDelaySec, p90DelaySec, lateRatePct]
+    pub buckets: BTreeMap<String, BTreeMap<String, (u64, i32, i32, u8)>>,
+}
+
 /// Eksport Warstwy A dla linii miejskiej (deterministyczny JSON pod R2).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -505,6 +514,8 @@ pub struct CityLineProfileExport {
     pub mode: String,
     /// dayType -> hour -> [sampleCount, shrunkDelaySec, p90DelaySec, lateRatePct]
     pub buckets: BTreeMap<String, BTreeMap<String, (u64, i32, i32, u8)>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub directions: BTreeMap<String, CityLineDirectionProfileExport>,
 }
 
 /// Eksport Warstwy A dla wezla miejskiego.
@@ -627,6 +638,28 @@ pub struct CityLiveAnomalyExport {
     pub duration_sec: u64,
 }
 
+/// Migawka pogody dla miasta z Open-Meteo (modyfikator bufora przesiadek).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityWeatherSnapshot {
+    pub temp_c: f64,
+    /// "dry", "rain", "snow", "freezing".
+    pub condition: String,
+    pub precip_mm: f64,
+    pub snowfall_cm: f64,
+    pub buffer_multiplier: f64,
+    pub updated_at_ms: i64,
+}
+
+/// Skrocona pogoda dolaczana do publicznego network-summary.json.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkSummaryWeather {
+    pub temp_c: f64,
+    pub condition: String,
+    pub buffer_multiplier: f64,
+}
+
 /// Eksport Warstwy B dla miasta: `{city}/live-delays.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -638,6 +671,8 @@ pub struct CityLiveDelaysExport {
     pub day_type: String,
     pub hour: u8,
     pub active_vehicles: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weather: Option<CityWeatherSnapshot>,
     pub lines: Vec<CityLiveLineExport>,
     pub hubs: Vec<CityLiveHubExport>,
     pub anomalies: Vec<CityLiveAnomalyExport>,
@@ -690,4 +725,83 @@ pub struct RailLiveDelaysExport {
     pub carriers: Vec<RailLiveCarrierSummary>,
     pub trains: BTreeMap<String, RailLiveTrainEntry>,
     pub disruptions: Vec<RailDisruption>,
+}
+
+/// Pokrycie pola opoznienia GPS dla pojedynczego miasta.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityDelayCoverage {
+    pub city: String,
+    pub total_vehicles: u32,
+    pub with_delay_count: u32,
+    pub with_delay_ratio: f32,
+}
+
+/// Kalibracja wygasania opoznien (half-life) dla danego srodka transportu.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModeCalibrationExport {
+    pub sample_count: u64,
+    pub avg_ratio_per_10_min: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub estimated_half_life_min: Option<f64>,
+}
+
+/// Eksport pokrycia GPS i kalibracji: `telemetry/coverage.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoverageExport {
+    pub schema_version: u32,
+    pub updated_at_ms: i64,
+    pub cities: Vec<CityDelayCoverage>,
+    pub calibration: BTreeMap<String, ModeCalibrationExport>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkSummaryCarrier {
+    pub agency: String,
+    pub active_trains: u32,
+    pub avg_delay_sec: i32,
+    pub p90_delay_sec: i32,
+    pub delayed_ratio: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkSummaryHub {
+    pub name: String,
+    pub avg_delay_sec: i32,
+    pub severity: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkSummaryCity {
+    pub city: String,
+    pub active_vehicles: u32,
+    pub with_delay_ratio: f32,
+    pub avg_delay_sec: i32,
+    pub p90_delay_sec: i32,
+    pub delayed_ratio: f32,
+    pub anomalies_count: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weather: Option<NetworkSummaryWeather>,
+    pub top_hubs: Vec<NetworkSummaryHub>,
+}
+
+/// Publiczne zbiorcze podsumowanie sieci: `telemetry/network-summary.json`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkSummaryExport {
+    pub schema_version: u32,
+    pub updated_at_ms: i64,
+    pub uptime_secs: u64,
+    pub total_vehicles: u32,
+    pub total_trains: u32,
+    pub active_cities: u32,
+    pub total_anomalies: u32,
+    pub rail_source: String,
+    pub rail_carriers: Vec<NetworkSummaryCarrier>,
+    pub cities: Vec<NetworkSummaryCity>,
 }

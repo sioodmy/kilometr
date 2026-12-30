@@ -1,3 +1,4 @@
+mod alerting;
 mod analytics;
 mod api;
 mod cities;
@@ -106,6 +107,7 @@ async fn main() {
         engine.clone(),
         storage.clone(),
         health.clone(),
+        r2_status.clone(),
         shutdown_rx.clone(),
     );
     spawn_r2_publisher(
