@@ -1,6 +1,7 @@
 // Polski słownik - WZORZEC typów dla pozostałych języków.
 // `Strings = typeof pl`: brak klucza w en/de/uk = błąd kompilacji.
 // Zasady (patrz AGENTS.md): zero hardkodu PL w UI, liczby mnogie jako funkcje.
+import { inflectStopName } from '../services/bikeNavigation/polishInflection';
 import { pl as landing } from './landing/pl';
 import { pl as share } from './share/pl';
 
@@ -3274,7 +3275,7 @@ export const pl = {
     chartA11y: (line: string, hour: string, min: number) =>
       `Profil opóźnień linii ${line}. O godzinie ${hour} średnio plus ${min} minut.`,
     activeJamFactor: (place: string, min: number) =>
-      `Aktywny zator przy ${place}: obecnie średnio +${min} min opóźnienia.`,
+      `Aktywny zator przy ${inflectStopName(place, 'loc')}: obecnie średnio +${min} min opóźnienia.`,
     hotspotWithDelta: (place: string, min: number, delta: number) =>
       `${place}: teraz +${min} min (+${delta} min powyżej normy).`,
     hotspotNow: (place: string, min: number) =>

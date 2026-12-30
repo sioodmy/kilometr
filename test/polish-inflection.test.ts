@@ -95,6 +95,13 @@ describe('Polska odmiana przystanków (inflectStopName)', () => {
     assert.equal(inflectStopName('Dworzec Główny', 'loc'), 'Dworcu Głównym');
     assert.equal(inflectStopName('Plac Grunwaldzki', 'loc'), 'Placu Grunwaldzkim');
     assert.equal(inflectStopName('Rondo ONZ', 'loc'), 'Rondzie ONZ');
+    assert.equal(inflectStopName('Rondo Reagana', 'loc'), 'Rondzie Reagana');
+    assert.equal(inflectStopName('Aleja Hallera', 'loc'), 'Alei Hallera');
+    assert.equal(inflectStopName('Plac Kościuszki', 'loc'), 'Placu Kościuszki');
+    assert.equal(inflectStopName('Rondo Powstańców Śląskich', 'loc'), 'Rondzie Powstańców Śląskich');
+    assert.equal(inflectStopName('Wielka', 'loc'), 'Wielkiej');
+    assert.equal(inflectStopName('Długa', 'loc'), 'Długiej');
+    assert.equal(inflectStopName('Ślężna', 'loc'), 'Ślężnej');
     assert.equal(inflectStopName('Spodek', 'loc'), 'Spodku');
     assert.equal(inflectStopName('Hala Stulecia', 'inst'), 'Halą Stulecia');
     assert.equal(inflectStopName('Stadion Śląski', 'inst'), 'Stadionem Śląskim');
