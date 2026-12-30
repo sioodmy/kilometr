@@ -22,6 +22,14 @@ const modalPath = join(
   navigationRoot,
   'android/src/main/java/com/margelo/nitro/navigation/ModalSheet.kt',
 );
+const iosStackPath = join(
+  navigationRoot,
+  'Sources/NitroUINavigation/HybridNavigationStack.swift',
+);
+const iosScreenPath = join(
+  navigationRoot,
+  'Sources/NitroUINavigation/HybridNavigationScreen.swift',
+);
 const animDir = join(runtimeRoot, 'android/src/main/res/anim');
 const interpolatorDir = join(runtimeRoot, 'android/src/main/res/interpolator');
 mkdirSync(animDir, { recursive: true });
@@ -264,6 +272,61 @@ if (!stack.includes(modalDismissPosition + modalDismissGuard)) {
   // Android może zgłosić anulowanie po usunięciu panelu ze stosu.
   stack = stack.replace(modalDismissPosition, modalDismissPosition + modalDismissGuard);
 }
+
+// Scalenie mutacji stosu w jednym ticku zapobiega pustemu stosowi podczas nav.reset (np. koniec onboardingu).
+const androidScheduleMarker = 'private var screensUpdateScheduled = false';
+if (!stack.includes(androidScheduleMarker)) {
+  const listenersAnchor = '  private val onToolbarBack = View.OnClickListener { popTopScreen() }\n';
+  const scheduleMembers = `${listenersAnchor}  private var screensUpdateScheduled = false
+  private val flushScreensUpdate = Runnable {
+    screensUpdateScheduled = false
+    updateScreens()
+  }
+
+  private fun scheduleUpdateScreens() {
+    // Przed podłączeniem do okna nic nie jest widoczne, więc stan aktualizujemy od razu.
+    if (!content.isAttachedToWindow) {
+      updateScreens()
+      return
+    }
+    if (screensUpdateScheduled) return
+    screensUpdateScheduled = true
+    content.post(flushScreensUpdate)
+  }
+
+  private fun cancelScheduledScreensUpdate() {
+    if (!screensUpdateScheduled) return
+    screensUpdateScheduled = false
+    content.removeCallbacks(flushScreensUpdate)
+  }
+`;
+  if (!stack.includes(listenersAnchor)) {
+    throw new Error('NitroUI navigation stack fields changed; update scripts/patch-navigation.ts.');
+  }
+  stack = stack.replace(listenersAnchor, scheduleMembers);
+
+  const detachAnchor = '  override fun onActivityDetached() {\n    clearBackGesture()\n';
+  const removeAnchor = '  override fun removeFromParent() {\n    val parent = parentController ?: return\n    clearBackGesture()\n';
+  const updateAnchor = '  private fun updateScreens(animated: Boolean = true) {\n';
+  if (!stack.includes(detachAnchor) || !stack.includes(removeAnchor) || !stack.includes(updateAnchor)) {
+    throw new Error('NitroUI navigation stack lifecycle changed; update scripts/patch-navigation.ts.');
+  }
+  stack = stack
+    .replace(detachAnchor, `${detachAnchor}    cancelScheduledScreensUpdate()\n`)
+    .replace(removeAnchor, `${removeAnchor}    cancelScheduledScreensUpdate()\n`)
+    .replace(updateAnchor, `${updateAnchor}    cancelScheduledScreensUpdate()\n`);
+
+  const appendAnchor = '    bindScreen(child)\n    updateScreens()\n  }\n\n  override fun insertBefore(';
+  const insertAnchor = '    bindScreen(child)\n    updateScreens()\n  }\n\n  override fun removeChild(';
+  const removeChildAnchor = '      releaseScreenSurface(child)\n      updateScreens()\n    }\n  }';
+  if (!stack.includes(appendAnchor) || !stack.includes(insertAnchor) || !stack.includes(removeChildAnchor)) {
+    throw new Error('NitroUI navigation stack child mutations changed; update scripts/patch-navigation.ts.');
+  }
+  stack = stack
+    .replace(appendAnchor, '    bindScreen(child)\n    scheduleUpdateScreens()\n  }\n\n  override fun insertBefore(')
+    .replace(insertAnchor, '    bindScreen(child)\n    scheduleUpdateScreens()\n  }\n\n  override fun removeChild(')
+    .replace(removeChildAnchor, '      releaseScreenSurface(child)\n      scheduleUpdateScreens()\n    }\n  }');
+}
 writeFileSync(stackPath, stack);
 
 let screenView = readFileSync(screenViewPath, 'utf8');
@@ -315,4 +378,96 @@ ${oldModalColor}
     .replace('import androidx.core.view.doOnNextLayout\n', '');
 }
 writeFileSync(modalPath, modal);
+
+let iosStack = readFileSync(iosStackPath, 'utf8');
+const iosStackBgAnchor = '  override init() throws {\n    try super.init()\n';
+const iosStackBgPatched = `${iosStackBgAnchor}    let stackBackground = UIColor(named: "LaunchBackground") ?? .systemBackground\n    view.backgroundColor = stackBackground\n    navigationController.view.backgroundColor = stackBackground\n`;
+if (!iosStack.includes('let stackBackground =')) {
+  if (!iosStack.includes(iosStackBgAnchor)) {
+    throw new Error('NitroUI iOS navigation stack init changed; update scripts/patch-navigation.ts.');
+  }
+  iosStack = iosStack.replace(iosStackBgAnchor, iosStackBgPatched);
+}
+const iosScheduleMarker = 'private var updatesControllersSoon = false';
+if (!iosStack.includes(iosScheduleMarker)) {
+  const iosExpectedAnchor = '  private var expectedCount = 0\n';
+  if (!iosStack.includes(iosExpectedAnchor)) {
+    throw new Error('NitroUI iOS navigation stack fields changed; update scripts/patch-navigation.ts.');
+  }
+  iosStack = iosStack.replace(iosExpectedAnchor, `${iosExpectedAnchor}  private var updatesControllersSoon = false\n`);
+
+  const iosAppendAnchor = '    screen.parentReference = self\n    updateControllers()\n  }\n\n  func insertBefore(';
+  const iosInsertAnchor = '    screen.parentReference = self\n    updateControllers()\n  }\n\n  func removeChild(';
+  const iosRemoveAnchor = '    child.parentReference = nil\n    updateControllers()\n  }';
+  if (!iosStack.includes(iosAppendAnchor) || !iosStack.includes(iosInsertAnchor) || !iosStack.includes(iosRemoveAnchor)) {
+    throw new Error('NitroUI iOS navigation stack child mutations changed; update scripts/patch-navigation.ts.');
+  }
+  iosStack = iosStack
+    .replace(iosAppendAnchor, '    screen.parentReference = self\n    updateControllersSoon()\n  }\n\n  func insertBefore(')
+    .replace(iosInsertAnchor, '    screen.parentReference = self\n    updateControllersSoon()\n  }\n\n  func removeChild(')
+    .replace(iosRemoveAnchor, '    child.parentReference = nil\n    updateControllersSoon()\n  }');
+
+  const iosUpdateFn = `  private func updateControllers() {
+    // The first screen is always pushed, so a modal always has a screen to cover.
+    let cards = screens.filter { $0 === screens.first || $0.presentation == .card }
+    let controllers = cards.map { $0.viewController.viewController }
+    expectedCount = controllers.count
+    let animated = navigationController.view.window != nil
+    navigationController.setViewControllers(controllers, animated: animated)
+    updateModals(animated: animated)
+  }`;
+  // Scalenie mutacji stosu w jednym ticku zapobiega pustemu UINavigationController podczas nav.reset.
+  const iosUpdateFnPatched = `  private func updateControllersSoon() {
+    guard navigationController.view.window != nil else {
+      updateControllers()
+      return
+    }
+    if updatesControllersSoon { return }
+    updatesControllersSoon = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      updatesControllersSoon = false
+      updateControllers()
+    }
+  }
+
+  private func updateControllers() {
+    // The first screen is always pushed, so a modal always has a screen to cover.
+    let cards = screens.filter { $0 === screens.first || $0.presentation == .card }
+    let controllers = cards.map { $0.viewController.viewController }
+    let previous = navigationController.viewControllers
+    expectedCount = controllers.count
+    let animated = navigationController.view.window != nil
+    let resettingRoot = animated && !previous.isEmpty && controllers.count == 1
+      && !previous.contains(controllers[0])
+    if resettingRoot {
+      let fade = CATransition()
+      fade.type = .fade
+      fade.duration = 0.22
+      fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      navigationController.view.layer.add(fade, forKey: "kilometr.rootFade")
+      navigationController.setViewControllers(controllers, animated: false)
+    } else {
+      navigationController.setViewControllers(controllers, animated: animated)
+    }
+    updateModals(animated: animated)
+  }`;
+  if (!iosStack.includes(iosUpdateFn)) {
+    throw new Error('NitroUI iOS navigation stack updateControllers changed; update scripts/patch-navigation.ts.');
+  }
+  iosStack = iosStack.replace(iosUpdateFn, iosUpdateFnPatched);
+}
+writeFileSync(iosStackPath, iosStack);
+
+let iosScreen = readFileSync(iosScreenPath, 'utf8');
+const iosScreenBgOld = '    view.backgroundColor = .systemBackground\n';
+const iosScreenBgNew = '    view.backgroundColor = UIColor(named: "LaunchBackground") ?? .systemBackground\n';
+if (!iosScreen.includes(iosScreenBgNew)) {
+  if (!iosScreen.includes(iosScreenBgOld)) {
+    throw new Error('NitroUI iOS navigation screen background changed; update scripts/patch-navigation.ts.');
+  }
+  iosScreen = iosScreen.replace(iosScreenBgOld, iosScreenBgNew);
+  writeFileSync(iosScreenPath, iosScreen);
+}
+
 console.log('Patched NitroUI screen transitions and dark surfaces.');
