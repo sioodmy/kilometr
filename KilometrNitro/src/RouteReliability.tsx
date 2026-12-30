@@ -52,6 +52,21 @@ export function RouteReliability({ connection, city }: { connection: Connection;
   const day = { weekday: labels.dayWeekday, saturday: labels.daySaturday, sunday: labels.daySunday }[data.dayType];
   const maxDelay = Math.max(240, ...data.hourlyProfile.map((point) => point.avgDelaySec));
   const hasChartData = data.hourlyProfile.some((point) => point.sampleCount > 0 && point.avgDelaySec >= 60);
+  const departureIdx = data.hourlyProfile.findIndex((point) => point.isDepartureHour);
+  const currentPoint = departureIdx >= 0 ? data.hourlyProfile[departureIdx] : undefined;
+  const nextPoint = departureIdx >= 0 ? data.hourlyProfile[departureIdx + 1] : undefined;
+  const betterLater =
+    currentPoint &&
+    nextPoint &&
+    nextPoint.hour === ((currentPoint.hour + 1) % 24 + 24) % 24 &&
+    currentPoint.avgDelaySec >= 240 &&
+    nextPoint.sampleCount >= 5 &&
+    currentPoint.avgDelaySec - nextPoint.avgDelaySec >= 180
+      ? {
+          hour: `${String(((nextPoint.hour % 24) + 24) % 24).padStart(2, '0')}:00`,
+          savingMin: Math.round((currentPoint.avgDelaySec - nextPoint.avgDelaySec) / 60),
+        }
+      : null;
 
   return (
     <View layout={{ padding: 16, gap: 14, borderWidth: 0.5 }}
@@ -131,6 +146,11 @@ export function RouteReliability({ connection, city }: { connection: Connection;
           Math.max(1, Math.round(risk.feederP90DelaySec / 60)),
         )}</Text>
       ))}
+      {betterLater && (
+        <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>
+          {labels.betterLaterHour(betterLater.hour, betterLater.savingMin)}
+        </Text>
+      )}
     </View>
   );
 }

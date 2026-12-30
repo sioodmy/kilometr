@@ -107,12 +107,13 @@ fi
 swapoff -a >/dev/null 2>&1 || true
 rm -f /var/swap
 
-# 6. Uruchomienie kolektora i timerow jeszcze przed potencjalnie dlugim apt-get.
+# 6. Aktywacja uslug bez blokujacego --now (kilometr-api ma After=kilometr-firstboot.service,
+# wiec --now wywoluje deadlock w systemd). Start nastapi automatycznie po zakonczeniu firstboot.
 systemctl daemon-reload || true
-systemctl enable --now kilometr-api.service || true
-systemctl enable --now kilometr-watchdog.timer || true
+systemctl enable kilometr-api.service || true
+systemctl enable --no-block kilometr-watchdog.timer || true
 if [[ "$AUTO_UPDATES" == "true" ]]; then
-  systemctl enable --now kilometr-updater.timer || true
+  systemctl enable --no-block kilometr-updater.timer || true
 else
   systemctl disable --now kilometr-updater.timer >/dev/null 2>&1 || true
 fi

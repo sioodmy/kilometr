@@ -58,6 +58,12 @@ pub struct AppConfig {
     pub pdp_api_key: Option<String>,
     pub pdp_base_url: String,
     pub pdp_poll_secs: u64,
+
+    // Alerty, rozklad kolejowy pod wyliczanie opoznien mkuran.pl, pogoda i selektywne miasta KP.
+    pub alert_webhook_url: Option<String>,
+    pub polska_gtfs_url: String,
+    pub enable_weather: bool,
+    pub kp_cities: Option<Vec<String>>,
 }
 
 impl AppConfig {
@@ -129,6 +135,13 @@ impl AppConfig {
                 .trim_end_matches('/')
                 .to_string(),
             pdp_poll_secs: env_parse("KILOMETR_PDP_POLL_SECS", 120),
+
+            alert_webhook_url: env_opt_string("KILOMETR_ALERT_WEBHOOK_URL"),
+            polska_gtfs_url: env_opt_string("KILOMETR_POLSKA_GTFS_URL").unwrap_or_else(|| {
+                "https://data.kilometr.app/polska/db/kilometr-gtfs-polska.db.gz".to_string()
+            }),
+            enable_weather: env_bool("KILOMETR_ENABLE_WEATHER", true),
+            kp_cities: env_csv_lowercase("KILOMETR_KP_CITIES"),
         }
     }
 

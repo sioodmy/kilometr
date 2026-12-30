@@ -2,6 +2,8 @@ pub mod kiedyprzyjedzie;
 pub mod mpk_wroclaw;
 pub mod pdp_plk;
 pub mod rail_plk;
+pub mod rail_schedule;
+pub mod weather;
 pub mod zbiorkom;
 
 use dashmap::DashMap;
@@ -11,16 +13,20 @@ use std::time::Duration;
 use tokio::sync::{watch, Semaphore};
 use tracing::{debug, info, warn};
 
+use crate::alerting::{send_webhook, AlertManager};
 use crate::analytics::AnalyticsEngine;
 use crate::cities::{CityConfig, CityRegistry};
 use crate::config::AppConfig;
 use crate::models::SourceHealthSummary;
+use crate::r2_publisher::R2PublisherStatus;
 use crate::storage::StorageHandle;
 
 use self::kiedyprzyjedzie::KpCollectorCache;
 use self::mpk_wroclaw::fetch_mpk_wroclaw_fallback;
 use self::pdp_plk::{fetch_pdp_disruptions, fetch_pdp_operations, PdpOperationsOutcome};
 use self::rail_plk::{fetch_plk_updates, RailFetchOutcome};
+use self::rail_schedule::{polska_gtfs_db_path, RailScheduleIndex};
+use self::weather::fetch_cities_weather;
 use self::zbiorkom::{fetch_city_positions, fetch_city_rail_positions};
 
 #[derive(Debug, Default, Clone)]
@@ -117,12 +123,33 @@ impl SourceHealthRegistry {
     }
 }
 
+fn should_poll_city(cfg: &AppConfig, city: &CityConfig) -> bool {
+    if city.kp_prefix.is_some() {
+        if !cfg.enable_kp_collector {
+            return false;
+        }
+        if let Some(ref kp_list) = cfg.kp_cities {
+            return kp_list.iter().any(|id| id == &city.id);
+        }
+        if let Some(ref only) = cfg.only_cities {
+            return only.iter().any(|id| id == &city.id);
+        }
+        true
+    } else if let Some(ref only) = cfg.only_cities {
+        only.iter().any(|id| id == &city.id)
+    } else {
+        true
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_background_tasks(
     config: Arc<AppConfig>,
     cities: Arc<CityRegistry>,
     engine: Arc<AnalyticsEngine>,
     storage: Arc<StorageHandle>,
     health: Arc<SourceHealthRegistry>,
+    r2_status: Arc<R2PublisherStatus>,
     shutdown_rx: watch::Receiver<bool>,
 ) {
     // Task zrzutu batcha statystyk do SQLite i okresowej konserwacji dysku.
@@ -174,6 +201,85 @@ pub fn spawn_background_tasks(
     let kp_cache = Arc::new(KpCollectorCache::new());
     let last_poll_ms: Arc<DashMap<String, i64>> = Arc::new(DashMap::new());
 
+    // Task alertow o awariach zrodel, cichych degradacjach delay i bledach R2.
+    if let Some(webhook_url) = config.alert_webhook_url.clone() {
+        let eng = engine.clone();
+        let hlt = health.clone();
+        let r2 = r2_status;
+        let http = client.clone();
+        let mut rx = shutdown_rx.clone();
+        tokio::spawn(async move {
+            let mut mgr = AlertManager::default();
+            let mut ticker = tokio::time::interval(Duration::from_secs(60));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = rx.changed() => break,
+                    _ = ticker.tick() => {
+                        let now_ms = jiff::Timestamp::now().as_millisecond();
+                        let sources = hlt.snapshot(now_ms);
+                        let coverages = eng.city_delay_coverage(now_ms);
+                        let r2_snap = r2.snapshot();
+                        let events = mgr.evaluate(&sources, &coverages, &r2_snap, now_ms);
+                        for ev in events {
+                            if let Err(err) = send_webhook(&http, &webhook_url, &ev).await {
+                                warn!(key = %ev.key, "Nie udalo sie wyslac webhooka alertu: {err}");
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // Task pogody per miasto z Open-Meteo (raz po starcie, potem co 30 min).
+    if config.enable_weather {
+        let reg = cities.clone();
+        let eng = engine.clone();
+        let hlt = health.clone();
+        let http = client.clone();
+        let mut rx = shutdown_rx.clone();
+        let tier1_cities: Vec<CityConfig> = reg
+            .live_cities()
+            .filter(|c| c.tier == 1)
+            .cloned()
+            .collect();
+        if !tier1_cities.is_empty() {
+            tokio::spawn(async move {
+                // Krotka pauza na start sieci przed pierwszym zapytaniem.
+                tokio::select! {
+                    _ = rx.changed() => return,
+                    _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                }
+                let mut ticker = tokio::time::interval(Duration::from_secs(1800));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    let now_ms = jiff::Timestamp::now().as_millisecond();
+                    if !hlt.should_skip("open_meteo", now_ms) {
+                        match fetch_cities_weather(&http, &tier1_cities, now_ms).await {
+                            Ok(items) => {
+                                let count = items.len();
+                                for (city_id, snap) in items {
+                                    eng.set_city_weather(&city_id, snap);
+                                }
+                                hlt.record_ok("open_meteo", now_ms);
+                                debug!("Open-Meteo pogoda zaktualizowana dla {count} miast");
+                            }
+                            Err(err) => {
+                                hlt.record_err("open_meteo", now_ms, err.clone());
+                                warn!("Blad pobierania pogody Open-Meteo: {err}");
+                            }
+                        }
+                    }
+                    tokio::select! {
+                        _ = rx.changed() => break,
+                        _ = ticker.tick() => {}
+                    }
+                }
+            });
+        }
+    }
+
     // Glowna petla adaptacyjnego schedulera miast (Tier 1/2/3 + demand-driven boost).
     {
         let cfg = config.clone();
@@ -197,12 +303,7 @@ pub fn spawn_background_tasks(
                     _ = ticker.tick() => {
                         let now_ms = jiff::Timestamp::now().as_millisecond();
                         for city in reg.live_cities() {
-                            if let Some(ref only) = cfg.only_cities {
-                                if !only.iter().any(|id| id == &city.id) {
-                                    continue;
-                                }
-                            }
-                            if city.kp_prefix.is_some() && !cfg.enable_kp_collector {
+                            if !should_poll_city(&cfg, city) {
                                 continue;
                             }
                             let boosted = eng.is_city_boosted(&city.id, now_ms, cfg.boost_ttl_secs);
@@ -354,11 +455,58 @@ pub fn spawn_background_tasks(
             });
         }
 
+        // Indeks rozkladu kolejowego (raz na 24 h) do wyliczania realnych opoznien z mkuran.pl.
+        let schedule_path = polska_gtfs_db_path(&config.db_path);
+        let schedule_index = Arc::new(RailScheduleIndex::new(schedule_path));
+        if schedule_index.db_path().exists() {
+            let now_ms = jiff::Timestamp::now().as_millisecond();
+            match schedule_index.reload_for_date(now_ms) {
+                Ok(n) => info!(entries = n, "Zaladowano lokalny rozklad polska-gtfs.db"),
+                Err(e) => warn!("Nie udalo sie wczytac lokalnego polska-gtfs.db: {e}"),
+            }
+        }
+        {
+            let sched = schedule_index.clone();
+            let cfg = config.clone();
+            let hlt = health.clone();
+            let http = Client::builder()
+                .timeout(Duration::from_secs(120))
+                .user_agent("KilometrAPI/1.0 (+https://kilometr.app)")
+                .build()
+                .unwrap_or_else(|_| client.clone());
+            let mut rx = shutdown_rx.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    _ = rx.changed() => return,
+                    _ = tokio::time::sleep(Duration::from_secs(10)) => {}
+                }
+                let mut ticker = tokio::time::interval(Duration::from_secs(24 * 3600));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    let now_ms = jiff::Timestamp::now().as_millisecond();
+                    if !hlt.should_skip("polska_gtfs", now_ms) {
+                        match sched.refresh_from_url(&http, &cfg.polska_gtfs_url, now_ms).await {
+                            Ok(_) => hlt.record_ok("polska_gtfs", now_ms),
+                            Err(err) => {
+                                hlt.record_err("polska_gtfs", now_ms, err.clone());
+                                warn!("Blad odswiezania polska-gtfs.db: {err}");
+                            }
+                        }
+                    }
+                    tokio::select! {
+                        _ = rx.changed() => break,
+                        _ = ticker.tick() => {}
+                    }
+                }
+            });
+        }
+
         // Kolektor mkuran.pl: zrodlo glowne bez klucza PDP lub automatyczny zapas przy awarii PDP.
         let cfg = config.clone();
         let eng = engine.clone();
         let hlt = health.clone();
         let http = client.clone();
+        let sched = schedule_index;
         let mut rx = shutdown_rx;
         let pdp_configured = cfg.pdp_api_key.is_some();
 
@@ -391,7 +539,8 @@ pub fn spawn_background_tasks(
                                 hlt.record_ok("plk_updates", now_ms);
                                 debug!("PLK updates 304 Not Modified");
                             }
-                            Ok(RailFetchOutcome::Updated { by_trip_id, by_number, timestamp_iso, etag }) => {
+                            Ok(RailFetchOutcome::Updated { mut by_trip_id, mut by_number, timestamp_iso, etag }) => {
+                                let matched = sched.apply_delays_to_feed(&mut by_trip_id, &mut by_number, now_ms);
                                 let count = by_trip_id.len();
                                 eng.ingest_rail_updates(
                                     by_trip_id,
@@ -403,7 +552,7 @@ pub fn spawn_background_tasks(
                                     now_ms,
                                 );
                                 hlt.record_ok("plk_updates", now_ms);
-                                debug!("PLK updates zaktualizowane: {count} indeksow");
+                                debug!("PLK updates zaktualizowane: {count} indeksow (z opoznieniem={matched})");
                             }
                             Err(err) => {
                                 hlt.record_err("plk_updates", now_ms, err.clone());

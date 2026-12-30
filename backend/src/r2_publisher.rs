@@ -685,43 +685,96 @@ async fn publish_health_snapshot(
     started_at: Instant,
 ) {
     let now_ms = jiff::Timestamp::now().as_millisecond();
+    let uptime_secs = started_at.elapsed().as_secs();
     let db_size_mb = (storage.db_size_bytes() as f64 / (1024.0 * 1024.0) * 100.0).round() / 100.0;
+    let coverage = engine.export_coverage(now_ms);
     let payload = serde_json::json!({
         "schemaVersion": 1,
         "service": "kilometr-api",
         "version": env!("CARGO_PKG_VERSION"),
         "updatedAtMs": now_ms,
-        "uptime_secs": started_at.elapsed().as_secs(),
+        "uptime_secs": uptime_secs,
         "active_cities": engine.active_city_count(now_ms),
         "total_vehicles": engine.total_vehicles_in_memory(),
         "total_rail_trips": engine.total_rail_trips_cached(),
         "db_size_mb": db_size_mb,
         "r2_stats": status.snapshot(),
         "sources": health.snapshot(now_ms),
+        "delayCoverage": coverage.cities,
     });
 
-    let Ok(body) = serde_json::to_vec(&payload) else {
-        return;
-    };
-    let key = "telemetry/health.json";
-    match put_object_with_retry(
-        client,
-        creds,
-        &config.r2_bucket,
-        key,
-        body,
-        "application/json; charset=utf-8",
-        "public, max-age=60",
-    )
-    .await
-    {
-        Ok(()) => {
-            status.record_ok(now_ms);
-            debug!("R2 PUT OK: {key}");
+    if let Ok(body) = serde_json::to_vec(&payload) {
+        let key = "telemetry/health.json";
+        match put_object_with_retry(
+            client,
+            creds,
+            &config.r2_bucket,
+            key,
+            body,
+            "application/json; charset=utf-8",
+            "public, max-age=60",
+        )
+        .await
+        {
+            Ok(()) => {
+                status.record_ok(now_ms);
+                debug!("R2 PUT OK: {key}");
+            }
+            Err(err) => {
+                status.record_err(format!("{key}: {err}"));
+                warn!("R2 PUT blad {key}: {err}");
+            }
         }
-        Err(err) => {
-            status.record_err(format!("{key}: {err}"));
-            warn!("R2 PUT blad {key}: {err}");
+    }
+
+    // Pokrycie pola delay i kalibracja wygasania opoznien (half-life).
+    if let Ok(body) = serde_json::to_vec(&coverage) {
+        let key = "telemetry/coverage.json";
+        match put_object_with_retry(
+            client,
+            creds,
+            &config.r2_bucket,
+            key,
+            body,
+            "application/json; charset=utf-8",
+            "public, max-age=120",
+        )
+        .await
+        {
+            Ok(()) => {
+                status.record_ok(now_ms);
+                debug!("R2 PUT OK: {key}");
+            }
+            Err(err) => {
+                status.record_err(format!("{key}: {err}"));
+                warn!("R2 PUT blad {key}: {err}");
+            }
+        }
+    }
+
+    // Publiczne podsumowanie calej sieci (bez sekretow i danych wrazliwych).
+    let summary = engine.export_network_summary(now_ms, uptime_secs);
+    if let Ok(body) = serde_json::to_vec(&summary) {
+        let key = "telemetry/network-summary.json";
+        match put_object_with_retry(
+            client,
+            creds,
+            &config.r2_bucket,
+            key,
+            body,
+            "application/json; charset=utf-8",
+            "public, max-age=120",
+        )
+        .await
+        {
+            Ok(()) => {
+                status.record_ok(now_ms);
+                debug!("R2 PUT OK: {key}");
+            }
+            Err(err) => {
+                status.record_err(format!("{key}: {err}"));
+                warn!("R2 PUT blad {key}: {err}");
+            }
         }
     }
 }
