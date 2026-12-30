@@ -242,9 +242,12 @@ function useConnectionCardModel(item: Connection, dimmed: boolean, tick: number)
   const departAt = walkOnly ? item.departAt : secondsToTimeString(boardingDepartureSec(item));
   const firstVehicle = boarding[0];
   const notice = reliabilityNoticeDetail(boarding, s);
+  const firstVehicleHasDelay =
+    firstVehicle?.delaySec != null && Number.isFinite(firstVehicle.delaySec);
   const scheduledDeparture =
     !item.boarded &&
     firstVehicle?.live &&
+    firstVehicleHasDelay &&
     Math.round((firstVehicle.delaySec ?? 0) / 60) === item.delayMin
       ? scheduledLegTimes(firstVehicle, boardingDepartureSec(item)).departure
       : undefined;
@@ -276,7 +279,13 @@ function useConnectionCardModel(item: Connection, dimmed: boolean, tick: number)
             ? departAt
             : tr().common.departIn(effectiveMin);
 
-  const showLiveOnTime = item.live && item.delayMin === 0 && !item.boarded && !dimmed && !walkOnly;
+  const showLiveOnTime =
+    item.live &&
+    firstVehicleHasDelay &&
+    item.delayMin === 0 &&
+    !item.boarded &&
+    !dimmed &&
+    !walkOnly;
   const showDelayPill =
     !notice && item.live && item.delayMin !== 0 && !item.boarded && !dimmed && !walkOnly;
 
