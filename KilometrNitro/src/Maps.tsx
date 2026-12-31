@@ -16,13 +16,13 @@ import {
   type ViewRef,
 } from 'nitro-ui-renderer';
 import { getCity, type CityId } from '../../src/cities';
-import { distanceMeters, warsawNow } from '../../src/gtfs/geo';
+import { distanceMeters, secondsToTimeString, warsawNow } from '../../src/gtfs/geo';
 import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
 import { routeBridgeKey, routeCenter, toGeoJson } from '../../src/map/routeViewport';
 import { buildNavMapDocument } from '../../src/map/navMapDocument';
 import { buildRouteMapDocument } from '../../src/map/routeMapDocument';
 import { buildLiveVehiclesMapDocument, type LiveMapDelaySegmentItem, type LiveMapInMessage, type LiveMapOutMessage, type LiveMapStopItem, type LiveMapVehicleItem } from '../../src/map/liveVehiclesMapDocument';
-import type { MapInMessage, MapOutMessage, MapRoute, MapStop, RouteMapCamera } from '../../src/map/types';
+import type { MapInMessage, MapOutMessage, MapRoute, MapStop, MapVehicle, RouteMapCamera } from '../../src/map/types';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { setPendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
 import { getCurrentLocationSnapshot, useCurrentLocation } from '../../src/services/currentLocation';
@@ -44,8 +44,9 @@ import { buildBoardedOriginFromVehicle } from '../../src/services/onboardDetecto
 import { queryPoisInViewport, type MapPoiItem } from '../../src/services/poiDatabase';
 import { ensureCityPoiDb } from '../../src/services/poiSync';
 import { buildMapRoute, getCachedLiveVehicleRouteGeometry, resolveGeometry, resolveLiveVehicleRouteGeometry, splitPolylineAtPoint, type Coord } from '../../src/services/routeGeometry';
-import { buildMapStages, resolveStageSelection, useEnrichedConnection } from '../../src/map/stages';
+import { buildMapStages, resolveStageSelection, useEnrichedConnection, type MapStage } from '../../src/map/stages';
 import { RouteLineBadge } from './ConnectionVisuals';
+import { boardingDepartureSec } from '../../src/services/routing/connectionTimes';
 import { normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { gtfsStore } from '../../src/services/routing/store';
 import { useThemeSetting } from '../../src/theme/personalization';
@@ -63,7 +64,7 @@ import { useFocusEffect } from './platform/focus';
 import { Linking } from './platform/runtime';
 import { useRouteLive } from '../../src/map/useRouteLive';
 import { MapHost } from './MapHost';
-import { MapButtons, RouteStagePicker } from './MapTools';
+import { MapButtons } from './MapTools';
 import { LiveStopBoard, LiveVehicleBoard, liveBoardListHeight } from './LiveMapBoards';
 import { LiveMapControls, type LiveModeFilter, normalizeMapSearch, matchesLiveMode } from './LiveMapControls';
 import { formatStopTitle } from './textFormat';
@@ -120,15 +121,14 @@ function routeMapPadding(
   top: number,
   viewportHeight = 0,
   bottomInset = 0,
-  overlayDock = false,
 ): [number, number, number, number] {
   if (preview) {
     const heroHeight = ROUTE_MAP_HERO_HEIGHT + top;
     const bottom = viewportHeight > 0 ? Math.max(30, Math.round(viewportHeight - heroHeight) + 26) : 30;
     return [top + 56, 28, bottom, 28];
   }
-  const bottom = overlayDock ? Math.max(bottomInset, 10) + 106 : 30;
-  return [top + 74, 72, bottom, 28];
+  const bottom = Math.max(bottomInset, 12) + 174;
+  return [top + 58, 68, bottom, 28];
 }
 
 function routeDocument(
@@ -350,11 +350,355 @@ type RouteDetailsSheetProps = {
   onScroll?: (event: ScrollEvent) => void;
   bottomInset: number;
   bottomBar?: ReactNode;
+  summaryCard: ReactNode;
+  morphSummaryCard?: ReactNode;
   children: ReactNode;
 };
 
 const FLOATING_SHADOW = { offsetX: 0, offsetY: 4, blurRadius: 14, color: '#00000055' } as const;
 const SHEET_SHADOW = { offsetX: 0, offsetY: -6, blurRadius: 24, color: '#00000055' } as const;
+const MORPH_CARD_SHADOW = { offsetX: 0, offsetY: 10, blurRadius: 28, color: '#00000077' } as const;
+const SUMMARY_CARD_RADIUS = 24;
+
+function stageMinutes(stage: MapStage): number {
+  const { departSec, arriveSec } = stage.leg;
+  if (departSec != null && arriveSec != null && arriveSec > departSec) {
+    return Math.max(1, Math.round((arriveSec - departSec) / 60));
+  }
+  if (stage.leg.mode === 'walk') return Math.max(1, Math.round((stage.walkM ?? 80) / 72));
+  return 4;
+}
+
+function MapRouteCard({
+  connection,
+  stages,
+  stage,
+  city,
+  ready,
+  failed,
+  place,
+  selected,
+  vehicle,
+  follow,
+  hasApproach,
+  userPanned,
+  selectedNavParams,
+  canNavigate,
+  showHandle,
+  handleGestures,
+  onSelectStage,
+  onFitRoute,
+  onRetry,
+  onClearPlace,
+  onClearStop,
+  onToggleFollow,
+  onFitApproach,
+  onNavigate,
+}: {
+  connection: Connection;
+  stages: readonly MapStage[];
+  stage: MapStage | null;
+  city: CityId;
+  ready: boolean;
+  failed: boolean;
+  place?: MapPoiItem;
+  selected?: MapStop;
+  vehicle: MapVehicle | null;
+  follow: boolean;
+  hasApproach: boolean;
+  userPanned: boolean;
+  selectedNavParams: ReturnType<typeof buildLegNavParams> | null;
+  canNavigate: boolean;
+  showHandle: boolean;
+  handleGestures?: TapGestureRecognizer[];
+  onSelectStage: (id: string | null) => void;
+  onFitRoute: () => void;
+  onRetry: () => void;
+  onClearPlace: () => void;
+  onClearStop: () => void;
+  onToggleFollow: () => void;
+  onFitApproach: () => void;
+  onNavigate: () => void;
+}) {
+  const s = useStrings();
+  const vehicles = connection.legs.filter((leg) => leg.mode !== 'walk');
+  const first = vehicles[0];
+  const departure = connection.boarded || !first
+    ? connection.departAt
+    : secondsToTimeString(boardingDepartureSec(connection));
+  const fromLabel = formatStopTitle(connection.boarded ? connection.fromTitle : first?.fromStop ?? connection.fromTitle);
+  const toLabel = formatStopTitle(connection.toTitle);
+  const showVehicleCtx = Boolean(vehicle && !selected && !place && !failed && !stage);
+  const showFitAction = Boolean(ready && (stage || userPanned));
+
+  const fitButton = showFitAction ? (
+    <Pressable label={s.map.fitRouteA11y} haptic="selection" onPress={onFitRoute}
+      layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+      style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+      <Icon name="center-focus-strong" size={20} color={scheme.primary} />
+    </Pressable>
+  ) : null;
+
+  const topContent = failed ? (
+    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 }}>
+      <Icon name="warning" size={19} color={scheme.error} />
+      <Text fontSize={13} color={scheme.onSurfaceVariant} layout={{ flex: 1, minWidth: 0 }} numberOfLines={2}>
+        {s.map.mapLoadFail}
+      </Text>
+      <Pressable label={s.map.retryMap} onPress={onRetry}
+        layout={{ minHeight: 40, paddingHorizontal: 14, justifyContent: 'center' }}
+        style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
+        <Text fontSize={13} fontWeight="bold" color={scheme.onPrimaryContainer}>{s.map.retryMap}</Text>
+      </Pressable>
+    </View>
+  ) : place ? (
+    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 }}>
+      <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+        style={{ background: scheme.primaryContainer, cornerRadius: 12 }}>
+        <Icon name="place" size={19} color={scheme.onPrimaryContainer} />
+      </View>
+      <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text fontSize={15} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>{place.name}</Text>
+        {!!place.address && (
+          <Text fontSize={12.5} color={scheme.onSurfaceVariant} numberOfLines={1}>{place.address}</Text>
+        )}
+      </View>
+      <Pressable label={s.map.closePoiA11y} haptic="selection" onPress={onClearPlace}
+        layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+        style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+        <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
+      </Pressable>
+    </View>
+  ) : selected ? (
+    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 }}>
+      <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+        style={{ background: scheme.primaryContainer, cornerRadius: 12 }}>
+        <Icon name="directions-bus" size={19} color={scheme.onPrimaryContainer} />
+      </View>
+      <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+        <Text fontSize={15} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>
+          {formatStopTitle(selected.name)}
+        </Text>
+        <Text fontSize={12.5} color={scheme.onSurfaceVariant} numberOfLines={1}>{s.map.closeStopA11y}</Text>
+      </View>
+      <Pressable label={s.map.closeStopA11y} haptic="selection" onPress={onClearStop}
+        layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+        style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+        <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
+      </Pressable>
+    </View>
+  ) : stage && selectedNavParams ? (
+    <View layout={{ gap: 10 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          style={{ background: scheme.primaryContainer, cornerRadius: 12 }}>
+          <Icon
+            name={selectedNavParams.mode === 'bike' ? 'directions-bike' : 'directions-walk'}
+            size={19}
+            color={scheme.onPrimaryContainer}
+          />
+        </View>
+        <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text fontSize={15} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>
+            {formatStopTitle(selectedNavParams.leg.toStop)}
+          </Text>
+          <Text fontSize={12.5} color={scheme.onSurfaceVariant} numberOfLines={1}>
+            {[
+              selectedNavParams.mode === 'bike'
+                ? (selectedNavParams.leg.bikeSystemName || s.bike.navMapBikeHint)
+                : s.bike.navMapWalkHint,
+              formatDistance(estimateLegWalkMeters(selectedNavParams.leg)),
+              selectedNavParams.mode === 'bike' && selectedNavParams.leg.bikeFreeRacks != null && selectedNavParams.leg.bikeFreeRacks > 0
+                ? s.bike.freeRacks(selectedNavParams.leg.bikeFreeRacks)
+                : selectedNavParams.mode === 'walk' && selectedNavParams.nextTransitLine && selectedNavParams.nextDepartureAt
+                  ? s.bike.navNextDeparture(selectedNavParams.nextTransitLine, selectedNavParams.nextDepartureAt)
+                  : undefined,
+            ].filter(Boolean).join(' · ')}
+          </Text>
+        </View>
+        {fitButton}
+      </View>
+      {canNavigate && (
+        <Pressable
+          label={
+            selectedNavParams.mode === 'bike'
+              ? s.bike.navButtonA11y(formatStopTitle(selectedNavParams.leg.toStop))
+              : s.bike.navWalkButtonA11y(formatStopTitle(selectedNavParams.leg.toStop))
+          }
+          haptic="medium"
+          onPress={onNavigate}
+          layout={{
+            minHeight: 44,
+            paddingHorizontal: 16,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 7,
+          }}
+          style={{ background: scheme.primary, cornerRadius: shape.full }}>
+          <Icon name="navigation" size={17} color={scheme.onPrimary} />
+          <Text fontSize={14} fontWeight="bold" color={scheme.onPrimary}>{s.bike.navButton}</Text>
+        </Pressable>
+      )}
+    </View>
+  ) : stage ? (
+    <View layout={{ gap: 4 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1, minWidth: 0 }}>
+          <Text fontSize={22} lineHeight={26} fontWeight="bold" color={scheme.onSurface}>{stage.departAt}</Text>
+          <Icon name="arrow-forward" size={18} color={scheme.primary} />
+          <Text fontSize={22} lineHeight={26} fontWeight="bold" color={scheme.onSurface}>{stage.arriveAt}</Text>
+        </View>
+        {fitButton}
+      </View>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <Text fontSize={12.5} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
+          {formatStopTitle(stage.fromStop)}
+        </Text>
+        <Icon name="arrow-forward" size={13} color={scheme.onSurfaceVariant} />
+        <Text fontSize={12.5} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurface}>
+          {formatStopTitle(stage.toStop)}
+        </Text>
+      </View>
+    </View>
+  ) : showVehicleCtx && vehicle ? (
+    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44 }}>
+      <RouteLineBadge compact leg={vehicle} />
+      <Pressable label={s.map.followVehicleA11y} selected={follow} onPress={onToggleFollow} haptic="selection"
+        layout={{ flex: 1, minWidth: 0, gap: 1, minHeight: 40, justifyContent: 'center' }}>
+        <Text fontSize={14} numberOfLines={1} fontWeight="bold" color={scheme.onSurface}>
+          {vehicle.approach ? s.map.approaching : formatStopTitle(vehicle.nextStopName ?? vehicle.line)}
+        </Text>
+        {vehicle.nextStopName && (
+          <Text fontSize={12} numberOfLines={1} color={follow ? scheme.primary : scheme.onSurfaceVariant}>
+            {s.liveMap.nextStop(formatStopTitle(vehicle.nextStopName))}
+          </Text>
+        )}
+      </Pressable>
+      {hasApproach && (
+        <IconButton grouped icon="route" label={s.map.focusApproachA11y} onPress={onFitApproach} />
+      )}
+      <IconButton grouped icon="navigation" selected={follow} label={s.map.followVehicleA11y} onPress={onToggleFollow} />
+    </View>
+  ) : (
+    <View layout={{ gap: 4 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Text fontSize={24} lineHeight={28} fontWeight="bold" color={scheme.onSurface}>{departure}</Text>
+          <Icon name="arrow-forward" size={18} color={scheme.primary} />
+          <Text fontSize={24} lineHeight={28} fontWeight="bold" color={scheme.onSurface}>{connection.arriveAt}</Text>
+        </View>
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <View layout={{ paddingHorizontal: 10, paddingVertical: 5 }}
+            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+            <Text fontSize={13} fontWeight="bold" color={scheme.onSurface}>
+              {s.common.durMin(connection.durationMin)}
+            </Text>
+          </View>
+          {fitButton}
+        </View>
+      </View>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+        <Text fontSize={12.5} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
+          {fromLabel}
+        </Text>
+        <Icon name="arrow-forward" size={13} color={scheme.onSurfaceVariant} />
+        <Text fontSize={12.5} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
+          {toLabel}
+        </Text>
+      </View>
+    </View>
+  );
+
+  return (
+    <View layout={{ paddingHorizontal: 16, paddingBottom: 14, paddingTop: showHandle ? 2 : 14, gap: 10 }}>
+      {showHandle && (
+        <View gestureRecognizers={handleGestures}
+          layout={{ height: 18, justifyContent: 'center', alignItems: 'center', marginHorizontal: -16 }}>
+          <View layout={{ width: 34, height: 3.5 }}
+            style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.72 }} />
+        </View>
+      )}
+      {topContent}
+      {stages.length > 0 && (
+        <View layout={{ gap: 8 }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+            {stages.map((st) => {
+              const active = stage?.id === st.id;
+              const dimmed = Boolean(stage && !active);
+              const minutes = stageMinutes(st);
+              const isTransit = st.leg.mode !== 'walk' && st.leg.mode !== 'bike';
+              const a11y = `${formatStopTitle(st.toStop)}, ${st.departAt} ${st.arriveAt}`;
+              const toggle = () => {
+                if (active) onFitRoute();
+                else onSelectStage(st.id);
+              };
+              if (isTransit) {
+                return (
+                  <Pressable key={st.id} label={a11y} selected={active} haptic="selection" onPress={toggle}
+                    layout={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center' }}
+                    style={{ opacity: dimmed ? 0.42 : 1 }}>
+                    <View layout={{
+                      paddingHorizontal: active ? 2 : 0,
+                      paddingVertical: active ? 2 : 0,
+                      borderWidth: active ? 1.5 : 0,
+                    }}
+                      style={{ borderColor: scheme.primary, cornerRadius: shape.full }}>
+                      <RouteLineBadge leg={st.leg} compact cityId={st.leg.cityId ?? city} />
+                    </View>
+                  </Pressable>
+                );
+              }
+              return (
+                <Pressable key={st.id} label={a11y} selected={active} haptic="selection" onPress={toggle}
+                  layout={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center' }}
+                  style={{ opacity: dimmed ? 0.42 : 1 }}>
+                  <View layout={{
+                    height: 30,
+                    paddingHorizontal: 9,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                    style={{
+                      background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh,
+                      cornerRadius: shape.full,
+                    }}>
+                    <Icon
+                      name={st.leg.mode === 'bike' ? 'directions-bike' : 'directions-walk'}
+                      size={14}
+                      color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}
+                    />
+                    <Text fontSize={12} fontWeight="semibold"
+                      color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
+                      {`${minutes}'`}
+                    </Text>
+                  </View>
+                </Pressable>
+              );
+            })}
+          </View>
+          <View layout={{ flexDirection: 'row', gap: 4, height: 5 }}>
+            {stages.map((st) => {
+              const active = !stage || stage.id === st.id;
+              const color = st.leg.mode === 'walk'
+                ? scheme.outlineVariant
+                : (st.leg.badgeBg ?? st.leg.color);
+              return (
+                <View key={st.id} layout={{ flex: stageMinutes(st) }}
+                  style={{
+                    background: color,
+                    cornerRadius: shape.full,
+                    opacity: active ? 1 : 0.26,
+                  }} />
+              );
+            })}
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
 
 function RouteMapSurface({
   connection, selectedLegId = null, sharedId, initialCamera, detailsSheet,
@@ -383,6 +727,7 @@ function RouteMapSurface({
   const poisRef = useRef(pois);
   poisRef.current = pois;
   const [follow, setFollow] = useState(false);
+  const [userPanned, setUserPanned] = useState(false);
   const stages = useMemo(() => buildMapStages(route), [route]);
   const stage = resolveStageSelection(stages, expanded ? picked : selectedLegId);
   const geometry = useMemo(() => new Map<string, Coord[]>(), [route]);
@@ -420,14 +765,13 @@ function RouteMapSurface({
   const [failed, setFailed] = useState(false);
   const reuseWarmMap = revision === 0 && warmTheme.current !== null && canReuseRouteMap(warm, route, key, city, isSheetMode);
   const { resources, failed: resourceError } = useMapResources(route, revision, reuseWarmMap);
-  const showVehicleCtx = Boolean(vehicle && !selected && !place && !failed);
   const collapsedPadding = useMemo(
     () => routeMapPadding(true, insets.top, effectiveHeight),
     [insets.top, effectiveHeight],
   );
   const expandedPadding = useMemo(
-    () => routeMapPadding(false, insets.top, effectiveHeight, insets.bottom, isSheetMode),
-    [insets.top, effectiveHeight, insets.bottom, isSheetMode],
+    () => routeMapPadding(false, insets.top, effectiveHeight, insets.bottom),
+    [insets.top, effectiveHeight, insets.bottom],
   );
   const collapsedPaddingRef = useRef(collapsedPadding);
   collapsedPaddingRef.current = collapsedPadding;
@@ -436,23 +780,54 @@ function RouteMapSurface({
   const padding = expanded ? expandedPadding : collapsedPadding;
   const paddingRef = useRef(padding);
   paddingRef.current = padding;
-  const toolsEntrance = useEntrance(0, 0, 1, 0.34, !isSheetMode && Boolean(sharedId), true);
+  const toolsEntrance = useEntrance(0, 24, 0.96, 0.12, !isSheetMode && Boolean(sharedId), true);
   const canInteract = ready && !failed && !resourceError;
   const lastStageId = useRef<string | null | undefined>(undefined);
 
   const sheetWrapRef = useRef<ViewRef>(null);
+  const summarySlotRef = useRef<ViewRef>(null);
   const bottomBarRef = useRef<ViewRef>(null);
   const topScrimRef = useRef<ViewRef>(null);
-  const heroBarRef = useRef<ViewRef>(null);
-  const fsHeaderRef = useRef<ViewRef>(null);
+  const chipRef = useRef<ViewRef>(null);
   const fsControlsRef = useRef<ViewRef>(null);
-  const fsDockRef = useRef<ViewRef>(null);
+  const morphHostRef = useRef<ViewRef>(null);
+  const morphBgRef = useRef<ViewRef>(null);
+  const morphFromRef = useRef<ViewRef>(null);
+  const morphToRef = useRef<ViewRef>(null);
+
   const scrollYRef = useRef(0);
   const atTopRef = useRef(true);
   const draggingRef = useRef(false);
+  const morphActiveRef = useRef(!isSheetMode);
+  const morphMetricsRef = useRef({
+    startTop: heroVisibleHeight + 26,
+    startHeight: 184,
+    endTop: Math.max(120, effectiveHeight - Math.max(insets.bottom, 12) - 146),
+    endHeight: 146,
+  });
   const activeAnimRef = useRef<ReturnType<ViewRef['animateSpring']> | undefined>(undefined);
+  const handoffTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const externalOnScrollRef = useRef(detailsSheet?.onScroll);
   externalOnScrollRef.current = detailsSheet?.onScroll;
+
+  const measureMorphMetrics = useCallback(() => {
+    const summarySlot = summarySlotRef.current;
+    const sheetWrap = sheetWrapRef.current;
+    const morphHost = morphHostRef.current;
+    const summaryFrame = summarySlot?.getFrameInWindow();
+    const sheetOffsetY = sheetWrap?.translation.y ?? 0;
+    const fallbackStartTop = heroVisibleHeight + 26 - scrollYRef.current;
+    const startTop = summaryFrame && summaryFrame.height > 0
+      ? summaryFrame.y - sheetOffsetY
+      : fallbackStartTop;
+    const startHeight = summaryFrame && summaryFrame.height > 0 ? summaryFrame.height : 184;
+    const morphFrame = morphHost?.getFrame();
+    const endHeight = morphFrame && morphFrame.height > 0 ? morphFrame.height : 146;
+    const endTop = morphFrame && morphFrame.height > 0
+      ? morphFrame.y
+      : Math.max(120, effectiveHeight - Math.max(insets.bottom, 12) - endHeight);
+    morphMetricsRef.current = { startTop, startHeight, endTop, endHeight };
+  }, [effectiveHeight, heroVisibleHeight, insets.bottom]);
 
   const applyVisualState = useCallback((rawP: number, extraY = 0) => {
     const p = Math.max(0, Math.min(1, rawP));
@@ -462,12 +837,13 @@ function RouteMapSurface({
     const sheetWrap = sheetWrapRef.current;
     if (sheetWrap) {
       sheetWrap.setTranslation(0, p * distance + extraY, 0);
+      sheetWrap.opacity = Math.max(0, 1 - p * 1.55);
     }
 
     const bottomBar = bottomBarRef.current;
     if (bottomBar) {
       bottomBar.setTranslation(0, Math.min(120, p * 120 + extraY * 0.4), 0);
-      bottomBar.opacity = Math.max(0, 1 - p * 2.1);
+      bottomBar.opacity = Math.max(0, 1 - p * 2.2);
     }
 
     const topScrim = topScrimRef.current;
@@ -476,66 +852,116 @@ function RouteMapSurface({
       topScrim.opacity = scrollRatio * 0.94 * Math.max(0, 1 - p * 3);
     }
 
-    const heroBar = heroBarRef.current;
-    if (heroBar) {
+    const chip = chipRef.current;
+    if (chip) {
       const scrollFade = Math.max(0, Math.min(1, 1 - scrollY / 88));
       const dragFade = Math.max(0, 1 - p * 2.4);
-      const visible = scrollFade * dragFade;
-      heroBar.opacity = visible;
-      heroBar.setTranslation(0, -Math.min(scrollY, 72) - p * 10, 0);
-      const scale = 0.94 + 0.06 * dragFade;
-      heroBar.setScale(scale, scale, 1);
-      heroBar.isUserInteractionEnabled = !expandedRef.current && visible > 0.25;
+      chip.opacity = scrollFade * dragFade;
+      chip.setTranslation(0, -Math.min(scrollY, 48) - p * 8, 0);
     }
 
-    const fsHeader = fsHeaderRef.current;
-    if (fsHeader) {
-      const hp = Math.max(0, Math.min(1, (p - 0.24) / 0.56));
-      fsHeader.opacity = hp;
-      fsHeader.setTranslation(0, -14 * (1 - hp), 0);
+    const summarySlot = summarySlotRef.current;
+    const morphHost = morphHostRef.current;
+    const morphBg = morphBgRef.current;
+    const morphFrom = morphFromRef.current;
+    const morphTo = morphToRef.current;
+    if (morphActiveRef.current) {
+      if (summarySlot) summarySlot.opacity = 0;
+      const { startTop, startHeight, endTop, endHeight } = morphMetricsRef.current;
+      const safeEndH = Math.max(64, endHeight);
+      const scaleY = 1 + (startHeight / safeEndH - 1) * (1 - p);
+      const bgShiftY = ((startHeight - safeEndH) / 2) * (1 - p);
+      if (morphHost) {
+        morphHost.opacity = 1;
+        morphHost.setTranslation(0, (startTop - endTop) * (1 - p) + extraY * 0.3, 0);
+      }
+      if (morphBg) {
+        morphBg.setScale(1, scaleY, 1);
+        morphBg.setTranslation(0, bgShiftY, 0);
+      }
+      if (morphFrom) {
+        const fp = Math.max(0, 1 - p * 2.35);
+        morphFrom.opacity = fp;
+        const fs = 0.97 + 0.03 * fp;
+        morphFrom.setScale(fs, fs, 1);
+      }
+      if (morphTo) {
+        const tp = Math.max(0, Math.min(1, (p - 0.24) / 0.66));
+        morphTo.opacity = tp;
+        morphTo.setTranslation(0, -8 * (1 - tp), 0);
+        const ts = 0.97 + 0.03 * tp;
+        morphTo.setScale(ts, ts, 1);
+      }
+    } else {
+      if (summarySlot) summarySlot.opacity = 1;
+      if (morphHost) {
+        morphHost.opacity = 0;
+        morphHost.setTranslation(0, 0, 0);
+      }
+      if (morphBg) {
+        morphBg.setScale(1, 1, 1);
+        morphBg.setTranslation(0, 0, 0);
+      }
+      if (morphFrom) morphFrom.opacity = 0;
+      if (morphTo) morphTo.opacity = 0;
     }
 
     const fsControls = fsControlsRef.current;
     if (fsControls) {
-      const cp = Math.max(0, Math.min(1, (p - 0.4) / 0.6));
+      const cp = Math.max(0, Math.min(1, (p - 0.38) / 0.62));
       fsControls.opacity = cp;
       const cs = 0.92 + 0.08 * cp;
       fsControls.setScale(cs, cs, 1);
     }
-
-    const fsDock = fsDockRef.current;
-    if (fsDock) {
-      const dp = Math.max(0, Math.min(1, (p - 0.34) / 0.66));
-      fsDock.opacity = dp;
-      fsDock.setTranslation(0, 48 * (1 - dp), 0);
-    }
   }, [heroVisibleHeight, insets.top]);
+
+  const finishCollapseHandoff = useCallback(() => {
+    clearTimeout(handoffTimerRef.current);
+    handoffTimerRef.current = undefined;
+    if (expandedRef.current || draggingRef.current) return;
+    morphActiveRef.current = false;
+    applyVisualState(0);
+  }, [applyVisualState]);
 
   useLayoutEffect(() => {
     if (!isSheetMode || draggingRef.current) return;
+    morphActiveRef.current = expandedRef.current;
     applyVisualState(expandedRef.current ? 1 : 0);
   }, [isSheetMode, ready, applyVisualState]);
 
   useEffect(() => {
     if (!isSheetMode || draggingRef.current) return;
-    if (expandedRef.current) applyVisualState(1);
-  }, [isSheetMode, collapseDistance, applyVisualState]);
+    if (expandedRef.current) {
+      measureMorphMetrics();
+      applyVisualState(1);
+    }
+  }, [isSheetMode, collapseDistance, measureMorphMetrics, applyVisualState]);
 
   useEffect(() => () => {
+    clearTimeout(handoffTimerRef.current);
     activeAnimRef.current?.stopAnimation(true);
     activeAnimRef.current = undefined;
   }, []);
 
   const animateTo = useCallback((nextExpanded: boolean, withHaptic: boolean) => {
+    clearTimeout(handoffTimerRef.current);
+    handoffTimerRef.current = undefined;
     activeAnimRef.current?.stopAnimation(true);
     activeAnimRef.current = undefined;
     if (withHaptic) haptic('soft');
     const changed = nextExpanded !== expandedRef.current;
+    if (!morphActiveRef.current) {
+      measureMorphMetrics();
+      morphActiveRef.current = true;
+      // Ustawia warstwę morphu na pozycji startowej przed uruchomieniem sprężyny.
+      applyVisualState(expandedRef.current ? 1 : 0);
+    }
     if (changed) {
       expandedRef.current = nextExpanded;
       setExpanded(nextExpanded);
       if (!nextExpanded) {
         setFollow(false);
+        setUserPanned(false);
         setSelected(undefined);
         setPlace(undefined);
         setPicked(null);
@@ -551,27 +977,27 @@ function RouteMapSurface({
       }
     }
     const target = nextExpanded ? 1 : 0;
-    const driver = sheetWrapRef.current;
+    const driver = morphHostRef.current ?? sheetWrapRef.current;
     if (driver && SystemPreferences.motionEnabled()) {
       const anim = driver.animateSpring(nextExpanded ? 0.42 : 0.38, nextExpanded ? 0.88 : 0.86, () => {
         applyVisualState(target);
       });
       activeAnimRef.current = anim;
       anim.startAnimation();
+      if (!nextExpanded) {
+        handoffTimerRef.current = setTimeout(finishCollapseHandoff, 410);
+      }
     } else {
       applyVisualState(target);
+      if (!nextExpanded) finishCollapseHandoff();
     }
-  }, [applyVisualState, map]);
-
-  const expandSheet = useCallback(() => {
-    if (expandedRef.current || draggingRef.current) return;
-    animateTo(true, true);
-  }, [animateTo]);
+  }, [applyVisualState, finishCollapseHandoff, map, measureMorphMetrics]);
 
   const collapseSheet = useCallback(() => {
     if (!expandedRef.current || draggingRef.current) return;
+    measureMorphMetrics();
     animateTo(false, true);
-  }, [animateTo]);
+  }, [animateTo, measureMorphMetrics]);
 
   useEffect(() => {
     if (!isSheetMode || !expanded) return;
@@ -583,22 +1009,25 @@ function RouteMapSurface({
     const y = Math.max(0, event.contentOffset.y);
     scrollYRef.current = y;
     atTopRef.current = y <= 1;
+    if (morphActiveRef.current && !expandedRef.current && !draggingRef.current && y > 0.5) {
+      activeAnimRef.current?.stopAnimation(true);
+      activeAnimRef.current = undefined;
+      finishCollapseHandoff();
+    }
     if (!draggingRef.current && !expandedRef.current) {
       const topScrim = topScrimRef.current;
       if (topScrim) {
         const scrollRatio = Math.max(0, Math.min(1, (y - (heroVisibleHeight - insets.top - 28)) / 36));
         topScrim.opacity = scrollRatio * 0.94;
       }
-      const heroBar = heroBarRef.current;
-      if (heroBar) {
-        const visible = Math.max(0, Math.min(1, 1 - y / 88));
-        heroBar.opacity = visible;
-        heroBar.setTranslation(0, -Math.min(y, 72), 0);
-        heroBar.isUserInteractionEnabled = visible > 0.25;
+      const chip = chipRef.current;
+      if (chip) {
+        chip.opacity = Math.max(0, Math.min(1, 1 - y / 88));
+        chip.setTranslation(0, -Math.min(y, 48), 0);
       }
     }
     externalOnScrollRef.current?.(event);
-  }, [heroVisibleHeight, insets.top]);
+  }, [finishCollapseHandoff, heroVisibleHeight, insets.top]);
 
   const pullDownPan = useMemo(() => {
     const gesture = new PanGestureRecognizer();
@@ -612,15 +1041,18 @@ function RouteMapSurface({
       const raw = Math.max(0, recognizer.translation(root.view).y);
       const distance = collapseDistanceRef.current;
       if (recognizer.state === GestureRecognizerState.Began) {
+        clearTimeout(handoffTimerRef.current);
+        handoffTimerRef.current = undefined;
         activeAnimRef.current?.stopAnimation(true);
         activeAnimRef.current = undefined;
         draggingRef.current = true;
         armed = false;
+        measureMorphMetrics();
+        morphActiveRef.current = true;
       }
       if (recognizer.state === GestureRecognizerState.Changed) {
         const p = Math.min(1, raw / distance);
-        // Delikatny opór gumki dopiero po pełnym zjechaniu sheetu za krawędź ekranu.
-        const extra = raw > distance ? 32 * (1 - Math.exp(-(raw - distance) / 90)) : 0;
+        const extra = raw > distance ? 28 * (1 - Math.exp(-(raw - distance) / 90)) : 0;
         applyVisualState(p, extra);
         const nextArmed = raw > EXPAND_DRAG_THRESHOLD;
         if (nextArmed !== armed) {
@@ -638,7 +1070,7 @@ function RouteMapSurface({
       }
     };
     return gesture;
-  }, [root, applyVisualState, animateTo]);
+  }, [root, measureMorphMetrics, applyVisualState, animateTo]);
 
   const mapTap = useMemo(() => {
     const gesture = new TapGestureRecognizer();
@@ -660,10 +1092,14 @@ function RouteMapSurface({
       const up = Math.max(0, -recognizer.translation(root.view).y);
       const distance = collapseDistanceRef.current;
       if (recognizer.state === GestureRecognizerState.Began) {
+        clearTimeout(handoffTimerRef.current);
+        handoffTimerRef.current = undefined;
         activeAnimRef.current?.stopAnimation(true);
         activeAnimRef.current = undefined;
         draggingRef.current = true;
         armed = false;
+        measureMorphMetrics();
+        morphActiveRef.current = true;
       }
       if (recognizer.state === GestureRecognizerState.Changed) {
         const p = Math.max(0, 1 - up / distance);
@@ -684,26 +1120,30 @@ function RouteMapSurface({
       }
     };
     return gesture;
-  }, [root, applyVisualState, animateTo]);
+  }, [root, measureMorphMetrics, applyVisualState, animateTo]);
 
-  const dockHandleTap = useMemo(() => {
+  const cardHandleTap = useMemo(() => {
     const gesture = new TapGestureRecognizer();
     gesture.onTap = () => {
-      if (expandedRef.current && !draggingRef.current) animateTo(false, true);
+      if (expandedRef.current && !draggingRef.current) {
+        measureMorphMetrics();
+        animateTo(false, true);
+      }
     };
     return gesture;
-  }, [animateTo]);
+  }, [animateTo, measureMorphMetrics]);
 
   useEffect(() => () => {
     pullDownPan.dispose();
     mapTap.dispose();
     pullUpPan.dispose();
-    dockHandleTap.dispose();
-  }, [pullDownPan, mapTap, pullUpPan, dockHandleTap]);
+    cardHandleTap.dispose();
+  }, [pullDownPan, mapTap, pullUpPan, cardHandleTap]);
 
   const sheetGestures = useMemo(() => [pullDownPan], [pullDownPan]);
   const mapTapGestures = useMemo(() => [mapTap], [mapTap]);
-  const dockHandleGestures = useMemo(() => [pullUpPan, dockHandleTap], [pullUpPan, dockHandleTap]);
+  const cardPullUpGestures = useMemo(() => [pullUpPan], [pullUpPan]);
+  const cardHandleGestures = useMemo(() => [cardHandleTap], [cardHandleTap]);
 
   useEffect(() => {
     if (warm?.ready) setReady(true);
@@ -802,6 +1242,7 @@ function RouteMapSurface({
 
   const choose = useCallback((id: string | null) => {
     setFollow(false);
+    setUserPanned(false);
     setSelected(undefined);
     setPlace(undefined);
     setPicked(id);
@@ -814,7 +1255,10 @@ function RouteMapSurface({
     if (message.t === 'tiles') setFailed(!message.ok);
     if (message.t === 'error') setFailed(true);
     if (!expandedRef.current) return;
-    if (message.t === 'userDrag') setFollow(false);
+    if (message.t === 'userDrag') {
+      setFollow(false);
+      setUserPanned(true);
+    }
     if (message.t === 'legTap') choose(message.legId);
     if (message.t === 'viewport') setViewport(message);
     if (message.t === 'poiTap') {
@@ -841,129 +1285,51 @@ function RouteMapSurface({
     return null;
   }, [connection, expanded, stage]);
 
-  const canNavigate = selectedNavParams && gpsState === 'ok' && isLegNearUserForNav(selectedNavParams.leg, location);
+  const canNavigate = Boolean(selectedNavParams && gpsState === 'ok' && isLegNearUserForNav(selectedNavParams.leg, location));
   const hasApproach = Boolean(vehicle?.approach && vehicle.approach.length > 1);
-  const headerContext = (failed || resourceError) ? (
-    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 }}
-      style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
-      <Icon name="warning" size={18} color={scheme.error} />
-      <Text fontSize={12.5} color={scheme.onSurfaceVariant} layout={{ flex: 1 }} numberOfLines={2}>{s.map.mapLoadFail}</Text>
-      <Pressable label={s.map.retryMap} onPress={() => setRevision((value) => value + 1)}
-        layout={{ minHeight: 40, paddingHorizontal: 12, justifyContent: 'center' }}
-        style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-        <Text fontSize={12.5} fontWeight="bold" color={scheme.onPrimaryContainer}>{s.map.retryMap}</Text>
-      </Pressable>
-    </View>
-  ) : place ? (
-    <Pressable label={s.map.closePoiA11y} onPress={() => setPlace(undefined)}
-      layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, minHeight: 52 }}
-      style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
-      <Icon name="place" size={19} color={scheme.primary} />
-      <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <Text fontSize={14} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>{place.name}</Text>
-        {!!place.address && <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>{place.address}</Text>}
-      </View>
-      <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
-    </Pressable>
-  ) : selected ? (
-    <Pressable label={formatStopTitle(selected.name)} onPress={() => setSelected(undefined)}
-      layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, minHeight: 52 }}
-      style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
-      <Icon name="directions-bus" size={19} color={scheme.primary} />
-      <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
-        <Text fontSize={14} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>{formatStopTitle(selected.name)}</Text>
-        <Text fontSize={12} color={scheme.onSurfaceVariant}>{s.map.closeStopA11y}</Text>
-      </View>
-      <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
-    </Pressable>
-  ) : selectedNavParams ? (
-    <View layout={{ gap: 10, paddingHorizontal: 12, paddingVertical: 12 }}
-      style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <View layout={{ width: 34, height: 34, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-          style={{ background: scheme.primaryContainer, cornerRadius: 11 }}>
-          <Icon
-            name={selectedNavParams.mode === 'bike' ? 'directions-bike' : 'directions-walk'}
-            size={18}
-            color={scheme.onPrimaryContainer}
-          />
-        </View>
-        <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-          <Text fontSize={14} fontWeight="bold" color={scheme.onSurface} numberOfLines={2}>
-            {formatStopTitle(selectedNavParams.leg.toStop)}
-          </Text>
-          <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={2}>
-            {[
-              selectedNavParams.mode === 'bike'
-                ? (selectedNavParams.leg.bikeSystemName || s.bike.navMapBikeHint)
-                : s.bike.navMapWalkHint,
-              formatDistance(estimateLegWalkMeters(selectedNavParams.leg)),
-              selectedNavParams.mode === 'bike' && selectedNavParams.leg.bikeFreeRacks != null && selectedNavParams.leg.bikeFreeRacks > 0
-                ? s.bike.freeRacks(selectedNavParams.leg.bikeFreeRacks)
-                : selectedNavParams.mode === 'walk' && selectedNavParams.nextTransitLine && selectedNavParams.nextDepartureAt
-                  ? s.bike.navNextDeparture(selectedNavParams.nextTransitLine, selectedNavParams.nextDepartureAt)
-                  : undefined,
-            ].filter(Boolean).join(' · ')}
-          </Text>
-        </View>
-      </View>
-      {canNavigate && (
-        <Pressable
-          label={
-            selectedNavParams.mode === 'bike'
-              ? s.bike.navButtonA11y(formatStopTitle(selectedNavParams.leg.toStop))
-              : s.bike.navWalkButtonA11y(formatStopTitle(selectedNavParams.leg.toStop))
-          }
-          haptic="medium"
-          onPress={() => nav.push('BikeNav', selectedNavParams)}
-          layout={{
-            minHeight: 44,
-            paddingHorizontal: 16,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 7,
-          }}
-          style={{ background: scheme.primary, cornerRadius: shape.full }}
-        >
-          <Icon name="navigation" size={17} color={scheme.onPrimary} />
-          <Text fontSize={14} fontWeight="bold" color={scheme.onPrimary}>
-            {s.bike.navButton}
-          </Text>
-        </Pressable>
-      )}
-    </View>
-  ) : showVehicleCtx && vehicle ? (
-    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, minHeight: 52 }}
-      style={{ background: scheme.surfaceContainerHigh, cornerRadius: 18 }}>
-      <RouteLineBadge compact leg={vehicle} />
-      <Pressable label={s.map.followVehicleA11y} selected={follow} onPress={() => setFollow(!follow)} haptic="selection"
-        layout={{ flex: 1, minWidth: 0, gap: 1, minHeight: 40, justifyContent: 'center' }}>
-        <Text fontSize={13.5} numberOfLines={1} fontWeight="bold" color={scheme.onSurface}>
-          {vehicle.approach ? s.map.approaching : formatStopTitle(vehicle.nextStopName ?? vehicle.line)}
-        </Text>
-        {vehicle.nextStopName && (
-          <Text fontSize={12} numberOfLines={1} color={follow ? scheme.primary : scheme.onSurfaceVariant}>
-            {s.liveMap.nextStop(formatStopTitle(vehicle.nextStopName))}
-          </Text>
-        )}
-      </Pressable>
-      {hasApproach && (
-        <IconButton grouped icon="route" label={s.map.focusApproachA11y}
-          onPress={() => { setFollow(false); map.evaluate('if (typeof fitApproach === "function") fitApproach();true;'); }} />
-      )}
-      <IconButton grouped icon="navigation" selected={follow} label={s.map.followVehicleA11y}
-        onPress={() => setFollow(!follow)} />
-    </View>
-  ) : undefined;
 
-  const fitWholeRoute = () => {
+  const fitWholeRoute = useCallback(() => {
     choose(null);
     if (!stage && ready) mailMap(map, { t: 'fit', pad: paddingRef.current });
-  };
+  }, [choose, map, ready, stage]);
+
+  const mapCardElement = (
+    <MapRouteCard
+      connection={connection}
+      stages={stages}
+      stage={stage}
+      city={city}
+      ready={ready}
+      failed={failed || resourceError}
+      place={place}
+      selected={selected}
+      vehicle={vehicle}
+      follow={follow}
+      hasApproach={hasApproach}
+      userPanned={userPanned}
+      selectedNavParams={selectedNavParams}
+      canNavigate={canNavigate}
+      showHandle={isSheetMode}
+      handleGestures={isSheetMode ? cardHandleGestures : undefined}
+      onSelectStage={choose}
+      onFitRoute={fitWholeRoute}
+      onRetry={() => setRevision((value) => value + 1)}
+      onClearPlace={() => setPlace(undefined)}
+      onClearStop={() => setSelected(undefined)}
+      onToggleFollow={() => setFollow((prev) => !prev)}
+      onFitApproach={() => {
+        setFollow(false);
+        map.evaluate('if (typeof fitApproach === "function") fitApproach();true;');
+      }}
+      onNavigate={() => {
+        if (selectedNavParams) nav.push('BikeNav', selectedNavParams);
+      }}
+    />
+  );
+
+  const controlsBottom = Math.max(insets.bottom, 12) + (stage && selectedNavParams && canNavigate ? 218 : 168);
 
   if (detailsSheet) {
-    const controlsBottom = Math.max(insets.bottom, 10) + 98 + (headerContext ? (selectedNavParams && canNavigate ? 132 : 68) : 0);
     const sheetMinHeight = Math.max(460, Math.round(effectiveHeight - heroVisibleHeight) + 24);
     return (
       <View layout={{ flex: 1, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
@@ -973,78 +1339,12 @@ function RouteMapSurface({
             isUserInteractionEnabled={expanded && canInteract} />
         </View>
 
-        {/* Pełnoekranowy nagłówek, przyciski mapy i dolny dock są zamontowane stale dla płynnego cross-fade. */}
-        <View ref={fsHeaderRef} isUserInteractionEnabled={expanded}
-          layout={{
-            position: 'absolute', top: insets.top + 8, left: insets.left + 12, right: insets.right + 12,
-            flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 12, paddingVertical: 3,
-          }}
-          style={{
-            background: scheme.surfaceContainerHigh,
-            cornerRadius: shape.large,
-            cornerCurve: 'continuous',
-            boxShadow: [FLOATING_SHADOW],
-          }}>
-          <IconButton grouped haptic="none" icon="arrow-back" label={s.map.backToDetails} onPress={collapseSheet} />
-          <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text fontSize={15} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>
-              {formatStopTitle(connection.toTitle)}
-            </Text>
-            {ready ? (
-              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>{connection.departAt}</Text>
-                <Icon name="arrow-forward" size={12} color={scheme.onSurfaceVariant} />
-                <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }}>
-                  {`${connection.arriveAt} · ${s.common.durMin(connection.durationMin)}`}
-                </Text>
-              </View>
-            ) : (
-              <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>
-                {s.map.assembling}
-              </Text>
-            )}
-          </View>
-        </View>
-
         {ready && (
           <MapButtons containerRef={fsControlsRef} interactive={expanded} bottom={controlsBottom}
-            send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
+            send={(message) => mailMap(map, message)} onPan={() => { setFollow(false); setUserPanned(true); }}>
             <IconButton grouped icon="layers" label={s.map.togglePoiA11y} selected={pois} onPress={() => setPois(!pois)} />
           </MapButtons>
         )}
-
-        <View ref={fsDockRef} isUserInteractionEnabled={expanded}
-          layout={{
-            position: 'absolute', left: 0, right: 0, bottom: 0,
-            paddingBottom: Math.max(insets.bottom, 10),
-            paddingLeft: insets.left + 12, paddingRight: insets.right + 12, gap: 6,
-          }}
-          style={{
-            background: scheme.surface,
-            cornerRadius: 26,
-            maskedCorners: ['topLeft', 'topRight'],
-            cornerCurve: 'continuous',
-            boxShadow: [SHEET_SHADOW],
-          }}>
-          <View gestureRecognizers={dockHandleGestures}
-            layout={{ height: 26, justifyContent: 'center', alignItems: 'center', marginHorizontal: -12 }}>
-            <View layout={{ width: 38, height: 4 }}
-              style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.78 }} />
-          </View>
-          {headerContext}
-          <RouteStagePicker stages={stages} selected={stage}
-            onSelect={(id) => { if (id === null) fitWholeRoute(); else choose(id); }}
-            action={ready && (
-              <Pressable label={s.map.fitRouteA11y} onPress={fitWholeRoute}
-                layout={{ minWidth: 48, minHeight: 48, maxWidth: '43%', flexDirection: 'row', gap: 6,
-                  alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 }}
-                style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.large }}>
-                <Icon name="center-focus-strong" size={20} color={scheme.primary} />
-                {stage && <Text fontSize={12.5} fontWeight="semibold" layout={{ flexShrink: 1 }}
-                  numberOfLines={1} color={scheme.primary}>{s.map.showWholeRoute}</Text>}
-              </Pressable>
-            )} />
-        </View>
 
         {/* Warstwa szczegółów jako scrollowany bottom sheet z zaokrąglonymi rogami nad mapą. */}
         <View isUserInteractionEnabled={!expanded} gestureRecognizers={sheetGestures}
@@ -1077,11 +1377,39 @@ function RouteMapSurface({
                       style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.78 }} />
                   </View>
                   <View layout={{ paddingTop: 4, gap: 12 }}>
+                    <View ref={summarySlotRef}>
+                      {detailsSheet.summaryCard}
+                    </View>
                     {detailsSheet.children}
                   </View>
                 </View>
               </ScrollViewContent>
             </ScrollView>
+          </View>
+        </View>
+
+        {/* Pływająca karta mapy morphująca bezpośrednio z górnej karty połączenia. */}
+        <View ref={morphHostRef} isUserInteractionEnabled={expanded} gestureRecognizers={cardPullUpGestures}
+          layout={{
+            position: 'absolute',
+            left: insets.left + 14,
+            right: insets.right + 14,
+            bottom: Math.max(insets.bottom, 12),
+          }}>
+          <View ref={morphBgRef} isUserInteractionEnabled={false}
+            layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}
+            style={{
+              background: scheme.surfaceContainer,
+              cornerRadius: SUMMARY_CARD_RADIUS,
+              cornerCurve: 'continuous',
+              boxShadow: [MORPH_CARD_SHADOW],
+            }} />
+          <View ref={morphFromRef} isUserInteractionEnabled={false}
+            layout={{ position: 'absolute', top: 0, left: 0, right: 0 }}>
+            {detailsSheet.morphSummaryCard ?? detailsSheet.summaryCard}
+          </View>
+          <View ref={morphToRef}>
+            {mapCardElement}
           </View>
         </View>
 
@@ -1102,29 +1430,27 @@ function RouteMapSurface({
           </View>
         )}
 
-        {/* Górne kontrolki podglądu mapy (Wstecz, opcjonalny kontekst, Powiększ mapę). */}
-        <View ref={heroBarRef} isUserInteractionEnabled={!expanded}
-          layout={{
-            position: 'absolute', top: insets.top + 8, left: insets.left + 12, right: insets.right + 12,
-            flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8,
-          }}>
-          <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full, boxShadow: [FLOATING_SHADOW] }}>
-            <IconButton grouped icon="arrow-back" label={s.map.backA11y} onPress={detailsSheet.onBack} />
-          </View>
-          {detailsSheet.centerChip && (
+        {detailsSheet.centerChip && (
+          <View ref={chipRef} isUserInteractionEnabled={false}
+            layout={{
+              position: 'absolute', top: insets.top + 8, left: insets.left + 64, right: insets.right + 64,
+              alignItems: 'center',
+            }}>
             <View layout={{ flexShrink: 1, paddingHorizontal: 12, paddingVertical: 8 }}
               style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full, boxShadow: [FLOATING_SHADOW] }}>
               <Text fontSize={12.5} fontWeight="semibold" numberOfLines={1} color={scheme.onSurface}>
                 {detailsSheet.centerChip}
               </Text>
             </View>
-          )}
-          <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full, boxShadow: [FLOATING_SHADOW] }}>
-            <Pressable label={s.map.openFullscreen} haptic="none" onPress={expandSheet}
-              layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
-              <Icon name="open-in-full" size={20} color={scheme.onSurface} />
-            </Pressable>
           </View>
+        )}
+
+        {/* Stały przycisk Wstecz pozostaje zawsze widoczny przy scrollu szczegółów i na pełnej mapie. */}
+        <View layout={{ position: 'absolute', top: insets.top + 8, left: insets.left + 12 }}
+          style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full, boxShadow: [FLOATING_SHADOW] }}>
+          <IconButton grouped haptic={expanded ? 'none' : 'light'} icon="arrow-back"
+            label={expanded ? s.map.backToDetails : s.map.backA11y}
+            onPress={expanded ? collapseSheet : detailsSheet.onBack} />
         </View>
 
         {detailsSheet.bottomBar && (
@@ -1140,69 +1466,48 @@ function RouteMapSurface({
   const mapContent = <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />;
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <View layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+    <View layout={{ flex: 1 }} style={{ background: scheme.surfaceContainerLowest }}>
+      <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
         {sharedId ? <SharedElement id={sharedId} layout={{ flex: 1 }}>{mapContent}</SharedElement> : mapContent}
-        <View ref={toolsEntrance} layout={{ position: 'absolute', top: insets.top + 8, left: insets.left + 12, right: insets.right + 12,
-          flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 12, paddingVertical: 3 }}
-          style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.large }}>
-          <IconButton grouped icon="arrow-back" label={s.map.backToDetails} onPress={nav.goBack} />
-          <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text fontSize={15} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>
-              {formatStopTitle(connection.toTitle)}
-            </Text>
-            {ready ? (
-              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>{connection.departAt}</Text>
-                <Icon name="arrow-forward" size={12} color={scheme.onSurfaceVariant} />
-                <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }}>
-                  {`${connection.arriveAt} · ${s.common.durMin(connection.durationMin)}`}
-                </Text>
-              </View>
-            ) : (
-              <Text fontSize={12} color={scheme.onSurfaceVariant} numberOfLines={1}>
-                {s.map.assembling}
-              </Text>
-            )}
-          </View>
-        </View>
-        {ready && (
-          <MapButtons bottom={12} send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
-            <IconButton grouped icon="layers" label={s.map.togglePoiA11y} selected={pois} onPress={() => setPois(!pois)} />
-          </MapButtons>
-        )}
       </View>
-      <View style={{ background: scheme.surface }} layout={{
-        paddingTop: 8, paddingBottom: Math.max(insets.bottom, 10),
-        paddingLeft: insets.left + 12, paddingRight: insets.right + 12, gap: 6,
-      }}>
-        {headerContext}
-        <RouteStagePicker stages={stages} selected={stage}
-          onSelect={(id) => { if (id === null) fitWholeRoute(); else choose(id); }}
-          action={ready && (
-            <Pressable label={s.map.fitRouteA11y} onPress={fitWholeRoute}
-              layout={{ minWidth: 48, minHeight: 48, maxWidth: '43%', flexDirection: 'row', gap: 6,
-                alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 }}
-              style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.large }}>
-              <Icon name="center-focus-strong" size={20} color={scheme.primary} />
-              {stage && <Text fontSize={12.5} fontWeight="semibold" layout={{ flexShrink: 1 }}
-                numberOfLines={1} color={scheme.primary}>{s.map.showWholeRoute}</Text>}
-            </Pressable>
-          )} />
+      <View layout={{ position: 'absolute', top: insets.top + 8, left: insets.left + 12 }}
+        style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full, boxShadow: [FLOATING_SHADOW] }}>
+        <IconButton grouped icon="arrow-back" label={s.map.backToDetails} onPress={nav.goBack} />
+      </View>
+      {ready && (
+        <MapButtons bottom={controlsBottom} send={(message) => mailMap(map, message)}
+          onPan={() => { setFollow(false); setUserPanned(true); }}>
+          <IconButton grouped icon="layers" label={s.map.togglePoiA11y} selected={pois} onPress={() => setPois(!pois)} />
+        </MapButtons>
+      )}
+      <View ref={toolsEntrance}
+        layout={{
+          position: 'absolute',
+          left: insets.left + 14,
+          right: insets.right + 14,
+          bottom: Math.max(insets.bottom, 12),
+        }}
+        style={{
+          background: scheme.surfaceContainer,
+          cornerRadius: SUMMARY_CARD_RADIUS,
+          cornerCurve: 'continuous',
+          boxShadow: [MORPH_CARD_SHADOW],
+        }}>
+        {mapCardElement}
       </View>
     </View>
   );
 }
 
 export const RouteDetailsMapLayout = memo(function RouteDetailsMapLayout({
-  connection, onBack, centerChip, onScroll, bottomInset, bottomBar, children,
+  connection, onBack, centerChip, onScroll, bottomInset, bottomBar, summaryCard, morphSummaryCard, children,
 }: {
   connection: Connection;
 } & RouteDetailsSheetProps) {
   return (
     <RouteMapSurface
       connection={connection}
-      detailsSheet={{ onBack, centerChip, onScroll, bottomInset, bottomBar, children }}
+      detailsSheet={{ onBack, centerChip, onScroll, bottomInset, bottomBar, summaryCard, morphSummaryCard, children }}
     />
   );
 });

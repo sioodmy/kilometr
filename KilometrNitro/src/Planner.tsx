@@ -1639,11 +1639,13 @@ export function ConnectionDetails() {
     catch { nav.push('LinkError', { title: s.share.title, message: s.share.error }); }
   }
 
+  const summaryCard = hasShared
+    ? <ConnectionSummary connection={connection} sharedId={params.sharedId} />
+    : <Reveal key={selected.id} y={8}><ConnectionSummary connection={connection} /></Reveal>;
+  const morphSummaryCard = <ConnectionSummary connection={connection} />;
+
   const detailsBody = (
     <>
-      {hasShared
-        ? <ConnectionSummary connection={connection} sharedId={params.sharedId} />
-        : <Reveal key={selected.id} y={8}><ConnectionSummary connection={connection} /></Reveal>}
       {pinError === 'notification' &&
         <Action icon="notifications" title={s.routes.notifOffTitle} detail={s.compass.openSettingsA11y}
           onPress={() => { void openNotificationSettings(); }} />}
@@ -1873,6 +1875,8 @@ export function ConnectionDetails() {
           onScroll={focused ? onDetailsScroll : undefined}
           bottomInset={88 + insets.bottom}
           bottomBar={actionBar}
+          summaryCard={summaryCard}
+          morphSummaryCard={morphSummaryCard}
         >
           {detailsBody}
         </RouteDetailsMapLayout>
@@ -1882,6 +1886,7 @@ export function ConnectionDetails() {
             horizontal={0} gap={0} top={0} bottom={88 + insets.bottom}>
             <ScreenHeader title={s.routeDetails.title} back={nav.goBack} />
             <View layout={{ paddingHorizontal: 14, paddingTop: 12, gap: 12 }}>
+              {summaryCard}
               {detailsBody}
             </View>
           </Page>
