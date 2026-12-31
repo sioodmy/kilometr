@@ -23,6 +23,8 @@ import {
   clearActiveNavGuidance,
   publishActiveNavGuidance,
 } from '../../src/services/notifications/liveNavGuidance';
+import { getTrackingNative } from '../../src/services/notifications/module';
+import { AppState } from './platform/runtime';
 import { useStopHint } from '../../src/services/stopHints';
 import { BikeNavigationTracker, cueCacheKey, type BikeNavSnapshot } from '../../src/services/bikeNavigation/tracker';
 import {
@@ -68,6 +70,7 @@ function maneuverIcon(kind: BikeManeuverKind, mode: NavMode = 'bike'): IconName 
     case 'roundabout': return 'roundabout-right';
     case 'uturn': return 'u-turn-left';
     case 'steps': return 'directions-walk';
+    case 'platform': return 'directions-transit';
     case 'arrive': return 'flag';
     case 'enterCycleway':
       return 'directions-bike';
@@ -100,6 +103,9 @@ export function BikeNav() {
     nextStopName,
     nextStopMode,
     nextPlatformCode,
+    entranceNum,
+    entranceWheelchair,
+    entranceHint,
     targetDepartureMs,
     isTransitStop,
     connectionId,
@@ -133,9 +139,18 @@ export function BikeNav() {
   const [wilga, setWilga] = useState<WilgaEngineState>(() => getWilgaState());
   const [snap, setSnap] = useState<BikeNavSnapshot | null>(null);
   const [clockMs, setClockMs] = useState(() => Date.now());
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
 
   const trackerRef = useRef<BikeNavigationTracker | null>(null);
   const lastFixByTracker = useRef<{ tracker: BikeNavigationTracker; timestamp: number } | null>(null);
+  const processFixRef = useRef<((fix: {
+    lat: number;
+    lon: number;
+    accuracy: number | null;
+    speed: number | null;
+    heading: number | null;
+    timestamp: number;
+  }) => void) | null>(null);
   const liveSnapRef = useRef<BikeNavSnapshot | null>(null);
   const lastSpokenRef = useRef<VoiceCue | null>(null);
   const initialCueSpokenRef = useRef(false);
@@ -191,6 +206,13 @@ export function BikeNav() {
   useEffect(() => subscribeWilgaState(setWilga), []);
 
   useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      setAppActive(state === 'active');
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
     if (!focused) return;
     setClockMs(Date.now());
     const timer = setInterval(() => setClockMs(Date.now()), 15_000);
@@ -240,11 +262,14 @@ export function BikeNav() {
     toName: formatStopTitle(nextStopName ?? leg.toStop),
     isTransitStop: Boolean(isTransitStop),
     stopHint: targetStopHintRef.current,
+    entranceNum,
+    entranceWheelchair,
+    entranceHint,
     nextTransitLine,
     nextTransitDirection: nextTransitDirection ? formatStopTitle(nextTransitDirection) : undefined,
     nextDepartureAt,
     targetDepartureMs,
-  }), [isTransitStop, leg.fromStop, leg.toStop, nextDepartureAt, nextStopName, nextTransitDirection, nextTransitLine, targetDepartureMs]);
+  }), [entranceHint, entranceNum, entranceWheelchair, isTransitStop, leg.fromStop, leg.toStop, nextDepartureAt, nextStopName, nextTransitDirection, nextTransitLine, targetDepartureMs]);
 
   useEffect(() => {
     if (!focused) return;
@@ -303,6 +328,7 @@ export function BikeNav() {
           snappedPoint: built.coords[0],
           segmentBearingDeg: 0,
           offsetM: 0,
+          shortcut: false,
           offRoute: false,
           needsReroute: false,
           arrived: false,
@@ -385,20 +411,28 @@ export function BikeNav() {
     return () => clearTimeout(timer);
   }, [focused, loading, plan, releaseInitialCue, voiceEnabled, wilga.phase]);
 
-  // Reaktywna aktualizacja pozycji GPS, wyzwalanie głosu Marta i lokalna rekalkulacja off-route.
-  useEffect(() => {
+  // Reaktywna aktualizacja pozycji GPS (z ekranu i z FGS w tle), głos Marta i lokalna rekalkulacja off-route.
+  const processFix = useCallback((fix: {
+    lat: number;
+    lon: number;
+    accuracy: number | null;
+    speed: number | null;
+    heading: number | null;
+    timestamp: number;
+  }) => {
     const tracker = trackerRef.current;
-    if (!focused || !location || !tracker || !plan || loading) return;
-    if (location.accuracy != null && location.accuracy > 65) return;
-    if (lastFixByTracker.current?.tracker === tracker && lastFixByTracker.current.timestamp === location.timestamp) return;
-    lastFixByTracker.current = { tracker, timestamp: location.timestamp };
+    if (!focused || !tracker || !plan || loading) return;
+    if (fix.accuracy != null && fix.accuracy > 65) return;
+    if (lastFixByTracker.current?.tracker === tracker && fix.timestamp <= lastFixByTracker.current.timestamp) return;
+    lastFixByTracker.current = { tracker, timestamp: fix.timestamp };
+    locationRef.current = fix;
     const nextSnap = tracker.update({
-      lat: location.lat,
-      lon: location.lon,
-      speedMps: location.speed,
-      headingDeg: location.heading,
-      accuracyM: location.accuracy,
-      timestampMs: location.timestamp,
+      lat: fix.lat,
+      lon: fix.lon,
+      speedMps: fix.speed,
+      headingDeg: fix.heading,
+      accuracyM: fix.accuracy,
+      timestampMs: fix.timestamp,
     });
     liveSnapRef.current = nextSnap;
     setSnap(nextSnap);
@@ -423,14 +457,14 @@ export function BikeNav() {
       reroutingRef.current = true;
       const rerouteLoader = isWalk
         ? loadWalkNavigationPlan({
-            from: [location.lat, location.lon],
+            from: [fix.lat, fix.lon],
             to: [leg.toLat, leg.toLon],
             cityId: leg.cityId ?? city,
             wheelchairMode: leg.wheelchairPath,
             walkMeta: { ...walkMeta, stopHint: targetStopHintRef.current },
           })
         : loadBikeNavigationPlan({
-            from: [location.lat, location.lon],
+            from: [fix.lat, fix.lon],
             to: [leg.toLat, leg.toLon],
             cityId: leg.cityId ?? city,
             pickupStation: pickupMeta,
@@ -445,7 +479,7 @@ export function BikeNav() {
         if (voiceEnabledRef.current) {
           enqueueWilgaPrefetch(tracker.getInitialPrefetchQueue());
           const first = rebuilt.steps[1];
-          if (first?.cues.approach && initialCueSpokenRef.current) {
+          if (first?.cues.approach && initialCueSpokenRef.current && first.cues.approach !== lastSpokenRef.current?.text) {
             const cue = { key: cueCacheKey(first.id, 'approach', first.cues.approach), text: first.cues.approach };
             tracker.markCueSpoken(cue.key);
             lastSpokenRef.current = cue;
@@ -457,7 +491,29 @@ export function BikeNav() {
       });
     }
   }, [city, dropoffMeta, focused, isWalk, leg.cityId, leg.toLat, leg.toLon, leg.wheelchairPath, loading,
-    location, pickupMeta, plan, releaseInitialCue, walkMeta]);
+    pickupMeta, plan, releaseInitialCue, walkMeta]);
+  processFixRef.current = processFix;
+
+  useEffect(() => {
+    if (!location) return;
+    processFix(location);
+  }, [location, processFix]);
+
+  // Na Androidzie FGS `LiveTripService` dostarcza pomiary GPS co 2 s także na zablokowanym ekranie.
+  useEffect(() => {
+    if (!focused || loading || !plan || snap?.arrived) return;
+    const unsub = getTrackingNative()?.subscribeTripLocation?.((fix) => {
+      processFixRef.current?.({
+        lat: fix.lat,
+        lon: fix.lon,
+        accuracy: fix.accuracy ?? null,
+        speed: fix.speed ?? null,
+        heading: fix.heading ?? null,
+        timestamp: fix.timestamp,
+      });
+    });
+    return () => unsub?.();
+  }, [focused, loading, plan, snap?.arrived]);
 
   const publishHeading = useCallback(() => {
     const fix = locationRef.current;
@@ -487,7 +543,8 @@ export function BikeNav() {
   }, [mapReady]);
 
   useEffect(() => {
-    if (!focused || snap?.arrived || !mapReady) return;
+    // Na zablokowanym ekranie wyłączamy kompas, żeby nie marnować baterii w kieszeni.
+    if (!focused || !appActive || snap?.arrived || !mapReady) return;
     let active = true;
     let remove: (() => void) | undefined;
     void watchHeadingAsync((sample) => {
@@ -506,18 +563,19 @@ export function BikeNav() {
       compassRef.current = null;
       filterRef.current = createHeadingFilter();
     };
-  }, [focused, mapReady, publishHeading, snap?.arrived]);
+  }, [appActive, focused, mapReady, publishHeading, snap?.arrived]);
 
   const nextStepAt = snap?.arrived ? null : snap?.nextStep.at;
   useEffect(() => {
-    if (!mapReady || !focused) return;
+    if (!mapReady || !focused || !appActive) return;
+    const latestLoc = locationRef.current ?? location;
     publishHeading();
     map.evaluate(`window.__bikeLive(${JSON.stringify({
-      user: location ? [location.lat, location.lon] : null,
-      accuracy: location?.accuracy,
+      user: latestLoc ? [latestLoc.lat, latestLoc.lon] : null,
+      accuracy: latestLoc?.accuracy,
       nextStepAt,
     })});true;`);
-  }, [focused, location, map, mapReady, nextStepAt, publishHeading]);
+  }, [appActive, focused, location, map, mapReady, nextStepAt, publishHeading]);
 
   // Czas w parametrach uwzględnia opóźnienie znane przy wyznaczaniu połączenia.
   const plannedDepartureMs = targetDepartureMs == null
@@ -636,8 +694,12 @@ export function BikeNav() {
   ].filter(Boolean).join(' · ');
   const activeStep: BikeNavStep | undefined = snap?.nextStep;
   const activeSubtitle = activeStep ? maneuverSubtitle(activeStep) : '';
+  const shortcut = Boolean(snap?.shortcut);
   const offRoute = Boolean(snap?.offRoute);
   const arrived = Boolean(snap?.arrived);
+  const shortcutLabel = activeStep?.streetName
+    ? s.bike.navShortcutTo(activeStep.streetName)
+    : s.bike.navShortcut;
   const voiceStatusText = voiceEnabled
     ? wilga.phase === 'downloading' ? s.bike.navVoiceDownloading(Math.round(wilga.progress * 100))
       : wilga.phase === 'warming' ? s.bike.navVoiceWarming
@@ -687,7 +749,7 @@ export function BikeNav() {
   const right = insets.right + 12;
   const panelShadow = [{ offsetX: 0, offsetY: 4, blurRadius: 16, color: '#00000066' }];
   const maneuverColor = offRoute ? scheme.onErrorContainer : scheme.onPrimaryContainer;
-  const showManeuverDistance = !arrived && !offRoute && locationState !== 'denied';
+  const showManeuverDistance = !arrived && !offRoute && !shortcut && locationState !== 'denied';
   const afterNext = showManeuverDistance && !loading && !failed ? snap?.afterNextStep : undefined;
 
   const maneuver = (
@@ -725,22 +787,28 @@ export function BikeNav() {
               style={{ background: offRoute ? scheme.error : scheme.primary, cornerRadius: compact ? 17 : 22, cornerCurve: 'continuous' }}
             >
               <Icon
-                name={offRoute ? 'warning' : arrived ? 'flag' : maneuverIcon(activeStep.kind, navMode)}
+                name={offRoute ? 'warning' : shortcut ? 'navigation' : arrived ? 'flag' : maneuverIcon(activeStep.kind, navMode)}
                 size={compact ? 32 : 40}
                 color={offRoute ? scheme.onError : scheme.onPrimary}
               />
             </View>
             <View layout={{ flex: 1, minWidth: 0, gap: 4 }}>
               <Text
-                fontSize={showManeuverDistance ? (compact ? 32 : 40) : 20}
+                fontSize={showManeuverDistance || shortcut ? (compact ? 32 : 40) : 20}
                 fontWeight="bold"
                 color={maneuverColor}
               >
                 {locationState === 'denied' ? s.bike.navGpsDenied
                   : arrived ? arrivedText
                     : offRoute ? s.bike.navOffRoute
-                      : formatDistance(snap?.distanceToNextStepM ?? activeStep.alongM)}
+                      : shortcut ? formatDistance(snap?.shortcutDistanceM ?? snap?.distanceToNextStepM ?? 0)
+                        : formatDistance(snap?.distanceToNextStepM ?? activeStep.alongM)}
               </Text>
+              {shortcut && (
+                <Text fontSize={17} lineHeight={22} fontWeight="bold" color={maneuverColor}>
+                  {shortcutLabel}
+                </Text>
+              )}
               {showManeuverDistance && (
                 <>
                   <Text fontSize={17} lineHeight={22} fontWeight="bold" color={maneuverColor}>

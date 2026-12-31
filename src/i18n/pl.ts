@@ -1,6 +1,7 @@
 // Polski słownik - WZORZEC typów dla pozostałych języków.
 // `Strings = typeof pl`: brak klucza w en/de/uk = błąd kompilacji.
 // Zasady (patrz AGENTS.md): zero hardkodu PL w UI, liczby mnogie jako funkcje.
+import { inflectStopName } from '../services/bikeNavigation/polishInflection';
 import { pl as landing } from './landing/pl';
 import { pl as share } from './share/pl';
 
@@ -2017,6 +2018,8 @@ export const pl = {
     gpsJamTitleTram: (place: string) => `Zator tramwajowy: ${place}`,
     gpsJamTitleBus: (place: string) => `Zator autobusowy: ${place}`,
     gpsJamTitleHub: (place: string) => `Duże opóźnienia: ${place}`,
+    gpsJamTitleUnusual: (place: string) =>
+      `Nietypowe utrudnienia przy ${inflectStopName(place, 'loc')}`,
     gpsJamProblemStalled: (stalled: number, avgMin: number, durMin: number) =>
       `${stalled} pojazdy stoją w pobliżu od ${durMin} min. Średnie opóźnienie +${avgMin} min.`,
     gpsJamProblemAnomaly: (count: number, avgMin: number) =>
@@ -2024,6 +2027,18 @@ export const pl = {
     gpsJamDelta: (deltaMin: number) => `+${deltaMin} min powyżej normy dla tej godziny.`,
     gpsJamTimeframe: (durMin: number) =>
       durMin >= 2 ? `Trwa od ok. ${durMin} min (analiza GPS)` : 'Wykryto przed chwilą (analiza GPS)',
+    gpsOfficialEnrichSuffix: (avgMin: number) =>
+      `Bieżące opóźnienie z GPS: średnio +${avgMin} min.`,
+    weatherAlertFreezingTitle: 'Gołoledź: możliwe opóźnienia',
+    weatherAlertSnowTitle: 'Opady śniegu: możliwe opóźnienia',
+    weatherAlertBody: (tempC: number) =>
+      `Temperatura ok. ${tempC}°C. Zostaw większy zapas czasu na przesiadki.`,
+    weatherAlertTimeframe: 'Warunki pogodowe (Open-Meteo)',
+    railDelayTitle: (agency: string, avgMin: number) =>
+      `Pociągi ${agency}: średnio +${avgMin} min`,
+    railDelayBody: (delayedPct: number, activeTrains: number) =>
+      `${delayedPct}% z ${activeTrains} aktywnych pociągów jedzie z opóźnieniem.`,
+    railDelayTimeframe: 'Bieżące dane kolejowe',
     openBrowser: 'Otwórz w przeglądarce',
     articleFail: 'Nie udało się wczytać treści tej strony.',
     articleEmpty: 'Na tej stronie nie ma treści, którą da się pokazać w aplikacji.',
@@ -2057,6 +2072,46 @@ export const pl = {
     stopActionOpposite: 'Wsiadanie po przeciwnej stronie',
     stopPlatformBadge: (code: string) => `Słupek ${code}`,
     stopsSectionTitle: 'Zmiany na przystankach',
+    delay: {
+      avgNow: 'śr. opóźnienie',
+      offlineProfile: 'profil offline',
+      norm: (minText: string) => `norma ${minText}`,
+      unitMin: 'min',
+      openStatsA11y: 'Otwórz podsumowanie opóźnień',
+      filterMineShort: 'Moje',
+      filterLinesA11y: 'Filtruj według linii',
+      clearFilter: 'Wyczyść',
+      updatedNow: 'teraz',
+      updatedMinAgo: (min: number) => `${min} min temu`,
+      onTime: 'punktualnie',
+      delayedShort: 'spóźn.',
+      p90Label: (minText: string) => `p90: ${minText}`,
+      dayProfile: 'profil dnia',
+      hourNow: (hour: string, minText: string) => `${hour} · teraz ${minText}`,
+      hourTypical: (hour: string, minText: string) => `${hour} · zwykle ${minText}`,
+      hourBarA11y: (hour: string) => `Godzina ${hour}`,
+      tramShort: 'tram',
+      busShort: 'bus',
+      vehiclesCount: (n: number): string => (n === 1 ? 'pojazd' : isFew(n) ? 'pojazdy' : 'pojazdów'),
+      weatherRain: 'Deszcz',
+      weatherSnow: 'Śnieg',
+      weatherFreezing: 'Mróz',
+      weatherImpactRain: 'przez deszcz',
+      weatherImpactSnow: 'przez śnieg',
+      weatherImpactFreezing: 'przez mróz',
+      anomalyPrefix: 'Zator',
+      anomalyMeta: (durMin: number, stalled: number) =>
+        stalled > 0
+          ? `${durMin} min · ${stalled} ${stalled === 1 ? 'stoi' : 'stoją'}`
+          : `${durMin} min`,
+      rankLines: 'Linie',
+      rankHubs: 'Węzły',
+      rankSlowest: 'najwolniejsze',
+      rankHeaviest: 'najcięższe',
+      mapCta: 'Mapa opóźnień',
+      closeA11y: 'Zamknij',
+      openHubOnMapA11y: (name: string) => `Pokaż ${name} na mapie`,
+    },
     directStopImpact: 'Dotyczy przystanku na Twojej trasie',
     corridorImpact: 'Utrudnienia na odcinku Twojej trasy',
     detail: {
@@ -2502,6 +2557,7 @@ export const pl = {
       bridge: 'Przejedź przez most',
       tunnel: 'Przejedź przez tunel',
       steps: 'Schody. Przeprowadź rower',
+      platform: 'Wejdź na peron',
       surfaceWarn: 'Odcinek nieutwardzony',
       arrive: 'Zwróć rower',
     },
@@ -2541,8 +2597,11 @@ export const pl = {
       bridge: 'Przejdź przez most',
       tunnel: 'Przejście podziemne',
       steps: 'Schody',
+      platform: 'Wejdź na peron',
       arrive: 'Cel podróży',
     },
+    navShortcut: 'Kieruj się w stronę trasy',
+    navShortcutTo: (dest: string) => `Kieruj się w stronę ${dest}`,
     navPaceOk: (min: number) => `+${min} min zapasu`,
     navPaceTight: (min: number) => (min <= 0 ? 'Spiesz się, odjazd zaraz' : `Przyspiesz · odjazd za ${min} min`),
     navPaceMissed: 'Odjazd już minął',
@@ -3266,13 +3325,15 @@ export const pl = {
     basisLine: (line: string, day: string, n: number) =>
       `Linia ${line} · ${day} (${n} pomiarów)`,
     basisGeneric: (day: string, n: number) => `Na podstawie ${n} pomiarów (${day})`,
+    historicalEstimateNote:
+      'Oszacowane na podstawie danych historycznych. Rzeczywiste opóźnienie nie jest znane i może się różnić.',
     upToMin: (min: number) => `p90 +${min}m`,
     chartCaption: 'Średnie opóźnienie wg godziny',
     yourDeparture: 'Twój wyjazd',
     chartA11y: (line: string, hour: string, min: number) =>
       `Profil opóźnień linii ${line}. O godzinie ${hour} średnio plus ${min} minut.`,
     activeJamFactor: (place: string, min: number) =>
-      `Aktywny zator przy ${place}: obecnie średnio +${min} min opóźnienia.`,
+      `Aktywny zator przy ${inflectStopName(place, 'loc')}: obecnie średnio +${min} min opóźnienia.`,
     hotspotWithDelta: (place: string, min: number, delta: number) =>
       `${place}: teraz +${min} min (+${delta} min powyżej normy).`,
     hotspotNow: (place: string, min: number) =>

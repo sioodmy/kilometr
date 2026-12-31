@@ -246,46 +246,72 @@ function isThemeSetting(value: unknown): value is ThemeSetting {
   return typeof value === 'string' && (value === 'system' || Object.hasOwn(THEME_SEEDS, value));
 }
 
-function applySetting(next: ThemeSetting): void {
-  applyScheme(next === 'system' ? wallpaperScheme : getThemePreset(next));
-  setting = next;
+let pendingSetting: ThemeSetting | null = null;
+let themeRequestSeq = 0;
+
+function notifyListeners(): void {
   for (const listener of listeners) listener();
+}
+
+function applySetting(next: ThemeSetting): void {
+  setting = next;
+  applyScheme(next === 'system' ? wallpaperScheme : getThemePreset(next));
+  notifyListeners();
 }
 
 let wallpaperLoaded = false;
 
-async function ensureWallpaperLoaded(): Promise<void> {
+async function ensureWallpaperLoaded(notify: boolean): Promise<void> {
   const dynamicPatch = await readDynamicColors();
+  const nextAvailable = dynamicPatch !== null;
+  const nextScheme = dynamicPatch ? { ...defaultScheme, ...dynamicPatch } : defaultScheme;
+  const changed = nextAvailable !== wallpaperAvailable
+    || (Object.keys(defaultScheme) as SchemeKey[]).some((key) => wallpaperScheme[key] !== nextScheme[key]);
   wallpaperLoaded = true;
-  wallpaperAvailable = dynamicPatch !== null;
-  wallpaperScheme = dynamicPatch ? { ...defaultScheme, ...dynamicPatch } : defaultScheme;
+  wallpaperAvailable = nextAvailable;
+  wallpaperScheme = nextScheme;
+  if (!notify || !changed) return;
+  if (setting === 'system') applyScheme(wallpaperScheme);
+  notifyListeners();
 }
 
 export async function initTheme(options?: { initialPalette?: 'brand' }): Promise<void> {
+  const initSeq = themeRequestSeq;
   const stored = await kvGet(STORAGE_KEY);
   const brand = options?.initialPalette === 'brand';
-  if (brand) presetCache.teal = { ...defaultScheme };
+  if (brand) {
+    presetCache.teal = { ...defaultScheme };
+    presets = null;
+  }
   const resolved = isThemeSetting(stored) ? stored : brand ? 'teal' : DEFAULT_SETTING;
   const effective = Platform.OS === 'web' && resolved === 'system' ? 'teal' : resolved;
   if (effective === 'system') {
-    await ensureWallpaperLoaded();
+    await ensureWallpaperLoaded(false);
   } else {
     wallpaperLoaded = false;
     // Przy stałym presecie nie blokujemy pierwszej klatki natywnym odczytem tapety.
     if (Platform.OS === 'android') {
-      void ensureWallpaperLoaded().catch(() => {});
+      void ensureWallpaperLoaded(true).catch(() => {});
     }
   }
-  applySetting(effective);
+  if (initSeq === themeRequestSeq) applySetting(effective);
 }
 
 export async function setThemeSetting(next: ThemeSetting): Promise<void> {
-  if (next === setting) return;
-  if (next === 'system' && !wallpaperLoaded) {
-    await ensureWallpaperLoaded().catch(() => {});
+  if (next === (pendingSetting ?? setting)) return;
+  const requestId = ++themeRequestSeq;
+  pendingSetting = next;
+  try {
+    if (next === 'system' && !wallpaperLoaded) {
+      await ensureWallpaperLoaded(false).catch(() => {});
+      if (requestId !== themeRequestSeq) return;
+    }
+    await kvSetStrict(STORAGE_KEY, next);
+    if (requestId !== themeRequestSeq) return;
+    applySetting(next);
+  } finally {
+    if (requestId === themeRequestSeq) pendingSetting = null;
   }
-  await kvSetStrict(STORAGE_KEY, next);
-  applySetting(next);
 }
 
 function subscribe(listener: () => void): () => void {

@@ -24,9 +24,11 @@ import {
   formatViaStreet,
   inflectStopName,
   isBareBikeSystemName,
+  normalizeStreetKey,
   sanitizeSpeechText,
 } from './polishGrammar';
 import type {
+  BikeBrunnel,
   BikeCoord,
   BikeDetailedRoute,
   BikeLandmarkPoi,
@@ -40,6 +42,7 @@ import type {
   LandmarkAnchor,
   LandmarkRelation,
   LandmarkSide,
+  NavInfraKind,
   NavMode,
   StepVoiceCues,
   WalkDestinationMeta,
@@ -54,6 +57,8 @@ const WALK_CHAINED_MAX_GAP_M = 48;
 const LONG_STRAIGHT_REASSURE_M = 360;
 const WALK_LONG_STRAIGHT_REASSURE_M = 210;
 const POI_SEARCH_RADIUS_M = 58;
+const WALK_POI_SEARCH_RADIUS_M = 30;
+const GENERIC_CLOSE_RANGE_M = 15;
 
 function distM(a: BikeCoord, b: BikeCoord): number {
   return shortDistanceMeters(a[0], a[1], b[0], b[1]);
@@ -199,14 +204,21 @@ function roadKindDisplayLabel(kind: BikeRoadKind): string {
       return 'droga gruntowa';
     case 'crossing':
       return 'przejazd rowerowy';
+    case 'platform':
+      return 'peron';
     default:
       return 'jezdnia';
   }
 }
 
+function streetsMatch(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  return a === b || a.includes(b) || b.includes(a);
+}
+
 /**
  * Wybiera najbardziej czytelny i geometrycznie poprawny punkt orientacyjny (POI) dla skrętu.
- * Analizuje pozycję POI względem wektora podejścia (przed skrętem / na rogu / na wprost za skrzyżowaniem).
+ * Dla pieszego zawęża promień, wymaga zgodnej ulicy frontowej i unika POI na innym poziomie.
  */
 function findBestLandmarkForTurn(
   turnAt: BikeCoord,
@@ -214,14 +226,32 @@ function findBestLandmarkForTurn(
   pois: readonly BikeLandmarkPoi[],
   usedPoiKeys: Set<string>,
   isTJunction: boolean,
+  options?: {
+    mode?: NavMode;
+    fromStreetName?: string;
+    toStreetName?: string;
+    stepBrunnel?: BikeBrunnel;
+    allowSide?: boolean;
+  },
 ): LandmarkAnchor | undefined {
   if (pois.length === 0) return undefined;
+  // W tunelu / zejściu pod ziemię nie cytujemy obiektów z powierzchni.
+  if (options?.stepBrunnel === 'tunnel') return undefined;
+
+  const isWalk = options?.mode === 'walk';
+  const allowSide = options?.allowSide ?? true;
+  const maxRadiusM = isWalk ? WALK_POI_SEARCH_RADIUS_M : POI_SEARCH_RADIUS_M;
+  const minAlong = isWalk ? -28 : -48;
+  const maxAlong = isWalk ? 22 : 38;
+  const maxAbsLat = isWalk ? 20 : 42;
+  const minScore = isWalk ? 58 : 42;
+  const fromKey = normalizeStreetKey(options?.fromStreetName);
+  const toKey = normalizeStreetKey(options?.toStreetName);
+  const hasCornerStreets = Boolean(fromKey || toKey);
 
   const rad = (approachBearingDeg * Math.PI) / 180;
-  // Wektor jednostkowy kierunku jazdy (wschód = sin, północ = cos).
   const fx = Math.sin(rad);
   const fy = Math.cos(rad);
-  // Wektor w prawo (prostopadły do kierunku jazdy).
   const rx = Math.cos(rad);
   const ry = -Math.sin(rad);
   const cosLat = Math.cos((turnAt[0] * Math.PI) / 180);
@@ -232,30 +262,36 @@ function findBestLandmarkForTurn(
     const scored = evaluateLandmarkPoi(poi);
     if (!scored) continue;
 
+    // Reguła ulicy frontowej: obiekt adresowany do innej ulicy niż skrzyżowanie jest zasłonięty.
+    const facingKey = normalizeStreetKey(poi.navStreet ?? poi.street);
+    if (facingKey && hasCornerStreets) {
+      const matchesFrom = fromKey ? streetsMatch(facingKey, fromKey) : false;
+      const matchesTo = toKey ? streetsMatch(facingKey, toKey) : false;
+      if (!matchesFrom && !matchesTo) continue;
+    }
+
     const dLatM = (poi.lat - turnAt[0]) * 111320;
     const dLonM = (poi.lon - turnAt[1]) * 111320 * cosLat;
     const dist = Math.hypot(dLatM, dLonM);
-    if (dist > POI_SEARCH_RADIUS_M) continue;
+    if (dist > maxRadiusM) continue;
+    if (scored.requiresCloseRange && dist > GENERIC_CLOSE_RANGE_M) continue;
 
-    // Rzut na oś podejścia: ujemny = przed punktem skrętu, dodatni = za punktem skrętu.
     const along = dLonM * fx + dLatM * fy;
-    // Rzut na oś poprzeczną: dodatni = po prawej, ujemny = po lewej.
     const lateral = dLonM * rx + dLatM * ry;
     const absLat = Math.abs(lateral);
 
-    // Odrzucamy punkty zbyt głęboko w bocznych przecznicach albo daleko za plecami.
-    if (along < -48 || along > 38) continue;
-    if (absLat > 42) continue;
+    if (along < minAlong || along > maxAlong) continue;
+    if (absLat > maxAbsLat) continue;
 
     let relation: LandmarkRelation;
     let side: LandmarkSide;
-    if (isTJunction && along > 8 && along <= 36 && absLat <= 22) {
+    if (isTJunction && along > 6 && along <= (isWalk ? 24 : 36) && absLat <= (isWalk ? 12 : 22)) {
       relation = 'ahead';
       side = 'ahead';
-    } else if (along <= -9 && along >= -45 && absLat <= 30) {
+    } else if (along <= -9 && along >= (isWalk ? -28 : -45) && absLat <= (isWalk ? 18 : 30)) {
       relation = 'before';
       side = lateral >= 0 ? 'right' : 'left';
-    } else if (along > -9 && along <= 16 && absLat <= 32) {
+    } else if (along > -9 && along <= (isWalk ? 14 : 16) && absLat <= (isWalk ? 18 : 32)) {
       relation = 'at';
       side = lateral >= 0 ? 'right' : 'left';
     } else {
@@ -265,15 +301,16 @@ function findBestLandmarkForTurn(
     const dedupKey = `${scored.displayName.toLowerCase()}|${scored.category}`;
     const repeatPenalty = usedPoiKeys.has(dedupKey) ? 34 : 0;
     const relationBonus = relation === 'before' ? 14 : relation === 'at' ? 10 : 8;
-    const distPenalty = dist * 0.72 + absLat * 0.35;
-    const score = scored.salience + relationBonus - distPenalty - repeatPenalty;
+    const verifiedBonus = scored.verified ? 12 : 0;
+    const distPenalty = dist * (isWalk ? 0.95 : 0.72) + absLat * (isWalk ? 0.5 : 0.35);
+    const score = scored.salience + relationBonus + verifiedBonus - distPenalty - repeatPenalty;
 
-    if (score < 42) continue;
+    if (score < minScore) continue;
 
     if (!best || score > best.score) {
       best = {
         name: scored.displayName,
-        spokenPhrase: scored.phraseFor(relation, side),
+        spokenPhrase: scored.phraseFor(relation, side, allowSide),
         relation,
         side,
         category: scored.category,
@@ -286,6 +323,69 @@ function findBestLandmarkForTurn(
   }
 
   return best;
+}
+
+function detectStairsDirection(
+  segments: readonly BikeRouteSegment[],
+  segLens: readonly number[],
+  idx: number,
+): 'up' | 'down' | undefined {
+  const prev = segments[idx - 1];
+  const cur = segments[idx];
+  // Jeśli mamy rzeczywisty `layer` z MVT, spadek/wzrost warstwy mówi o kierunku najpewniej.
+  if (prev?.layer != null && cur?.layer != null && prev.layer !== cur.layer) {
+    return cur.layer < prev.layer ? 'down' : 'up';
+  }
+  let aheadM = 0;
+  for (let k = idx + 1; k < segments.length && aheadM < 45; k++) {
+    const seg = segments[k];
+    if (seg.brunnel === 'tunnel') return 'down';
+    if (seg.brunnel === 'bridge') return 'up';
+    if (cur?.layer != null && seg.layer != null && seg.layer !== cur.layer) {
+      return seg.layer < cur.layer ? 'down' : 'up';
+    }
+    aheadM += segLens[k] ?? 0;
+  }
+  if (prev?.brunnel === 'tunnel') return 'up';
+  if (prev?.brunnel === 'bridge') return 'down';
+  return undefined;
+}
+
+function infraActionPhrase(
+  infra: NavInfraKind,
+  mode: NavMode,
+  stairsDir?: 'up' | 'down',
+): string {
+  if (mode === 'bike') {
+    if (infra === 'steps') return 'uwaga schody, zejdź z roweru';
+    if (infra === 'tunnel') return 'wjedź do tunelu';
+    if (infra === 'bridge') return 'wjedź na most';
+    return 'jedź dalej';
+  }
+  if (infra === 'steps') {
+    if (stairsDir === 'down') return 'zejdź schodami';
+    if (stairsDir === 'up') return 'wejdź schodami';
+    return 'przejdź schodami';
+  }
+  if (infra === 'tunnel') return 'zejdź do przejścia podziemnego';
+  if (infra === 'bridge') return 'wejdź na most';
+  return 'wejdź na peron';
+}
+
+function shortenStopHintForSpeech(raw?: string | null): string {
+  const cleaned = sanitizeSpeechText(raw);
+  if (!cleaned) return '';
+  if (cleaned.length <= 95) return cleaned;
+  // Wyciągamy najkrótszy fragment przestrzenny (peron/wyspa/stanowisko/wyjście).
+  const parts = cleaned
+    .split(/[.;•]|\s*,\s*(?=(?:peron|stanowisko|wyspa|wyjście|wejście|słupek|obok|przy|od strony)\b)/i)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const spatial = parts.find((p) =>
+    /\b(?:peron|stanowisko|wyspa|wyjście|wejście|podziem|wiadukt|obok|przy)\b/i.test(p) && p.length <= 95,
+  );
+  if (spatial) return spatial;
+  return cleaned.slice(0, 92).replace(/\s+\S*$/, '').trim();
 }
 
 function findNearestSpotName(
@@ -344,6 +444,8 @@ function shortActionVerb(kind: BikeManeuverKind, seed: number, mode: NavMode = '
       return isWalk ? 'zejdź do przejścia podziemnego' : 'wjedź do tunelu';
     case 'steps':
       return isWalk ? 'przejdź schodami' : 'uwaga schody, zejdź z roweru';
+    case 'platform':
+      return 'wejdź na peron';
     case 'surfaceWarn':
       return 'przed tobą gorsza nawierzchnia';
     default:
@@ -480,7 +582,14 @@ function buildVisualLabels(
           ? 'Przejdź przez most lub kładkę'
           : 'Przejedź przez most',
     tunnel: isWalk ? 'Przejście podziemne' : 'Przejazd podziemny / tunel',
-    steps: isWalk ? 'Schody' : 'Schody, przeprowadź rower',
+    steps: isWalk
+      ? step.stairsDirection === 'up'
+        ? 'Wejdź schodami'
+        : step.stairsDirection === 'down'
+          ? 'Zejdź schodami'
+          : 'Schody'
+      : 'Schody, przeprowadź rower',
+    platform: 'Wejdź na peron',
     surfaceWarn: 'Odcinek nieutwardzony',
     arrive: isWalk
       ? walkMeta?.isTransitStop
@@ -494,6 +603,12 @@ function buildVisualLabels(
   const parts: string[] = [];
   if (step.landmark) {
     parts.push(capitalize(step.landmark.spokenPhrase));
+  }
+  if (step.infraAfter) {
+    parts.push(infraActionPhrase(step.infraAfter, mode, step.stairsDirection));
+  }
+  if (step.crossingStreetName && isWalk) {
+    parts.push(`przejście przez ${formatStreetDisplay(step.crossingStreetName) ?? step.crossingStreetName}`);
   }
   if (step.tramCrossing) {
     parts.push('tory tramwajowe');
@@ -547,6 +662,8 @@ function futureActionPhrase(kind: BikeManeuverKind, mode: NavMode): string | und
       return isWalk ? 'zejdziesz do przejścia podziemnego' : 'zjedziesz do tunelu';
     case 'steps':
       return isWalk ? 'dojdziesz do schodów' : 'będą schody';
+    case 'platform':
+      return 'wejdziesz na peron';
     default:
       return undefined;
   }
@@ -655,13 +772,15 @@ function buildStepCues(
 
   // 2. Meta (przystanek / cel pieszy albo stacja zwrotu roweru).
   if (step.kind === 'arrive') {
-    const lmClause = lm ? ` ${capitalize(lm.spokenPhrase)}.` : '';
     if (isWalk) {
       const destName = sanitizeSpeechText(walkMeta?.toName) || 'cel podróży';
-      const cleanedHint = sanitizeSpeechText(walkMeta?.stopHint);
-      const shortHint = cleanedHint && cleanedHint.length <= 120
-        ? ` ${ensureSentenceEnd(cleanedHint)}`
+      const shortHint = shortenStopHintForSpeech(walkMeta?.stopHint);
+      const hintClause = shortHint ? ` ${ensureSentenceEnd(shortHint)}` : '';
+      const entranceClause = walkMeta?.entranceNum
+        ? ` Wejdź do metra wejściem numer ${sanitizeSpeechText(walkMeta.entranceNum)}${walkMeta.entranceWheelchair ? ', jest tam winda' : ''}.`
         : '';
+      // Nie dublujemy losowego POI, gdy mamy precyzyjną wskazówkę słupka lub numer wejścia metra.
+      const lmClause = !hintClause && !entranceClause && lm ? ` ${capitalize(lm.spokenPhrase)}.` : '';
       if (walkMeta?.isTransitStop) {
         const cleanDir = sanitizeSpeechText(walkMeta.nextTransitDirection);
         const dirGen = cleanDir ? inflectStopName(cleanDir, 'gen') : undefined;
@@ -677,8 +796,8 @@ function buildStepCues(
           advance: allowAdvance
             ? ensureSentenceEnd(`Za sto metrów będziesz na przystanku ${destName}.${lineInfo}`)
             : undefined,
-          approach: ensureSentenceEnd(`Za trzydzieści metrów przystanek ${destName}.${lmClause}${shortHint}`),
-          now: ensureSentenceEnd(`Jesteś na przystanku ${destName}.${lineInfo}${shortHint}`),
+          approach: ensureSentenceEnd(`Za trzydzieści metrów przystanek ${destName}.${entranceClause}${hintClause}${lmClause}`),
+          now: ensureSentenceEnd(`Jesteś na przystanku ${destName}.${entranceClause}${lineInfo}${hintClause}`),
         };
       }
       const destGen = inflectStopName(destName, 'gen');
@@ -694,6 +813,7 @@ function buildStepCues(
       };
     }
 
+    const lmClause = lm ? ` ${capitalize(lm.spokenPhrase)}.` : '';
     const cleanDropoff = isBareBikeSystemName(dropoff?.name)
       ? undefined
       : cleanStationNameForSpeech(dropoff?.name);
@@ -787,6 +907,8 @@ function buildStepCues(
     return { advance, approach, now, reassurance };
   }
 
+  const chainedSuffix = step.chainedNext ? `, ${formatChainedSuffix(step.chainedNext, step.streetName, seed, mode)}` : '';
+
   // 4. Most / kładka nad rzeką.
   if (step.kind === 'bridge') {
     const overRiver = formatOverRiver(step.waterName);
@@ -796,9 +918,9 @@ function buildStepCues(
     if (isWalk) {
       return {
         advance: allowAdvance
-          ? ensureSentenceEnd(`Za sto metrów wejdziesz ${bridgeLabel}${tail}.`)
+          ? ensureSentenceEnd(`Za sto metrów wejdziesz ${bridgeLabel}${tail}${chainedSuffix}.`)
           : undefined,
-        approach: ensureSentenceEnd(`Przed tobą wejście ${bridgeLabel}${tail}. Idź prosto chodnikiem.`),
+        approach: ensureSentenceEnd(`Przed tobą wejście ${bridgeLabel}${tail}${chainedSuffix}.`),
         now: ensureSentenceEnd(`Wejdź ${bridgeLabel}.`),
       };
     }
@@ -816,9 +938,9 @@ function buildStepCues(
     if (isWalk) {
       return {
         advance: allowAdvance
-          ? ensureSentenceEnd('Za sto metrów zejście do przejścia podziemnego.')
+          ? ensureSentenceEnd(`Za sto metrów zejście do przejścia podziemnego${chainedSuffix}.`)
           : undefined,
-        approach: ensureSentenceEnd('Za trzydzieści metrów zejdź do przejścia podziemnego.'),
+        approach: ensureSentenceEnd(`Za trzydzieści metrów zejdź do przejścia podziemnego${chainedSuffix}.`),
         now: ensureSentenceEnd('Zejdź teraz do przejścia podziemnego.'),
       };
     }
@@ -831,15 +953,27 @@ function buildStepCues(
     };
   }
 
-  // 6. Schody.
+  // 6. Schody (z kierunkiem góra/dół i łączeniem z kolejnym manewrem).
   if (step.kind === 'steps') {
     if (isWalk) {
+      const action =
+        step.stairsDirection === 'down'
+          ? 'zejdź schodami'
+          : step.stairsDirection === 'up'
+            ? 'wejdź schodami'
+            : 'przejdź nimi prosto';
+      const nowText =
+        step.stairsDirection === 'down'
+          ? 'Tutaj zejdź schodami.'
+          : step.stairsDirection === 'up'
+            ? 'Tutaj wejdź schodami.'
+            : 'Tutaj przejdź schodami.';
       return {
         advance: allowAdvance
-          ? ensureSentenceEnd('Za osiemdziesiąt metrów przed tobą schody.')
+          ? ensureSentenceEnd(`Za osiemdziesiąt metrów przed tobą schody${chainedSuffix}.`)
           : undefined,
-        approach: ensureSentenceEnd('Przed tobą schody. Przejdź nimi prosto.'),
-        now: ensureSentenceEnd('Tutaj przejdź schodami.'),
+        approach: ensureSentenceEnd(`Przed tobą schody. ${capitalize(action)}${chainedSuffix}.`),
+        now: ensureSentenceEnd(nowText),
       };
     }
     return {
@@ -848,6 +982,17 @@ function buildStepCues(
         : undefined,
       approach: ensureSentenceEnd('Za pięćdziesiąt metrów schody. Zejdź i przeprowadź rower.'),
       now: ensureSentenceEnd('Tutaj zejdź z roweru.'),
+    };
+  }
+
+  // 6b. Peron (tylko pieszo).
+  if (step.kind === 'platform') {
+    return {
+      advance: allowAdvance
+        ? ensureSentenceEnd(`Za osiemdziesiąt metrów wejście na peron${chainedSuffix}.`)
+        : undefined,
+      approach: ensureSentenceEnd(`Przed tobą wejście na peron${chainedSuffix}.`),
+      now: ensureSentenceEnd('Wejdź na peron.'),
     };
   }
 
@@ -895,8 +1040,16 @@ function buildStepCues(
       ? ' Przejdź ostrożnie przez tory tramwajowe.'
       : ' Uważaj na tory tramwajowe.'
     : '';
+  const crossingStreetPhrase = isWalk && step.crossingStreetName
+    ? formatAlongStreet(step.crossingStreetName)?.replace(/^(?:wzdłuż|przez|obok)\s+/i, 'przez ')
+    : undefined;
   const crossingHint = isWalk && step.majorCrossing && !step.tramCrossing
-    ? ' Przejdź przez jezdnię na pasach.'
+    ? crossingStreetPhrase
+      ? ` Przejdź ${crossingStreetPhrase} na pasach.`
+      : ' Przejdź przez jezdnię na pasach.'
+    : '';
+  const infraTail = step.infraAfter
+    ? ` i ${infraActionPhrase(step.infraAfter, mode, step.stairsDirection)}`
     : '';
   const chained = step.chainedNext ? `, ${formatChainedSuffix(step.chainedNext, step.streetName, seed, mode)}` : '';
   const reachVerb = isWalk ? 'dojdź' : 'dojedź';
@@ -910,41 +1063,41 @@ function buildStepCues(
     step.kind === 'sharpRight';
   // Wczesna zapowiedź kontekstowa (advance).
   let advanceText: string | undefined;
-  if (allowAdvance && (step.segmentLengthM >= (isWalk ? 25 : 40) || step.chainedNext || lm || step.tramCrossing)) {
+  if (allowAdvance && (step.segmentLengthM >= (isWalk ? 25 : 40) || step.chainedNext || step.infraAfter || lm || step.tramCrossing)) {
     if (lm && lm.relation === 'before') {
       advanceText = pickVariant(
         [
-          `${advDist}, zaraz ${lm.spokenPhrase}, ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}${crossingHint}`,
-          `${advDist} ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}, tuż ${lm.spokenPhrase}${chained}.${tramWarn}${crossingHint}`,
+          `${advDist}, zaraz ${lm.spokenPhrase}, ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${infraTail}${chained}.${tramWarn}${crossingHint}`,
+          `${advDist} ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${infraTail}, tuż ${lm.spokenPhrase}${chained}.${tramWarn}${crossingHint}`,
           isStandardTurn
-            ? `Przed tobą skręt, ${advDist.toLowerCase()} ${lm.spokenPhrase} ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`
-            : `${advDist}, ${lm.spokenPhrase}, ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`,
+            ? `Przed tobą skręt, ${advDist.toLowerCase()} ${lm.spokenPhrase} ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${infraTail}${chained}.${tramWarn}`
+            : `${advDist}, ${lm.spokenPhrase}, ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${infraTail}${chained}.${tramWarn}`,
         ],
         seed,
       );
     } else if (lm && lm.relation === 'ahead') {
       advanceText = pickVariant(
         [
-          `${advDist} ${reachVerb} ${lm.spokenPhrase} i tam ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}${crossingHint}`,
-          `${isWalk ? 'Idź' : 'Jedź'} prosto ${lm.spokenPhrase}, a na końcu ulicy ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`,
+          `${advDist} ${reachVerb} ${lm.spokenPhrase} i tam ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${infraTail}${chained}.${tramWarn}${crossingHint}`,
+          `${isWalk ? 'Idź' : 'Jedź'} prosto ${lm.spokenPhrase}, a na końcu ulicy ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${infraTail}${chained}.${tramWarn}`,
         ],
         seed,
       );
     } else if (lm && lm.relation === 'at') {
       advanceText = pickVariant(
         [
-          `${advDist}, ${lm.spokenPhrase}, ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}${crossingHint}`,
-          `${advDist} ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}, ${lm.spokenPhrase}${chained}.${tramWarn}${crossingHint}`,
+          `${advDist}, ${lm.spokenPhrase}, ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${infraTail}${chained}.${tramWarn}${crossingHint}`,
+          `${advDist} ${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${infraTail}, ${lm.spokenPhrase}${chained}.${tramWarn}${crossingHint}`,
         ],
         seed,
       );
     } else {
       advanceText = pickVariant(
         [
-          `${advDist} ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}${crossingHint}`,
+          `${advDist} ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${infraTail}${chained}.${tramWarn}${crossingHint}`,
           isStandardTurn
-            ? `${advDist} przygotuj się do skrętu, ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`
-            : `${advDist} przygotuj się, ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}`,
+            ? `${advDist} przygotuj się do skrętu, ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${infraTail}${chained}.${tramWarn}`
+            : `${advDist} przygotuj się, ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${infraTail}${chained}.${tramWarn}`,
         ],
         seed,
       );
@@ -963,26 +1116,26 @@ function buildStepCues(
   if (lm && lm.relation === 'before') {
     approachText = pickVariant(
       [
-        `Zaraz ${lm.spokenPhrase} ${verb}${approachStreet ? ` ${approachStreet}` : ''}${chained}.${tramWarn}${crossingHint}`,
-        `${nearStartLead ?? appDist} ${verb}${approachStreet ? ` ${approachStreet}` : ''}, tuż ${lm.spokenPhrase}${chained}.${tramWarn}${crossingHint}`,
+        `Zaraz ${lm.spokenPhrase} ${verb}${approachStreet ? ` ${approachStreet}` : ''}${infraTail}${chained}.${tramWarn}${crossingHint}`,
+        `${nearStartLead ?? appDist} ${verb}${approachStreet ? ` ${approachStreet}` : ''}${infraTail}, tuż ${lm.spokenPhrase}${chained}.${tramWarn}${crossingHint}`,
       ],
       seed + 1,
     );
   } else if (lm && lm.relation === 'ahead') {
-    approachText = `${capitalize(reachVerb)} ${lm.spokenPhrase} i ${verb}${approachStreet ? ` ${approachStreet}` : ''}${chained}.${tramWarn}${crossingHint}`;
+    approachText = `${capitalize(reachVerb)} ${lm.spokenPhrase} i ${verb}${approachStreet ? ` ${approachStreet}` : ''}${infraTail}${chained}.${tramWarn}${crossingHint}`;
   } else if (lm && lm.relation === 'at') {
     approachText = pickVariant(
       [
-        `${capitalize(lm.spokenPhrase)} ${verb}${approachStreet ? ` ${approachStreet}` : ''}${chained}.${tramWarn}${crossingHint}`,
-        `${nearStartLead ?? appDist} ${verb}${approachStreet ? ` ${approachStreet}` : ''}, ${lm.spokenPhrase}${chained}.${tramWarn}${crossingHint}`,
+        `${capitalize(lm.spokenPhrase)} ${verb}${approachStreet ? ` ${approachStreet}` : ''}${infraTail}${chained}.${tramWarn}${crossingHint}`,
+        `${nearStartLead ?? appDist} ${verb}${approachStreet ? ` ${approachStreet}` : ''}${infraTail}, ${lm.spokenPhrase}${chained}.${tramWarn}${crossingHint}`,
       ],
       seed + 1,
     );
   } else {
     approachText = pickVariant(
       [
-        `${nearStartLead ?? appDist} ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}${crossingHint}`,
-        `${nearStartLead ?? 'Za chwilę'} ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${chained}.${tramWarn}${crossingHint}`,
+        `${nearStartLead ?? appDist} ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${infraTail}${chained}.${tramWarn}${crossingHint}`,
+        `${nearStartLead ?? 'Za chwilę'} ${tPrefix}${verb}${streetAndInfra ? ` ${streetAndInfra}` : ''}${infraTail}${chained}.${tramWarn}${crossingHint}`,
       ],
       seed + 1,
     );
@@ -1102,7 +1255,10 @@ export function buildBikeNavigationPlan(
   const totalDistanceM = cum[cum.length - 1] ?? 0;
   const cyclewayRatio = totalDistanceM > 0 ? cyclewayM / totalDistanceM : 0;
   const smoothNames = smoothStreetNames(segments.slice(0, nSeg), segLens);
-  const allPois = options?.extraPois?.length ? [...route.pois, ...options.extraPois] : route.pois;
+  const allPois: BikeLandmarkPoi[] = [
+    ...route.pois.map((p) => (p.source ? p : { ...p, source: 'mvt' as const })),
+    ...(options?.extraPois ?? []),
+  ];
 
   interface RawEvent {
     coordIndex: number;
@@ -1116,6 +1272,9 @@ export function buildBikeNavigationPlan(
     roadKind: BikeRoadKind;
     prevRoadKind?: BikeRoadKind;
     brunnel: BikeRouteSegment['brunnel'];
+    infraAfter?: NavInfraKind;
+    stairsDirection?: 'up' | 'down';
+    crossingStreetName?: string;
     tramCrossing: boolean;
     majorCrossing: boolean;
     unpaved: boolean;
@@ -1243,22 +1402,30 @@ export function buildBikeNavigationPlan(
       kind = 'straight';
     }
 
-    // C) Wydarzenia infrastrukturalne, jeśli nie ma wyraźnego skrętu.
+    // C) Wydarzenia infrastrukturalne (wykrywane osobno, żeby łączyć się ze skrętem).
+    const prevEv = rawEvents[rawEvents.length - 1];
+    const infraCooldown = prevEv && along - prevEv.alongM < (isWalk ? 45 : 75);
+    const isStepStart = isWalk
+      ? segAfter.roadKind === 'steps' && segBefore.roadKind !== 'steps'
+      : segAfter.dismount && !segBefore.dismount;
+    let detectedInfra: NavInfraKind | undefined;
+    let detectedStairsDir: 'up' | 'down' | undefined;
+    if (isStepStart && !(infraCooldown && (prevEv.kind === 'steps' || prevEv.infraAfter === 'steps'))) {
+      detectedInfra = 'steps';
+      if (isWalk) detectedStairsDir = detectStairsDirection(segments, segLens, idx);
+    } else if (segAfter.brunnel === 'bridge' && segBefore.brunnel !== 'bridge' && !(infraCooldown && (prevEv.kind === 'bridge' || prevEv.infraAfter === 'bridge'))) {
+      let bridgeLen = 0;
+      for (let k = idx; k < nSeg && segments[k].brunnel === 'bridge'; k++) bridgeLen += segLens[k];
+      if (bridgeLen >= (isWalk ? 24 : 35)) detectedInfra = 'bridge';
+    } else if (segAfter.brunnel === 'tunnel' && segBefore.brunnel !== 'tunnel' && !(infraCooldown && (prevEv.kind === 'tunnel' || prevEv.infraAfter === 'tunnel'))) {
+      detectedInfra = 'tunnel';
+    } else if (isWalk && segAfter.roadKind === 'platform' && segBefore.roadKind !== 'platform' && !(infraCooldown && (prevEv.kind === 'platform' || prevEv.infraAfter === 'platform'))) {
+      detectedInfra = 'platform';
+    }
+
     if (kind === 'straight') {
-      const prevEv = rawEvents[rawEvents.length - 1];
-      const infraCooldown = prevEv && along - prevEv.alongM < (isWalk ? 45 : 75);
-      const isStepStart = isWalk
-        ? segAfter.roadKind === 'steps' && segBefore.roadKind !== 'steps'
-        : segAfter.dismount && !segBefore.dismount;
-      if (isStepStart && !(infraCooldown && prevEv.kind === 'steps')) {
-        kind = 'steps';
-      } else if (segAfter.brunnel === 'bridge' && segBefore.brunnel !== 'bridge' && !(infraCooldown && prevEv.kind === 'bridge')) {
-        // Tylko wyraźne mosty / kładki (> 25 m pieszo, > 35 m rowerem).
-        let bridgeLen = 0;
-        for (let k = idx; k < nSeg && segments[k].brunnel === 'bridge'; k++) bridgeLen += segLens[k];
-        if (bridgeLen >= (isWalk ? 24 : 35)) kind = 'bridge';
-      } else if (segAfter.brunnel === 'tunnel' && segBefore.brunnel !== 'tunnel' && !(infraCooldown && prevEv.kind === 'tunnel')) {
-        kind = 'tunnel';
+      if (detectedInfra) {
+        kind = detectedInfra;
       } else if (!isWalk && isCyclewayLike(segAfter.roadKind) && isMajorRoad(segBefore.roadKind)) {
         let ddrLen = 0;
         for (let k = idx; k < nSeg && segments[k].roadKind === 'cycleway'; k++) ddrLen += segLens[k];
@@ -1276,6 +1443,18 @@ export function buildBikeNavigationPlan(
 
     if (kind !== 'straight') {
       const prev = rawEvents[rawEvents.length - 1];
+      const infraAfterForTurn = kind !== detectedInfra ? detectedInfra : undefined;
+      // Nazwa przecinanej ulicy przy przejściu dla pieszych.
+      const crossingStreetName =
+        isWalk && (segAfter.roadKind === 'crossing' || segBefore.majorCrossing)
+          ? cleanStreetName(
+              segAfter.roadKind === 'crossing'
+                ? smoothNames[idx] ?? (isStreetChange ? nameAfter : undefined)
+                : isStreetChange
+                  ? nameAfter
+                  : undefined,
+            )
+          : undefined;
       // Scalamy blisko położone wierzchołki tego samego zakrętu (np. rozbite skrzyżowanie albo przejście).
       const isTurnKind = (k: BikeManeuverKind) =>
         k === 'left' ||
@@ -1293,13 +1472,19 @@ export function buildBikeNavigationPlan(
         const netDelta = turnDeltaDeg(netBefore, netAfter);
         const mergedKind = classifyTurnAngle(netDelta, segments[Math.max(0, prev.coordIndex - 1)], isStreetChange);
         if (mergedKind === 'straight') {
-          // Przesunięcie typu "szykana" o kilka metrów (np. zjazd na równoległą DDR).
           rawEvents.pop();
         } else {
           prev.kind = mergedKind;
           prev.angleDeg = Math.round(netDelta);
           prev.streetName = nameAfter ?? prev.streetName;
           prev.roadKind = segAfter.roadKind;
+          if (!prev.infraAfter && infraAfterForTurn) {
+            prev.infraAfter = infraAfterForTurn;
+            prev.stairsDirection = detectedStairsDir;
+          }
+          if (!prev.crossingStreetName && crossingStreetName) {
+            prev.crossingStreetName = crossingStreetName;
+          }
           prev.tramCrossing = prev.tramCrossing || segBefore.tramCrossing;
           prev.majorCrossing = prev.majorCrossing || segBefore.majorCrossing;
         }
@@ -1324,6 +1509,9 @@ export function buildBikeNavigationPlan(
           roadKind: segAfter.roadKind,
           prevRoadKind: segBefore.roadKind,
           brunnel: segAfter.brunnel,
+          infraAfter: infraAfterForTurn,
+          stairsDirection: detectedStairsDir,
+          crossingStreetName,
           tramCrossing: segBefore.tramCrossing || segAfter.tramCrossing,
           majorCrossing: segBefore.majorCrossing,
           unpaved: segAfter.unpaved,
@@ -1369,7 +1557,14 @@ export function buildBikeNavigationPlan(
     let landmark: LandmarkAnchor | undefined;
     if (ev.kind === 'depart' && isWalk && coords.length >= 2) {
       const startBearing = windowBearingAfter(coords, cum, 0);
-      landmark = findBestLandmarkForTurn(at, startBearing, allPois, usedPoiKeys, false);
+      // Na starcie bez kursu kompasu nie zgadujemy „po lewej / po prawej”.
+      landmark = findBestLandmarkForTurn(at, startBearing, allPois, usedPoiKeys, false, {
+        mode,
+        fromStreetName: ev.streetName,
+        toStreetName: ev.streetName,
+        stepBrunnel: ev.brunnel,
+        allowSide: false,
+      });
       if (landmark) {
         usedPoiKeys.add(`${landmark.name.toLowerCase()}|${landmark.category}`);
         poisUsed.push(landmark);
@@ -1377,7 +1572,13 @@ export function buildBikeNavigationPlan(
     } else if (ev.kind !== 'depart' && ev.kind !== 'enterCycleway' && ev.kind !== 'surfaceWarn') {
       const approachBearing =
         ev.coordIndex > 0 ? windowBearingBefore(coords, cum, ev.coordIndex) : 0;
-      landmark = findBestLandmarkForTurn(at, approachBearing, allPois, usedPoiKeys, ev.isTJunction);
+      landmark = findBestLandmarkForTurn(at, approachBearing, allPois, usedPoiKeys, ev.isTJunction, {
+        mode,
+        fromStreetName: ev.fromStreetName,
+        toStreetName: ev.streetName,
+        stepBrunnel: ev.brunnel,
+        allowSide: true,
+      });
       if (landmark) {
         usedPoiKeys.add(`${landmark.name.toLowerCase()}|${landmark.category}`);
         poisUsed.push(landmark);
@@ -1405,7 +1606,12 @@ export function buildBikeNavigationPlan(
         nextEv.kind === 'sharpLeft' ||
         nextEv.kind === 'sharpRight' ||
         nextEv.kind === 'forkLeft' ||
-        nextEv.kind === 'forkRight');
+        nextEv.kind === 'forkRight' ||
+        (isWalk &&
+          (nextEv.kind === 'steps' ||
+            nextEv.kind === 'tunnel' ||
+            nextEv.kind === 'bridge' ||
+            nextEv.kind === 'platform')));
     if (
       ev.kind !== 'depart' &&
       ev.kind !== 'arrive' &&
@@ -1440,6 +1646,9 @@ export function buildBikeNavigationPlan(
       waterName,
       parkName,
       landmark,
+      infraAfter: ev.infraAfter,
+      stairsDirection: ev.stairsDirection,
+      crossingStreetName: ev.crossingStreetName,
       tramCrossing: ev.tramCrossing,
       majorCrossing: ev.majorCrossing,
       unpaved: ev.unpaved,

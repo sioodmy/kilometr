@@ -1,0 +1,1517 @@
+{
+  "schemaVersion": 1,
+  "city": "warszawa",
+  "generatedAt": "2026-12-31T10:56:42.793Z",
+  "landmarks": {
+    "osm:relation/13489015": {
+      "voice": true,
+      "salience": 80,
+      "street": "Plac Politechniki",
+      "at": "przy Politechnice Warszawskiej",
+      "before": "za Politechniką Warszawską",
+      "ahead": "do Politechniki Warszawskiej"
+    },
+    "osm:node/333136526": {
+      "voice": true,
+      "salience": 65,
+      "street": "Plac Konstytucji",
+      "at": "przy Hotelu MDM",
+      "before": "za Hotelem MDM",
+      "ahead": "do Hotelu MDM"
+    },
+    "osm:way/28252464": {
+      "voice": true,
+      "salience": 80,
+      "street": "Aleje Jerozolimskie",
+      "at": "przy Hotelu Polonia Palace",
+      "before": "za Hotelem Polonia Palace",
+      "ahead": "do Hotelu Polonia Palace"
+    },
+    "osm:way/697649358": {
+      "voice": true,
+      "salience": 85,
+      "street": "Plac Powstańców Warszawy",
+      "at": "przy Hotelu Warszawa",
+      "before": "za Hotelem Warszawa",
+      "ahead": "do Hotelu Warszawa"
+    },
+    "osm:way/30611691": {
+      "voice": true,
+      "salience": 85,
+      "street": "Emilii Plater",
+      "at": "przy Hotelu InterContinental",
+      "before": "za Hotelem InterContinental",
+      "ahead": "do Hotelu InterContinental"
+    },
+    "osm:way/25911058": {
+      "voice": true,
+      "salience": 80,
+      "street": "Marszałkowska",
+      "at": "przy Novotelu Warszawa Centrum",
+      "before": "za Novotelem Warszawa Centrum",
+      "ahead": "do Novotelu Warszawa Centrum"
+    },
+    "osm:way/30611687": {
+      "voice": true,
+      "salience": 95,
+      "street": "Złota",
+      "at": "przy Złotych Tarasach",
+      "before": "za Złotymi Tarasami",
+      "ahead": "do Złotych Tarasów"
+    },
+    "osm:way/28126423": {
+      "voice": true,
+      "salience": 65,
+      "street": "Smolna",
+      "at": "przy Hotelu Indigo",
+      "before": "za Hotelem Indigo",
+      "ahead": "do Hotelu Indigo"
+    },
+    "osm:way/462252643": {
+      "voice": false
+    },
+    "osm:way/135770008": {
+      "voice": false
+    },
+    "osm:relation/1831089": {
+      "voice": true,
+      "salience": 85,
+      "street": "Krakowskie Przedmieście",
+      "at": "przy Hotelu Bristol",
+      "before": "za Hotelem Bristol",
+      "ahead": "do Hotelu Bristol"
+    },
+    "osm:relation/11759263": {
+      "voice": true,
+      "salience": 85,
+      "street": "Krakowskie Przedmieście",
+      "at": "przy Hotelu Europejskim",
+      "before": "za Hotelem Europejskim",
+      "ahead": "do Hotelu Europejskiego"
+    },
+    "osm:way/132142886": {
+      "voice": true,
+      "salience": 85,
+      "street": "Targowa",
+      "at": "przy Galerii Wileńskiej",
+      "before": "za Galerią Wileńską",
+      "ahead": "do Galerii Wileńskiej"
+    },
+    "osm:relation/14560862": {
+      "voice": true,
+      "salience": 75,
+      "street": "ulica Dobra",
+      "at": "przy Uniwersytecie Warszawskim",
+      "before": "za Uniwersytetem Warszawskim",
+      "ahead": "do Uniwersytetu Warszawskiego"
+    },
+    "osm:node/9811328888": {
+      "voice": false
+    },
+    "osm:node/4460884032": {
+      "voice": false
+    },
+    "osm:node/4233356134": {
+      "voice": false
+    },
+    "osm:node/9074332916": {
+      "voice": false
+    },
+    "osm:node/316892293": {
+      "voice": false
+    },
+    "osm:node/11055301004": {
+      "voice": false
+    },
+    "osm:node/9604114017": {
+      "voice": false
+    },
+    "osm:node/3582751797": {
+      "voice": false
+    },
+    "osm:node/4286855909": {
+      "voice": true,
+      "salience": 70,
+      "street": "Świętokrzyska",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/4799316222": {
+      "voice": false
+    },
+    "osm:node/4834770520": {
+      "voice": false
+    },
+    "osm:node/2025189688": {
+      "voice": false
+    },
+    "osm:node/595709971": {
+      "voice": false
+    },
+    "osm:node/2561084119": {
+      "voice": false
+    },
+    "osm:node/247461213": {
+      "voice": true,
+      "salience": 65,
+      "street": "Aleje Jerozolimskie",
+      "at": "przy KFC",
+      "before": "za KFC",
+      "ahead": "do KFC"
+    },
+    "osm:node/8884067348": {
+      "voice": false
+    },
+    "osm:node/5392991222": {
+      "voice": false
+    },
+    "osm:node/7703558888": {
+      "voice": false
+    },
+    "osm:node/1769531354": {
+      "voice": false
+    },
+    "osm:node/3677668625": {
+      "voice": false
+    },
+    "osm:node/7137816386": {
+      "voice": false
+    },
+    "osm:node/2511685275": {
+      "voice": false
+    },
+    "osm:node/279035718": {
+      "voice": true,
+      "salience": 70,
+      "street": "Aleja „Solidarności”",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/6176488688": {
+      "voice": false
+    },
+    "osm:node/10779352806": {
+      "voice": false
+    },
+    "osm:node/9705233517": {
+      "voice": false
+    },
+    "osm:node/2482579061": {
+      "voice": false
+    },
+    "osm:node/8274719920": {
+      "voice": false
+    },
+    "osm:node/9786818238": {
+      "voice": false
+    },
+    "osm:node/4046831854": {
+      "voice": true,
+      "salience": 70,
+      "street": "Świętokrzyska",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/316886537": {
+      "voice": true,
+      "salience": 65,
+      "street": "Piękna",
+      "at": "przy KFC",
+      "before": "za KFC",
+      "ahead": "do KFC"
+    },
+    "osm:way/30666682": {
+      "voice": false
+    },
+    "osm:node/314590551": {
+      "voice": false
+    },
+    "osm:node/5028541192": {
+      "voice": false
+    },
+    "osm:node/416577845": {
+      "voice": false
+    },
+    "osm:way/993208608": {
+      "voice": false
+    },
+    "osm:node/2390051906": {
+      "voice": false
+    },
+    "osm:node/2546502161": {
+      "voice": false
+    },
+    "osm:way/237994051": {
+      "voice": false
+    },
+    "osm:node/4395500051": {
+      "voice": false
+    },
+    "osm:node/316886479": {
+      "voice": false
+    },
+    "osm:node/7132695185": {
+      "voice": false
+    },
+    "osm:node/4559294505": {
+      "voice": false
+    },
+    "osm:node/3662165333": {
+      "voice": false
+    },
+    "osm:node/9434525678": {
+      "voice": false
+    },
+    "osm:node/8850942217": {
+      "voice": false
+    },
+    "osm:node/9852780281": {
+      "voice": false
+    },
+    "osm:node/1330266024": {
+      "voice": false
+    },
+    "osm:node/6167253215": {
+      "voice": false
+    },
+    "osm:node/3718255231": {
+      "voice": false
+    },
+    "osm:node/11990773015": {
+      "voice": false
+    },
+    "osm:node/7797630037": {
+      "voice": true,
+      "salience": 70,
+      "street": "rondo Ignacego Daszyńskiego",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/1761184918": {
+      "voice": false
+    },
+    "osm:way/28894942": {
+      "voice": true,
+      "salience": 80,
+      "street": "Królewska",
+      "at": "przy Sofitel Victoria",
+      "before": "za Sofitel Victoria",
+      "ahead": "do Sofitel Victoria"
+    },
+    "osm:node/13238916117": {
+      "voice": false
+    },
+    "osm:node/8808915224": {
+      "voice": false
+    },
+    "osm:node/9984134345": {
+      "voice": true,
+      "salience": 95,
+      "street": "Aleje Jerozolimskie",
+      "at": "przy Muzeum Narodowym",
+      "before": "za Muzeum Narodowym",
+      "ahead": "do Muzeum Narodowego"
+    },
+    "osm:way/34627272": {
+      "voice": true,
+      "salience": 80,
+      "street": "Grzybowska",
+      "at": "przy Radisson Collection",
+      "before": "za Radisson Collection",
+      "ahead": "do Radisson Collection"
+    },
+    "osm:way/153579518": {
+      "voice": true,
+      "salience": 80,
+      "street": "Aleja Jana Pawła II",
+      "at": "przy The Westin Warsaw",
+      "before": "za The Westin Warsaw",
+      "ahead": "do The Westin Warsaw"
+    },
+    "osm:node/7775511765": {
+      "voice": false
+    },
+    "osm:node/8734413032": {
+      "voice": false
+    },
+    "osm:way/903197450": {
+      "voice": false
+    },
+    "osm:node/9604114117": {
+      "voice": false
+    },
+    "osm:node/10009243210": {
+      "voice": false
+    },
+    "osm:node/6802934715": {
+      "voice": false
+    },
+    "osm:node/7245353786": {
+      "voice": false
+    },
+    "osm:node/9885545111": {
+      "voice": false
+    },
+    "osm:node/279035799": {
+      "voice": true,
+      "salience": 65,
+      "street": "Aleja „Solidarności”",
+      "at": "przy KFC",
+      "before": "za KFC",
+      "ahead": "do KFC"
+    },
+    "osm:node/2361428696": {
+      "voice": false
+    },
+    "osm:node/1775077549": {
+      "voice": false
+    },
+    "osm:node/9400406125": {
+      "voice": false
+    },
+    "osm:node/9082560888": {
+      "voice": false
+    },
+    "osm:way/28759008": {
+      "voice": true,
+      "salience": 70,
+      "street": "Widok",
+      "at": "przy Puro Warszawa Centrum",
+      "before": "za Puro Warszawa Centrum",
+      "ahead": "do Puro Warszawa Centrum"
+    },
+    "osm:node/10059234289": {
+      "voice": false
+    },
+    "osm:node/10045351876": {
+      "voice": false
+    },
+    "osm:node/4244222227": {
+      "voice": false
+    },
+    "osm:node/3863626755": {
+      "voice": false
+    },
+    "osm:node/10162329990": {
+      "voice": false
+    },
+    "osm:node/3983135970": {
+      "voice": false
+    },
+    "osm:way/1206364622": {
+      "voice": true,
+      "salience": 75,
+      "street": "Krucza",
+      "at": "przy Mercure Warszawa Grand",
+      "before": "za Mercure Warszawa Grand",
+      "ahead": "do Mercure Warszawa Grand"
+    },
+    "osm:node/10137754085": {
+      "voice": false
+    },
+    "osm:node/408810357": {
+      "voice": false
+    },
+    "osm:node/4373622791": {
+      "voice": false
+    },
+    "osm:node/5021219021": {
+      "voice": false
+    },
+    "osm:node/1111952991": {
+      "voice": false
+    },
+    "osm:node/4395500048": {
+      "voice": false
+    },
+    "osm:node/8957963005": {
+      "voice": false
+    },
+    "osm:node/316886539": {
+      "voice": false
+    },
+    "osm:node/4842155763": {
+      "voice": false
+    },
+    "osm:node/8518790604": {
+      "voice": false
+    },
+    "osm:way/30621662": {
+      "voice": true,
+      "salience": 75,
+      "street": "Złota",
+      "at": "przy Mercure Warszawa Centrum",
+      "before": "za Mercure Warszawa Centrum",
+      "ahead": "do Mercure Warszawa Centrum"
+    },
+    "osm:node/10116620358": {
+      "voice": false
+    },
+    "osm:node/7231555585": {
+      "voice": false
+    },
+    "osm:node/8147559537": {
+      "voice": false
+    },
+    "osm:node/9349772911": {
+      "voice": false
+    },
+    "osm:node/11073505505": {
+      "voice": false
+    },
+    "osm:node/4161787941": {
+      "voice": false
+    },
+    "osm:node/12160495970": {
+      "voice": false
+    },
+    "osm:node/5133532420": {
+      "voice": false
+    },
+    "osm:way/834242780": {
+      "voice": false
+    },
+    "osm:node/316888364": {
+      "voice": false
+    },
+    "osm:node/247461210": {
+      "voice": false
+    },
+    "osm:node/12148101034": {
+      "voice": true,
+      "salience": 75,
+      "street": "Al. Jerozolimskie",
+      "at": "przy Hotelu Presidential",
+      "before": "za Hotelem Presidential",
+      "ahead": "do Hotelu Presidential"
+    },
+    "osm:node/7855264300": {
+      "voice": true,
+      "salience": 70,
+      "street": "Senatorska",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/345515123": {
+      "voice": false
+    },
+    "osm:node/314590527": {
+      "voice": false
+    },
+    "osm:node/947311629": {
+      "voice": false
+    },
+    "osm:node/9885807207": {
+      "voice": false
+    },
+    "osm:node/4233353364": {
+      "voice": false
+    },
+    "osm:node/1118690494": {
+      "voice": true,
+      "salience": 70,
+      "street": "Targowa",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/6023094186": {
+      "voice": false
+    },
+    "osm:node/1443527443": {
+      "voice": false
+    },
+    "osm:node/5806824055": {
+      "voice": false
+    },
+    "osm:node/333136524": {
+      "voice": false
+    },
+    "osm:node/10075368435": {
+      "voice": true,
+      "salience": 60,
+      "street": "Poznańska",
+      "at": "przy hotelu H15",
+      "before": "za hotelem H15",
+      "ahead": "do hotelu H15"
+    },
+    "osm:way/28759009": {
+      "voice": true,
+      "salience": 80,
+      "street": "Marszałkowska",
+      "at": "przy Hotelu Metropol",
+      "before": "za Hotelem Metropol",
+      "ahead": "do Hotelu Metropol"
+    },
+    "osm:node/327614538": {
+      "voice": false
+    },
+    "osm:way/449271424": {
+      "voice": true,
+      "salience": 70,
+      "street": "Grzybowska",
+      "at": "przy hotelu Ibis Styles Warszawa City",
+      "before": "za hotelem Ibis Styles Warszawa City",
+      "ahead": "do hotelu Ibis Styles Warszawa City"
+    },
+    "osm:node/9752354051": {
+      "voice": false
+    },
+    "osm:node/8981030463": {
+      "voice": false
+    },
+    "osm:node/5233361934": {
+      "voice": false
+    },
+    "osm:way/271646258": {
+      "voice": true,
+      "salience": 70,
+      "street": "Tamka",
+      "at": "przy Motel One Warsaw-Chopin",
+      "before": "za Motel One Warsaw-Chopin",
+      "ahead": "do Motel One Warsaw-Chopin"
+    },
+    "osm:way/244662258": {
+      "voice": false
+    },
+    "osm:node/2306394932": {
+      "voice": true,
+      "salience": 75,
+      "street": "Grzybowska",
+      "at": "przy hotelu Leonardo Royal",
+      "before": "za hotelem Leonardo Royal",
+      "ahead": "do hotelu Leonardo Royal"
+    },
+    "osm:node/378232839": {
+      "voice": false
+    },
+    "osm:node/5347541383": {
+      "voice": false
+    },
+    "osm:node/316892297": {
+      "voice": false
+    },
+    "osm:node/14249670673": {
+      "voice": true,
+      "salience": 95,
+      "street": "Plac Zamkowy",
+      "at": "przy Zamku Królewskim",
+      "before": "za Zamkiem Królewskim",
+      "ahead": "do Zamku Królewskiego"
+    },
+    "osm:node/4597146652": {
+      "voice": false
+    },
+    "osm:node/316888365": {
+      "voice": false
+    },
+    "osm:node/11210595506": {
+      "voice": false
+    },
+    "osm:node/331759269": {
+      "voice": false
+    },
+    "osm:node/248460722": {
+      "voice": false
+    },
+    "osm:node/778328502": {
+      "voice": false
+    },
+    "osm:node/7802200747": {
+      "voice": false
+    },
+    "osm:node/5656875819": {
+      "voice": false
+    },
+    "osm:node/3409084681": {
+      "voice": false
+    },
+    "osm:node/2859884304": {
+      "voice": false
+    },
+    "osm:node/1285589018": {
+      "voice": false
+    },
+    "osm:node/12140567498": {
+      "voice": false
+    },
+    "osm:node/1396073179": {
+      "voice": false
+    },
+    "osm:node/6566539686": {
+      "voice": true,
+      "salience": 65,
+      "street": "Ząbkowska",
+      "at": "przy hotelu Moxy Warsaw Praga",
+      "before": "za hotelem Moxy Warsaw Praga",
+      "ahead": "do hotelu Moxy Warsaw Praga"
+    },
+    "osm:node/9227092017": {
+      "voice": false
+    },
+    "osm:node/8359986392": {
+      "voice": false
+    },
+    "osm:node/4857578222": {
+      "voice": false
+    },
+    "osm:way/917606676": {
+      "voice": false
+    },
+    "osm:node/6445628688": {
+      "voice": false
+    },
+    "osm:node/8951859658": {
+      "voice": false
+    },
+    "osm:node/981721461": {
+      "voice": true,
+      "salience": 75,
+      "street": "Okólnik",
+      "at": "przy Muzeum Fryderyka Chopina",
+      "before": "za Muzeum Fryderyka Chopina",
+      "ahead": "do Muzeum Fryderyka Chopina"
+    },
+    "osm:node/8742499491": {
+      "voice": false
+    },
+    "osm:node/7906670307": {
+      "voice": false
+    },
+    "osm:node/3390821831": {
+      "voice": true,
+      "salience": 90,
+      "street": "Aleje Jerozolimskie",
+      "at": "przy stacji Warszawa Zachodnia",
+      "before": "za stacją Warszawa Zachodnia",
+      "ahead": "do stacji Warszawa Zachodnia"
+    },
+    "osm:node/3797463173": {
+      "voice": false
+    },
+    "osm:node/9955410749": {
+      "voice": false
+    },
+    "osm:node/316888366": {
+      "voice": false
+    },
+    "osm:node/1774850938": {
+      "voice": false
+    },
+    "osm:way/450120767": {
+      "voice": true,
+      "salience": 70,
+      "street": "Al. Jerozolimskie",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/8980322217": {
+      "voice": false
+    },
+    "osm:node/586339627": {
+      "voice": false
+    },
+    "osm:node/746513264": {
+      "voice": false
+    },
+    "osm:node/8919957618": {
+      "voice": false
+    },
+    "osm:node/8746368216": {
+      "voice": false
+    },
+    "osm:node/11059058004": {
+      "voice": false
+    },
+    "osm:node/4700830993": {
+      "voice": false
+    },
+    "osm:node/10726676005": {
+      "voice": false
+    },
+    "osm:node/8691414147": {
+      "voice": false
+    },
+    "osm:node/3406838435": {
+      "voice": false
+    },
+    "osm:node/9400387008": {
+      "voice": false
+    },
+    "osm:node/560634873": {
+      "voice": false
+    },
+    "osm:node/1102851556": {
+      "voice": false
+    },
+    "osm:node/12358147876": {
+      "voice": false
+    },
+    "osm:node/1300133601": {
+      "voice": false
+    },
+    "osm:node/7005627485": {
+      "voice": false
+    },
+    "osm:node/12858109300": {
+      "voice": false
+    },
+    "osm:node/1118690272": {
+      "voice": true,
+      "salience": 65,
+      "street": "Targowa",
+      "at": "przy KFC",
+      "before": "za KFC",
+      "ahead": "do KFC"
+    },
+    "osm:node/4370378440": {
+      "voice": false
+    },
+    "osm:node/9112679612": {
+      "voice": true,
+      "salience": 65,
+      "street": "Chmielna",
+      "at": "przy hotelu NYX",
+      "before": "za hotelem NYX",
+      "ahead": "do hotelu NYX"
+    },
+    "osm:node/3662165331": {
+      "voice": false
+    },
+    "osm:node/9074612917": {
+      "voice": true,
+      "salience": 70,
+      "street": "Rondo Ignacego Daszyńskiego",
+      "at": "przy hotelu Holiday Inn Express",
+      "before": "za hotelem Holiday Inn Express",
+      "ahead": "do hotelu Holiday Inn Express"
+    },
+    "osm:node/316892278": {
+      "voice": false
+    },
+    "osm:node/9002035617": {
+      "voice": false
+    },
+    "osm:node/11037332405": {
+      "voice": false
+    },
+    "osm:node/8663446811": {
+      "voice": false
+    },
+    "osm:way/541522148": {
+      "voice": true,
+      "salience": 75,
+      "street": "Twarda",
+      "at": "przy hotelu Holiday Inn Warszawa City Centre",
+      "before": "za hotelem Holiday Inn Warszawa City Centre",
+      "ahead": "do hotelu Holiday Inn Warszawa City Centre"
+    },
+    "osm:node/6552509863": {
+      "voice": false
+    },
+    "osm:node/6466435513": {
+      "voice": true,
+      "salience": 60,
+      "street": "Zagórna",
+      "at": "przy hotelu Ibis Styles",
+      "before": "za hotelem Ibis Styles",
+      "ahead": "do hotelu Ibis Styles"
+    },
+    "osm:node/334012340": {
+      "voice": false
+    },
+    "osm:way/25748432": {
+      "voice": true,
+      "salience": 90,
+      "street": "Belwederska",
+      "at": "przy Belwederze",
+      "before": "za Belwederem",
+      "ahead": "do Belwederu"
+    },
+    "osm:node/6515203186": {
+      "voice": false
+    },
+    "osm:way/1312753929": {
+      "voice": true,
+      "salience": 65,
+      "street": "Towarowa",
+      "at": "przy hotelu Moxy Warsaw City",
+      "before": "za hotelem Moxy Warsaw City",
+      "ahead": "do hotelu Moxy Warsaw City"
+    },
+    "osm:node/8829022316": {
+      "voice": false
+    },
+    "osm:node/1770286798": {
+      "voice": true,
+      "salience": 55,
+      "street": "Emilii Plater",
+      "at": "przy kawiarni Starbucks",
+      "before": "za kawiarnią Starbucks",
+      "ahead": "do kawiarni Starbucks"
+    },
+    "osm:node/9860885580": {
+      "voice": false
+    },
+    "osm:node/1493565881": {
+      "voice": true,
+      "salience": 55,
+      "street": "Mokotowska",
+      "at": "przy kawiarni Starbucks",
+      "before": "za kawiarnią Starbucks",
+      "ahead": "do kawiarni Starbucks"
+    },
+    "osm:node/8980219817": {
+      "voice": false
+    },
+    "osm:node/13048184869": {
+      "voice": false
+    },
+    "osm:node/10012107753": {
+      "voice": true,
+      "salience": 60,
+      "street": "Krakowskie Przedmieście 47/49/51",
+      "at": "przy hotelu Jess",
+      "before": "za hotelem Jess",
+      "ahead": "do hotelu Jess"
+    },
+    "osm:relation/2965344": {
+      "voice": true,
+      "salience": 80,
+      "street": "Aleja Niepodległości",
+      "at": "przy Bibliotece Narodowej",
+      "before": "za Biblioteką Narodową",
+      "ahead": "do Biblioteki Narodowej"
+    },
+    "osm:node/12085237164": {
+      "voice": false
+    },
+    "osm:node/377031996": {
+      "voice": false
+    },
+    "osm:node/5111832721": {
+      "voice": false
+    },
+    "osm:node/9688029236": {
+      "voice": false
+    },
+    "osm:node/323234499": {
+      "voice": false
+    },
+    "osm:node/9857520166": {
+      "voice": false
+    },
+    "osm:way/944207076": {
+      "voice": true,
+      "salience": 85,
+      "street": "Marszałkowska",
+      "at": "przy Muzeum Sztuki Nowoczesnej",
+      "before": "za Muzeum Sztuki Nowoczesnej",
+      "ahead": "do Muzeum Sztuki Nowoczesnej"
+    },
+    "osm:node/319430287": {
+      "voice": false
+    },
+    "osm:node/4697164929": {
+      "voice": false
+    },
+    "osm:node/5045222623": {
+      "voice": false
+    },
+    "osm:node/10865790807": {
+      "voice": false
+    },
+    "osm:node/11994789337": {
+      "voice": false
+    },
+    "osm:node/370891467": {
+      "voice": true,
+      "salience": 55,
+      "street": "Miodowa",
+      "at": "przy kawiarni Costa",
+      "before": "za kawiarnią Costa",
+      "ahead": "do kawiarni Costa"
+    },
+    "wolt:66a0d068d0a1af429c46abc4": {
+      "voice": false
+    },
+    "osm:node/6587739377": {
+      "voice": true,
+      "salience": 55,
+      "street": "Puławska",
+      "at": "przy kawiarni Starbucks",
+      "before": "za kawiarnią Starbucks",
+      "ahead": "do kawiarni Starbucks"
+    },
+    "osm:node/6688324185": {
+      "voice": false
+    },
+    "osm:node/7956040948": {
+      "voice": true,
+      "salience": 65,
+      "street": "Towarowa",
+      "at": "przy hotelu Campanile",
+      "before": "za hotelem Campanile",
+      "ahead": "do hotelu Campanile"
+    },
+    "osm:node/9247135685": {
+      "voice": false
+    },
+    "osm:node/5748781001": {
+      "voice": false
+    },
+    "osm:node/261027978": {
+      "voice": true,
+      "salience": 65,
+      "street": "Plac Zamkowy",
+      "at": "przy Pizza Hut",
+      "before": "za Pizza Hut",
+      "ahead": "do Pizza Hut"
+    },
+    "osm:node/7669757042": {
+      "voice": false
+    },
+    "osm:relation/1736842": {
+      "voice": true,
+      "salience": 65,
+      "street": "Księdza Ignacego Kłopotowskiego",
+      "at": "przy hotelu Hit",
+      "before": "za hotelem Hit",
+      "ahead": "do hotelu Hit"
+    },
+    "osm:node/448435678": {
+      "voice": true,
+      "salience": 65,
+      "street": "Księdza Ignacego Kłopotowskiego",
+      "at": "przy hotelu Hetman",
+      "before": "za hotelem Hetman",
+      "ahead": "do hotelu Hetman"
+    },
+    "osm:node/14274643159": {
+      "voice": false
+    },
+    "osm:node/1770257178": {
+      "voice": false
+    },
+    "osm:node/8952329575": {
+      "voice": true,
+      "salience": 75,
+      "street": "Długa",
+      "at": "przy Państwowym Muzeum Archeologicznym",
+      "before": "za Państwowym Muzeum Archeologicznym",
+      "ahead": "do Państwowego Muzeum Archeologicznego"
+    },
+    "osm:node/10884328299": {
+      "voice": false
+    },
+    "osm:node/6518179112": {
+      "voice": true,
+      "salience": 55,
+      "street": "Aleje Jerozolimskie",
+      "at": "przy kawiarni Costa",
+      "before": "za kawiarnią Costa",
+      "ahead": "do kawiarni Costa"
+    },
+    "osm:way/504034835": {
+      "voice": true,
+      "salience": 92,
+      "street": "Wybrzeże Kościuszkowskie",
+      "at": "przy Centrum Nauki Kopernik",
+      "before": "za Centrum Nauki Kopernik",
+      "ahead": "do Centrum Nauki Kopernik"
+    },
+    "osm:node/3980723869": {
+      "voice": false
+    },
+    "osm:node/8808953963": {
+      "voice": false
+    },
+    "osm:node/13142368839": {
+      "voice": false
+    },
+    "osm:node/4565874844": {
+      "voice": false
+    },
+    "osm:node/7956040949": {
+      "voice": false
+    },
+    "osm:node/10830352299": {
+      "voice": false
+    },
+    "osm:node/4231877637": {
+      "voice": false
+    },
+    "osm:node/12498186597": {
+      "voice": false
+    },
+    "osm:node/12647799637": {
+      "voice": true,
+      "salience": 60,
+      "street": "Wybrzeże Kościuszkowskie",
+      "at": "przy kawiarni Starbucks",
+      "before": "za kawiarnią Starbucks",
+      "ahead": "do kawiarni Starbucks"
+    },
+    "osm:node/4228079690": {
+      "voice": false
+    },
+    "osm:way/947207779": {
+      "voice": true,
+      "salience": 65,
+      "street": "Aleja „Solidarności”",
+      "at": "przy hotelu Ibis Warszawa Centrum",
+      "before": "za hotelem Ibis Warszawa Centrum",
+      "ahead": "do hotelu Ibis Warszawa Centrum"
+    },
+    "osm:node/10311341119": {
+      "voice": false
+    },
+    "osm:node/10027886129": {
+      "voice": false
+    },
+    "osm:node/378178866": {
+      "voice": false
+    },
+    "osm:node/5301930455": {
+      "voice": false
+    },
+    "osm:node/10721693764": {
+      "voice": false
+    },
+    "osm:node/606485135": {
+      "voice": false
+    },
+    "osm:node/9917417897": {
+      "voice": false
+    },
+    "osm:node/313206740": {
+      "voice": true,
+      "salience": 50,
+      "street": "Krakowskie Przedmieście",
+      "at": "przy kawiarni Costa",
+      "before": "za kawiarnią Costa",
+      "ahead": "do kawiarni Costa"
+    },
+    "osm:node/1280172953": {
+      "voice": false
+    },
+    "osm:node/11948173029": {
+      "voice": false
+    },
+    "osm:node/9400386999": {
+      "voice": false
+    },
+    "osm:node/9400406122": {
+      "voice": false
+    },
+    "osm:node/8894985617": {
+      "voice": false
+    },
+    "osm:node/9775635487": {
+      "voice": false
+    },
+    "osm:node/617647933": {
+      "voice": false
+    },
+    "osm:way/476535911": {
+      "voice": false
+    },
+    "osm:node/416573738": {
+      "voice": false
+    },
+    "osm:node/6628697414": {
+      "voice": false
+    },
+    "osm:node/588708759": {
+      "voice": true,
+      "salience": 70,
+      "street": "Plac Defilad",
+      "at": "przy Narodowym Muzeum Techniki",
+      "before": "za Narodowym Muzeum Techniki",
+      "ahead": "do Narodowego Muzeum Techniki"
+    },
+    "osm:node/6172692566": {
+      "voice": false
+    },
+    "osm:node/12888500993": {
+      "voice": false
+    },
+    "osm:node/10130242617": {
+      "voice": false
+    },
+    "osm:node/4027441032": {
+      "voice": false
+    },
+    "osm:node/599353889": {
+      "voice": true,
+      "salience": 60,
+      "street": "Nowy Świat",
+      "at": "przy kawiarni Starbucks",
+      "before": "za kawiarnią Starbucks",
+      "ahead": "do kawiarni Starbucks"
+    },
+    "osm:node/2354068038": {
+      "voice": false
+    },
+    "osm:node/9955564808": {
+      "voice": false
+    },
+    "osm:node/13904705165": {
+      "voice": false
+    },
+    "osm:node/9885531132": {
+      "voice": false
+    },
+    "osm:node/8917359799": {
+      "voice": false
+    },
+    "osm:node/836621429": {
+      "voice": false
+    },
+    "osm:node/11638274319": {
+      "voice": false
+    },
+    "osm:way/30871847": {
+      "voice": true,
+      "salience": 80,
+      "street": "Aleja Jana Chrystiana Szucha",
+      "at": "przy Trybunale Konstytucyjnym",
+      "before": "za Trybunałem Konstytucyjnym",
+      "ahead": "do Trybunału Konstytucyjnego"
+    },
+    "osm:node/1285589096": {
+      "voice": false
+    },
+    "osm:node/10162329987": {
+      "voice": false
+    },
+    "osm:node/11210711974": {
+      "voice": false
+    },
+    "osm:node/9790895191": {
+      "voice": false
+    },
+    "osm:node/10827749217": {
+      "voice": false
+    },
+    "osm:node/654073451": {
+      "voice": false
+    },
+    "osm:way/23589313": {
+      "voice": true,
+      "salience": 75,
+      "street": "Krakowskie Przedmieście",
+      "at": "przy Audytorium Maximum",
+      "before": "za Audytorium Maximum",
+      "ahead": "do Audytorium Maximum"
+    },
+    "osm:way/943507681": {
+      "voice": true,
+      "salience": 80,
+      "street": "Aleja Niepodległości",
+      "at": "przy Ministerstwie Obrony Narodowej",
+      "before": "za Ministerstwem Obrony Narodowej",
+      "ahead": "do Ministerstwa Obrony Narodowej"
+    },
+    "osm:node/8981030469": {
+      "voice": false
+    },
+    "osm:node/3736611054": {
+      "voice": false
+    },
+    "osm:node/12140521127": {
+      "voice": false
+    },
+    "osm:node/13860995700": {
+      "voice": false
+    },
+    "osm:node/10095740468": {
+      "voice": false
+    },
+    "osm:node/10059211084": {
+      "voice": false
+    },
+    "osm:node/10712329221": {
+      "voice": false
+    },
+    "osm:node/9820265414": {
+      "voice": false
+    },
+    "osm:node/7708123260": {
+      "voice": false
+    },
+    "osm:node/10751397515": {
+      "voice": false
+    },
+    "osm:way/24881938": {
+      "voice": false
+    },
+    "osm:node/5448489725": {
+      "voice": true,
+      "salience": 60,
+      "street": "Lwowska",
+      "at": "przy kawiarni Starbucks",
+      "before": "za kawiarnią Starbucks",
+      "ahead": "do kawiarni Starbucks"
+    },
+    "osm:node/1126305833": {
+      "voice": false
+    },
+    "osm:way/28823114": {
+      "voice": false
+    },
+    "osm:node/4161324164": {
+      "voice": false
+    },
+    "osm:node/11196230956": {
+      "voice": true,
+      "salience": 75,
+      "street": "Solec",
+      "at": "przy Muzeum Azji i Pacyfiku",
+      "before": "za Muzeum Azji i Pacyfiku",
+      "ahead": "do Muzeum Azji i Pacyfiku"
+    },
+    "osm:way/753586996": {
+      "voice": true,
+      "salience": 85,
+      "street": "Dobra",
+      "at": "przy Elektrowni Powiśle",
+      "before": "za Elektrownią Powiśle",
+      "ahead": "do Elektrowni Powiśle"
+    },
+    "osm:node/8676777610": {
+      "voice": false
+    },
+    "osm:way/61052514": {
+      "voice": true,
+      "salience": 80,
+      "street": "Kazimierza Karasia",
+      "at": "przy Teatrze Polskim",
+      "before": "za Teatrem Polskim",
+      "ahead": "do Teatru Polskiego"
+    },
+    "osm:node/12092066804": {
+      "voice": false
+    },
+    "osm:node/573211462": {
+      "voice": true,
+      "salience": 50,
+      "street": "Aleja Armii Ludowej",
+      "at": "przy kawiarni Costa",
+      "before": "za kawiarnią Costa",
+      "ahead": "do kawiarni Costa"
+    },
+    "osm:node/573211483": {
+      "voice": false
+    },
+    "osm:node/4106705510": {
+      "voice": false
+    },
+    "osm:node/8482576781": {
+      "voice": false
+    },
+    "osm:way/1067962469": {
+      "voice": false
+    },
+    "osm:way/887085514": {
+      "voice": true,
+      "salience": 70,
+      "street": "al. Na Skarpie",
+      "at": "przy Muzeum Ziemi PAN",
+      "before": "za Muzeum Ziemi PAN",
+      "ahead": "do Muzeum Ziemi PAN"
+    },
+    "osm:node/343292162": {
+      "voice": true,
+      "salience": 65,
+      "street": "al. Szucha",
+      "at": "przy Mauzoleum Walki i Męczeństwa",
+      "before": "za Mauzoleum Walki i Męczeństwa",
+      "ahead": "do Mauzoleum Walki i Męczeństwa"
+    },
+    "osm:node/1876920815": {
+      "voice": false
+    },
+    "osm:node/12121936392": {
+      "voice": false
+    },
+    "osm:way/1055691148": {
+      "voice": true,
+      "salience": 75,
+      "street": "Wybrzeże Kościuszkowskie",
+      "at": "przy Akademii Sztuk Pięknych",
+      "before": "za Akademią Sztuk Pięknych",
+      "ahead": "do Akademii Sztuk Pięknych"
+    },
+    "osm:node/11084377093": {
+      "voice": false
+    },
+    "osm:node/11687592882": {
+      "voice": false
+    },
+    "osm:node/10891501532": {
+      "voice": false
+    },
+    "osm:way/289091663": {
+      "voice": false
+    },
+    "osm:node/5544377899": {
+      "voice": true,
+      "salience": 60,
+      "street": "Marszałkowska",
+      "at": "przy kawiarni Starbucks",
+      "before": "za kawiarnią Starbucks",
+      "ahead": "do kawiarni Starbucks"
+    },
+    "osm:node/10853116866": {
+      "voice": false
+    },
+    "osm:node/263810162": {
+      "voice": true,
+      "salience": 78,
+      "street": "Stefana Jaracza",
+      "at": "przy Teatrze Ateneum",
+      "before": "za Teatrem Ateneum",
+      "ahead": "do Teatru Ateneum"
+    },
+    "osm:node/6576853822": {
+      "voice": false
+    },
+    "osm:node/11508683041": {
+      "voice": false
+    },
+    "osm:node/286630090": {
+      "voice": true,
+      "salience": 60,
+      "street": "Targowa",
+      "at": "przy kawiarni Starbucks",
+      "before": "za kawiarnią Starbucks",
+      "ahead": "do kawiarni Starbucks"
+    },
+    "osm:node/1471074869": {
+      "voice": false
+    },
+    "osm:way/1027446999": {
+      "voice": false
+    },
+    "osm:node/9045358925": {
+      "voice": false
+    },
+    "osm:node/9937003031": {
+      "voice": true,
+      "salience": 55,
+      "street": "Aleja Prymasa Tysiąclecia",
+      "at": "przy restauracji Subway",
+      "before": "za restauracją Subway",
+      "ahead": "do restauracji Subway"
+    },
+    "osm:way/367587737": {
+      "voice": true,
+      "salience": 78,
+      "street": "Bracka",
+      "at": "przy centrum Vitkac",
+      "before": "za centrum Vitkac",
+      "ahead": "do centrum Vitkac"
+    },
+    "osm:way/295437447": {
+      "voice": false
+    },
+    "osm:node/9627400724": {
+      "voice": false
+    },
+    "osm:node/6690634333": {
+      "voice": false
+    },
+    "osm:node/1779594150": {
+      "voice": true,
+      "salience": 50,
+      "street": "Kijowska",
+      "at": "przy kawiarni Costa",
+      "before": "za kawiarnią Costa",
+      "ahead": "do kawiarni Costa"
+    },
+    "osm:node/12078139736": {
+      "voice": false
+    },
+    "osm:node/13149377799": {
+      "voice": false
+    },
+    "osm:node/378177306": {
+      "voice": false
+    },
+    "osm:node/9283827962": {
+      "voice": false
+    },
+    "osm:node/9606366210": {
+      "voice": false
+    },
+    "osm:node/2976004742": {
+      "voice": true,
+      "salience": 78,
+      "street": "Senatorska",
+      "at": "przy Teatrze Żydowskim",
+      "before": "za Teatrem Żydowskim",
+      "ahead": "do Teatru Żydowskiego"
+    },
+    "osm:way/29090530": {
+      "voice": true,
+      "salience": 90,
+      "street": "Jasna",
+      "at": "przy Filharmonii Narodowej",
+      "before": "za Filharmonią Narodową",
+      "ahead": "do Filharmonii Narodowej"
+    },
+    "osm:node/316120855": {
+      "voice": false
+    },
+    "osm:way/152107775": {
+      "voice": false
+    },
+    "osm:way/142194730": {
+      "voice": true,
+      "salience": 62,
+      "street": "Zagórna",
+      "at": "przy hotelu Ibis Budget",
+      "before": "za hotelem Ibis Budget",
+      "ahead": "do hotelu Ibis Budget"
+    },
+    "osm:way/784064358": {
+      "voice": false
+    },
+    "osm:node/1126305783": {
+      "voice": false
+    },
+    "osm:node/6848092585": {
+      "voice": false
+    },
+    "osm:node/991253121": {
+      "voice": false
+    },
+    "osm:node/9790895200": {
+      "voice": false
+    },
+    "osm:way/917606674": {
+      "voice": false
+    },
+    "osm:node/3449064518": {
+      "voice": true,
+      "salience": 50,
+      "street": "Świętokrzyska",
+      "at": "przy kawiarni Costa",
+      "before": "za kawiarnią Costa",
+      "ahead": "do kawiarni Costa"
+    },
+    "osm:node/8425622238": {
+      "voice": false
+    },
+    "osm:node/11981359846": {
+      "voice": false
+    }
+  }
+}

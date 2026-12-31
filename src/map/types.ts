@@ -164,4 +164,5 @@ export type MapInMessage =
   | { t: 'center'; lat: number; lon: number; zoom?: number; follow?: boolean }
   | { t: 'zoom'; delta: number }
   | { t: 'poi'; visible: boolean }
-  | { t: 'pois'; pois: MapPoiFeature[]; selectedPoiId?: number | null };
+  | { t: 'pois'; pois: MapPoiFeature[]; selectedPoiId?: number | null }
+  | { t: 'mode'; expanded: boolean; pad: [number, number, number, number]; animate?: boolean };

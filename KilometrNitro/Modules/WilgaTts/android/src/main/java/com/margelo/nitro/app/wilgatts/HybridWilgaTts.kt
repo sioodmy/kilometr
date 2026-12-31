@@ -10,6 +10,7 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
@@ -116,6 +117,7 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
     @Volatile private var frontendReady: Boolean = false
     @Volatile private var activeTrack: AudioTrack? = null
     @Volatile private var activeFocus: AudioFocusRequest? = null
+    @Volatile private var activeWakeLock: PowerManager.WakeLock? = null
     @Volatile private var activePlaybackLatch: CountDownLatch? = null
     @Volatile private var activePlaybackEndAtMs: Long = 0L
     @Volatile private var fallbackTts: TextToSpeech? = null
@@ -447,6 +449,14 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
         activeTrack = track
         activePlaybackLatch = latch
         activePlaybackEndAtMs = SystemClock.elapsedRealtime() + durationMs
+        // Krótki WakeLock z twardym limitem czasu chroni komunikat przed ucięciem w Doze na zablokowanym ekranie.
+        runCatching {
+          val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+          val lock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "${ctx.packageName}:wilgaNav")
+          lock?.setReferenceCounted(false)
+          lock?.acquire((durationMs + 2_500L).coerceAtMost(20_000L))
+          activeWakeLock = lock
+        }
 
         track.write(pcm, 0, pcm.size)
         track.setNotificationMarkerPosition(pcm.size / 2)
@@ -455,6 +465,7 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
             synchronized(playbackLock) {
               if (activeTrack === t) {
                 releaseFocusLocked()
+                releaseWakeLockLocked()
                 runCatching { t?.release() }
                 activeTrack = null
                 activePlaybackEndAtMs = 0L
@@ -478,6 +489,14 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
       }
     }
 
+    private fun releaseWakeLockLocked() {
+      val lock = activeWakeLock ?: return
+      activeWakeLock = null
+      runCatching {
+        if (lock.isHeld) lock.release()
+      }
+    }
+
     private fun stopPlaybackLocked() {
       val track = activeTrack
       activeTrack = null
@@ -492,6 +511,7 @@ class HybridWilgaTts : HybridWilgaTtsSpec() {
       }
       runCatching { fallbackTts?.stop() }
       releaseFocusLocked()
+      releaseWakeLockLocked()
     }
 
     override fun getStatus(): WilgaStatus {

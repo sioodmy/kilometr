@@ -27,13 +27,20 @@ export function matchesLiveMode(mode: LegMode, filter: LiveModeFilter) {
     (filter === 'train' && (mode === 'subway' || mode === 'cable'));
 }
 
-function LayerTile({ title, icon, active, onPress }: { title: string; icon: IconName; active: boolean; onPress: () => void }) {
+function LayerTile({ title, icon, active, count, onPress }: {
+  title: string;
+  icon: IconName;
+  active: boolean;
+  count?: number;
+  onPress: () => void;
+}) {
   const color = active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
   return (
-    <Pressable label={title} selected={active} haptic="selection" onPress={onPress}
-      layout={{ width: '46%', flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, paddingHorizontal: 12 }}
+    <Pressable label={count ? `${title}, ${count}` : title} selected={active} haptic="selection" onPress={onPress}
+      layout={{ width: '46%', flexGrow: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, paddingHorizontal: 12, borderWidth: 1 }}
       style={{
         background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh,
+        borderColor: active ? scheme.primary : 'transparent',
         cornerRadius: 16,
         cornerCurve: 'continuous',
       }}>
@@ -41,11 +48,20 @@ function LayerTile({ title, icon, active, onPress }: { title: string; icon: Icon
       <Text fontSize={13} color={color} fontWeight={active ? 'bold' : 'medium'} numberOfLines={1} layout={{ flex: 1 }}>
         {title}
       </Text>
+      {typeof count === 'number' && count > 0 && (
+        <View layout={{ paddingHorizontal: 6, paddingVertical: 2, minWidth: 22, alignItems: 'center' }}
+          style={{ background: active ? scheme.surface : scheme.surfaceContainerHighest, cornerRadius: shape.full }}>
+          <Text fontSize={11} fontWeight="bold" color={active ? scheme.primary : scheme.onSurfaceVariant}>
+            {String(count)}
+          </Text>
+        </View>
+      )}
     </Pressable>
   );
 }
 
-export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, waiting, offline, layers, onBack, onMode, onLine, onStop, sharedId }: {
+export function LiveMapControls({ cityId, vehicles, visibleCount, stops, mode, line, waiting, offline, layers, onBack, onMode, onLine, onStop, sharedId }: {
+  cityId: string;
   vehicles: TrackedVehicle[];
   visibleCount: number;
   stops: LiveMapStopItem[];
@@ -54,7 +70,7 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
   waiting: boolean;
   offline: boolean;
   sharedId?: string;
-  layers: { title: string; icon: IconName; active: boolean; toggle: () => void }[];
+  layers: { title: string; icon: IconName; active: boolean; count?: number; toggle: () => void }[];
   onBack: () => void;
   onMode: (mode: LiveModeFilter) => void;
   onLine: (line: string) => void;
@@ -138,14 +154,20 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
 
   const filters = !searchOpen && (
     <View ref={filtersEntrance} layout={{ height: plannerFieldLayout.height, flexDirection: 'row',
-      alignItems: 'center', gap: 4, paddingHorizontal: 4 }}>
+      alignItems: 'center', gap: 6, paddingHorizontal: 4 }}>
       {line ? (
-        <Pressable label={line} selected haptic="selection" onPress={() => onMode('all')}
-          layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14 }}
-          style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
-          <Icon name="close" size={16} color={scheme.onPrimaryContainer} />
-          <Text fontSize={13} fontWeight="bold" color={scheme.onPrimaryContainer}>{line}</Text>
-        </Pressable>
+        <>
+          <Pressable label={`${line}, ${s.resetFilterCta}`} selected haptic="selection" onPress={() => onMode('all')}
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, paddingHorizontal: 14 }}
+            style={{ background: scheme.primaryContainer, cornerRadius: shape.full }}>
+            <Icon name="close" size={16} color={scheme.onPrimaryContainer} />
+            <Text fontSize={13.5} fontWeight="bold" color={scheme.onPrimaryContainer}>{line}</Text>
+          </Pressable>
+          <Text fontSize={12.5} fontWeight="medium" color={scheme.onSurfaceVariant} numberOfLines={1}
+            layout={{ flex: 1, paddingHorizontal: 4 }}>
+            {s.vehiclesCount(visibleCount)}
+          </Text>
+        </>
       ) : modeFilters.map((entry) => {
         const count = vehicles.filter((vehicle) => matchesLiveMode(vehicle.type, entry.mode)).length;
         if (!count && entry.mode !== 'all' && entry.mode !== mode) return null;
@@ -154,7 +176,8 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
         return (
           <Pressable key={entry.mode} label={entry.title + ', ' + s.vehiclesCount(count)}
             selected={active} haptic="selection" onPress={() => onMode(entry.mode)}
-            layout={{ flex: 1, flexDirection: 'row', minHeight: 44, alignItems: 'center', justifyContent: 'center', gap: 5 }}
+            layout={{ flex: entry.mode === 'all' ? 1.25 : 1, flexDirection: 'row', minHeight: 44,
+              alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 6 }}
             style={{ background: active ? scheme.primaryContainer : undefined, cornerRadius: 15 }}>
             {entry.mode !== 'all' && <Icon name={entry.icon} size={17} color={color} />}
             <Text fontSize={12.5} numberOfLines={1} color={color} fontWeight="bold">
@@ -194,25 +217,35 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
                 <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}
                   layout={{ paddingVertical: 4 }}>{s.searchLinesHeader}</Text>
               )}
-              {lineResults.map((item) => (
-                <Pressable key={item.line} label={item.line} onPress={() => { closeSearch(); onLine(item.line); }}
-                  layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <RouteLineBadge leg={item} compact />
-                  <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.vehiclesCount(item.count)}</Text>
-                </Pressable>
+              {lineResults.map((item, idx) => (
+                <View key={item.line}>
+                  {idx > 0 && <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant, opacity: 0.45 }} />}
+                  <Pressable label={item.line} onPress={() => { closeSearch(); onLine(item.line); }}
+                    layout={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <RouteLineBadge leg={item} cityId={cityId} compact />
+                    <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant} layout={{ flex: 1 }}>
+                      {s.vehiclesCount(item.count)}
+                    </Text>
+                    <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
+                  </Pressable>
+                </View>
               ))}
               {!!stopResults.length && (
                 <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}
-                  layout={{ paddingVertical: 4 }}>{s.searchStopsHeader}</Text>
+                  layout={{ paddingTop: lineResults.length ? 8 : 4, paddingBottom: 4 }}>{s.searchStopsHeader}</Text>
               )}
-              {stopResults.map((stop) => {
+              {stopResults.map((stop, idx) => {
                 const title = formatStopTitle(liveStopTitle(stop));
                 return (
-                  <Pressable key={stop.id} label={title} onPress={() => { closeSearch(); onStop(stop.id); }}
-                    layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                    <RouteLineBadge leg={{ mode: stop.mode }} compact />
-                    <Text color={scheme.onSurface} fontSize={14} numberOfLines={1} layout={{ flex: 1 }}>{title}</Text>
-                  </Pressable>
+                  <View key={stop.id}>
+                    {idx > 0 && <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant, opacity: 0.45 }} />}
+                    <Pressable label={title} onPress={() => { closeSearch(); onStop(stop.id); }}
+                      layout={{ minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      <RouteLineBadge leg={{ mode: stop.mode }} cityId={cityId} compact />
+                      <Text color={scheme.onSurface} fontSize={14} fontWeight="medium" numberOfLines={1} layout={{ flex: 1 }}>{title}</Text>
+                      <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
+                    </Pressable>
+                  </View>
                 );
               })}
               {!lineResults.length && !stopResults.length && (
@@ -229,8 +262,8 @@ export function LiveMapControls({ vehicles, visibleCount, stops, mode, line, wai
             cornerCurve: 'continuous',
             boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 20, color: '#00000055' }],
           }}>
-          {layers.map(({ title, icon, active, toggle }) => (
-            <LayerTile key={title} title={title} icon={icon} active={active} onPress={toggle} />
+          {layers.map(({ title, icon, active, count, toggle }) => (
+            <LayerTile key={title} title={title} icon={icon} active={active} count={count} onPress={toggle} />
           ))}
         </View>
       )}
