@@ -40,6 +40,10 @@ private final class LocationPermission: NSObject, CLLocationManagerDelegate {
 }
 
 private final class LocationWatch: NSObject, CLLocationManagerDelegate {
+  private static let hasBackgroundLocationMode: Bool = {
+    (Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String])?.contains("location") == true
+  }()
+
   let manager = CLLocationManager()
   let listener: any Callback<LocationFix, Void>
 
@@ -49,6 +53,11 @@ private final class LocationWatch: NSObject, CLLocationManagerDelegate {
     manager.delegate = self
     manager.desiredAccuracy = highAccuracy ? kCLLocationAccuracyBest : kCLLocationAccuracyHundredMeters
     manager.distanceFilter = distanceM > 0 ? distanceM : kCLDistanceFilterNone
+    if highAccuracy && Self.hasBackgroundLocationMode {
+      manager.allowsBackgroundLocationUpdates = true
+      manager.pausesLocationUpdatesAutomatically = false
+      manager.showsBackgroundLocationIndicator = true
+    }
     if let location = manager.location, location.horizontalAccuracy >= 0 {
       HybridLocationAccess.latest = location
       listener(makeFix(location))
