@@ -192,8 +192,8 @@ export function SharedJourney() {
           centerChip={contextChip}
           bottomInset={88 + insets.bottom}
           bottomBar={sharedBottomBar}
+          summaryCard={progressCard}
         >
-          {progressCard}
           {loading && <KineticRail active height={2.5} />}
           {failed && (
             <Action icon="refresh" title={s.share.retry} detail={s.share.stopsUnavailable} onPress={retry} />
