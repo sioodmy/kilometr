@@ -32,6 +32,7 @@ export type Routes = {
     boarding?: number; alighting?: number; planned?: string; fullscreen?: boolean;
   };
   News: { sharedId?: string } | undefined;
+  DelaySummary: undefined;
   Article: { item: MpkNewsItem; fromMap?: boolean };
   TripMap: { connection: Connection } & TripMapOptions;
   Guide: { connection: Connection };
@@ -67,7 +68,12 @@ export type Routes = {
     line?: string;
     mode?: LegMode;
   };
-  LiveMap: { returnTo?: 'routes'; notice?: LiveMapDisruptionMarker; sharedId?: string } | undefined;
+  LiveMap: {
+    returnTo?: 'routes';
+    notice?: LiveMapDisruptionMarker;
+    focus?: { lat: number; lon: number; zoom?: number };
+    sharedId?: string;
+  } | undefined;
   Shared: { token: string };
   NativeRoute: { url: string };
   Settings: undefined;

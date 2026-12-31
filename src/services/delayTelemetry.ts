@@ -2044,6 +2044,361 @@ export function getCachedHistoricalDelayHeatmap(
   }
 }
 
+interface CityDelaySummaryHour {
+  hour: number;
+  typicalDelaySec: number;
+  p90DelaySec: number;
+  lateRatePct: number;
+  sampleCount: number;
+}
+
+interface CityDelayLineRank {
+  line: string;
+  mode: string;
+  avgDelaySec: number;
+  p90DelaySec: number;
+  activeVehicles: number;
+  trend: 'rising' | 'falling' | 'stable';
+}
+
+interface CityDelayHubRank {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  avgDelaySec: number;
+  severity: 'normal' | 'moderate' | 'heavy' | 'severe';
+  topLines: string[];
+}
+
+export interface CityDelaySummary {
+  isLive: boolean;
+  updatedAtMs: number | null;
+  currentHour: number;
+  startHour: number;
+  avgDelaySec: number;
+  p90DelaySec: number | null;
+  typicalDelaySec: number | null;
+  onTimePct: number | null;
+  activeVehicles: number;
+  modeAvgDelaySec: {
+    tram: number | null;
+    bus: number | null;
+  };
+  trends: {
+    rising: number;
+    falling: number;
+    stable: number;
+  };
+  weather: {
+    tempC: number;
+    condition: 'dry' | 'rain' | 'snow' | 'freezing';
+    bufferMultiplier: number;
+  } | null;
+  hours: Array<CityDelaySummaryHour | null>;
+  slowestLines: CityDelayLineRank[];
+  hottestHubs: CityDelayHubRank[];
+  anomalies: BackendTrafficAnomaly[];
+}
+
+const ANOMALY_SEVERITY_RANK: Record<BackendTrafficAnomaly['severity'], number> = {
+  blocking: 3,
+  major: 2,
+  minor: 1,
+};
+
+function severityForDelaySec(sec: number): 'normal' | 'moderate' | 'heavy' | 'severe' {
+  if (sec >= 480) return 'severe';
+  if (sec >= 300) return 'heavy';
+  if (sec >= 150) return 'moderate';
+  return 'normal';
+}
+
+function isBusLikeMode(mode: string): boolean {
+  const m = mode.trim().toLowerCase();
+  return m === 'bus' || m === 'trolleybus';
+}
+
+/**
+ * Synchroniczne podsumowanie opóźnień dla całego miasta (świeża Warstwa B
+ * z opcjonalnym tłem godzinowym z Warstwy A, albo sam profil offline).
+ */
+export function getCachedCityDelaySummary(
+  cityId: string,
+  now: Date = new Date(),
+): CityDelaySummary | null {
+  try {
+    const cleanCity = (cityId || '').trim();
+    if (!cleanCity) return null;
+
+    const nowMs = now.getTime();
+    const currentHour = Math.floor(warsawNow(now).sec / 3600) % 24;
+    const dayType = polishDayTypeForDate(now);
+    const startHour = 5;
+    const endHour = 22;
+
+    const hist = cityProfileStates.get(cleanCity)?.data ?? null;
+    const liveCandidate = cityLiveStates.get(cleanCity)?.data ?? null;
+    const freshLive =
+      liveCandidate && isLayerBFresh(liveCandidate.updatedAtMs, liveCandidate.ttlSec, nowMs)
+        ? liveCandidate
+        : null;
+
+    const hours: Array<CityDelaySummaryHour | null> = [];
+    if (hist) {
+      const minSamples = Math.max(5, Number.isFinite(hist.minSamples) ? hist.minSamples : 5);
+      for (let hour = startHour; hour <= endHour; hour += 1) {
+        const key = String(hour);
+        let wSum = 0;
+        let delaySum = 0;
+        let p90Sum = 0;
+        let lateSum = 0;
+        for (const entry of Object.values(hist.lines)) {
+          const bucket = entry?.buckets?.[dayType]?.[key];
+          if (!bucket || bucket[0] < minSamples) continue;
+          const samples = Math.max(0, bucket[0]);
+          wSum += samples;
+          delaySum += Math.max(0, bucket[1]) * samples;
+          p90Sum += Math.max(0, bucket[2]) * samples;
+          lateSum += Math.max(0, Math.min(100, bucket[3])) * samples;
+        }
+        if (wSum > 0) {
+          hours.push({
+            hour,
+            typicalDelaySec: Math.round(delaySum / wSum),
+            p90DelaySec: Math.round(p90Sum / wSum),
+            lateRatePct: Math.round((lateSum / wSum) * 10) / 10,
+            sampleCount: Math.round(wSum),
+          });
+        } else {
+          hours.push(null);
+        }
+      }
+    }
+
+    const currentHourSlot = hours.find((slot) => slot?.hour === currentHour) ?? null;
+
+    if (freshLive && freshLive.lines.length > 0) {
+      let wTotal = 0;
+      let delaySum = 0;
+      let p90Sum = 0;
+      let lateSum = 0;
+      let typWeight = 0;
+      let typSum = 0;
+      let tramW = 0;
+      let tramDelay = 0;
+      let busW = 0;
+      let busDelay = 0;
+      const trends = { rising: 0, falling: 0, stable: 0 };
+
+      for (const line of freshLive.lines) {
+        if (!line || !Number.isFinite(line.avgDelaySec)) continue;
+        const w = Math.max(1, Number.isFinite(line.activeVehicles) ? line.activeVehicles : 1);
+        const avg = Math.max(0, line.avgDelaySec);
+        const p90 = Math.max(avg, Number.isFinite(line.p90DelaySec) ? line.p90DelaySec : avg);
+        const ratio = Number.isFinite(line.delayedRatio)
+          ? Math.max(0, Math.min(1, line.delayedRatio))
+          : 0;
+
+        wTotal += w;
+        delaySum += avg * w;
+        p90Sum += p90 * w;
+        lateSum += ratio * w;
+
+        if (typeof line.typicalDelaySec === 'number' && Number.isFinite(line.typicalDelaySec)) {
+          typWeight += w;
+          typSum += Math.max(0, line.typicalDelaySec) * w;
+        }
+
+        const mode = (line.mode || '').trim().toLowerCase();
+        if (mode === 'tram') {
+          tramW += w;
+          tramDelay += avg * w;
+        } else if (isBusLikeMode(mode)) {
+          busW += w;
+          busDelay += avg * w;
+        }
+
+        if (line.trend === 'rising') trends.rising += 1;
+        else if (line.trend === 'falling') trends.falling += 1;
+        else trends.stable += 1;
+      }
+
+      if (wTotal <= 0) return null;
+
+      const avgDelaySec = Math.round(delaySum / wTotal);
+      const p90DelaySec = Math.round(p90Sum / wTotal);
+      const onTimePct = Math.max(0, Math.min(100, Math.round((1 - lateSum / wTotal) * 100)));
+      const typicalDelaySec =
+        typWeight > 0
+          ? Math.round(typSum / typWeight)
+          : currentHourSlot
+            ? currentHourSlot.typicalDelaySec
+            : null;
+
+      const slowestLines: CityDelayLineRank[] = freshLive.lines
+        .filter((l) => l && l.line && Number.isFinite(l.avgDelaySec) && l.avgDelaySec > 0)
+        .slice()
+        .sort((a, b) => b.avgDelaySec - a.avgDelaySec || b.p90DelaySec - a.p90DelaySec)
+        .slice(0, 5)
+        .map((l) => ({
+          line: l.line.trim(),
+          mode: l.mode || 'bus',
+          avgDelaySec: Math.max(0, Math.round(l.avgDelaySec)),
+          p90DelaySec: Math.max(0, Math.round(l.p90DelaySec)),
+          activeVehicles: Math.max(0, Math.round(l.activeVehicles)),
+          trend: l.trend,
+        }));
+
+      const hottestHubs: CityDelayHubRank[] = (freshLive.hubs ?? [])
+        .filter((h) => h && h.name && Number.isFinite(h.avgDelaySec) && h.avgDelaySec > 0)
+        .slice()
+        .sort((a, b) => b.avgDelaySec - a.avgDelaySec)
+        .slice(0, 5)
+        .map((h) => ({
+          id: h.id,
+          name: h.name,
+          lat: h.lat,
+          lon: h.lon,
+          avgDelaySec: Math.max(0, Math.round(h.avgDelaySec)),
+          severity: h.severity,
+          topLines: (h.topLines ?? []).slice(0, 4),
+        }));
+
+      const anomalies = (freshLive.anomalies ?? [])
+        .slice()
+        .sort(
+          (a, b) =>
+            (ANOMALY_SEVERITY_RANK[b.severity] ?? 0) - (ANOMALY_SEVERITY_RANK[a.severity] ?? 0) ||
+            b.durationSec - a.durationSec,
+        );
+
+      const weatherRaw = freshLive.weather;
+      const weather =
+        weatherRaw &&
+        Number.isFinite(weatherRaw.tempC) &&
+        Number.isFinite(weatherRaw.bufferMultiplier)
+          ? {
+              tempC: Math.round(weatherRaw.tempC),
+              condition: weatherRaw.condition,
+              bufferMultiplier: weatherRaw.bufferMultiplier,
+            }
+          : null;
+
+      return {
+        isLive: true,
+        updatedAtMs: freshLive.updatedAtMs,
+        currentHour,
+        startHour,
+        avgDelaySec,
+        p90DelaySec,
+        typicalDelaySec,
+        onTimePct,
+        activeVehicles: Math.max(0, Math.round(freshLive.activeVehicles)),
+        modeAvgDelaySec: {
+          tram: tramW > 0 ? Math.round(tramDelay / tramW) : null,
+          bus: busW > 0 ? Math.round(busDelay / busW) : null,
+        },
+        trends,
+        weather,
+        hours,
+        slowestLines,
+        hottestHubs,
+        anomalies,
+      };
+    }
+
+    if (!hist) return null;
+
+    // Fallback offline z Warstwy A: wybieramy bieżącą godzinę albo najbliższy dostępny slot.
+    const populated = hours.filter((slot): slot is CityDelaySummaryHour => slot !== null);
+    if (!populated.length) return null;
+    const fallbackSlot =
+      currentHourSlot ??
+      populated.reduce((best, slot) =>
+        Math.abs(slot.hour - currentHour) < Math.abs(best.hour - currentHour) ? slot : best,
+      );
+    const refHourKey = String(fallbackSlot.hour);
+    const minSamples = Math.max(5, Number.isFinite(hist.minSamples) ? hist.minSamples : 5);
+
+    let tramW = 0;
+    let tramDelay = 0;
+    let busW = 0;
+    let busDelay = 0;
+    const histLines: CityDelayLineRank[] = [];
+
+    for (const [lineName, entry] of Object.entries(hist.lines)) {
+      const bucket = entry?.buckets?.[dayType]?.[refHourKey];
+      if (!bucket || bucket[0] < minSamples) continue;
+      const samples = bucket[0];
+      const avg = Math.max(0, Math.round(bucket[1]));
+      const p90 = Math.max(avg, Math.round(bucket[2]));
+      const mode = (entry.mode || 'bus').trim().toLowerCase();
+      if (mode === 'tram') {
+        tramW += samples;
+        tramDelay += avg * samples;
+      } else if (isBusLikeMode(mode)) {
+        busW += samples;
+        busDelay += avg * samples;
+      }
+      if (avg > 0) {
+        histLines.push({
+          line: lineName,
+          mode,
+          avgDelaySec: avg,
+          p90DelaySec: p90,
+          activeVehicles: 0,
+          trend: 'stable',
+        });
+      }
+    }
+
+    histLines.sort((a, b) => b.avgDelaySec - a.avgDelaySec || b.p90DelaySec - a.p90DelaySec);
+
+    const histHubs: CityDelayHubRank[] = [];
+    for (const [id, hub] of Object.entries(hist.hubs ?? {})) {
+      const bucket = hub?.buckets?.[dayType]?.[refHourKey];
+      if (!bucket || bucket[0] < minSamples) continue;
+      const avg = Math.max(0, Math.round(bucket[1]));
+      if (avg <= 0) continue;
+      histHubs.push({
+        id,
+        name: hub.name,
+        lat: hub.lat,
+        lon: hub.lon,
+        avgDelaySec: avg,
+        severity: severityForDelaySec(avg),
+        topLines: [],
+      });
+    }
+    histHubs.sort((a, b) => b.avgDelaySec - a.avgDelaySec);
+
+    return {
+      isLive: false,
+      updatedAtMs: null,
+      currentHour: fallbackSlot.hour,
+      startHour,
+      avgDelaySec: fallbackSlot.typicalDelaySec,
+      p90DelaySec: fallbackSlot.p90DelaySec,
+      typicalDelaySec: null,
+      onTimePct: Math.max(0, Math.min(100, Math.round(100 - fallbackSlot.lateRatePct))),
+      activeVehicles: 0,
+      modeAvgDelaySec: {
+        tram: tramW > 0 ? Math.round(tramDelay / tramW) : null,
+        bus: busW > 0 ? Math.round(busDelay / busW) : null,
+      },
+      trends: { rising: 0, falling: 0, stable: 0 },
+      weather: null,
+      hours,
+      slowestLines: histLines.slice(0, 5),
+      hottestHubs: histHubs.slice(0, 5),
+      anomalies: [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 export interface TelemetryNewsSignals {
   updatedAtMs: number;
   weather: {

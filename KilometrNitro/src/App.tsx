@@ -53,6 +53,7 @@ import { TransferAlert, TransferProtection } from './TransferProtection';
 import { Departures, Lines, LineTimetable } from './Timetables';
 import { DepartureAlarm } from './DepartureAlarm';
 import { Article, News } from './News';
+import { DelaySummary } from './DelaySummary';
 import { EditPlace, Places } from './Places';
 import { TripMap, LiveMap, Guide } from './Maps';
 import { BikeNav } from './BikeNav';
@@ -524,6 +525,10 @@ export function App() {
         <Stack.Screen name="News" component={News} options={({ route }) => ({
           headerShown: false, sharedElementId: route.params?.sharedId,
         })} />
+        <Stack.Screen name="DelaySummary" component={DelaySummary} options={{
+          headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.88],
+          sheetGrabberVisible: true, sheetCornerRadius: 28,
+        }} />
         <Stack.Screen name="Article" component={Article} options={{ headerShown: false }} />
         <Stack.Screen name="TripMap" component={TripMap} options={({ route }) => ({
           headerShown: false, sharedElementId: route.params.sharedId,

@@ -1215,10 +1215,11 @@ export function LiveMap() {
   if (warmTheme.current !== theme) warmTheme.current = null;
   const city = useActiveCityId();
   const notice = params?.notice;
-  const center = notice ?? getCity(city).center;
+  const focus = params?.focus;
+  const center = notice ?? focus ?? getCity(city).center;
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
-  const [warm] = useState(() => notice ? undefined : takeLiveMapPreload(city));
+  const [warm] = useState(() => notice || focus ? undefined : takeLiveMapPreload(city));
   const [map] = useState(() => warm?.map ?? new TransitMap());
   const [revision, setRevision] = useState(0);
   const [ready, setReady] = useState(warm?.ready ?? false);
@@ -1436,8 +1437,11 @@ export function LiveMap() {
   }, [disruptionGeoms, disruptionId, disruptions, map, ready, showDisruptions]);
 
   useEffect(() => {
-    if (ready && notice) mailMap(map, { t: 'center', lat: notice.lat, lon: notice.lon, zoom: 14.5 });
-  }, [map, notice, ready]);
+    if (ready && (notice || focus)) {
+      const target = notice ?? focus!;
+      mailMap(map, { t: 'center', lat: target.lat, lon: target.lon, zoom: focus?.zoom ?? 14.5 });
+    }
+  }, [focus, map, notice, ready]);
 
   useEffect(() => {
     if (ready) mailMap(map, { t: 'pois', pois, selectedPoiId: poiId, visible: showPois });
