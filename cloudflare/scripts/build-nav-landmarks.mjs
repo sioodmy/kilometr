@@ -41,13 +41,41 @@ function normStreet(raw) {
 function readJsonl(filePath) {
   const text = fs.readFileSync(filePath, 'utf8');
   const items = [];
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('```')) continue;
-    try {
-      items.push(JSON.parse(line));
-    } catch {
-      // ignore malformed single line and count below
+  let buf = '';
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (depth === 0) {
+      if (ch === '{') {
+        buf = '{';
+        depth = 1;
+        inStr = false;
+        esc = false;
+      }
+      continue;
+    }
+    buf += ch;
+    if (esc) {
+      esc = false;
+    } else if (inStr) {
+      if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+    } else if (ch === '"') {
+      inStr = true;
+    } else if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        try {
+          items.push(JSON.parse(buf));
+        } catch {
+          // ignore malformed object
+        }
+        buf = '';
+      }
     }
   }
   return items;
