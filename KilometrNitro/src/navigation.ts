@@ -67,6 +67,8 @@ export type Routes = {
     platformLabel?: string;
     line?: string;
     mode?: LegMode;
+    tripId?: string;
+    departureDir?: [number, number];
   };
   LiveMap: {
     returnTo?: 'routes';

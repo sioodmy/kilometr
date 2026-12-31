@@ -10,16 +10,19 @@ import {
   type Hub3DThemeTokens,
   type Hub3DUserState,
 } from '../../src/map/hub3dDocument';
+import { RoutingService } from '../../src/services/api';
 import { useCurrentLocation } from '../../src/services/currentLocation';
 import {
   isPointInHub3DBounds,
   loadHub3DManifest,
   loadHub3DModelBase64,
   projectLatLonToHubLocal,
+  resolveStopDepartureDir,
   resolveTargetStopInHub,
   type Hub3DEntry,
   type Hub3DStop,
 } from '../../src/services/hub3d';
+import { resolveLiveVehicleRouteGeometry } from '../../src/services/routeGeometry';
 import {
   createHeadingFilter,
   stepHeadingFilter,
@@ -159,6 +162,76 @@ export function StopHub3D() {
     formatHub3DStop(stop, s, stop.key === targetStop?.key ? params : undefined),
   ])), [hub, params, s, targetStop?.key]);
 
+  const [resolvedTargetDir, setResolvedTargetDir] = useState<[number, number] | null>(
+    params.departureDir ?? null,
+  );
+  const resolvedTargetDirRef = useRef<[number, number] | null>(params.departureDir ?? null);
+  resolvedTargetDirRef.current = resolvedTargetDir;
+
+  // Wyznacza dokładny kierunek wyjazdu z przebiegu linii (offline dla tramwajów, metra i kolei).
+  useEffect(() => {
+    const initial = params.departureDir ?? null;
+    setResolvedTargetDir(initial);
+    if (
+      initial ||
+      !params.tripId ||
+      !params.mode ||
+      params.mode === 'walk' ||
+      params.mode === 'cable' ||
+      params.stopLat == null ||
+      params.stopLon == null
+    ) {
+      return;
+    }
+    const stopLat = params.stopLat;
+    const stopLon = params.stopLon;
+    const mode = params.mode;
+    const tripId = params.tripId;
+    const controller = new AbortController();
+
+    void (async () => {
+      const tripStops = await RoutingService.getTripStops(tripId);
+      if (controller.signal.aborted || tripStops.length < 2) return;
+      let startIdx = params.stopId
+        ? tripStops.findIndex((st) => st.stopId === params.stopId)
+        : -1;
+      if (startIdx < 0) {
+        let bestD = Infinity;
+        for (let i = 0; i < tripStops.length; i++) {
+          const st = tripStops[i];
+          if (st.lat == null || st.lon == null) continue;
+          const d = distanceMeters(stopLat, stopLon, st.lat, st.lon);
+          if (d < bestD && d <= 60) {
+            bestD = d;
+            startIdx = i;
+          }
+        }
+      }
+      if (startIdx < 0 || startIdx >= tripStops.length - 1) return;
+      const slice = tripStops
+        .slice(startIdx, startIdx + 3)
+        .filter((st): st is typeof st & { lat: number; lon: number } => st.lat != null && st.lon != null)
+        .map((st) => ({ id: st.stopId, name: st.name, lat: st.lat, lon: st.lon }));
+      if (slice.length < 2) return;
+
+      const coords = await resolveLiveVehicleRouteGeometry({
+        mode,
+        line: params.line ?? '',
+        tripId,
+        color: scheme.primary,
+        stops: slice,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || !coords) return;
+      const dir = resolveStopDepartureDir(coords, stopLat, stopLon);
+      if (dir) setResolvedTargetDir(dir);
+    })().catch(() => undefined);
+
+    return () => {
+      controller.abort();
+    };
+  }, [params.departureDir, params.line, params.mode, params.stopId, params.stopLat, params.stopLon, params.tripId]);
+
   // Przekazuje dane węzła dopiero po odebraniu sygnału gotowości z WebView.
   useEffect(() => {
     if (!webReady || !hub || !glbBase64) return;
@@ -170,10 +243,18 @@ export function StopHub3D() {
       glbBase64,
       hub,
       targetStopKey: targetStop?.key ?? null,
+      targetDir: resolvedTargetDirRef.current,
       stopLabels,
     });
     map.evaluate(`window.__hub3dLoad(${payload});true;`);
   }, [glbBase64, hub, map, stopLabels, targetStop?.key, webReady]);
+
+  useEffect(() => {
+    if (loadState !== 'ready' || !targetStop || !resolvedTargetDir) return;
+    map.evaluate(
+      `window.__hub3dSetDir(${JSON.stringify(targetStop.key)},${JSON.stringify(resolvedTargetDir)});true;`,
+    );
+  }, [loadState, map, resolvedTargetDir, targetStop]);
 
   // Nasłuch kompasu i bezpieczna fuzja z kursem GPS (wyłącznie gdy ekran jest aktywny).
   useEffect(() => {

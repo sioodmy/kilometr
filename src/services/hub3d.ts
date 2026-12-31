@@ -131,6 +131,82 @@ export function projectLatLonToHubLocal(
   return [x, z];
 }
 
+/** Wyznacza jednostkowy wektor [dx, dz] (X = wschód, Z = południe) kierunku wyjazdu z przystanku na podstawie polilinii [lat, lon][]. */
+export function resolveStopDepartureDir(
+  coords: ReadonlyArray<readonly [number, number]> | null | undefined,
+  fromLat: number | null | undefined,
+  fromLon: number | null | undefined,
+  lookAheadMeters = 30,
+  maxOffsetMeters = 80,
+): [number, number] | null {
+  if (!coords || coords.length < 2) return null;
+  if (fromLat == null || fromLon == null || !Number.isFinite(fromLat) || !Number.isFinite(fromLon)) {
+    return null;
+  }
+
+  let bestIdx = 0;
+  let bestT = 0;
+  let bestDist = Infinity;
+  let startX = 0;
+  let startZ = 0;
+
+  for (let i = 0; i < coords.length - 1; i++) {
+    const [aLat, aLon] = coords[i];
+    const [bLat, bLon] = coords[i + 1];
+    const [ax, az] = projectLatLonToHubLocal(aLat, aLon, fromLat, fromLon);
+    const [bx, bz] = projectLatLonToHubLocal(bLat, bLon, fromLat, fromLon);
+    const vx = bx - ax;
+    const vz = bz - az;
+    const len2 = vx * vx + vz * vz;
+    const t = len2 > 1e-6 ? Math.max(0, Math.min(1, (-ax * vx - az * vz) / len2)) : 0;
+    const px = ax + t * vx;
+    const pz = az + t * vz;
+    const d = Math.hypot(px, pz);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+      bestT = t;
+      startX = px;
+      startZ = pz;
+    }
+  }
+
+  if (bestDist > maxOffsetMeters) return null;
+
+  let curX = startX;
+  let curZ = startZ;
+  let remaining = lookAheadMeters;
+  let endX = startX;
+  let endZ = startZ;
+
+  for (let i = bestIdx; i < coords.length - 1; i++) {
+    const [bLat, bLon] = coords[i + 1];
+    const [bx, bz] = projectLatLonToHubLocal(bLat, bLon, fromLat, fromLon);
+    const segDx = bx - curX;
+    const segDz = bz - curZ;
+    const segLen = Math.hypot(segDx, segDz);
+    if (segLen >= remaining && segLen > 1e-6) {
+      const f = remaining / segLen;
+      endX = curX + segDx * f;
+      endZ = curZ + segDz * f;
+      break;
+    }
+    remaining -= segLen;
+    curX = bx;
+    curZ = bz;
+    endX = bx;
+    endZ = bz;
+    // Jeśli ostatni odcinek startował z t > 0, kolejna iteracja rusza już od pełnego wierzchołka.
+    if (i === bestIdx && bestT > 0) bestT = 0;
+  }
+
+  const dx = endX - startX;
+  const dz = endZ - startZ;
+  const len = Math.hypot(dx, dz);
+  if (len < 6) return null;
+  return [+(dx / len).toFixed(4), +(dz / len).toFixed(4)];
+}
+
 export function isPointInHub3DBounds(
   lat: number,
   lon: number,

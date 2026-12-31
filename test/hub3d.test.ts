@@ -7,6 +7,7 @@ import {
   isPointInHub3DBounds,
   normalizeHub3DCity,
   projectLatLonToHubLocal,
+  resolveStopDepartureDir,
   resolveTargetStopInHub,
   type Hub3DEntry,
 } from '../src/services/hub3d';
@@ -258,8 +259,28 @@ test('hub3dDocument: buduje samowystarczalny HTML bez zewnętrznych CDN i bez pa
   assert.ok(html.includes('__hub3dUser'));
   assert.ok(html.includes('__hub3dHeading'));
   assert.ok(html.includes('__hub3dControl'));
+  assert.ok(html.includes('__hub3dSetDir'));
+  assert.ok(html.includes('alignStopDir'));
   assert.equal(html.includes('\u2014'), false);
   assert.equal(/https?:\/\/cdn|unpkg\.com|jsdelivr/i.test(html), false);
+});
+
+test('hub3d: resolveStopDepartureDir wyznacza kierunek wzdłuż toru zamiast po prostej do kolejnego przystanku', () => {
+  // Przystanek jak Rynek 10003: tramwaj jedzie na północny wschód, a po 50 m skręca ostro na zachód.
+  const coords: [number, number][] = [
+    [51.1107, 17.02685],
+    [51.11105, 17.02696],
+    [51.11148, 17.02712],
+    [51.11148, 17.0252],
+  ];
+  const dir = resolveStopDepartureDir(coords, 51.111048, 17.026964);
+  assert.ok(dir);
+  // Musi wskazywać wzdłuż toru na północ (-Z), a nie w bok na zachód (-X).
+  assert.ok(dir[1] < -0.9, `oczekiwano kierunku na północ, dostano ${JSON.stringify(dir)}`);
+  assert.ok(Math.abs(dir[0]) < 0.4, `oczekiwano małej składowej X, dostano ${JSON.stringify(dir)}`);
+
+  assert.equal(resolveStopDepartureDir(coords, 51.12, 17.03), null);
+  assert.equal(resolveStopDepartureDir([[51.11, 17.02]], 51.11, 17.02), null);
 });
 
 test('hub3dIndex: pokrywa 100% słupków stop-hints we wszystkich 7 regionach i 38 stacji metra w Warszawie', () => {
