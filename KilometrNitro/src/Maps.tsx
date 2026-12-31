@@ -13,13 +13,14 @@ import type { MapInMessage, MapOutMessage, MapRoute, MapStop, RouteMapCamera } f
 import { useActiveCityId } from '../../src/services/cityStore';
 import { setPendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
 import { getCurrentLocationSnapshot, useCurrentLocation } from '../../src/services/currentLocation';
+import { ensureDelayTelemetry } from '../../src/services/delayTelemetry';
 import { matchDisruptionsToStop } from '../../src/services/disruptionMatching';
 import { routeFootLocal, routeWheelchairLocal } from '../../src/services/footRouter';
 import { fetchBackendDelayHubs } from '../../src/services/kilometrApi';
-import { getLineColors } from '../../src/services/lineIdentity';
+import { getLineColors, inferTransitMode } from '../../src/services/lineIdentity';
 import { buildLiveMapStops, buildSelectedVehicleRoute, getStopDepartureBoard, getVehicleUpcomingBoard, loadLiveMapSchedule, resolveNationalTrainVehicleRoute } from '../../src/services/liveMapBoard';
 import { buildLiveMapDisruptions, isDisruptionActiveForMap } from '../../src/services/liveMapDisruptions';
-import { buildLiveMapDelayCorridors, polylineMidpointLonLat, resolveRoadCorridorGeometry } from '../../src/services/liveMapDelays';
+import { buildHistoricalDelayHeatmapPoints, buildLiveMapDelayCorridors, polylineMidpointLonLat, resolveRoadCorridorGeometry } from '../../src/services/liveMapDelays';
 import { liveTracker, type TrackedVehicle } from '../../src/services/liveTracker';
 import { acquireMapServerForRoute, routeFitsOfflinePack, type MapServerLease } from '../../src/services/mapServerLease';
 import { fetchCityNews, loadNewsCache, type MpkNewsItem } from '../../src/services/mpkNews';
@@ -29,7 +30,7 @@ import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip'
 import { buildBoardedOriginFromVehicle } from '../../src/services/onboardDetector';
 import { queryPoisInViewport, type MapPoiItem } from '../../src/services/poiDatabase';
 import { ensureCityPoiDb } from '../../src/services/poiSync';
-import { buildMapRoute, resolveGeometry, type Coord } from '../../src/services/routeGeometry';
+import { buildMapRoute, getCachedLiveVehicleRouteGeometry, resolveGeometry, resolveLiveVehicleRouteGeometry, splitPolylineAtPoint, type Coord } from '../../src/services/routeGeometry';
 import { buildMapStages, resolveStageSelection, useEnrichedConnection } from '../../src/map/stages';
 import { RouteLineBadge } from './ConnectionVisuals';
 import { normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
@@ -792,7 +793,12 @@ export function LiveMap() {
   const [showDelays, setShowDelays] = useState(true);
   const [delayId, setDelayId] = useState<string | null>(null);
   const [delayHubs, setDelayHubs] = useState<Awaited<ReturnType<typeof fetchBackendDelayHubs>>>(null);
+  const [delayTelemetryRev, setDelayTelemetryRev] = useState(0);
   const [delaySegments, setDelaySegments] = useState<LiveMapDelaySegmentItem[]>([]);
+  const [disruptionGeoms, setDisruptionGeoms] = useState<
+    Record<string, { coords: [number, number][]; lat: number; lon: number }>
+  >({});
+  const [resolvedRouteGeom, setResolvedRouteGeom] = useState<{ key: string; coords: Coord[] }>();
   const [viewport, setViewport] = useState<Viewport | undefined>(warm?.viewport);
   const pois = useViewportPois(city, showPois, viewport);
   const [news, setNews] = useState<MpkNewsItem[]>([]);
@@ -895,6 +901,9 @@ export function LiveMap() {
     const controller = new AbortController();
     setDelayHubs(null);
     function refresh() {
+      void ensureDelayTelemetry(city, controller.signal).then(() => {
+        if (!controller.signal.aborted) setDelayTelemetryRev((v) => v + 1);
+      }).catch(() => undefined);
       void fetchBackendDelayHubs(city, null, controller.signal).then((value) => {
         if (!controller.signal.aborted) setDelayHubs(value);
       }).catch(() => undefined);
@@ -917,6 +926,35 @@ export function LiveMap() {
     ? buildLiveMapDelayCorridors(vehicles, gtfsStore, schedule.dayIndex, city, delayHubs)
     : [], [city, delayHubs, schedule, showDelays, vehicles]);
   const delay = showDelays ? corridors.find((item) => item.id === delayId) : undefined;
+  const delayHeatmap = useMemo(() => showDelays
+    ? buildHistoricalDelayHeatmapPoints(city, delayHubs)
+    : [], [city, delayHubs, delayTelemetryRev, showDelays]);
+
+  useEffect(() => {
+    const targets = showDisruptions
+      ? disruptions.filter((item) => item.corridorCoords.length >= 2)
+      : [];
+    if (!targets.length) {
+      setDisruptionGeoms((prev) => (Object.keys(prev).length ? {} : prev));
+      return;
+    }
+    const controller = new AbortController();
+    void Promise.all(targets.map(async (item) => {
+      const waypointsLatLon = item.corridorCoords.map(([lon, lat]) => [lat, lon] as [number, number]);
+      const routed = await resolveRoadCorridorGeometry(waypointsLatLon, item.mode, controller.signal);
+      if (!routed || routed.length < 2) return null;
+      const mid = polylineMidpointLonLat(routed);
+      return [item.id, { coords: routed, lat: mid.lat, lon: mid.lon }] as const;
+    })).then((entries) => {
+      if (controller.signal.aborted) return;
+      const next: Record<string, { coords: [number, number][]; lat: number; lon: number }> = {};
+      for (const entry of entries) {
+        if (entry) next[entry[0]] = entry[1];
+      }
+      setDisruptionGeoms(next);
+    });
+    return () => controller.abort();
+  }, [disruptions, showDisruptions]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -941,12 +979,18 @@ export function LiveMap() {
     if (!ready) return;
     mailMap(map, {
       t: 'disruptions', visible: showDisruptions, selectedDisruptionId: disruptionId,
-      disruptions: disruptions.map(({ id, shortLabel, severity, lat, lon, affectedStops, corridorCoords }) => ({
-        id, label: shortLabel, severity, lat, lon, corridorCoords,
-        stopPoints: affectedStops.map((stop) => [stop.lon, stop.lat]),
-      })),
+      disruptions: disruptions.map(({ id, shortLabel, severity, lat, lon, affectedStops, corridorCoords }) => {
+        const routed = disruptionGeoms[id];
+        return {
+          id, label: shortLabel, severity,
+          lat: routed?.lat ?? lat,
+          lon: routed?.lon ?? lon,
+          corridorCoords: routed?.coords ?? corridorCoords,
+          stopPoints: affectedStops.map((stop) => [stop.lon, stop.lat]),
+        };
+      }),
     });
-  }, [disruptionId, disruptions, map, ready, showDisruptions]);
+  }, [disruptionGeoms, disruptionId, disruptions, map, ready, showDisruptions]);
 
   useEffect(() => {
     if (ready && notice) mailMap(map, { t: 'center', lat: notice.lat, lon: notice.lon, zoom: 14.5 });
@@ -959,6 +1003,10 @@ export function LiveMap() {
   useEffect(() => {
     if (ready) mailMap(map, { t: 'delaySegments', segments: delaySegments, selectedDelayId: delayId, visible: showDelays });
   }, [delayId, delaySegments, map, ready, showDelays]);
+
+  useEffect(() => {
+    if (ready) mailMap(map, { t: 'delayHeatmap', points: delayHeatmap, visible: showDelays });
+  }, [delayHeatmap, map, ready, showDelays]);
 
   useEffect(() => {
     if (!resources) return;
@@ -977,6 +1025,40 @@ export function LiveMap() {
   const localRoute = useMemo(() => selected && schedule
     ? buildSelectedVehicleRoute(selected, gtfsStore, schedule.dayIndex, city, selected.bearing)
     : null, [city, schedule, selected]);
+  const localRouteKey = localRoute
+    ? `${localRoute.mode}:${localRoute.tripId ?? localRoute.line}:${localRoute.stops.map((st) => st.stopId).join(',')}`
+    : null;
+  const localRouteRef = useRef(localRoute);
+  localRouteRef.current = localRoute;
+
+  // Wyznaczamy geometrię po torach/drogach raz na stabilny zestaw przystanków,
+  // aby co-kilkusekundowy tick GPS pojazdu nie resetował przebiegu na prostą kreskę.
+  useEffect(() => {
+    const route = localRouteRef.current;
+    if (!localRouteKey || !route || route.mode === 'cable' || route.stops.length < 2) {
+      return;
+    }
+    const memHit = getCachedLiveVehicleRouteGeometry({ mode: route.mode, stops: route.stops });
+    if (memHit && memHit.length >= 2) {
+      setResolvedRouteGeom((prev) => (prev?.key === localRouteKey && prev.coords === memHit ? prev : { key: localRouteKey, coords: memHit }));
+      return;
+    }
+    const controller = new AbortController();
+    void resolveLiveVehicleRouteGeometry({
+      mode: route.mode,
+      line: route.line,
+      tripId: route.tripId,
+      color: route.color,
+      stops: route.stops.map((st) => ({ id: st.stopId, name: st.stopName, lat: st.lat, lon: st.lon })),
+      signal: controller.signal,
+    }).then((coords) => {
+      if (!controller.signal.aborted && coords && coords.length >= 2) {
+        setResolvedRouteGeom({ key: localRouteKey, coords });
+      }
+    }).catch(() => undefined);
+    return () => controller.abort();
+  }, [localRouteKey]);
+
   const railId = selected?.type === 'train' && !localRoute ? selected.vehicleId : undefined;
   const railCandidate = useRef(selected);
   railCandidate.current = selected;
@@ -990,7 +1072,24 @@ export function LiveMap() {
     return () => controller.abort();
   }, [city, railId]);
   const national = nationalRoute?.vehicleId === vehicleId ? nationalRoute?.data : undefined;
-  const vehicleRoute = localRoute ?? national?.route;
+  const localResolvedCoords = localRoute
+    ? (resolvedRouteGeom?.key === localRouteKey
+        ? resolvedRouteGeom.coords
+        : getCachedLiveVehicleRouteGeometry({ mode: localRoute.mode, stops: localRoute.stops }))
+    : null;
+  const vehicleRoute = useMemo(() => {
+    if (localRoute) {
+      return {
+        ...localRoute,
+        coords: localResolvedCoords ?? localRoute.coords,
+        approx: localRoute.mode !== 'cable' && !localResolvedCoords,
+      };
+    }
+    if (national?.route) {
+      return { ...national.route, approx: false };
+    }
+    return undefined;
+  }, [localResolvedCoords, localRoute, national]);
   const localUpcoming = useMemo(() => selected && schedule ? getVehicleUpcomingBoard(selected, gtfsStore, now) : [],
     [selected, schedule, now]);
   const upcoming = localUpcoming.length > 0 ? localUpcoming : national?.upcoming ?? [];
@@ -1018,19 +1117,22 @@ export function LiveMap() {
   };
   const departureBoardOpen = Boolean(selected || selectedStop);
   const rowCount = selected ? upcoming.length : selectedStop ? departures.length : 0;
-  const bodyHeight = rowCount ? liveBoardListHeight(rowCount, !!selected, boardExpanded, boardSize.windowHeight)
-    : selected ? 36 : 44;
-  const noticeHeight = selectedStop ? Math.min(stopDisruptions.length, 2) * 58 : 0;
+  const bodyHeight = rowCount ? liveBoardListHeight(rowCount, !!selected, boardExpanded, boardSize.windowHeight) + 8
+    : 48;
+  const noticeHeight = selectedStop ? Math.min(stopDisruptions.length, 2) * 62 : 0;
   const boardHeight = departureBoardOpen
-    ? 104 + bodyHeight + noticeHeight + (selected ? 84 : 60) + Math.max(insets.bottom, 16) : 0;
+    ? 92 + bodyHeight + noticeHeight + (selected ? 88 : 66) + Math.max(insets.bottom, 14) : 0;
+  const overlayCardHeight = !departureBoardOpen && (disruption || delay || poi)
+    ? (delay?.topLines.length || disruption?.lines.length ? 154 : 108) + insets.bottom
+    : 0;
 
   function planToPlace(place: Suggestion) {
     nav.popTo('Planner', { selection: { field: 'to', place } });
   }
 
   useEffect(() => {
-    if (ready) mailMap(map, { t: 'pad', bottom: boardHeight || insets.bottom });
-  }, [boardHeight, insets.bottom, map, ready]);
+    if (ready) mailMap(map, { t: 'pad', bottom: boardHeight || overlayCardHeight || insets.bottom });
+  }, [boardHeight, insets.bottom, map, overlayCardHeight, ready]);
 
   const clearSelection = useCallback(() => {
     setVehicleId(null);
@@ -1109,14 +1211,44 @@ export function LiveMap() {
     if (ready && follow && selected) mailMap(map, { t: 'center', lat: selected.lat, lon: selected.lon });
   }, [follow, map, ready, selected]);
 
+  const filterLine = useCallback((line: string) => {
+    clearSelection();
+    setMode('all');
+    setLineFilter(line);
+    const key = normalizeMapSearch(line);
+    const vehicle = vehicles.find((item) => [item.line, ...(item.aliases ?? [])]
+      .some((name) => normalizeMapSearch(name) === key));
+    if (vehicle) mailMap(map, { t: 'center', lat: vehicle.lat, lon: vehicle.lon, zoom: 14.5 });
+  }, [clearSelection, map, vehicles]);
+
   useEffect(() => {
     if (!ready) return;
-    mailMap(map, { t: 'selectedRoute', route: vehicleRoute ? {
-      color: vehicleRoute.color, coords: vehicleRoute.coords,
-      stops: vehicleRoute.stops.map(({ stopId: id, stopName: name, lat, lon, passed, isNext }) =>
-        ({ id, name, lat, lon, passed, isNext })),
-    } : null });
-  }, [map, ready, vehicleRoute]);
+    if (!vehicleRoute) {
+      mailMap(map, { t: 'selectedRoute', route: null });
+      return;
+    }
+    const nextIdx = vehicleRoute.stops.findIndex((st) => st.isNext);
+    const progressHint =
+      nextIdx >= 0 && vehicleRoute.stops.length > 1
+        ? nextIdx / (vehicleRoute.stops.length - 1)
+        : undefined;
+    const split =
+      !vehicleRoute.approx && selected
+        ? splitPolylineAtPoint(vehicleRoute.coords, selected.lat, selected.lon, progressHint)
+        : { passed: [] as Coord[], upcoming: vehicleRoute.coords };
+    mailMap(map, {
+      t: 'selectedRoute',
+      route: {
+        color: vehicleRoute.color,
+        coords: split.upcoming,
+        passedCoords: split.passed,
+        approx: vehicleRoute.approx,
+        stops: vehicleRoute.stops.map(({ stopId: id, stopName: name, lat, lon, passed, isNext }) => ({
+          id, name, lat, lon, passed, isNext,
+        })),
+      },
+    });
+  }, [map, ready, selected, vehicleRoute]);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
@@ -1130,32 +1262,28 @@ export function LiveMap() {
       {ready && !poi && !disruption && !delay &&
         <MapButtons bottom={departureBoardOpen ? boardHeight + 14 : insets.bottom + 28}
           send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
-          {selected && <IconButton icon="my-location" label={s.liveMap.followVehicleA11y} selected={follow}
+          {selected && <IconButton grouped icon="center-focus-strong" label={s.liveMap.followVehicleA11y} selected={follow}
             onPress={() => setFollow(!follow)} />}
-          {selected && vehicleRoute && <IconButton icon="route" label={s.liveMap.fitRouteA11y}
+          {selected && vehicleRoute && <IconButton grouped icon="route" label={s.liveMap.fitRouteA11y}
             onPress={() => { setFollow(false); mailMap(map, { t: 'fitRoute' }); }} />}
         </MapButtons>}
       <View layout={{ position: 'absolute', top: insets.top + PLANNER_TOP,
         left: insets.left + PLANNER_GUTTER, right: insets.right + PLANNER_GUTTER, gap: 8 }}>
-        <LiveMapControls vehicles={vehicles} visibleCount={mapVehicles.length} stops={stops} mode={mode} line={lineFilter}
+        <LiveMapControls cityId={city} vehicles={vehicles} visibleCount={mapVehicles.length} stops={stops} mode={mode} line={lineFilter}
           sharedId={params?.sharedId}
           waiting={getCity(city).features.live && !liveWaitExpired && !vehicles.length}
           offline={!tilesAvailable} onBack={nav.goBack} onMode={(value) => { clearSelection(); setMode(value); setLineFilter(null); }}
-          onLine={(line) => {
-            clearSelection();
-            setMode('all');
-            setLineFilter(line);
-            const key = normalizeMapSearch(line);
-            const vehicle = vehicles.find((item) => [item.line, ...(item.aliases ?? [])]
-              .some((name) => normalizeMapSearch(name) === key));
-            if (vehicle) mailMap(map, { t: 'center', lat: vehicle.lat, lon: vehicle.lon, zoom: 14.5 });
-          }}
+          onLine={filterLine}
           onStop={selectStop} layers={[
             { icon: 'directions-bus', title: s.liveMap.filterStops, active: showStops, toggle: () => setShowStops(!showStops) },
             { icon: 'place', title: s.liveMap.filterPois, active: showPois, toggle: () => setShowPois(!showPois) },
-            { icon: 'traffic', title: s.liveMap.filterDelays, active: showDelays, toggle: () => setShowDelays(!showDelays) },
+            { icon: 'traffic', title: s.liveMap.filterDelays, active: showDelays,
+              count: corridors.length > 0 ? corridors.length : undefined,
+              toggle: () => setShowDelays(!showDelays) },
             ...(getCity(city).features.news ? [{ icon: 'warning' as const, title: s.liveMap.filterDisruptions,
-              active: showDisruptions, toggle: () => setShowDisruptions(!showDisruptions) }] : []),
+              active: showDisruptions,
+              count: disruptions.length > 0 ? disruptions.length : undefined,
+              toggle: () => setShowDisruptions(!showDisruptions) }] : []),
           ]} />
         {failed || failure ? (
           <View layout={{ padding: 12, gap: 8, borderWidth: 0.5 }}
@@ -1166,30 +1294,65 @@ export function LiveMap() {
         ) : null}
       </View>
       <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
-        {disruption && (
-          <View layout={{ flexDirection: 'row', alignItems: 'center', paddingRight: 8 }} style={{
-            background: scheme.surfaceContainerLow,
-            cornerRadius: 24,
-            cornerCurve: 'continuous',
-            boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 22, color: '#00000066' }],
-          }}>
-            <Pressable label={disruption.headline} onPress={() => {
-              if (disruption.id === notice?.id) nav.goBack();
-              else nav.push('Article', { item: disruption.newsItem, fromMap: true });
-            }}
-              layout={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
-              <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-                style={{ background: scheme.warningContainer, cornerRadius: 13 }}>
-                <Icon name="warning" size={19} color={scheme.onWarningContainer} />
+        {disruption && (() => {
+          const urgent = disruption.isEmergency || disruption.severity === 'blocking' || disruption.severity === 'major';
+          const iconBg = urgent ? scheme.warningContainer : scheme.secondaryContainer;
+          const iconFg = urgent ? scheme.onWarningContainer : scheme.onSecondaryContainer;
+          const corridorLine = disruption.fromStop && disruption.toStop
+            ? s.liveMap.disruptionCorridor(formatStopTitle(disruption.fromStop), formatStopTitle(disruption.toStop))
+            : disruption.corridorLabel;
+          return (
+            <View layout={{ padding: 14, gap: 10 }} style={{
+              background: scheme.surfaceContainerLow,
+              cornerRadius: 24,
+              cornerCurve: 'continuous',
+              boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 22, color: '#00000066' }],
+            }}>
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <View layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                  style={{ background: iconBg, cornerRadius: 14 }}>
+                  <Icon name={urgent ? 'warning' : 'info'} size={20} color={iconFg} />
+                </View>
+                <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface} numberOfLines={2}>
+                    {disruption.headline}
+                  </Text>
+                  {!!corridorLine && (
+                    <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant} numberOfLines={1}>
+                      {corridorLine}
+                    </Text>
+                  )}
+                </View>
+                <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+                  <IconButton grouped icon="close" label={s.liveMap.closeSheetA11y} onPress={() => setDisruptionId(null)} />
+                </View>
               </View>
-              <View layout={{ flex: 1, gap: 2 }}>
-                <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>{disruption.headline}</Text>
-                <Text fontSize={type.bodySmall.fontSize} color={scheme.warning}>{s.liveMap.disruptionOpenArticleCta}</Text>
-              </View>
-            </Pressable>
-            <IconButton grouped icon="close" label={s.liveMap.closeSheetA11y} onPress={() => setDisruptionId(null)} />
-          </View>
-        )}
+              {disruption.lines.length > 0 && (
+                <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                  {disruption.lines.slice(0, 6).map((line) => (
+                    <Pressable key={line} label={line} haptic="selection" onPress={() => filterLine(line)}>
+                      <RouteLineBadge leg={{ mode: inferTransitMode(undefined, line, city), line }} cityId={city} compact />
+                    </Pressable>
+                  ))}
+                  {disruption.lines.length > 6 && (
+                    <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>
+                      {`+${disruption.lines.length - 6}`}
+                    </Text>
+                  )}
+                </View>
+              )}
+              {!!disruption.replacementLine && (
+                <Text fontSize={type.bodySmall.fontSize} fontWeight="semibold" color={scheme.primary} numberOfLines={1}>
+                  {s.liveMap.disruptionReplacement(disruption.replacementLine)}
+                </Text>
+              )}
+              <Button variant="tonal" icon="article" title={s.liveMap.disruptionOpenArticleCta} onPress={() => {
+                if (disruption.id === notice?.id) nav.goBack();
+                else nav.push('Article', { item: disruption.newsItem, fromMap: true });
+              }} />
+            </View>
+          );
+        })()}
         {delay && (() => {
           const avgMin = Math.round(delay.avgDelaySec / 60);
           const typicalMin =
@@ -1207,54 +1370,99 @@ export function LiveMap() {
                   ? s.liveMap.delayVsTypicalLower(Math.round(-deltaSec / 60))
                   : s.liveMap.delayTypicalInline(typicalMin)
               : null;
-          const summary = comparison
-            ? `${s.liveMap.delayAvgNow(avgMin)} · ${comparison}`
-            : s.liveMap.delayAvgNow(avgMin);
+          const severityLabel =
+            delay.severity === 'severe'
+              ? s.liveMap.delaySeveritySevere
+              : delay.severity === 'heavy'
+                ? s.liveMap.delaySeverityHeavy
+                : s.liveMap.delaySeverityModerate;
+          const sevBg = delay.severity === 'severe' ? scheme.errorContainer : scheme.warningContainer;
+          const sevFg = delay.severity === 'severe' ? scheme.onErrorContainer : scheme.onWarningContainer;
+          const summary = [
+            s.liveMap.delayAvgNow(avgMin),
+            comparison,
+            s.liveMap.delayVehiclesAffected(delay.delayedCount, delay.vehicleCount),
+          ].filter(Boolean).join(' · ');
+          const badgeMode = delay.mode === 'rail' ? 'train' : delay.mode;
           return (
-            <View style={{
+            <View layout={{ padding: 14, gap: 10 }} style={{
               background: scheme.surfaceContainerLow,
               cornerRadius: 24,
               cornerCurve: 'continuous',
               boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 22, color: '#00000066' }],
             }}>
-              <Pressable label={`${formatStopTitle(delay.title)}. ${summary}`} onPress={() => setDelayId(null)}
-                layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
-                <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-                  style={{ background: scheme.surfaceContainerHigh, cornerRadius: 13 }}>
-                  <Icon name="traffic" size={19} color={scheme.warning} />
+              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+                <View layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                  style={{ background: sevBg, cornerRadius: 14 }}>
+                  <Icon name="traffic" size={20} color={sevFg} />
                 </View>
-                <View layout={{ flex: 1, gap: 2 }}>
-                  <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>{formatStopTitle(delay.title)}</Text>
-                  <Text fontSize={type.bodySmall.fontSize} color={scheme.warning}>{summary}</Text>
+                <View layout={{ flex: 1, minWidth: 0, gap: 3 }}>
+                  <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Text layout={{ flexShrink: 1, minWidth: 0 }} fontSize={type.titleSmall.fontSize} fontWeight="bold"
+                      color={scheme.onSurface} numberOfLines={1}>
+                      {formatStopTitle(delay.title)}
+                    </Text>
+                    <View layout={{ paddingHorizontal: 8, paddingVertical: 2, flexShrink: 0 }}
+                      style={{ background: sevBg, cornerRadius: shape.full }}>
+                      <Text fontSize={11} fontWeight="bold" color={sevFg}>{severityLabel}</Text>
+                    </View>
+                  </View>
+                  <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant} numberOfLines={2}>
+                    {summary}
+                  </Text>
                 </View>
-                <Icon name="close" size={18} color={scheme.onSurfaceVariant} />
-              </Pressable>
+                <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+                  <IconButton grouped icon="close" label={s.liveMap.closeSheetA11y} onPress={() => setDelayId(null)} />
+                </View>
+              </View>
+              {delay.topLines.length > 0 && (
+                <View layout={{ gap: 6 }}>
+                  <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant}>
+                    {s.liveMap.delayTapLineHint}
+                  </Text>
+                  <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                    {delay.topLines.slice(0, 6).map((line) => (
+                      <Pressable key={line} label={line} haptic="selection" onPress={() => filterLine(line)}>
+                        <RouteLineBadge leg={{ mode: badgeMode, line }} cityId={city} compact />
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              )}
             </View>
           );
         })()}
         {poi && (
-          <View style={{
+          <View layout={{ padding: 14, gap: 10 }} style={{
             background: scheme.surfaceContainerLow,
             cornerRadius: 24,
             cornerCurve: 'continuous',
             boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 22, color: '#00000066' }],
           }}>
-            <Pressable label={poi.name} onPress={() => {
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                style={{ background: scheme.primaryContainer, cornerRadius: 14 }}>
+                <Icon name="place" size={20} color={scheme.onPrimaryContainer} />
+              </View>
+              <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+                <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface} numberOfLines={2}>
+                  {poi.name}
+                </Text>
+                {!!poi.address && (
+                  <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant} numberOfLines={1}>
+                    {poi.address}
+                  </Text>
+                )}
+              </View>
+              <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+                <IconButton grouped icon="close" label={s.liveMap.poiCloseA11y} onPress={() => setPoiId(null)} />
+              </View>
+            </View>
+            <Button variant="filled" icon="route" title={s.liveMap.poiRouteCta} onPress={() => {
               planToPlace({
                 id: `poi:${poi.id}`, title: poi.name, address: poi.address, lat: poi.lat, lon: poi.lon, kind: 'place',
               });
-            }}
-              layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14 }}>
-              <View layout={{ width: 38, height: 38, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-                style={{ background: scheme.primaryContainer, cornerRadius: 13 }}>
-                <Icon name="place" size={19} color={scheme.onPrimaryContainer} />
-              </View>
-              <View layout={{ flex: 1, gap: 2 }}>
-                <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface}>{poi.name}</Text>
-                <Text fontSize={type.bodySmall.fontSize} color={scheme.primary}>{s.liveMap.poiRouteCta}</Text>
-              </View>
-              <IconButton grouped icon="close" label={s.liveMap.poiCloseA11y} onPress={() => setPoiId(null)} />
-            </Pressable>
+            }} />
           </View>
         )}
       </View>

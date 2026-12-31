@@ -49,16 +49,17 @@ export function MapButtons({ bottom, children, send, onPan }: {
   }
   return (
     <View layout={{ position: 'absolute', right: insets.right + 12, bottom, alignItems: 'flex-end', gap: 10 }}>
-      <View layout={{ overflow: 'hidden', alignItems: 'center' }}
+      <View layout={{ overflow: 'hidden', alignItems: 'center', paddingVertical: 2, borderWidth: 0.5 }}
         style={{
           background: scheme.surfaceContainer,
+          borderColor: scheme.outlineVariant,
           cornerRadius: 24,
           cornerCurve: 'continuous',
           boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 16, color: '#00000055' }],
         }}>
         {children}
         {children && (
-          <View layout={{ height: 0.5, width: 24 }} style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
+          <View layout={{ height: 0.5, width: 24, marginVertical: 2 }} style={{ background: scheme.outlineVariant, opacity: 0.55 }} />
         )}
         <IconButton grouped icon="add" haptic="selection" label={s.liveMap.zoomInA11y}
           onPress={() => send({ t: 'zoom', delta: 1 })} />
