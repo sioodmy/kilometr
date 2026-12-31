@@ -10,9 +10,9 @@ type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher>;
 use crate::foot_router::{
     global_grid_to_lat_lon, lat_lon_to_global_grid, tile_registry, CachedFootTile, NamedWay,
     BRUNNEL_BRIDGE, BRUNNEL_TUNNEL, DEFAULT_EXTENT, ROAD_KIND_CROSSING, ROAD_KIND_CYCLEWAY,
-    ROAD_KIND_LIVING_STREET, ROAD_KIND_PATH, ROAD_KIND_PEDESTRIAN, ROAD_KIND_PRIMARY,
-    ROAD_KIND_RESIDENTIAL, ROAD_KIND_SECONDARY, ROAD_KIND_SERVICE, ROAD_KIND_STEPS,
-    ROAD_KIND_TERTIARY, ROAD_KIND_TRACK, SEG_FLAG_BIKE_DESIGNATED, SEG_FLAG_MAJOR,
+    ROAD_KIND_LIVING_STREET, ROAD_KIND_PATH, ROAD_KIND_PEDESTRIAN, ROAD_KIND_PLATFORM,
+    ROAD_KIND_PRIMARY, ROAD_KIND_RESIDENTIAL, ROAD_KIND_SECONDARY, ROAD_KIND_SERVICE,
+    ROAD_KIND_STEPS, ROAD_KIND_TERTIARY, ROAD_KIND_TRACK, SEG_FLAG_BIKE_DESIGNATED, SEG_FLAG_MAJOR,
     SEG_FLAG_P1_END, SEG_FLAG_P2_END, SEG_FLAG_STEPS, SEG_FLAG_UNPAVED,
 };
 
@@ -45,6 +45,7 @@ struct BikeEdge {
     flags: u8,
     road_kind: u8,
     brunnel: u8,
+    layer: i8,
     oneway: i8,
     is_reverse_oneway: bool,
 }
@@ -90,6 +91,7 @@ struct SnapCand {
 pub struct BikeSegmentMeta {
     pub road_kind: u8,
     pub brunnel: u8,
+    pub layer: i8,
     pub unpaved: bool,
     pub oneway: i8,
     pub dismount: bool,
@@ -138,6 +140,7 @@ fn road_kind_str(code: u8) -> &'static str {
         ROAD_KIND_TRACK => "track",
         ROAD_KIND_STEPS => "steps",
         ROAD_KIND_CROSSING => "crossing",
+        ROAD_KIND_PLATFORM => "platform",
         _ => "unknown",
     }
 }
@@ -457,6 +460,7 @@ fn try_route_detailed(
                             flags: s.flags,
                             road_kind: s.road_kind,
                             brunnel: s.brunnel,
+                            layer: s.layer,
                             oneway: s.oneway,
                             is_reverse_oneway: is_rev,
                         };
@@ -474,6 +478,7 @@ fn try_route_detailed(
                     flags: s.flags,
                     road_kind: s.road_kind,
                     brunnel: s.brunnel,
+                    layer: s.layer,
                     oneway: s.oneway,
                     is_reverse_oneway: is_rev,
                 });
@@ -924,6 +929,7 @@ fn try_route_detailed(
         segments.push(BikeSegmentMeta {
             road_kind: e.road_kind,
             brunnel: e.brunnel,
+            layer: e.layer,
             unpaved: (e.flags & SEG_FLAG_UNPAVED) != 0,
             oneway: e.oneway,
             dismount: profile == DetailedProfile::Bike && (e.flags & SEG_FLAG_STEPS) != 0,
@@ -1142,7 +1148,8 @@ pub fn handle_bike_route_detailed_cmd(payload: &[u8]) -> Vec<u8> {
         json.push_str(",\"brunnel\":");
         push_json_str(&mut json, brunnel_str(s.brunnel));
         json.push_str(&format!(
-            ",\"unpaved\":{},\"oneway\":{},\"dismount\":{},\"tramCrossing\":{},\"majorCrossing\":{},\"branchCount\":{},\"roundabout\":{},\"branchAngles\":[",
+            ",\"layer\":{},\"unpaved\":{},\"oneway\":{},\"dismount\":{},\"tramCrossing\":{},\"majorCrossing\":{},\"branchCount\":{},\"roundabout\":{},\"branchAngles\":[",
+            s.layer,
             s.unpaved,
             s.oneway,
             s.dismount,

@@ -8,8 +8,28 @@
  * 4. Kolejkę pre-generowania komunikatów TTS z wyprzedzeniem (rolling lookahead).
  */
 
+import { shortDistanceMeters } from '../../gtfs/geo';
 import { matchOnPath } from '../turnManeuver';
 import type { BikeCoord, BikeNavStep, BikeNavigationPlan, BikeVoiceQueueItem } from './types';
+
+function bearingDeg(a: BikeCoord, b: BikeCoord): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const p1 = toRad(a[0]);
+  const p2 = toRad(b[0]);
+  const dl = toRad(b[1] - a[1]);
+  const y = Math.sin(dl) * Math.cos(p2);
+  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+function headingDiffDeg(a: number, b: number): number {
+  let d = (b - a) % 360;
+  if (d > 180) d -= 360;
+  if (d < -180) d += 360;
+  return Math.abs(d);
+}
+
+const OPEN_AREA_NAME_RE = /^(?:plac|pl\.|rynek|skwer|bulwar|park)\b/i;
 
 export const STATIC_BIKE_PHRASE_BANK: readonly { key: string; text: string }[] = [
   { key: 'now:right', text: 'Teraz w prawo.' },
@@ -51,6 +71,10 @@ export interface BikeNavSnapshot {
   snappedPoint: BikeCoord;
   segmentBearingDeg: number;
   offsetM: number;
+  shortcut: boolean;
+  shortcutTarget?: BikeCoord;
+  shortcutBearingDeg?: number;
+  shortcutDistanceM?: number;
   offRoute: boolean;
   needsReroute: boolean;
   arrived: boolean;
@@ -111,8 +135,10 @@ export class BikeNavigationTracker {
   private offRouteStreak = 0;
   private offRouteSinceMs: number | null = null;
   private wasOffRoute = false;
+  private wasShortcut = false;
+  private shortcutPrevDistM: number | null = null;
   private spokenKeys = new Set<string>();
-  private lastRerouteAtMs = 0;
+  private lastRerouteAtMs = -Infinity;
 
   constructor(plan: BikeNavigationPlan) {
     this.plan = plan;
@@ -128,6 +154,8 @@ export class BikeNavigationTracker {
     this.offRouteStreak = 0;
     this.offRouteSinceMs = null;
     this.wasOffRoute = false;
+    this.wasShortcut = false;
+    this.shortcutPrevDistM = null;
     if (resetSpoken) this.spokenKeys.clear();
   }
 
@@ -160,6 +188,7 @@ export class BikeNavigationTracker {
       this.prevAlongM,
       fix.accuracyM,
       fix.headingDeg,
+      this.wasShortcut,
     );
 
     const alongM = proj?.alongM ?? 0;
@@ -181,53 +210,126 @@ export class BikeNavigationTracker {
         : 4.1;
     const remainingSec = Math.round(remainingM / speedMps);
 
-    // Histereza zejścia/zjazdu z trasy.
+    // Wykrycie otwartego placu/parku dla pieszego daje szerszy pas i spokojniejszy czas potwierdzenia.
+    const nearestSeg = proj ? this.plan.segments[Math.min(proj.index, Math.max(0, this.plan.segments.length - 1))] : undefined;
+    const isOpenArea =
+      isWalk &&
+      nearestSeg != null &&
+      (nearestSeg.roadKind === 'pedestrian' ||
+        nearestSeg.roadKind === 'path' ||
+        Boolean(nearestSeg.streetName && OPEN_AREA_NAME_RE.test(nearestSeg.streetName.trim())));
+
     const offThresholdM = isWalk
-      ? Math.max(28, Math.min(46, (fix.accuracyM ?? 10) * 1.7))
+      ? isOpenArea
+        ? Math.max(52, Math.min(68, (fix.accuracyM ?? 10) * 2.1))
+        : Math.max(28, Math.min(46, (fix.accuracyM ?? 10) * 1.7))
       : Math.max(38, Math.min(58, (fix.accuracyM ?? 10) * 1.8));
+    const offConfirmMs = isWalk ? (isOpenArea ? 6500 : 3500) : 2500;
+
+    // Krok docelowy do oceny, czy pieszy idzie skrótem w dobrą stronę (np. po przekątnej przez plac).
+    const passBufferM = isWalk ? 7 : 10;
+    const refAlongM = this.prevAlongM ?? alongM;
+    let aheadStepIdx = steps.length - 1;
+    for (let i = 0; i < steps.length; i++) {
+      if (steps[i].kind === 'depart') continue;
+      if (steps[i].alongM + passBufferM >= refAlongM) {
+        aheadStepIdx = i;
+        break;
+      }
+    }
+    let targetStep = steps[aheadStepIdx] ?? lastStep;
+    let shortcutTarget: BikeCoord = targetStep?.at ?? coords[coords.length - 1];
+    let shortcutDistM = shortDistanceMeters(fix.lat, fix.lon, shortcutTarget[0], shortcutTarget[1]);
+    let shortcutBearing = bearingDeg([fix.lat, fix.lon], shortcutTarget);
+    let headingAligned =
+      fix.headingDeg != null &&
+      Number.isFinite(fix.headingDeg) &&
+      headingDiffDeg(fix.headingDeg, shortcutBearing) <= 60;
+
+    // Przy ścinaniu narożnika placu użytkownik celuje w dalszy krok albo metę, nie w omijany róg.
+    if (isWalk && offsetM > offThresholdM && fix.headingDeg != null && Number.isFinite(fix.headingDeg) && !headingAligned) {
+      for (let i = aheadStepIdx + 1; i < steps.length; i++) {
+        const cand = steps[i];
+        const candBearing = bearingDeg([fix.lat, fix.lon], cand.at);
+        if (headingDiffDeg(fix.headingDeg, candBearing) <= 60) {
+          targetStep = cand;
+          shortcutTarget = cand.at;
+          shortcutDistM = shortDistanceMeters(fix.lat, fix.lon, cand.at[0], cand.at[1]);
+          shortcutBearing = candBearing;
+          headingAligned = true;
+          break;
+        }
+      }
+    }
+
     let needsReroute = false;
+    let isShortcutNow = false;
     const triggeredCues: BikeVoiceQueueItem[] = [];
 
     if (offsetM > offThresholdM) {
-      this.offRouteStreak += 1;
-      if (this.offRouteSinceMs == null) this.offRouteSinceMs = fix.timestampMs;
-      const offDuration = fix.timestampMs - this.offRouteSinceMs;
-      if (this.offRouteStreak >= 2 && offDuration >= 2500) {
-        if (!this.wasOffRoute) {
-          this.wasOffRoute = true;
-          triggeredCues.push({
-            key: isWalk ? 'alert:walk_off_route' : 'alert:off_route',
-            text: isWalk
-              ? 'Zszedłeś z trasy. Przeliczam nową drogę.'
-              : 'Zjechałeś z trasy. Przeliczam nową drogę.',
-            stage: 'alert',
-            stepIndex: -1,
-            priority: -10,
-          });
+      if (isWalk) {
+        const distDecreasing =
+          this.shortcutPrevDistM != null && shortcutDistM <= this.shortcutPrevDistM + 3;
+        const strictClosing =
+          this.shortcutPrevDistM != null && shortcutDistM <= this.shortcutPrevDistM - 2;
+        if (headingAligned || strictClosing || (this.wasShortcut && distDecreasing)) {
+          isShortcutNow = true;
+          this.wasShortcut = true;
+          this.shortcutPrevDistM = shortcutDistM;
+          this.offRouteStreak = 0;
+          this.offRouteSinceMs = null;
+          this.wasOffRoute = false;
+        } else {
+          this.wasShortcut = false;
+          this.shortcutPrevDistM = shortcutDistM;
         }
-        if (fix.timestampMs - this.lastRerouteAtMs >= 9000) {
-          this.lastRerouteAtMs = fix.timestampMs;
-          needsReroute = true;
+      }
+
+      if (!isShortcutNow) {
+        this.offRouteStreak += 1;
+        if (this.offRouteSinceMs == null) this.offRouteSinceMs = fix.timestampMs;
+        const offDuration = fix.timestampMs - this.offRouteSinceMs;
+        if (this.offRouteStreak >= 2 && offDuration >= offConfirmMs) {
+          if (!this.wasOffRoute) {
+            this.wasOffRoute = true;
+            // Rower dostaje komunikat głosowy; pieszy przelicza trasę po cichu bez alarmu.
+            if (!isWalk) {
+              triggeredCues.push({
+                key: 'alert:off_route',
+                text: 'Zjechałeś z trasy. Przeliczam nową drogę.',
+                stage: 'alert',
+                stepIndex: -1,
+                priority: -10,
+              });
+            }
+          }
+          if (fix.timestampMs - this.lastRerouteAtMs >= 9000) {
+            this.lastRerouteAtMs = fix.timestampMs;
+            needsReroute = true;
+          }
         }
       }
     } else {
       if (this.wasOffRoute && offsetM < (isWalk ? 18 : 22)) {
         this.wasOffRoute = false;
-        triggeredCues.push({
-          key: 'alert:back_on_route',
-          text: 'Wróciłeś na trasę.',
-          stage: 'alert',
-          stepIndex: -1,
-          priority: -9,
-        });
+        if (!isWalk) {
+          triggeredCues.push({
+            key: 'alert:back_on_route',
+            text: 'Wróciłeś na trasę.',
+            stage: 'alert',
+            stepIndex: -1,
+            priority: -9,
+          });
+        }
       }
+      this.wasShortcut = false;
+      this.shortcutPrevDistM = null;
       this.offRouteStreak = 0;
       this.offRouteSinceMs = null;
       this.prevAlongM = alongM;
     }
 
     // Wyznaczamy bieżący nadchodzący krok (pomijając już minięte wierzchołki).
-    const passBufferM = isWalk ? 7 : 10;
     let nextIdx = steps.length - 1;
     for (let i = 0; i < steps.length; i++) {
       if (steps[i].kind === 'depart') continue;
@@ -266,7 +368,7 @@ export class BikeNavigationTracker {
       triggeredCues.push({ key, text, stage, stepIndex: step.index, priority: 0 });
     };
 
-    if (!this.wasOffRoute) {
+    if (!this.wasOffRoute && !isShortcutNow) {
       // Krok startowy na samym początku trasy.
       if (steps[0]?.kind === 'depart' && alongM <= (isWalk ? 18 : 25)) {
         tryTrigger(steps[0], 'approach', steps[0].cues.approach);
@@ -312,6 +414,10 @@ export class BikeNavigationTracker {
       snappedPoint,
       segmentBearingDeg,
       offsetM,
+      shortcut: isShortcutNow,
+      shortcutTarget: isShortcutNow ? shortcutTarget : undefined,
+      shortcutBearingDeg: isShortcutNow ? Math.round(shortcutBearing) : undefined,
+      shortcutDistanceM: isShortcutNow ? Math.round(shortcutDistM) : undefined,
       offRoute: this.wasOffRoute,
       needsReroute,
       arrived,

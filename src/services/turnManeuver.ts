@@ -261,6 +261,7 @@ export function matchOnPath(
   prevAlongM?: number | null,
   accuracyM?: number | null,
   headingDeg?: number | null,
+  allowForwardJump = false,
 ): PathProjection | null {
   const rawProj = projectOnPath(coords, point);
   if (!rawProj || coords.length < 2 || prevAlongM == null || !Number.isFinite(prevAlongM)) {
@@ -302,7 +303,7 @@ export function matchOnPath(
     let continuityPenalty = 0;
     if (deltaAlong < 0) {
       continuityPenalty = Math.abs(deltaAlong) * 0.65;
-    } else if (deltaAlong > 24) {
+    } else if (deltaAlong > 24 && !allowForwardJump) {
       continuityPenalty = (deltaAlong - 24) * 0.38;
     }
 
