@@ -278,13 +278,17 @@ export function Planner() {
   const searchHandoff = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const sharedHeaderId = 'planner-search-header';
 
-  const closeSearch = useCallback(() => {
+  const clearSearchHandoff = useCallback(() => {
     clearTimeout(searchHandoff.current);
     searchHandoff.current = undefined;
+  }, []);
+
+  const closeSearch = useCallback(() => {
+    clearSearchHandoff();
     destinationDraft.current = undefined;
     setSheet(null);
     setQuery('');
-  }, []);
+  }, [clearSearchHandoff]);
 
   const dismissSearch = useCallback(() => {
     const draft = destinationDraft.current;
@@ -346,9 +350,10 @@ export function Planner() {
   useEffect(() => {
     if (!params?.openSearch || consumedOpenSearch.current === params.openSearch) return;
     consumedOpenSearch.current = params.openSearch;
+    clearSearchHandoff();
     setQuery('');
     setSheet('to');
-  }, [params?.openSearch]);
+  }, [clearSearchHandoff, params?.openSearch]);
 
   const isCustomOrigin = from?.source === 'manual';
   const { location: motionLocation } = useCurrentLocation(
@@ -401,6 +406,7 @@ export function Planner() {
         setGps('idle');
         setBoarded(origin);
         if (pending?.openDestination) {
+          clearSearchHandoff();
           setQuery('');
           setSheet('to');
         }
@@ -412,7 +418,7 @@ export function Planner() {
     };
     refresh();
     return navigation.addListener('focus', refresh);
-  }, [city, navigation, refreshRailTickets, s]);
+  }, [city, clearSearchHandoff, navigation, refreshRailTickets, s]);
 
   useEffect(() => {
     let active = true;
@@ -552,6 +558,7 @@ export function Planner() {
   }
 
   function openSheet(field: 'from' | 'to', draft?: string) {
+    clearSearchHandoff();
     destinationDraft.current = draft;
     setTo(undefined);
     setQuery('');
