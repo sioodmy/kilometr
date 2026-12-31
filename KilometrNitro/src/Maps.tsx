@@ -36,7 +36,7 @@ import { RouteLineBadge } from './ConnectionVisuals';
 import { normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { gtfsStore } from '../../src/services/routing/store';
 import { useThemeSetting } from '../../src/theme/personalization';
-import { scheme } from '../../src/theme/scheme';
+import { onSchemeChanged, scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import type { Connection, Suggestion, VehiclePosition } from '../../src/types/models';
 import { Action, IconButton, Pressable } from './layout';
@@ -233,6 +233,9 @@ export function discardMapPreloads() {
   discardRouteMap(preloadedRouteMap);
 }
 
+// Dokumenty WebView mapy wypalają kolory motywu w CSS/stylu, więc po zmianie palety unieważniamy cache.
+onSchemeChanged(discardMapPreloads);
+
 export function preloadLiveMap(city: CityId, width: number, height: number) {
   if (width <= 0 || height <= 0 || liveMapPreload?.city === city) return;
   discardMapPreloads();
@@ -328,6 +331,9 @@ function RouteMapSurface({
   previewControls?: Ref<RoutePreviewControls>;
 }) {
   const s = useStrings();
+  const theme = useThemeSetting();
+  const warmTheme = useRef<typeof theme | null>(theme);
+  if (warmTheme.current !== theme) warmTheme.current = null;
   const current = useMemo(() => buildMapRoute(connection), [connection]);
   const key = routeBridgeKey(current);
   const stable = useRef({ key, route: current });
@@ -360,7 +366,7 @@ function RouteMapSurface({
   const places = useViewportPois(city, !preview && focused && pois, viewport);
   const [place, setPlace] = useState<MapPoiItem>();
   const [failed, setFailed] = useState(false);
-  const reuseWarmMap = revision === 0 && canReuseRouteMap(warm, route, key, city, preview);
+  const reuseWarmMap = revision === 0 && warmTheme.current !== null && canReuseRouteMap(warm, route, key, city, preview);
   const { resources, failed: resourceError } = useMapResources(route, revision, reuseWarmMap);
   const showVehicleCtx = Boolean(vehicle && !selected && !place && !failed);
   const padding = useMemo(() => routeMapPadding(preview, insets.top), [preview, insets.top]);
@@ -407,7 +413,7 @@ function RouteMapSurface({
     setFailed(false);
     map.load(routeDocument(route, city, preview, paddingRef.current, resources.head, resources.base, false, initialCamera),
       resources.base ?? undefined);
-  }, [map, resources, route, city, preview, initialCamera]);
+  }, [map, resources, route, city, preview, initialCamera, theme]);
 
   useEffect(() => {
     onPreviewReady?.(canInteract);
@@ -770,7 +776,9 @@ export const RouteMapHero = memo(function RouteMapHero({ connection, onBack, onO
 export function LiveMap() {
   const { params } = useKilometrRoute<'LiveMap'>();
   const s = useStrings();
-  useThemeSetting();
+  const theme = useThemeSetting();
+  const warmTheme = useRef<typeof theme | null>(theme);
+  if (warmTheme.current !== theme) warmTheme.current = null;
   const city = useActiveCityId();
   const notice = params?.notice;
   const center = notice ?? getCity(city).center;
@@ -815,7 +823,8 @@ export function LiveMap() {
     vehicleId: string;
     data: NonNullable<Awaited<ReturnType<typeof resolveNationalTrainVehicleRoute>>>;
   }>();
-  const { resources, failed } = useMapResources(null, revision, warm?.city === city && revision === 0);
+  const { resources, failed } = useMapResources(null, revision,
+    warm?.city === city && revision === 0 && warmTheme.current !== null);
   const focused = useRef(false);
 
   useEffect(() => {
@@ -1015,7 +1024,7 @@ export function LiveMap() {
     setTilesAvailable(true);
     setFailure(false);
     map.load(liveMapDocument(center, resources.head, resources.base), resources.base ?? undefined);
-  }, [center, map, resources]);
+  }, [center, map, resources, theme]);
 
   useEffect(() => {
     if (ready && rendered) mailMap(map, { t: 'vehicles', vehicles: mapVehicles, selectedId: vehicleId });
