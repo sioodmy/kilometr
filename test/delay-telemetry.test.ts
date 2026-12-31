@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { gzipSync, strToU8 } from 'fflate';
 import {
+  computeHistoricalDelayHeatWeight,
   ensureDelayTelemetry,
+  getCachedHistoricalDelayHeatmap,
   getCachedHistoricalLineBucket,
   getCachedLinePulse,
   getCachedR2DelayIntel,
@@ -1329,6 +1331,78 @@ test('getCachedLinePulse: kierunek, prog probek, live i pogoda', async () => {
     assert.equal(pulseDir.weather?.tempC, 4);
 
     assert.equal(getCachedLinePulse(city, '99', 'weekday', undefined, nowMs), null);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await clearTelemetryAndKv([city]);
+  }
+});
+
+test('getCachedHistoricalDelayHeatmap buduje punkty heatmapy z Warstwy A dla biezacej i sasiedniej godziny', async () => {
+  const city = 'test-city-heatmap-layer-a';
+  const originalFetch = globalThis.fetch;
+  await clearTelemetryAndKv([city]);
+
+  const refDate = new Date('2026-11-18T08:15:00+01:00');
+  const dayType = polishDayTypeForDate(refDate);
+
+  const histPayload = {
+    schemaVersion: 1,
+    city,
+    generatedAt: refDate.toISOString(),
+    generatedAtMs: refDate.getTime() - 3_600_000,
+    minSamples: 5,
+    lines: {},
+    hubs: {
+      'hub-heavy': {
+        name: 'Plac Grunwaldzki',
+        lat: 51.1114,
+        lon: 17.0604,
+        buckets: {
+          [dayType]: {
+            '8': [24, 310, 520],
+          },
+        },
+      },
+      'hub-neighbor': {
+        name: 'Galeria Dominikanska',
+        lat: 51.1082,
+        lon: 17.0394,
+        buckets: {
+          [dayType]: {
+            '7': [18, 200, 360],
+          },
+        },
+      },
+      'hub-calm': {
+        name: 'Spokojna Petla',
+        lat: 51.12,
+        lon: 17.01,
+        buckets: {
+          [dayType]: {
+            '8': [20, 20, 60],
+          },
+        },
+      },
+    },
+  };
+
+  try {
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/${city}/delay-profiles.json.gz`)) return makeGzipResponse(histPayload);
+      return new Response('', { status: 404 });
+    };
+    await ensureDelayTelemetry(city);
+
+    assert.equal(computeHistoricalDelayHeatWeight(20, 60), 0);
+    assert.ok(computeHistoricalDelayHeatWeight(310, 520) > 0.6);
+
+    const points = getCachedHistoricalDelayHeatmap(city, refDate);
+    assert.equal(points.length, 2);
+    assert.equal(points[0].name, 'Plac Grunwaldzki');
+    assert.equal(points[1].name, 'Galeria Dominikanska');
+    assert.ok(points[0].weight > points[1].weight);
+    assert.ok(points[1].weight >= 0.12);
   } finally {
     globalThis.fetch = originalFetch;
     await clearTelemetryAndKv([city]);

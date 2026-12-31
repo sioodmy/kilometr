@@ -5,6 +5,10 @@
 
 import { bearingDegrees, distanceMeters, normalizePolish } from '../gtfs/geo';
 import { isFareBoundary } from '../gtfs/fareBoundary';
+import {
+  computeHistoricalDelayHeatWeight,
+  getCachedHistoricalDelayHeatmap,
+} from './delayTelemetry';
 import { routeTransitLocal, type TransitLocalMode } from './footRouter';
 import type { DelayHubSummary } from './kilometrApi';
 import { inferTransitMode } from './lineIdentity';
@@ -754,4 +758,52 @@ export function polylineMidpointLonLat(coords: readonly [number, number][]): { l
   }
   const last = coords[coords.length - 1];
   return { lon: last[0], lat: last[1] };
+}
+
+export interface LiveDelayHeatPoint {
+  lat: number;
+  lon: number;
+  weight: number;
+}
+
+/**
+ * Buduje lekką warstwę punktów do rozmytej heatmapy historycznych opóźnień na mapie live.
+ * Scala profile historyczne Warstwy A (offline) z normami z backendu/R2, pomijając
+ * węzły punktualne, aby na mapie świeciły wyłącznie miejsca faktycznie narażone na spowolnienia.
+ */
+export function buildHistoricalDelayHeatmapPoints(
+  cityId: string,
+  backendHubs?: readonly DelayHubSummary[] | null,
+  now: Date = new Date(),
+): LiveDelayHeatPoint[] {
+  const byKey = new Map<string, LiveDelayHeatPoint>();
+
+  const upsert = (key: string, lat: number, lon: number, weight: number) => {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || weight <= 0) return;
+    const prev = byKey.get(key);
+    if (!prev || weight > prev.weight) {
+      byKey.set(key, { lat, lon, weight });
+    }
+  };
+
+  for (const pt of getCachedHistoricalDelayHeatmap(cityId, now)) {
+    const norm = normalizePolish(pt.name);
+    const key = norm || `${pt.lat.toFixed(4)},${pt.lon.toFixed(4)}`;
+    upsert(key, pt.lat, pt.lon, pt.weight);
+  }
+
+  if (backendHubs) {
+    for (const hub of backendHubs) {
+      if (!Number.isFinite(hub.lat) || !Number.isFinite(hub.lon)) continue;
+      const typical = hub.typicalDelaySec;
+      if (typeof typical !== 'number' || !Number.isFinite(typical)) continue;
+      const weight = computeHistoricalDelayHeatWeight(typical, hub.p90DelaySec);
+      if (weight <= 0) continue;
+      const norm = normalizePolish(hub.name);
+      const key = norm || `${hub.lat.toFixed(4)},${hub.lon.toFixed(4)}`;
+      upsert(key, hub.lat, hub.lon, weight);
+    }
+  }
+
+  return Array.from(byKey.values());
 }
