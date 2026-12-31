@@ -1,5 +1,5 @@
-import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { ScrollView, ScrollViewContent, Text, View, useRootContext, useSafeAreaInsets } from 'nitro-ui-renderer';
+import { useCallback, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
+import { ScrollView, ScrollViewContent, Text, View, useRootContext, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
 import type { MapInMessage } from '../../src/map/types';
 import type { MapStage } from '../../src/map/stages';
 import { formatWalkDistance } from '../../src/services/settings';
@@ -17,8 +17,9 @@ import { formatStopTitle } from './textFormat';
 
 type Camera = Extract<MapInMessage, { t: 'center' | 'zoom' | 'user' }>;
 
-export function MapButtons({ bottom, children, send, onPan }: {
+export function MapButtons({ bottom, children, send, onPan, containerRef, interactive = true }: {
   bottom: number; children?: ReactNode; send: (msg: Camera) => void; onPan?: () => void;
+  containerRef?: Ref<ViewRef>; interactive?: boolean;
 }) {
   const s = useStrings();
   const insets = useSafeAreaInsets();
@@ -48,7 +49,8 @@ export function MapButtons({ bottom, children, send, onPan }: {
     }
   }
   return (
-    <View layout={{ position: 'absolute', right: insets.right + 12, bottom, alignItems: 'flex-end', gap: 10 }}>
+    <View ref={containerRef} isUserInteractionEnabled={interactive}
+      layout={{ position: 'absolute', right: insets.right + 12, bottom, alignItems: 'flex-end', gap: 10 }}>
       <View layout={{ overflow: 'hidden', alignItems: 'center', paddingVertical: 2, borderWidth: 0.5 }}
         style={{
           background: scheme.surfaceContainer,

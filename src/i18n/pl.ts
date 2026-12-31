@@ -2018,6 +2018,8 @@ export const pl = {
     gpsJamTitleTram: (place: string) => `Zator tramwajowy: ${place}`,
     gpsJamTitleBus: (place: string) => `Zator autobusowy: ${place}`,
     gpsJamTitleHub: (place: string) => `Duże opóźnienia: ${place}`,
+    gpsJamTitleUnusual: (place: string) =>
+      `Nietypowe utrudnienia przy ${inflectStopName(place, 'loc')}`,
     gpsJamProblemStalled: (stalled: number, avgMin: number, durMin: number) =>
       `${stalled} pojazdy stoją w pobliżu od ${durMin} min. Średnie opóźnienie +${avgMin} min.`,
     gpsJamProblemAnomaly: (count: number, avgMin: number) =>
@@ -2025,6 +2027,18 @@ export const pl = {
     gpsJamDelta: (deltaMin: number) => `+${deltaMin} min powyżej normy dla tej godziny.`,
     gpsJamTimeframe: (durMin: number) =>
       durMin >= 2 ? `Trwa od ok. ${durMin} min (analiza GPS)` : 'Wykryto przed chwilą (analiza GPS)',
+    gpsOfficialEnrichSuffix: (avgMin: number) =>
+      `Bieżące opóźnienie z GPS: średnio +${avgMin} min.`,
+    weatherAlertFreezingTitle: 'Gołoledź: możliwe opóźnienia',
+    weatherAlertSnowTitle: 'Opady śniegu: możliwe opóźnienia',
+    weatherAlertBody: (tempC: number) =>
+      `Temperatura ok. ${tempC}°C. Zostaw większy zapas czasu na przesiadki.`,
+    weatherAlertTimeframe: 'Warunki pogodowe (Open-Meteo)',
+    railDelayTitle: (agency: string, avgMin: number) =>
+      `Pociągi ${agency}: średnio +${avgMin} min`,
+    railDelayBody: (delayedPct: number, activeTrains: number) =>
+      `${delayedPct}% z ${activeTrains} aktywnych pociągów jedzie z opóźnieniem.`,
+    railDelayTimeframe: 'Bieżące dane kolejowe',
     openBrowser: 'Otwórz w przeglądarce',
     articleFail: 'Nie udało się wczytać treści tej strony.',
     articleEmpty: 'Na tej stronie nie ma treści, którą da się pokazać w aplikacji.',

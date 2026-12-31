@@ -62,7 +62,7 @@ import { Action, IconButton, Page, Pressable } from './layout';
 import { Card, IconWell } from './Controls';
 import { Toggle } from './Controls';
 import { useStrings } from './locale';
-import { buildLegNavParams, useKilometrNavigation, useKilometrRoute, type TripMapOptions } from './navigation';
+import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
 import { getForegroundPermissionsAsync, requestForegroundPermissionsAsync } from './platform/location';
 import { useFocusEffect } from './platform/focus';
 import { AppState } from './platform/runtime';
@@ -79,7 +79,7 @@ import { RouteSheet } from './RouteSheet';
 import { TripTime } from './TripTime';
 import { RouteReliability } from './RouteReliability';
 import { ConnectionCard, ConnectionSkeletonList, ConnectionSummary, ConnectionVariants, LegCard, RouteControls, RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
-import { discardMapPreloads, preloadLiveMap, preloadRouteMap, ROUTE_MAP_HERO_HEIGHT, RouteMapHero } from './Maps';
+import { discardMapPreloads, preloadLiveMap, preloadRouteMap, RouteDetailsMapLayout } from './Maps';
 import { ConnectionPeek } from './ConnectionPeek';
 import { ConnectionPagination } from './ConnectionPagination';
 import { HomePull } from './HomePull';
@@ -1177,8 +1177,9 @@ export function Connections() {
   nextPreviewRef.current = nextPreview;
   const nextPreviewId = nextPreview?.id;
   const warmPreview = useCallback((connection: Connection) => {
-    const width = resultsView.current?.getFrame().width ?? 0;
-    preloadRouteMap(connection, city, width, ROUTE_MAP_HERO_HEIGHT + insets.top, insets.top, true);
+    const frame = resultsView.current?.getFrame();
+    if (!frame) return;
+    preloadRouteMap(connection, city, frame.width, frame.height, insets.top, true);
   }, [city, insets.top]);
   useEffect(() => {
     if (!focused || !nextPreviewId) return;
@@ -1559,9 +1560,6 @@ export function ConnectionDetails() {
   const pinInFlight = useRef(false);
   const alarm = useDepartureAlarm();
   const currentAlarm = alarm?.connectionId === connection.id ? alarm : null;
-  const openMap = useCallback((options: TripMapOptions) => {
-    nav.push('TripMap', { connection, ...options });
-  }, [connection, nav]);
   const stopScrolling = useCallback(() => {
     if (scrollIdleTimer.current === undefined) return;
     clearTimeout(scrollIdleTimer.current);
@@ -1641,234 +1639,257 @@ export function ConnectionDetails() {
     catch { nav.push('LinkError', { title: s.share.title, message: s.share.error }); }
   }
 
-  return (
-    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <Page onScroll={focused ? onDetailsScroll : undefined} showsVerticalScrollIndicator={false}
-        horizontal={0} gap={0} top={0} bottom={88 + insets.bottom}>
-        {connection.legs.length > 0 ? (
-          <RouteMapHero connection={connection} onBack={nav.goBack} onOpenMap={openMap} />
-        ) : (
-          <ScreenHeader title={s.routeDetails.title} back={nav.goBack} />
-        )}
-        <View layout={{ paddingHorizontal: 14, paddingTop: 12, gap: 12 }}>
-          {hasShared
-            ? <ConnectionSummary connection={connection} sharedId={params.sharedId} />
-            : <Reveal key={selected.id} y={8}><ConnectionSummary connection={connection} /></Reveal>}
-          {pinError === 'notification' &&
-            <Action icon="notifications" title={s.routes.notifOffTitle} detail={s.compass.openSettingsA11y}
-              onPress={() => { void openNotificationSettings(); }} />}
-          {pinError === 'tracking' && <Caption text={s.routes.trackFailTitle} />}
-          {currentAlarm && <Action icon="alarm" title={s.alarm.title} detail={s.alarm.ringsAt(currentAlarm.time)} selected
-            onPress={() => nav.push('DepartureAlarm', { connection })} />}
-          {priorityDisruptions.length > 0 && (
-            <Reveal key="priority-disruptions" y={8} delay={sectionDelay}>
-              <View layout={{ gap: 8 }}>
-                {priorityDisruptions.slice(0, 3).map((m: MatchedConnectionDisruption) => {
-                  const urgent = m.isEmergency;
-                  const bg = urgent ? scheme.warningContainer : scheme.surfaceContainer;
-                  const fg = urgent ? scheme.onWarningContainer : scheme.onSurface;
-                  const subFg = urgent ? scheme.onWarningContainer : scheme.onSurfaceVariant;
-                  const stopAction = m.directStopAction;
-                  const heading = stopAction
-                    ? [
-                        formatStopTitle(stopAction.stopName),
-                        stopAction.platformCode ? s.news.stopPlatformBadge(stopAction.platformCode) : undefined,
-                      ].filter(Boolean).join(' · ')
-                    : m.level === 'corridor'
-                      ? s.news.corridorImpact
-                      : m.item.disruption?.headline || m.item.title;
-                  const actionText = stopAction
-                    ? stopAction.action === 'replaced_by' && stopAction.replacedBy
-                      ? s.news.stopActionReplacedBy(formatStopTitle(stopAction.replacedBy))
-                      : stopActionLabel(stopAction.action, s.news)
-                    : undefined;
-                  const detail = stopAction?.details || m.item.disruption?.glance?.problem || m.item.disruption?.headline || m.item.title;
-                  const replacement = stopAction?.replacedBy && stopAction.action !== 'replaced_by'
-                    ? stopAction.replacedBy
-                    : m.replacementLine || m.item.disruption?.glance?.solution;
-                  return (
-                    <Pressable
-                      key={m.item.id}
-                      label={[heading, actionText, detail, replacement].filter(Boolean).join('. ')}
-                      onPress={() => nav.push('Article', { item: m.item })}
-                      layout={{ flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 52, paddingHorizontal: 14, paddingVertical: 11 }}
-                      style={{ background: bg, cornerRadius: shape.large }}
-                    >
-                      <Icon name={urgent ? 'warning' : 'info'} size={20} color={fg} />
-                      <View layout={{ flex: 1, minWidth: 0, gap: 3 }}>
-                        <Text fontSize={14} fontWeight="bold" color={fg} numberOfLines={2}>{heading}</Text>
-                        {!!actionText && <Text fontSize={12.5} fontWeight="semibold" color={fg} numberOfLines={1}>{actionText}</Text>}
-                        {!!detail && detail !== heading && (
-                          <Text fontSize={13} lineHeight={18} color={subFg} numberOfLines={3}>{detail}</Text>
-                        )}
-                        {!!replacement && (
-                          <Text fontSize={12.5} fontWeight="semibold" color={fg} numberOfLines={2}>
-                            {s.news.stopActionReplacedBy(replacement)}
-                          </Text>
-                        )}
-                      </View>
-                      <Icon name="chevron-right" size={18} color={subFg} />
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </Reveal>
-          )}
-          {priorityDisruptions.length === 0 && lineDisruptions.length > 0 && (
-            <Reveal key="line-disruptions" y={8} delay={sectionDelay}>
-              <View style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}
-                layout={{ paddingHorizontal: 12, paddingVertical: 4 }}>
-                <Pressable
-                  label={s.routeDetails.lineAlertsCount(lineDisruptions.length)}
-                  selected={expandLineAlerts}
-                  onPress={() => setExpandLineAlerts((prev) => !prev)}
-                  layout={{ flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 48 }}
-                >
-                  <Icon name="info" size={18} color={scheme.primary} />
-                  <Text fontSize={13.5} fontWeight="semibold" color={scheme.onSurface} layout={{ flex: 1, minWidth: 0 }} numberOfLines={1}>
-                    {s.routeDetails.lineAlertsCount(lineDisruptions.length)}
-                  </Text>
-                  <DisclosureIcon expanded={expandLineAlerts} size={18} />
-                </Pressable>
-                {expandLineAlerts && (
-                  <View layout={{ gap: 4, paddingBottom: 8 }}>
-                    {lineDisruptions.slice(0, 4).map((m) => (
-                      <Pressable
-                        key={m.item.id}
-                        label={m.item.disruption?.headline || m.item.title}
-                        onPress={() => nav.push('Article', { item: m.item })}
-                        layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 6, paddingHorizontal: 4 }}
-                      >
-                        <View layout={{ flexDirection: 'row', gap: 4, flexShrink: 0 }}>
-                          {m.matchedLines.slice(0, 2).map((l) => (
-                            <RouteLineBadge key={l} leg={{ mode: 'bus', line: l }} cityId={city} compact />
-                          ))}
-                        </View>
-                        <Text fontSize={13} lineHeight={18} color={scheme.onSurface} layout={{ flex: 1, minWidth: 0 }} numberOfLines={2}>
-                          {m.item.disruption?.headline || m.item.title}
-                        </Text>
-                        <Icon name="chevron-right" size={16} color={scheme.onSurfaceVariant} />
-                      </Pressable>
-                    ))}
-                  </View>
-                )}
-              </View>
-            </Reveal>
-          )}
-          {params.options && params.options.length > 1 && (
-            <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
-              <ConnectionVariants options={params.options} selectedId={selected.id}
-                onSelect={(next) => {
-                  if (normalizeConnectionId(next.id) === normalizeConnectionId(selected.id)) return;
-                  rememberPlannedConnection(next);
-                  setAppliedAccess(null);
-                  setSwapped(undefined);
-                  setSelected(next);
-                }} />
-            </Reveal>
-          )}
-          {smartAccessTarget && location && (
-            <Reveal key="smart-station-access" y={8} delay={sectionDelay}>
-              <SmartStationAccessCard
-                target={smartAccessTarget}
-                origin={{
-                  title: s.home.gpsTitle,
-                  lat: location.lat,
-                  lon: location.lon,
-                }}
-                appliedOption={appliedAccess}
-                onApply={(option) => {
-                  setAppliedAccess(option);
-                  rememberPlannedConnection(prependStationAccessToConnection(baseConnection, option.connection));
-                }}
-                onClear={() => setAppliedAccess(null)}
-              />
-            </Reveal>
-          )}
-          <View>
-            {connection.legs.map((leg, index) => {
-              const navParams = gpsState === 'ok' && isLegNearUserForNav(leg, location)
-                ? buildLegNavParams(connection, index) : null;
+  const detailsBody = (
+    <>
+      {hasShared
+        ? <ConnectionSummary connection={connection} sharedId={params.sharedId} />
+        : <Reveal key={selected.id} y={8}><ConnectionSummary connection={connection} /></Reveal>}
+      {pinError === 'notification' &&
+        <Action icon="notifications" title={s.routes.notifOffTitle} detail={s.compass.openSettingsA11y}
+          onPress={() => { void openNotificationSettings(); }} />}
+      {pinError === 'tracking' && <Caption text={s.routes.trackFailTitle} />}
+      {currentAlarm && <Action icon="alarm" title={s.alarm.title} detail={s.alarm.ringsAt(currentAlarm.time)} selected
+        onPress={() => nav.push('DepartureAlarm', { connection })} />}
+      {priorityDisruptions.length > 0 && (
+        <Reveal key="priority-disruptions" y={8} delay={sectionDelay}>
+          <View layout={{ gap: 8 }}>
+            {priorityDisruptions.slice(0, 3).map((m: MatchedConnectionDisruption) => {
+              const urgent = m.isEmergency;
+              const bg = urgent ? scheme.warningContainer : scheme.surfaceContainer;
+              const fg = urgent ? scheme.onWarningContainer : scheme.onSurface;
+              const subFg = urgent ? scheme.onWarningContainer : scheme.onSurfaceVariant;
+              const stopAction = m.directStopAction;
+              const heading = stopAction
+                ? [
+                    formatStopTitle(stopAction.stopName),
+                    stopAction.platformCode ? s.news.stopPlatformBadge(stopAction.platformCode) : undefined,
+                  ].filter(Boolean).join(' · ')
+                : m.level === 'corridor'
+                  ? s.news.corridorImpact
+                  : m.item.disruption?.headline || m.item.title;
+              const actionText = stopAction
+                ? stopAction.action === 'replaced_by' && stopAction.replacedBy
+                  ? s.news.stopActionReplacedBy(formatStopTitle(stopAction.replacedBy))
+                  : stopActionLabel(stopAction.action, s.news)
+                : undefined;
+              const detail = stopAction?.details || m.item.disruption?.glance?.problem || m.item.disruption?.headline || m.item.title;
+              const replacement = stopAction?.replacedBy && stopAction.action !== 'replaced_by'
+                ? stopAction.replacedBy
+                : m.replacementLine || m.item.disruption?.glance?.solution;
               return (
-                <Reveal key={leg.id + (leg.tripId ?? '')} y={8} delay={sectionDelay + 0.04 * Math.min(index, 9)}>
-                  <LegCard leg={leg} legs={connection.legs} index={index}
-                    onHeaderPress={leg.mode !== 'bike' && leg.line && leg.routeId
-                      ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}
-                    onStartBikeNav={navParams?.mode === 'bike'
-                      ? () => nav.push('BikeNav', navParams)
-                      : undefined}
-                    onStartWalkNav={navParams?.mode === 'walk'
-                      ? () => nav.push('BikeNav', navParams)
-                      : undefined}>
-                    <LegAlternatives slot={isSwappableUrbanLeg(connection, index) ? swapStates.get(leg.id) : undefined}
-                      onSwap={(direction) => swapLeg(leg.id, direction)}
-                      retry={() => retryLeg(leg.id)} />
-                  </LegCard>
-                </Reveal>
+                <Pressable
+                  key={m.item.id}
+                  label={[heading, actionText, detail, replacement].filter(Boolean).join('. ')}
+                  onPress={() => nav.push('Article', { item: m.item })}
+                  layout={{ flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 52, paddingHorizontal: 14, paddingVertical: 11 }}
+                  style={{ background: bg, cornerRadius: shape.large }}
+                >
+                  <Icon name={urgent ? 'warning' : 'info'} size={20} color={fg} />
+                  <View layout={{ flex: 1, minWidth: 0, gap: 3 }}>
+                    <Text fontSize={14} fontWeight="bold" color={fg} numberOfLines={2}>{heading}</Text>
+                    {!!actionText && <Text fontSize={12.5} fontWeight="semibold" color={fg} numberOfLines={1}>{actionText}</Text>}
+                    {!!detail && detail !== heading && (
+                      <Text fontSize={13} lineHeight={18} color={subFg} numberOfLines={3}>{detail}</Text>
+                    )}
+                    {!!replacement && (
+                      <Text fontSize={12.5} fontWeight="semibold" color={fg} numberOfLines={2}>
+                        {s.news.stopActionReplacedBy(replacement)}
+                      </Text>
+                    )}
+                  </View>
+                  <Icon name="chevron-right" size={18} color={subFg} />
+                </Pressable>
               );
             })}
           </View>
-          {(showTicket || showProtection) && (
-            <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
-              <View layout={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
-                {showTicket && <View layout={{ flex: 1, minWidth: 0 }}>
-                  <TicketTile connection={connection} ticket={railTicket.ticket} onPress={() => setTicketConnection(connection)} />
-                </View>}
-                {showProtection && <View layout={{ flex: 1, minWidth: 0 }}>
-                  <TripTracking guard connection={connection} trackedId={isTracked ? trip?.id : undefined} />
-                </View>}
+        </Reveal>
+      )}
+      {priorityDisruptions.length === 0 && lineDisruptions.length > 0 && (
+        <Reveal key="line-disruptions" y={8} delay={sectionDelay}>
+          <View style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}
+            layout={{ paddingHorizontal: 12, paddingVertical: 4 }}>
+            <Pressable
+              label={s.routeDetails.lineAlertsCount(lineDisruptions.length)}
+              selected={expandLineAlerts}
+              onPress={() => setExpandLineAlerts((prev) => !prev)}
+              layout={{ flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 48 }}
+            >
+              <Icon name="info" size={18} color={scheme.primary} />
+              <Text fontSize={13.5} fontWeight="semibold" color={scheme.onSurface} layout={{ flex: 1, minWidth: 0 }} numberOfLines={1}>
+                {s.routeDetails.lineAlertsCount(lineDisruptions.length)}
+              </Text>
+              <DisclosureIcon expanded={expandLineAlerts} size={18} />
+            </Pressable>
+            {expandLineAlerts && (
+              <View layout={{ gap: 4, paddingBottom: 8 }}>
+                {lineDisruptions.slice(0, 4).map((m) => (
+                  <Pressable
+                    key={m.item.id}
+                    label={m.item.disruption?.headline || m.item.title}
+                    onPress={() => nav.push('Article', { item: m.item })}
+                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 6, paddingHorizontal: 4 }}
+                  >
+                    <View layout={{ flexDirection: 'row', gap: 4, flexShrink: 0 }}>
+                      {m.matchedLines.slice(0, 2).map((l) => (
+                        <RouteLineBadge key={l} leg={{ mode: 'bus', line: l }} cityId={city} compact />
+                      ))}
+                    </View>
+                    <Text fontSize={13} lineHeight={18} color={scheme.onSurface} layout={{ flex: 1, minWidth: 0 }} numberOfLines={2}>
+                      {m.item.disruption?.headline || m.item.title}
+                    </Text>
+                    <Icon name="chevron-right" size={16} color={scheme.onSurfaceVariant} />
+                  </Pressable>
+                ))}
               </View>
+            )}
+          </View>
+        </Reveal>
+      )}
+      {params.options && params.options.length > 1 && (
+        <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
+          <ConnectionVariants options={params.options} selectedId={selected.id}
+            onSelect={(next) => {
+              if (normalizeConnectionId(next.id) === normalizeConnectionId(selected.id)) return;
+              rememberPlannedConnection(next);
+              setAppliedAccess(null);
+              setSwapped(undefined);
+              setSelected(next);
+            }} />
+        </Reveal>
+      )}
+      {smartAccessTarget && location && (
+        <Reveal key="smart-station-access" y={8} delay={sectionDelay}>
+          <SmartStationAccessCard
+            target={smartAccessTarget}
+            origin={{
+              title: s.home.gpsTitle,
+              lat: location.lat,
+              lon: location.lon,
+            }}
+            appliedOption={appliedAccess}
+            onApply={(option) => {
+              setAppliedAccess(option);
+              rememberPlannedConnection(prependStationAccessToConnection(baseConnection, option.connection));
+            }}
+            onClear={() => setAppliedAccess(null)}
+          />
+        </Reveal>
+      )}
+      <View>
+        {connection.legs.map((leg, index) => {
+          const navParams = gpsState === 'ok' && isLegNearUserForNav(leg, location)
+            ? buildLegNavParams(connection, index) : null;
+          return (
+            <Reveal key={leg.id + (leg.tripId ?? '')} y={8} delay={sectionDelay + 0.04 * Math.min(index, 9)}>
+              <LegCard leg={leg} legs={connection.legs} index={index}
+                onHeaderPress={leg.mode !== 'bike' && leg.line && leg.routeId
+                  ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}
+                onStartBikeNav={navParams?.mode === 'bike'
+                  ? () => nav.push('BikeNav', navParams)
+                  : undefined}
+                onStartWalkNav={navParams?.mode === 'walk'
+                  ? () => nav.push('BikeNav', navParams)
+                  : undefined}>
+                <LegAlternatives slot={isSwappableUrbanLeg(connection, index) ? swapStates.get(leg.id) : undefined}
+                  onSwap={(direction) => swapLeg(leg.id, direction)}
+                  retry={() => retryLeg(leg.id)} />
+              </LegCard>
             </Reveal>
-          )}
-          {settled && <RouteReliability connection={connection} city={city} />}
-        </View>
-      </Page>
-      <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0,
-        paddingTop: 10, paddingBottom: Math.max(insets.bottom, 12),
-        paddingLeft: insets.left + 12, paddingRight: insets.right + 12,
-        flexDirection: 'row', alignItems: 'center', gap: 8 }}
-        style={{ background: scheme.surface }}>
-        <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 0.5 }}
-          style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
-        <Pressable label={isTracked ? s.routes.stopTrackingTripA11y : s.routes.trackTripA11y}
-          disabled={pinBusy} selected={Boolean(isTracked)}
-          onPress={() => { void toggleTracking(); }}
-          layout={{ flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 14 }}
-          style={{
-            background: isTracked ? scheme.secondaryContainer : scheme.primary,
-            cornerRadius: shape.full,
-            opacity: pinBusy ? 0.65 : 1,
-          }}>
-          <Icon name={isTracked ? 'notifications-off' : 'notifications-active'} size={20}
-            color={isTracked ? scheme.onSecondaryContainer : scheme.onPrimary} />
-          <Text fontSize={15} fontWeight="bold" numberOfLines={1}
-            color={isTracked ? scheme.onSecondaryContainer : scheme.onPrimary}>
-            {isTracked ? s.share.followActiveTitle : s.routes.trackTripA11y}
-          </Text>
+          );
+        })}
+      </View>
+      {(showTicket || showProtection) && (
+        <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
+          <View layout={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
+            {showTicket && <View layout={{ flex: 1, minWidth: 0 }}>
+              <TicketTile connection={connection} ticket={railTicket.ticket} onPress={() => setTicketConnection(connection)} />
+            </View>}
+            {showProtection && <View layout={{ flex: 1, minWidth: 0 }}>
+              <TripTracking guard connection={connection} trackedId={isTracked ? trip?.id : undefined} />
+            </View>}
+          </View>
+        </Reveal>
+      )}
+      {settled && <RouteReliability connection={connection} city={city} />}
+    </>
+  );
+
+  const actionBar = (
+    <View layout={{
+      paddingTop: 10, paddingBottom: Math.max(insets.bottom, 12),
+      paddingLeft: insets.left + 12, paddingRight: insets.right + 12,
+      flexDirection: 'row', alignItems: 'center', gap: 8,
+    }}
+      style={{ background: scheme.surface }}>
+      <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 0.5 }}
+        style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
+      <Pressable label={isTracked ? s.routes.stopTrackingTripA11y : s.routes.trackTripA11y}
+        disabled={pinBusy} selected={Boolean(isTracked)}
+        onPress={() => { void toggleTracking(); }}
+        layout={{ flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 14 }}
+        style={{
+          background: isTracked ? scheme.secondaryContainer : scheme.primary,
+          cornerRadius: shape.full,
+          opacity: pinBusy ? 0.65 : 1,
+        }}>
+        <Icon name={isTracked ? 'notifications-off' : 'notifications-active'} size={20}
+          color={isTracked ? scheme.onSecondaryContainer : scheme.onPrimary} />
+        <Text fontSize={15} fontWeight="bold" numberOfLines={1}
+          color={isTracked ? scheme.onSecondaryContainer : scheme.onPrimary}>
+          {isTracked ? s.share.followActiveTitle : s.routes.trackTripA11y}
+        </Text>
+      </Pressable>
+      <Pressable label={s.share.title}
+        onPress={openShare}
+        layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+        style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+        <Icon name="share" size={20} color={scheme.onSurface} />
+      </Pressable>
+      {isDepartureAlarmSupported() && hasTransit && (
+        <Pressable label={currentAlarm ? s.alarm.edit : s.alarm.set}
+          onPress={() => nav.push('DepartureAlarm', { connection })}
+          layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          style={{ background: currentAlarm ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+          <Icon name="alarm" size={21} color={currentAlarm ? scheme.onPrimaryContainer : scheme.onSurface} />
         </Pressable>
-        <Pressable label={s.share.title}
-          onPress={openShare}
+      )}
+      {hasStops && (
+        <Pressable label={s.map.title}
+          onPress={() => nav.push('Guide', { connection })}
           layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
           style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-          <Icon name="share" size={20} color={scheme.onSurface} />
+          <Icon name="explore" size={21} color={scheme.onSurface} />
         </Pressable>
-        {isDepartureAlarmSupported() && hasTransit && (
-          <Pressable label={currentAlarm ? s.alarm.edit : s.alarm.set}
-            onPress={() => nav.push('DepartureAlarm', { connection })}
-            layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-            style={{ background: currentAlarm ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-            <Icon name="alarm" size={21} color={currentAlarm ? scheme.onPrimaryContainer : scheme.onSurface} />
-          </Pressable>
-        )}
-        {hasStops && (
-          <Pressable label={s.map.title}
-            onPress={() => nav.push('Guide', { connection })}
-            layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-            <Icon name="explore" size={21} color={scheme.onSurface} />
-          </Pressable>
-        )}
-      </View>
+      )}
+    </View>
+  );
+
+  return (
+    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+      {connection.legs.length > 0 ? (
+        <RouteDetailsMapLayout
+          connection={connection}
+          onBack={nav.goBack}
+          onScroll={focused ? onDetailsScroll : undefined}
+          bottomInset={88 + insets.bottom}
+          bottomBar={actionBar}
+        >
+          {detailsBody}
+        </RouteDetailsMapLayout>
+      ) : (
+        <>
+          <Page onScroll={focused ? onDetailsScroll : undefined} showsVerticalScrollIndicator={false}
+            horizontal={0} gap={0} top={0} bottom={88 + insets.bottom}>
+            <ScreenHeader title={s.routeDetails.title} back={nav.goBack} />
+            <View layout={{ paddingHorizontal: 14, paddingTop: 12, gap: 12 }}>
+              {detailsBody}
+            </View>
+          </Page>
+          <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
+            {actionBar}
+          </View>
+        </>
+      )}
       {sharing && <ShareSheet journey={sharing} onClose={() => setSharing(undefined)} />}
       {ticketConnection && <RailTicketPanel connection={ticketConnection} {...railTicket} onClose={closeTicket} sheet />}
     </View>
