@@ -1479,6 +1479,7 @@ export function ConnectionDetails() {
   const [delays, setDelays] = useState(() => liveTracker.getTripDelays());
   const [focused, setFocused] = useState(false);
   const [settled, setSettled] = useState(false);
+  const [departureNow, setDepartureNow] = useState(Date.now);
   const city = useActiveCityId();
   const scrollIdleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingLiveRefresh = useRef(false);
@@ -1593,15 +1594,27 @@ export function ConnectionDetails() {
     };
     const unsubscribe = liveTracker.subscribe(refresh);
     refresh();
+    const refreshClock = () => setDepartureNow(Date.now());
+    refreshClock();
+    const unsubscribeClock = subscribeDepartureClock(refreshClock);
     return () => {
       clearTimeout(timer);
       setFocused(false);
       stopScrolling();
       pendingLiveRefresh.current = false;
       unsubscribe();
+      unsubscribeClock();
       liveTracker.release();
     };
   }, [stopScrolling]));
+  useEffect(() => {
+    if (!focused || connection.boarded || connection.departureSec < 0 ||
+      !connection.legs.some((leg) => leg.mode !== 'walk' && leg.mode !== 'bike')) return;
+    const left = boardingDepartureMs(connection) - Date.now();
+    if (left <= 0 || left > 75_000) return;
+    const timer = setTimeout(() => setDepartureNow(Date.now()), left >= 60_000 ? left - 59_999 : left);
+    return () => clearTimeout(timer);
+  }, [connection, departureNow, focused]);
 
   const hasShared = Boolean(params.sharedId);
   const sectionDelay = hasShared ? 0.055 : 0.015;
@@ -1640,9 +1653,9 @@ export function ConnectionDetails() {
   }
 
   const summaryCard = hasShared
-    ? <ConnectionSummary connection={connection} sharedId={params.sharedId} />
-    : <Reveal key={selected.id} y={8}><ConnectionSummary connection={connection} /></Reveal>;
-  const morphSummaryCard = <ConnectionSummary connection={connection} />;
+    ? <ConnectionSummary connection={connection} sharedId={params.sharedId} now={departureNow} />
+    : <Reveal key={selected.id} y={8}><ConnectionSummary connection={connection} now={departureNow} /></Reveal>;
+  const morphSummaryCard = <ConnectionSummary connection={connection} now={departureNow} />;
 
   const detailsBody = (
     <>

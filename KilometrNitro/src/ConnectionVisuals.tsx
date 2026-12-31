@@ -508,6 +508,28 @@ function delayDescription(s: ReturnType<typeof useStrings>, minutes?: number) {
   return minutes > 0 ? s.routeDetails.late(minutes) : s.routeDetails.early(-minutes);
 }
 
+function departureCountdownState(
+  connection: Connection,
+  nowMs: number,
+  maxMinutes: number,
+  s: ReturnType<typeof useStrings>,
+) {
+  const hasDeparture = !connection.boarded &&
+    connection.legs.some((leg) => leg.mode !== 'walk' && leg.mode !== 'bike');
+  const milliseconds = connection.departureSec >= 0
+    ? boardingDepartureMs(connection) - nowMs
+    : connection.departInMin * 60_000;
+  const minutes = Math.ceil(milliseconds / 60_000);
+  const departing = hasDeparture && milliseconds > 0 && milliseconds < 60_000;
+  const countdown = !hasDeparture ? undefined
+    : departing ? s.common.departNow
+      : milliseconds > 0 && minutes <= maxMinutes ? s.common.departIn(minutes) : undefined;
+  const departedLabel = hasDeparture && milliseconds <= 0
+    ? minutes < -1 ? s.common.departAgo(-minutes) : s.common.departJustAgo
+    : undefined;
+  return { minutes, departing, countdown, departedLabel };
+}
+
 function DepartureCountdown({ label, departing }: { label: string; departing: boolean }) {
   const pulse = useEntrance(0, 0, 0.92, 0, departing);
   const ink = departing ? scheme.onPrimary : scheme.onPrimaryContainer;
@@ -539,7 +561,6 @@ export function ConnectionCard({
   const departure = secondsToTimeString(boardingDepartureSec(connection));
   const walkOnly = connection.legs.every((leg) => leg.mode === 'walk');
   const transit = connection.legs.filter((leg) => leg.mode !== 'walk');
-  const hasDeparture = !connection.boarded && transit.some((leg) => leg.mode !== 'bike');
   const notice = reliabilityNoticeDetail(transit, s);
   const noticeColor = notice
     ? notice.tone === 'error'
@@ -550,16 +571,12 @@ export function ConnectionCard({
     : undefined;
   const first = transit[0];
   const last = transit.at(-1);
-  const milliseconds = connection.departureSec >= 0 ? boardingDepartureMs(connection) - (now ?? Date.now())
-    : connection.departInMin * 60_000;
-  const minutes = Math.ceil(milliseconds / 60_000);
-  const departing = milliseconds > 0 && milliseconds < 60_000;
-  const countdown = !hasDeparture ? undefined
-    : departing ? s.common.departNow
-      : milliseconds > 0 && minutes <= 60 ? s.common.departIn(minutes) : undefined;
-  const departedLabel = hasDeparture && milliseconds <= 0
-    ? minutes < -1 ? s.common.departAgo(-minutes) : s.common.departJustAgo
-    : undefined;
+  const { minutes, departing, countdown, departedLabel } = departureCountdownState(
+    connection,
+    now ?? Date.now(),
+    60,
+    s,
+  );
   const departureStatus = countdown
     ? <DepartureCountdown key={String(departing)} label={countdown} departing={departing} />
     : departedLabel && <Text fontSize={12} color={scheme.onSurfaceVariant}>{departedLabel}</Text>;
@@ -701,22 +718,28 @@ export function ConnectionVariants({ options, selectedId, onSelect, compact = fa
   );
 }
 
-export function ConnectionSummary({ connection, compact = false, sharedId }: {
+export function ConnectionSummary({ connection, compact = false, sharedId, now }: {
   connection: Connection;
   compact?: boolean;
   sharedId?: string;
+  now?: number;
 }) {
   const insights = useInsights(connection);
   const s = useStrings();
+  const clockNow = useSyncExternalStore(
+    now === undefined ? subscribeDepartureClock : subscribeWhenHidden,
+    departureClock,
+  );
   const vehicles = connection.legs.filter((leg) => leg.mode !== 'walk');
   const first = vehicles[0];
   const last = vehicles.at(-1);
   const departure = connection.boarded || !first ? connection.departAt : secondsToTimeString(boardingDepartureSec(connection));
-  const minutesUntil = Math.round((boardingDepartureMs(connection) - Date.now()) / 60_000);
-  const countdown = connection.boarded ? s.connection.inVehicleNow
-    : minutesUntil >= -2 && minutesUntil <= 180
-      ? minutesUntil <= 0 ? s.common.departNow : s.common.departIn(minutesUntil)
-      : undefined;
+  const { departing, countdown, departedLabel } = departureCountdownState(
+    connection,
+    now ?? clockNow,
+    180,
+    s,
+  );
   const transfers = vehicles.length ? s.connection.transfers(connection.transfers) : s.connection.walkAll;
   const departureDelay = connection.boarded ? undefined : liveDelay(first);
   const delayAtArrival = liveDelay(last, true);
@@ -731,8 +754,12 @@ export function ConnectionSummary({ connection, compact = false, sharedId }: {
         <JourneyTimes large departure={departure} arrival={connection.arriveAt} duration={connection.durationMin}
           departureDelay={departureDelay} arrivalDelay={arrivalDelay}
           departureLabel={connection.boarded ? s.connection.boardedBadge : undefined} />
-        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-          {countdown && !connection.boarded && <Text fontSize={13.5} fontWeight="bold" color={scheme.primary}>{countdown}</Text>}
+        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 }}>
+          {countdown ? (
+            <DepartureCountdown key={String(departing)} label={countdown} departing={departing} />
+          ) : departedLabel ? (
+            <Text fontSize={12.5} color={scheme.onSurfaceVariant}>{departedLabel}</Text>
+          ) : null}
           <Text fontSize={13} color={scheme.onSurfaceVariant}>{transfers}</Text>
         </View>
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
