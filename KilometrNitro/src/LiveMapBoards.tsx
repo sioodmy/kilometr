@@ -3,9 +3,11 @@ import { ScrollView, ScrollViewContent, Text, View } from 'nitro-ui-renderer';
 import { secondsToTimeString } from '../../src/gtfs/geo';
 import type { LiveMapStopItem } from '../../src/map/liveVehiclesMapDocument';
 import type { MatchedStopDisruption } from '../../src/services/disruptionMatching';
+import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
 import type { StopDepartureItem, VehicleStopEta } from '../../src/services/liveMapBoard';
 import type { TrackedVehicle } from '../../src/services/liveTracker';
 import type { MpkNewsItem } from '../../src/services/mpkNews';
+import { resolveRailStrokeColor } from '../../src/theme/colorContrast';
 import { shape, type } from '../../src/theme/material';
 import { scheme } from '../../src/theme/scheme';
 import { RouteLineBadge } from './ConnectionVisuals';
@@ -35,12 +37,21 @@ function useDelayStatus() {
   };
 }
 
-const stopRowHeight = 56;
-const vehicleRowHeight = 44;
+const stopRowHeight = 58;
+const vehicleRowHeight = 46;
 
+/**
+ * Zwraca wysokość listy jako pełną wielokrotność wysokości wiersza,
+ * dzięki czemu ostatni widoczny przystanek nigdy nie jest ucięty w połowie.
+ */
 export function liveBoardListHeight(count: number, vehicle: boolean, expanded: boolean, windowHeight: number) {
-  const limit = expanded ? Math.round(Math.min(windowHeight * 0.44, 380)) : vehicle ? 196 : 240;
-  return Math.min(count * (vehicle ? vehicleRowHeight : stopRowHeight) + 4, limit);
+  if (count <= 0) return 0;
+  const rowH = vehicle ? vehicleRowHeight : stopRowHeight;
+  const maxExpanded = Math.round(Math.min(windowHeight * 0.44, 380));
+  const maxVisibleRows = expanded
+    ? Math.max(4, Math.floor(maxExpanded / rowH))
+    : 4;
+  return Math.min(count, maxVisibleRows) * rowH;
 }
 
 export function liveStopTitle(stop: LiveMapStopItem) {
@@ -49,7 +60,19 @@ export function liveStopTitle(stop: LiveMapStopItem) {
 
 function RowDivider() {
   return <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 0.5 }}
-    style={{ background: scheme.outlineVariant }} />;
+    style={{ background: scheme.outlineVariant, opacity: 0.45 }} />;
+}
+
+function SheetIconAction({ icon, label, onPress }: {
+  icon: 'expand-more' | 'expand-less' | 'close';
+  label: string;
+  onPress: () => void;
+}) {
+  return (
+    <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+      <IconButton grouped icon={icon} label={label} onPress={onPress} />
+    </View>
+  );
 }
 
 type BoardSize = {
@@ -88,8 +111,9 @@ function Board({ title, badge, subtitle, color, distance, notice, rows, empty, o
   const { liveMap: s } = useStrings();
   const entrance = useEntrance(0, 14);
   const height = liveBoardListHeight(rows.length, !!section, size.expanded, size.windowHeight);
+  const canExpand = rows.length > 4;
   return (
-    <View ref={entrance} layout={{ paddingHorizontal: 16, paddingBottom: Math.max(size.bottomInset, 14) + 4, gap: 8 }}
+    <View ref={entrance} layout={{ paddingHorizontal: 16, paddingBottom: Math.max(size.bottomInset, 14) + 4, gap: 10 }}
       style={{
         background: scheme.surfaceContainerLow,
         cornerRadius: 28,
@@ -98,14 +122,14 @@ function Board({ title, badge, subtitle, color, distance, notice, rows, empty, o
         boxShadow: [{ offsetX: 0, offsetY: -6, blurRadius: 22, color: '#00000055' }],
       }}>
       <Pressable label={s.toggleSheetA11y} selected={size.expanded} onPress={size.onToggle}
-        layout={{ minHeight: 44, alignItems: 'center', justifyContent: 'center' }}>
+        layout={{ height: 26, marginTop: 4, marginBottom: -4, alignItems: 'center', justifyContent: 'center' }}>
         <View layout={{ width: 36, height: 4 }} style={{ background: scheme.outline, opacity: 0.45, cornerRadius: shape.full }} />
       </Pressable>
-      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         {badge}
         <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
           <Text fontSize={type.titleMedium.fontSize} color={scheme.onSurface} fontWeight="bold" numberOfLines={1}>{title}</Text>
-          <View layout={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+          <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' }}>
             <Text fontSize={type.bodySmall.fontSize} fontWeight={color ? 'bold' : 'regular'}
               color={color ?? scheme.onSurfaceVariant} numberOfLines={1}>{subtitle}</Text>
             {distance !== undefined && <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>
@@ -113,21 +137,37 @@ function Board({ title, badge, subtitle, color, distance, notice, rows, empty, o
             </Text>}
           </View>
         </View>
-        {(!section || rows.length > 3) && <IconButton icon={size.expanded ? 'expand-more' : 'expand-less'}
-          label={s.toggleSheetA11y} onPress={size.onToggle} />}
-        <IconButton icon="close" label={s.closeSheetA11y} onPress={onClose} />
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          {canExpand && <SheetIconAction icon={size.expanded ? 'expand-more' : 'expand-less'}
+            label={s.toggleSheetA11y} onPress={size.onToggle} />}
+          <SheetIconAction icon="close" label={s.closeSheetA11y} onPress={onClose} />
+        </View>
       </View>
       {notice}
       {rows.length ? (
-        <>
-          {section && <Text fontSize={type.labelMedium.fontSize} fontWeight="bold" color={scheme.onSurfaceVariant}>{section}</Text>}
-          <ScrollView showsVerticalScrollIndicator={false} layout={{ height, flexGrow: 0 }}>
-            <ScrollViewContent layout={{ paddingBottom: 4 }}>{rows}</ScrollViewContent>
-          </ScrollView>
-        </>
-      ) : <Text layout={{ paddingVertical: section ? 0 : 14 }} fontSize={type.bodySmall.fontSize}
-        color={scheme.onSurfaceVariant}>{empty}</Text>}
-      {actions}
+        <View layout={{ gap: 6 }}>
+          {section && (
+            <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 4 }}>
+              <Text fontSize={type.labelMedium.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>{section}</Text>
+              <Text fontSize={type.labelSmall.fontSize} fontWeight="semibold" color={scheme.onSurfaceVariant}>
+                {String(rows.length)}
+              </Text>
+            </View>
+          )}
+          <View layout={{ overflow: 'hidden', paddingHorizontal: 12, paddingVertical: 4 }}
+            style={{ background: scheme.surfaceContainer, cornerRadius: 20, cornerCurve: 'continuous' }}>
+            <ScrollView showsVerticalScrollIndicator={false} layout={{ height, flexGrow: 0 }}>
+              <ScrollViewContent>{rows}</ScrollViewContent>
+            </ScrollView>
+          </View>
+        </View>
+      ) : (
+        <View layout={{ paddingHorizontal: 14, paddingVertical: 12 }}
+          style={{ background: scheme.surfaceContainer, cornerRadius: 18, cornerCurve: 'continuous' }}>
+          <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{empty}</Text>
+        </View>
+      )}
+      {actions && <View layout={{ paddingTop: 2 }}>{actions}</View>}
     </View>
   );
 }
@@ -190,7 +230,7 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
     const delay = status(item.delayMin ?? null, !item.live, item.typicalDelayMin);
     const time = secondsToTimeString(item.expectedSec);
     const countdown = s.departInMin(Math.round((item.expectedSec - now) / 60));
-    const countdownColor = item.live ? delay.color : scheme.onSurfaceVariant;
+    const countdownColor = item.live ? delay.color : scheme.onSurface;
     const info = (
       <>
         {index > 0 && <RowDivider />}
@@ -220,7 +260,7 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
     subtitle={stop.code ? `${s.stopBoardTitle} · ${s.stopCodeLabel(stop.code)}` : s.stopBoardTitle}
     notice={notice}
     rows={rows} empty={scheduleAvailable ? s.stopNoDepartures : s.stopBoardUnavailable} onClose={onClose} size={size}
-    actions={<Button icon="route" title={s.poiRouteCta} onPress={onPlan} />} />;
+    actions={<Button variant="filled" icon="route" title={s.poiRouteCta} onPress={onPlan} />} />;
 }
 
 export function LiveVehicleBoard({ vehicle, direction, nextStops, now, onStop, onClose, onBoard, onTimetable, size, distance, cityId }: {
@@ -239,29 +279,40 @@ export function LiveVehicleBoard({ vehicle, direction, nextStops, now, onStop, o
   const { liveMap: s } = useStrings();
   const status = useDelayStatus();
   const delay = status(vehicle.delaySec == null ? null : Math.round(vehicle.delaySec / 60));
+  const railColor = resolveRailStrokeColor(
+    resolveLineBadgeIdentity({ mode: vehicle.type, line: vehicle.line, cityId }).bg,
+    scheme.surfaceContainer,
+  );
   const rows = nextStops.map((stop, index) => {
     const countdown = s.departInMin(Math.round((stop.expectedSec - now) / 60));
     const time = secondsToTimeString(stop.expectedSec);
     const last = index === nextStops.length - 1;
-    const color = stop.isNext ? scheme.primary : scheme.onSurface;
+    const textColor = stop.isNext ? scheme.onSurface : scheme.onSurface;
+    const countdownColor = stop.isNext ? railColor : scheme.onSurfaceVariant;
     return (
       <Pressable key={`${stop.stopId}:${index}`} label={[stop.stopName, time, countdown].join('. ')}
         onPress={() => onStop(stop.stopId)} layout={{ height: vehicleRowHeight, flexDirection: 'row', alignItems: 'stretch', gap: 12 }}>
         <View layout={{ width: 18, alignItems: 'center', justifyContent: 'center' }}>
-          {index > 0 && <View layout={{ position: 'absolute', top: 0, height: vehicleRowHeight / 2, width: 2.5 }} style={{ background: scheme.outlineVariant }} />}
-          {!last && <View layout={{ position: 'absolute', bottom: 0, height: vehicleRowHeight / 2, width: 2.5 }} style={{ background: scheme.outlineVariant }} />}
+          {index > 0 && <View layout={{ position: 'absolute', top: 0, height: vehicleRowHeight / 2, width: 2.5 }}
+            style={{ background: railColor, opacity: 0.45 }} />}
+          {!last && <View layout={{ position: 'absolute', bottom: 0, height: vehicleRowHeight / 2, width: 2.5 }}
+            style={{ background: railColor, opacity: stop.isNext ? 0.85 : 0.45 }} />}
           <View layout={{ width: stop.isNext ? 14 : 10, height: stop.isNext ? 14 : 10,
             borderWidth: stop.isNext ? 3 : last ? 0 : 2 }}
-            style={{ background: stop.isNext ? scheme.primary : last ? scheme.outline : scheme.surfaceContainerLow,
-              borderColor: stop.isNext ? scheme.primaryContainer : scheme.outline, cornerRadius: shape.full }} />
+            style={{
+              background: stop.isNext ? railColor : last ? railColor : scheme.surfaceContainer,
+              borderColor: stop.isNext ? scheme.surfaceContainerLow : railColor,
+              cornerRadius: shape.full,
+            }} />
         </View>
         <View layout={{ flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          {index > 0 && <RowDivider />}
-          <Text layout={{ flex: 1, minWidth: 0 }} color={color} fontSize={type.bodyMedium.fontSize}
-            fontWeight={stop.isNext ? 'bold' : 'regular'} numberOfLines={1}>{formatStopTitle(stop.stopName)}</Text>
+          <Text layout={{ flex: 1, minWidth: 0 }} color={textColor} fontSize={type.bodyMedium.fontSize}
+            fontWeight={stop.isNext ? 'bold' : last ? 'semibold' : 'regular'} numberOfLines={1}>
+            {formatStopTitle(stop.stopName)}
+          </Text>
           <Text fontSize={type.labelMedium.fontSize} color={scheme.onSurfaceVariant}>{time}</Text>
-          <Text layout={{ minWidth: 50 }} textAlign="end" fontSize={type.labelMedium.fontSize}
-            fontWeight="bold" color={color}>{countdown}</Text>
+          <Text layout={{ minWidth: 52 }} textAlign="end" fontSize={type.labelMedium.fontSize}
+            fontWeight={stop.isNext ? 'bold' : 'semibold'} color={countdownColor}>{countdown}</Text>
         </View>
       </Pressable>
     );
@@ -274,14 +325,14 @@ export function LiveVehicleBoard({ vehicle, direction, nextStops, now, onStop, o
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
         <View layout={{ flex: 1, minWidth: 0 }}>
           {onBoard ? <Button variant="filled" title={s.boardCta} onPress={onBoard} /> : (
-            <View layout={{ gap: 2, paddingHorizontal: 12, paddingVertical: 10 }}
-              style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.large }}>
+            <View layout={{ gap: 2, paddingHorizontal: 12, paddingVertical: 8 }}
+              style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.medium }}>
               <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>{s.unmatchedTitle}</Text>
               <Text fontSize={type.labelSmall.fontSize} color={scheme.onSurfaceVariant} numberOfLines={2}>{s.unmatchedBody}</Text>
             </View>
           )}
         </View>
-          <Button variant="tonal" icon="schedule" title={s.openTimetableCta} onPress={onTimetable} />
+        <Button variant="tonal" icon="schedule" title={s.openTimetableCta} onPress={onTimetable} />
       </View>
     } />;
 }

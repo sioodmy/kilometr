@@ -621,9 +621,14 @@ async function fetchLegGeometry(
   // Profil wchodzi do klucza: te same przystanki tramwajem, autobusem i pieszo
   // mają osobne przebiegi, więc nie mogą się wzajemnie nadpisywać w cache.
   const key = `${profile}:${waypointKey(points)}`;
+  const memHit = liveRouteMemCache.get(key);
+  if (memHit && memHit.length >= 2) return { coords: memHit, fromCache: true };
   const cache = await readCache();
   const hit = cache.get(key);
-  if (hit) return { coords: hit.c, fromCache: true };
+  if (hit) {
+    rememberMemGeometry(key, hit.c);
+    return { coords: hit.c, fromCache: true };
+  }
 
   let resolved: Coord[] | null = null;
   let usedRemoteOsrm = false;
@@ -656,6 +661,7 @@ async function fetchLegGeometry(
 
   if (!resolved || resolved.length < 2) return null;
   if (signal?.aborted) return null;
+  rememberMemGeometry(key, resolved);
   void writeCache(key, resolved);
   return { coords: resolved, fromCache: false, usedRemoteOsrm };
 }
@@ -1128,6 +1134,51 @@ export function projectRouteTangent(
   return { heading, offsetM: proj.offsetM, alongM: proj.alongM };
 }
 
+const LIVE_ROUTE_MEM_CACHE_MAX = 120;
+const liveRouteMemCache = new Map<string, Coord[]>();
+const liveRouteInFlight = new Map<string, Promise<Coord[] | null>>();
+
+function rememberMemGeometry(key: string, coords: Coord[]): void {
+  if (liveRouteMemCache.has(key)) liveRouteMemCache.delete(key);
+  liveRouteMemCache.set(key, coords);
+  if (liveRouteMemCache.size > LIVE_ROUTE_MEM_CACHE_MAX) {
+    const oldest = liveRouteMemCache.keys().next().value;
+    if (oldest !== undefined) liveRouteMemCache.delete(oldest);
+  }
+}
+
+function liveVehicleRouteCacheKey(
+  mode: Exclude<Leg['mode'], 'walk'>,
+  stops: ReadonlyArray<{ lat: number; lon: number }>,
+): string | null {
+  const points = stops
+    .map((s) => [s.lat, s.lon] as Coord)
+    .filter((p, i, arr) => i === 0 || p[0] !== arr[i - 1][0] || p[1] !== arr[i - 1][1]);
+  if (points.length < 2) return null;
+  const profile: RouteProfile =
+    mode === 'train'
+      ? 'rail'
+      : mode === 'tram'
+        ? 'tram'
+        : mode === 'subway'
+          ? 'subway'
+          : mode === 'bike'
+            ? 'bike'
+            : 'bus';
+  return `${profile}:${waypointKey(points)}`;
+}
+
+/** Synchroniczny odczyt z pamięciowego cache, by znane trasy rysowały się bez błysku prostej linii. */
+export function getCachedLiveVehicleRouteGeometry(params: {
+  mode: Exclude<Leg['mode'], 'walk'>;
+  stops: ReadonlyArray<{ lat: number; lon: number }>;
+}): Coord[] | null {
+  if (params.mode === 'cable') return null;
+  const key = liveVehicleRouteCacheKey(params.mode, params.stops);
+  if (!key) return null;
+  return liveRouteMemCache.get(key) ?? null;
+}
+
 /**
  * Uzupełnia geometrię trasy wybranego pojazdu na mapie live (tory PLK / kafelki MVT
  * dla pociągów, tramwajów i metra oraz lokalny przebieg po drogach i buspasach dla autobusów).
@@ -1140,7 +1191,15 @@ export async function resolveLiveVehicleRouteGeometry(params: {
   stops: Array<{ id: string; name: string; lat: number; lon: number }>;
   signal?: AbortSignal;
 }): Promise<Coord[] | null> {
-  if (params.stops.length < 2) return null;
+  if (params.stops.length < 2 || params.signal?.aborted) return null;
+  const key = liveVehicleRouteCacheKey(params.mode, params.stops);
+  if (key) {
+    const cached = liveRouteMemCache.get(key);
+    if (cached && cached.length >= 2) return cached;
+    const pending = liveRouteInFlight.get(key);
+    if (pending) return pending;
+  }
+
   const syntheticLeg: MapLeg = {
     id: params.tripId ?? `live:${params.line}`,
     mode: params.mode,
@@ -1166,6 +1225,94 @@ export async function resolveLiveVehicleRouteGeometry(params: {
     })),
   };
   if (isApproxOnlyLeg(syntheticLeg)) return null;
-  const res = await fetchLegGeometry(syntheticLeg, params.signal).catch(() => null);
-  return res && res.coords.length >= 2 ? res.coords : null;
+
+  const task = fetchLegGeometry(syntheticLeg, params.signal)
+    .then((res) => {
+      const coords = res && res.coords.length >= 2 ? res.coords : null;
+      if (coords && key) rememberMemGeometry(key, coords);
+      return coords;
+    })
+    .catch(() => null)
+    .finally(() => {
+      if (key) liveRouteInFlight.delete(key);
+    });
+
+  if (key) liveRouteInFlight.set(key, task);
+  return task;
+}
+
+/**
+ * Dzieli polilinię trasy w punkcie rzutu pojazdu na odcinek już przejechany
+ * i pozostały. Opcjonalny progressHint (0..1) rozstrzyga linie pętlowe,
+ * które jadą tą samą ulicą w obu kierunkach.
+ */
+export function splitPolylineAtPoint(
+  coords: readonly Coord[],
+  lat: number,
+  lon: number,
+  progressHint?: number,
+  maxOffsetM = 350,
+): { passed: Coord[]; upcoming: Coord[] } {
+  if (coords.length < 2 || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+    return { passed: [], upcoming: [...coords] };
+  }
+
+  const cum = cumulativeDistances(coords as Coord[]);
+  const total = cum[cum.length - 1];
+  if (total <= 0) return { passed: [], upcoming: [...coords] };
+
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  let bestScore = Infinity;
+  let bestOffset = Infinity;
+  let bestSeg = 0;
+  let bestPoint: Coord = coords[0];
+
+  for (let i = 0; i < coords.length - 1; i++) {
+    const [lat1, lon1] = coords[i];
+    const [lat2, lon2] = coords[i + 1];
+    const midLat = toRad((lat1 + lat2) / 2);
+    const kx = Math.cos(midLat);
+    const x = toRad(lon - lon1) * kx;
+    const y = toRad(lat - lat1);
+    const dx = toRad(lon2 - lon1) * kx;
+    const dy = toRad(lat2 - lat1);
+    const lenSq = dx * dx + dy * dy;
+    const t = lenSq > 0 ? Math.max(0, Math.min(1, (x * dx + y * dy) / lenSq)) : 0;
+    const pLat = lat1 + t * (lat2 - lat1);
+    const pLon = lon1 + t * (lon2 - lon1);
+    const offsetM = distanceM([pLat, pLon], [lat, lon]);
+    const along = cum[i] + t * (cum[i + 1] - cum[i]);
+    const prog = along / total;
+    const hintPenalty =
+      typeof progressHint === 'number' && Number.isFinite(progressHint)
+        ? Math.abs(prog - progressHint) * 45
+        : 0;
+    const score = offsetM + hintPenalty;
+    if (score < bestScore) {
+      bestScore = score;
+      bestOffset = offsetM;
+      bestSeg = i;
+      bestPoint = [pLat, pLon];
+    }
+  }
+
+  if (bestOffset > maxOffsetM) {
+    return { passed: [], upcoming: [...coords] };
+  }
+
+  const passed: Coord[] = coords.slice(0, bestSeg + 1);
+  if (distanceM(passed[passed.length - 1], bestPoint) >= 1) {
+    passed.push(bestPoint);
+  }
+  const upcoming: Coord[] = [bestPoint];
+  for (let i = bestSeg + 1; i < coords.length; i++) {
+    if (distanceM(upcoming[upcoming.length - 1], coords[i]) >= 1) {
+      upcoming.push(coords[i]);
+    }
+  }
+
+  return {
+    passed: passed.length >= 2 ? passed : [],
+    upcoming: upcoming.length >= 2 ? upcoming : [...coords],
+  };
 }

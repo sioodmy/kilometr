@@ -1936,6 +1936,114 @@ export function getCachedLinePulse(
   }
 }
 
+export interface HistoricalDelayHeatPoint {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  typicalDelaySec: number;
+  p90DelaySec: number;
+  sampleCount: number;
+  /** Znormalizowana intensywność opóźnień (0.12..1) dla miękkiej heatmapy na mapie live. */
+  weight: number;
+}
+
+/** Wyznacza miękką wagę heatmapy (0..1) z historycznej średniej i percentyla p90. */
+export function computeHistoricalDelayHeatWeight(
+  typicalDelaySec: number,
+  p90DelaySec = typicalDelaySec,
+): number {
+  if (!Number.isFinite(typicalDelaySec)) return 0;
+  const typ = Math.max(0, typicalDelaySec);
+  const p90 = Number.isFinite(p90DelaySec) ? Math.max(typ, p90DelaySec) : typ;
+  if (typ < 60 && p90 < 180) return 0;
+  const effectiveSec = typ * 0.72 + Math.max(0, p90 - 120) * 0.28;
+  if (effectiveSec < 55) return 0;
+  const normalized = (effectiveSec - 45) / 360;
+  return Math.max(0.14, Math.min(1, Number(normalized.toFixed(3))));
+}
+
+/**
+ * Synchroniczny odczyt historycznych punktów opóźnień z Warstwy A dla bieżącego
+ * typu dnia i godziny (z delikatnym dopełnieniem z sąsiednich godzin w tym samym
+ * typie dnia, gdy dokładna godzina ma za mało próbek).
+ */
+export function getCachedHistoricalDelayHeatmap(
+  cityId: string,
+  now: Date = new Date(),
+): HistoricalDelayHeatPoint[] {
+  try {
+    const cleanCity = (cityId || '').trim();
+    if (!cleanCity) return [];
+    const hist = cityProfileStates.get(cleanCity)?.data;
+    if (!hist) return [];
+    const histIndex = getCityIndex(cleanCity, hist);
+    const minSamples = Math.max(5, Number.isFinite(hist.minSamples) ? hist.minSamples : 5);
+    const dayType = polishDayTypeForDate(now);
+    const hour = Math.floor(warsawNow(now).sec / 3600) % 24;
+    const hourKey = String(hour);
+    const prevKey = String((hour + 23) % 24);
+    const nextKey = String((hour + 1) % 24);
+
+    const out: HistoricalDelayHeatPoint[] = [];
+    for (const entry of histIndex.hubsByNorm.values()) {
+      const { hub } = entry;
+      if (!Number.isFinite(hub.lat) || !Number.isFinite(hub.lon)) continue;
+      const dayBuckets = hub.buckets?.[dayType];
+      if (!dayBuckets) continue;
+
+      let typicalDelaySec = 0;
+      let p90DelaySec = 0;
+      let sampleCount = 0;
+      let neighborScale = 1;
+
+      const exact = dayBuckets[hourKey];
+      if (Array.isArray(exact) && exact.length >= 3 && exact[0] >= minSamples) {
+        sampleCount = Math.round(exact[0]);
+        typicalDelaySec = Math.max(0, Math.round(exact[1]));
+        p90DelaySec = Math.max(typicalDelaySec, Math.round(exact[2]));
+      } else {
+        const neighbors = [dayBuckets[prevKey], dayBuckets[nextKey]].filter(
+          (b): b is HubBucketTuple => Array.isArray(b) && b.length >= 3 && b[0] >= minSamples,
+        );
+        if (neighbors.length === 0) continue;
+        let wSamples = 0;
+        let wTyp = 0;
+        let wP90 = 0;
+        for (const nb of neighbors) {
+          wSamples += nb[0];
+          wTyp += nb[1] * nb[0];
+          wP90 += nb[2] * nb[0];
+        }
+        if (wSamples <= 0) continue;
+        sampleCount = Math.round(wSamples / neighbors.length);
+        typicalDelaySec = Math.max(0, Math.round(wTyp / wSamples));
+        p90DelaySec = Math.max(typicalDelaySec, Math.round(wP90 / wSamples));
+        neighborScale = 0.78;
+      }
+
+      const baseWeight = computeHistoricalDelayHeatWeight(typicalDelaySec, p90DelaySec);
+      if (baseWeight <= 0) continue;
+      const weight = Math.max(0.12, Math.min(1, Number((baseWeight * neighborScale).toFixed(3))));
+      out.push({
+        id: entry.id,
+        name: hub.name,
+        lat: hub.lat,
+        lon: hub.lon,
+        typicalDelaySec,
+        p90DelaySec,
+        sampleCount,
+        weight,
+      });
+    }
+
+    out.sort((a, b) => b.weight - a.weight || b.typicalDelaySec - a.typicalDelaySec);
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 /** Czyści wyłącznie pamięć RAM telemetrii R2 (do testów jednostkowych i symulacji restartu). */
 export function resetDelayTelemetryForTests(): void {
   cityProfileStates.clear();
