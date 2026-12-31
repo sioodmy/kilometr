@@ -159,8 +159,10 @@ function classifyRoadKind(cls: string, sub: string, bike: string): BikeRoadKind 
     if (sub === 'crossing') return 'crossing';
     if (sub === 'pedestrian') return 'pedestrian';
     if (sub === 'living_street') return 'living_street';
+    if (sub === 'platform') return 'platform';
     return 'path';
   }
+  if (cls === 'platform') return 'platform';
   if (cls === 'living_street') return 'living_street';
   if (cls === 'pedestrian' || cls === 'footway') return 'pedestrian';
   if (cls === 'minor' || cls === 'residential' || cls === 'unclassified') return 'residential';

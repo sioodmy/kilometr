@@ -8,7 +8,7 @@
  */
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -636,11 +636,24 @@ export async function buildCityPoiDatabase(opts) {
   const manifestPath = join(cityOut, 'pois-manifest.json');
   const builtAt = new Date().toISOString();
 
+  let navLandmarks = null;
+  const navPath = join(import.meta.dirname, '..', 'data', `nav-landmarks-${city.id}.json`);
+  if (existsSync(navPath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(navPath, 'utf8'));
+      if (parsed && parsed.landmarks && typeof parsed.landmarks === 'object') {
+        navLandmarks = parsed.landmarks;
+      }
+    } catch {
+      navLandmarks = null;
+    }
+  }
+
   const stats = buildPoiSqlite(dbPath, pois, {
     city: city.id,
     schema_version: '1',
     built_at: builtAt,
-  });
+  }, navLandmarks);
 
   const rawBuf = readFileSync(dbPath);
   const gzBuf = gzipSync(rawBuf, { level: 9 });

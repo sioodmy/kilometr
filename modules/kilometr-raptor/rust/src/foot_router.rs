@@ -46,6 +46,7 @@ pub(crate) const ROAD_KIND_SERVICE: u8 = 9;
 pub(crate) const ROAD_KIND_TRACK: u8 = 10;
 pub(crate) const ROAD_KIND_STEPS: u8 = 11;
 pub(crate) const ROAD_KIND_CROSSING: u8 = 12;
+pub(crate) const ROAD_KIND_PLATFORM: u8 = 13;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RouteProfile {
@@ -503,8 +504,10 @@ fn road_kind_from_tags(class: &[u8], subclass: &[u8], bicycle: &[u8]) -> u8 {
             b"crossing" => ROAD_KIND_CROSSING,
             b"pedestrian" => ROAD_KIND_PEDESTRIAN,
             b"living_street" => ROAD_KIND_LIVING_STREET,
+            b"platform" => ROAD_KIND_PLATFORM,
             _ => ROAD_KIND_PATH,
         },
+        b"platform" => ROAD_KIND_PLATFORM,
         b"living_street" => ROAD_KIND_LIVING_STREET,
         b"pedestrian" | b"footway" => ROAD_KIND_PEDESTRIAN,
         b"minor" | b"residential" | b"unclassified" => ROAD_KIND_RESIDENTIAL,

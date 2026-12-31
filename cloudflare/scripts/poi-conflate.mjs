@@ -605,8 +605,8 @@ export function extractSearchTerms(poi) {
   return [...terms];
 }
 
-/** Buduje zoptymalizowany plik SQLite z POI, indeksami przestrzennymi i `poi_terms`. */
-export function buildPoiSqlite(dbPath, pois, metadata = {}) {
+/** Buduje zoptymalizowany plik SQLite z POI, indeksami przestrzennymi, `poi_terms` i opcjonalnymi danymi `nav_*`. */
+export function buildPoiSqlite(dbPath, pois, metadata = {}, navLandmarks = null) {
   try {
     unlinkSync(dbPath);
   } catch {
@@ -642,7 +642,13 @@ export function buildPoiSqlite(dbPath, pois, metadata = {}) {
         website TEXT,
         phone TEXT,
         hours TEXT,
-        rating REAL
+        rating REAL,
+        nav_voice INTEGER,
+        nav_salience INTEGER,
+        nav_street TEXT,
+        nav_at TEXT,
+        nav_before TEXT,
+        nav_ahead TEXT
       );
       CREATE TABLE poi_terms (
         term TEXT NOT NULL,
@@ -654,8 +660,9 @@ export function buildPoiSqlite(dbPath, pois, metadata = {}) {
     const insPoi = db.prepare(`
       INSERT INTO pois (
         id, ext_id, name, norm_name, category, subtype, address, street, district, city,
-        lat, lon, rank, min_zoom, cell_coarse, cell_fine, tags, sources, website, phone, hours, rating
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        lat, lon, rank, min_zoom, cell_coarse, cell_fine, tags, sources, website, phone, hours, rating,
+        nav_voice, nav_salience, nav_street, nav_at, nav_before, nav_ahead
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
     const insTerm = db.prepare('INSERT OR IGNORE INTO poi_terms (term, poi_id) VALUES (?, ?)');
     const insMeta = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
@@ -666,6 +673,13 @@ export function buildPoiSqlite(dbPath, pois, metadata = {}) {
     let termCount = 0;
 
     for (const p of pois) {
+      const nav = navLandmarks?.[p.ext_id] ?? null;
+      const navVoice = nav ? (nav.voice ? 1 : 0) : null;
+      const navSalience = nav?.voice ? (nav.salience ?? null) : null;
+      const navStreet = nav?.voice ? (nav.street ?? null) : null;
+      const navAt = nav?.voice ? (nav.at ?? null) : null;
+      const navBefore = nav?.voice ? (nav.before ?? null) : null;
+      const navAhead = nav?.voice ? (nav.ahead ?? null) : null;
       insPoi.run(
         p.id,
         p.ext_id,
@@ -689,6 +703,12 @@ export function buildPoiSqlite(dbPath, pois, metadata = {}) {
         p.phone,
         p.hours,
         p.rating,
+        navVoice,
+        navSalience,
+        navStreet,
+        navAt,
+        navBefore,
+        navAhead,
       );
       byCategory[p.category] = (byCategory[p.category] || 0) + 1;
       for (const s of p.sources.split(',')) {

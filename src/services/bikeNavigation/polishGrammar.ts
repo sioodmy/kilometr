@@ -735,7 +735,76 @@ export interface ScoredPoiPhrase {
   displayName: string;
   category: string;
   salience: number;
-  phraseFor: (relation: LandmarkRelation, side: LandmarkSide) => string;
+  requiresCloseRange?: boolean;
+  verified?: boolean;
+  phraseFor: (relation: LandmarkRelation, side: LandmarkSide, includeSide?: boolean) => string;
+}
+
+const HIDDEN_STOREFRONT_RE = /\b(?:pepco|hebe|action|tedi|dealz)\b/i;
+
+const DB_SUBTYPE_MAP: Record<string, [string, string]> = {
+  'galeria handlowa': ['shop', 'mall'],
+  'dom handlowy': ['shop', 'department_store'],
+  supermarket: ['grocery', 'supermarket'],
+  'stacja kolejowa': ['railway', 'station'],
+  'przystanek kolejowy': ['railway', 'halt'],
+  'stacja paliw': ['fuel', 'fuel'],
+  apteka: ['pharmacy', 'pharmacy'],
+  szpital: ['hospital', 'hospital'],
+  uczelnia: ['college', 'university'],
+  'szkoła wyższa': ['college', 'university'],
+  kościół: ['place_of_worship', 'church'],
+  katedra: ['place_of_worship', 'cathedral'],
+  park: ['park', 'park'],
+  ogród: ['park', 'garden'],
+  kino: ['cinema', 'cinema'],
+  teatr: ['theatre', 'theatre'],
+  'sala koncertowa': ['theatre', 'theatre'],
+  muzeum: ['museum', 'museum'],
+  stadion: ['stadium', 'stadium'],
+  'obiekt sportowy': ['stadium', 'stadium'],
+  hotel: ['lodging', 'hotel'],
+  poczta: ['post', 'post_office'],
+  'przystanek autobusowy': ['bus', 'bus_stop'],
+  'przystanek tramwajowy': ['bus', 'tram_stop'],
+  'przystanek': ['bus', 'bus_stop'],
+};
+
+function normalizePoiClassSubclass(poi: BikeLandmarkPoi): [string, string] {
+  const cls = poi.class.toLowerCase();
+  const sub = poi.subclass.toLowerCase();
+  if (poi.source === 'db') {
+    const mapped = DB_SUBTYPE_MAP[sub];
+    if (mapped) return mapped;
+    if (cls === 'worship') return ['place_of_worship', 'church'];
+    if (cls === 'fuel') return ['fuel', 'fuel'];
+    if (cls === 'hotel') return ['lodging', 'hotel'];
+    if (cls === 'train') return ['railway', 'station'];
+    if (cls === 'medical' && sub.includes('szpital')) return ['hospital', 'hospital'];
+    if (cls === 'medical' && sub.includes('apteka')) return ['pharmacy', 'pharmacy'];
+  }
+  return [cls, sub];
+}
+
+function isHighRankPoi(poi: BikeLandmarkPoi, maxMvtRank: number): boolean {
+  // Baza SQLite ma odwróconą skalę 1..1000 (wyżej = ważniejszy); MVT ma 1..N (niżej = ważniejszy).
+  if (poi.source === 'db') {
+    return maxMvtRank <= 20 ? poi.rank >= 420 : poi.rank >= 280;
+  }
+  return poi.rank <= maxMvtRank;
+}
+
+/** Wyciąga znormalizowaną nazwę ulicy do porównania z `fromStreetName`/`streetName`. */
+export function normalizeStreetKey(raw?: string | null): string {
+  if (!raw) return '';
+  return raw
+    .toLowerCase()
+    .replace(/\b(?:ul|al|pl|os|wyb|gen|ks|płk|mjr|kpt|prof|dr|kard|abp|bp|św|im)\.?\s+/g, ' ')
+    .replace(/\b(?:ulica|ulicy|ulicę|aleja|alei|aleję|aleje|plac|placu|most|rondo|skwer|bulwar|wybrzeże|rynek)\s+/g, ' ')
+    .replace(/\b\d+[a-z]?(?:\s*\/\s*\d+[a-z]?)?\b/g, ' ')
+    .replace(/[ąćęłńóśźż]/g, (c) => ({ ą: 'a', ć: 'c', ę: 'e', ł: 'l', ń: 'n', ó: 'o', ś: 's', ź: 'z', ż: 'z' })[c] || c)
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
 }
 
 function addSideSuffix(phrase: string, side: LandmarkSide, includeSide: boolean): string {
@@ -744,33 +813,55 @@ function addSideSuffix(phrase: string, side: LandmarkSide, includeSide: boolean)
 }
 
 /**
- * Ocenia czy POI nadaje się na punkt orientacyjny w nawigacji rowerowej
+ * Ocenia czy POI nadaje się na punkt orientacyjny w nawigacji
  * i buduje dla niego naturalną polską odmianę.
  */
 export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | null {
+  if (poi.navVoice === false) return null;
+
+  const [cls, sub] = normalizePoiClassSubclass(poi);
+
+  // Zweryfikowany przez DeepSeek punkt orientacyjny ma pierwszeństwo nad heurystykami.
+  if (poi.navVoice === true && (poi.navAt || poi.navBefore || poi.navAhead)) {
+    const cleanAt = poi.navAt?.trim() || poi.navBefore?.trim() || poi.navAhead?.trim() || '';
+    const cleanBefore = poi.navBefore?.trim() || cleanAt;
+    const cleanAhead = poi.navAhead?.trim() || cleanAt;
+    return {
+      displayName: poi.name.replace(/\s+/g, ' ').trim(),
+      category: sub || cls || 'landmark',
+      salience: poi.navSalience != null && Number.isFinite(poi.navSalience) ? poi.navSalience : 88,
+      verified: true,
+      phraseFor: (rel, side, allowSide = true) => {
+        if (rel === 'before') return cleanBefore;
+        if (rel === 'ahead') return cleanAhead;
+        const alreadyHasSide = /\bpo\s+(?:lewej|prawej)\b/i.test(cleanAt);
+        return addSideSuffix(cleanAt, side, allowSide && !alreadyHasSide);
+      },
+    };
+  }
+
   const name = poi.name.replace(/\s+/g, ' ').trim();
   if (name.length < 2 || name.length > 42) return null;
   if (GARBAGE_POI_RE.test(name) || MACHINE_CODE_RE.test(name) || GENERIC_CATEGORY_NOISE_RE.test(name)) return null;
-
-  const cls = poi.class.toLowerCase();
-  const sub = poi.subclass.toLowerCase();
+  // Sieci często siedzące w galeriach lub w głębi lokali pomijamy, chyba że zweryfikuje je etap DeepSeek.
+  if (HIDDEN_STOREFRONT_RE.test(name)) return null;
 
   // Przystanki tramwajowe i autobusowe z warstwy POI pomijamy jako słupki (szum na skrzyżowaniach).
   if (cls === 'bus' || sub === 'tram_stop' || sub === 'bus_stop' || sub === 'platform') {
     return null;
   }
 
-  // 1. Rozpoznawalne sieci i stacje paliw (najwyższa czytelność z siodełka).
+  // 1. Rozpoznawalne sieci i stacje paliw (najwyższa czytelność w terenie).
   for (const spec of KNOWN_BRAND_SPECS) {
     if (spec.pattern.test(name)) {
       return {
         displayName: spec.label,
         category: spec.category,
         salience: spec.salience,
-        phraseFor: (rel, side) => {
+        phraseFor: (rel, side, allowSide = true) => {
           if (rel === 'before') return spec.before;
           if (rel === 'ahead') return spec.ahead;
-          return addSideSuffix(spec.at, side, rel === 'at');
+          return addSideSuffix(spec.at, side, allowSide && rel === 'at');
         },
       };
     }
@@ -783,10 +874,10 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: extraPoi.label,
       category: extraPoi.category,
       salience: extraPoi.salience,
-      phraseFor: (rel, side) => {
+      phraseFor: (rel, side, allowSide = true) => {
         if (rel === 'before') return extraPoi.before;
         if (rel === 'ahead') return extraPoi.ahead;
-        return addSideSuffix(extraPoi.at, side, rel === 'at');
+        return addSideSuffix(extraPoi.at, side, allowSide && rel === 'at');
       },
     };
   }
@@ -799,10 +890,10 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: name,
       category: 'fuel',
       salience: 92,
-      phraseFor: (rel, side) => {
+      phraseFor: (rel, side, allowSide = true) => {
         if (rel === 'before') return `za stacją paliw ${expanded}`;
         if (rel === 'ahead') return `do stacji paliw ${expanded}`;
-        return addSideSuffix(`przy stacji paliw ${expanded}`, side, true);
+        return addSideSuffix(`przy stacji paliw ${expanded}`, side, allowSide);
       },
     };
   }
@@ -822,15 +913,15 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: name,
       category: 'mall',
       salience: 95,
-      phraseFor: (rel, side) => {
+      phraseFor: (rel, side, allowSide = true) => {
         if (isGaleria) {
           if (rel === 'before') return `za ${declInst}`;
           if (rel === 'ahead') return `do Galerii ${declTail}`;
-          return addSideSuffix(`przy Galerii ${declTail}`, side, true);
+          return addSideSuffix(`przy Galerii ${declTail}`, side, allowSide);
         }
         if (rel === 'before') return `za centrum ${expanded}`;
         if (rel === 'ahead') return `do ${expanded}`;
-        return addSideSuffix(`przy ${expanded}`, side, true);
+        return addSideSuffix(`przy ${expanded}`, side, allowSide);
       },
     };
   }
@@ -841,10 +932,10 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: name,
       category: 'metro',
       salience: 94,
-      phraseFor: (rel, side) => {
+      phraseFor: (rel, side, allowSide = true) => {
         if (rel === 'before') return `za wejściem do metra ${cleanMetro}`;
         if (rel === 'ahead') return `do stacji metra ${cleanMetro}`;
-        return addSideSuffix(`przy stacji metra ${cleanMetro}`, side, true);
+        return addSideSuffix(`przy stacji metra ${cleanMetro}`, side, allowSide);
       },
     };
   }
@@ -861,10 +952,10 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: name,
       category: 'station',
       salience: 92,
-      phraseFor: (rel, side) => {
+      phraseFor: (rel, side, allowSide = true) => {
         if (rel === 'before') return `za Dworcem${instTail}`;
         if (rel === 'ahead') return `do Dworca${genTail}`;
-        return addSideSuffix(`przy Dworcu${instTail}`, side, true);
+        return addSideSuffix(`przy Dworcu${instTail}`, side, allowSide);
       },
     };
   }
@@ -875,15 +966,16 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: isCathedral ? 'Katedra' : 'Kościół',
       category: 'church',
       salience: 88,
-      phraseFor: (rel, side) => {
+      requiresCloseRange: true,
+      phraseFor: (rel, side, allowSide = true) => {
         if (isCathedral) {
           if (rel === 'before') return 'za katedrą';
           if (rel === 'ahead') return 'do katedry';
-          return addSideSuffix('przy katedrze', side, true);
+          return addSideSuffix('przy katedrze', side, allowSide);
         }
         if (rel === 'before') return 'za kościołem';
         if (rel === 'ahead') return 'do kościoła';
-        return addSideSuffix('przy kościele', side, true);
+        return addSideSuffix('przy kościele', side, allowSide);
       },
     };
   }
@@ -897,10 +989,10 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: name,
       category: 'park',
       salience: 86,
-      phraseFor: (rel, side) => {
+      phraseFor: (rel, side, allowSide = true) => {
         if (rel === 'before') return isShortPark ? `za Parkiem${instTail}` : 'za parkiem';
         if (rel === 'ahead') return isShortPark ? `do Parku${genTail}` : 'do parku';
-        return addSideSuffix(isShortPark ? `przy Parku${instTail}` : 'przy parku', side, true);
+        return addSideSuffix(isShortPark ? `przy Parku${instTail}` : 'przy parku', side, allowSide);
       },
     };
   }
@@ -910,10 +1002,10 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: name,
       category: 'cinema',
       salience: 86,
-      phraseFor: (rel, side) => {
+      phraseFor: (rel, side, allowSide = true) => {
         if (rel === 'before') return `za kinem ${expanded.replace(/^kino\s+/i, '')}`;
         if (rel === 'ahead') return `do kina ${expanded.replace(/^kino\s+/i, '')}`;
-        return addSideSuffix(`przy kinie ${expanded.replace(/^kino\s+/i, '')}`, side, true);
+        return addSideSuffix(`przy kinie ${expanded.replace(/^kino\s+/i, '')}`, side, allowSide);
       },
     };
   }
@@ -925,21 +1017,21 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: name,
       category: 'culture',
       salience: 90,
-      phraseFor: (rel, side) => {
+      phraseFor: (rel, side, allowSide = true) => {
         if (isOpera) {
           if (rel === 'before') return 'za Operą';
           if (rel === 'ahead') return 'do Opery';
-          return addSideSuffix('przy Operze', side, true);
+          return addSideSuffix('przy Operze', side, allowSide);
         }
         if (isPhil) {
           if (rel === 'before') return `za ${/nospr/i.test(name) ? 'budynkiem NOSPR' : 'filharmonią'}`;
           if (rel === 'ahead') return `do ${/nospr/i.test(name) ? 'NOSPR' : 'filharmonii'}`;
-          return addSideSuffix(`przy ${/nospr/i.test(name) ? 'NOSPR' : 'filharmonii'}`, side, true);
+          return addSideSuffix(`przy ${/nospr/i.test(name) ? 'NOSPR' : 'filharmonii'}`, side, allowSide);
         }
         const shortName = expanded.replace(/^teatr\s+/i, '');
         if (rel === 'before') return `za teatrem ${shortName}`;
         if (rel === 'ahead') return `do teatru ${shortName}`;
-        return addSideSuffix(`przy teatrze ${shortName}`, side, true);
+        return addSideSuffix(`przy teatrze ${shortName}`, side, allowSide);
       },
     };
   }
@@ -949,10 +1041,11 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: name,
       category: 'museum',
       salience: 86,
-      phraseFor: (rel, side) => {
+      requiresCloseRange: true,
+      phraseFor: (rel, side, allowSide = true) => {
         if (rel === 'before') return `za muzeum`;
         if (rel === 'ahead') return `do muzeum`;
-        return addSideSuffix(`przy muzeum`, side, true);
+        return addSideSuffix(`przy muzeum`, side, allowSide);
       },
     };
   }
@@ -963,15 +1056,15 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: name,
       category: 'landmark',
       salience: 96,
-      phraseFor: (rel, side) => {
+      phraseFor: (rel, side, allowSide = true) => {
         if (isSpodek) {
           if (rel === 'before') return 'za Spodkiem';
           if (rel === 'ahead') return 'pod Spodek';
-          return addSideSuffix('przy Spodku', side, true);
+          return addSideSuffix('przy Spodku', side, allowSide);
         }
         if (rel === 'before') return `za obiektem ${expanded}`;
         if (rel === 'ahead') return `do ${expanded}`;
-        return addSideSuffix(`przy ${expanded}`, side, true);
+        return addSideSuffix(`przy ${expanded}`, side, allowSide);
       },
     };
   }
@@ -981,10 +1074,11 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: 'Apteka',
       category: 'pharmacy',
       salience: 64,
-      phraseFor: (rel, side) => {
+      requiresCloseRange: true,
+      phraseFor: (rel, side, allowSide = true) => {
         if (rel === 'before') return 'za apteką';
         if (rel === 'ahead') return 'do apteki';
-        return addSideSuffix('przy aptece', side, true);
+        return addSideSuffix('przy aptece', side, allowSide);
       },
     };
   }
@@ -994,10 +1088,11 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: 'Poczta',
       category: 'post',
       salience: 68,
-      phraseFor: (rel, side) => {
+      requiresCloseRange: true,
+      phraseFor: (rel, side, allowSide = true) => {
         if (rel === 'before') return 'za pocztą';
         if (rel === 'ahead') return 'do poczty';
-        return addSideSuffix('przy poczcie', side, true);
+        return addSideSuffix('przy poczcie', side, allowSide);
       },
     };
   }
@@ -1007,10 +1102,10 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: 'Szpital',
       category: 'hospital',
       salience: 84,
-      phraseFor: (rel, side) => {
+      phraseFor: (rel, side, allowSide = true) => {
         if (rel === 'before') return 'za szpitalem';
         if (rel === 'ahead') return 'do szpitala';
-        return addSideSuffix('przy szpitalu', side, true);
+        return addSideSuffix('przy szpitalu', side, allowSide);
       },
     };
   }
@@ -1020,10 +1115,11 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
       displayName: name,
       category: 'university',
       salience: 84,
-      phraseFor: (rel, side) => {
+      requiresCloseRange: true,
+      phraseFor: (rel, side, allowSide = true) => {
         if (rel === 'before') return 'za budynkiem uczelni';
         if (rel === 'ahead') return 'do budynku uczelni';
-        return addSideSuffix('przy uczelni', side, true);
+        return addSideSuffix('przy uczelni', side, allowSide);
       },
     };
   }
@@ -1035,38 +1131,38 @@ export function evaluateLandmarkPoi(poi: BikeLandmarkPoi): ScoredPoiPhrase | nul
         displayName: name,
         category: 'hotel',
         salience: 72,
-        phraseFor: (rel, side) => {
+        phraseFor: (rel, side, allowSide = true) => {
           if (rel === 'before') return `za hotelem ${cleanHotel}`;
           if (rel === 'ahead') return `do hotelu ${cleanHotel}`;
-          return addSideSuffix(`przy hotelu ${cleanHotel}`, side, true);
+          return addSideSuffix(`przy hotelu ${cleanHotel}`, side, allowSide);
         },
       };
     }
   }
 
-  if (sub === 'supermarket' && poi.rank <= 25 && name.length >= 4 && name.length <= 20 && !GENERIC_EXACT_POI_RE.test(name)) {
+  if (sub === 'supermarket' && isHighRankPoi(poi, 25) && name.length >= 4 && name.length <= 20 && !GENERIC_EXACT_POI_RE.test(name)) {
     return {
       displayName: name,
       category: 'supermarket',
       salience: 70,
-      phraseFor: (rel, side) => {
+      phraseFor: (rel, side, allowSide = true) => {
         if (rel === 'before') return `za sklepem ${expanded}`;
         if (rel === 'ahead') return `do sklepu ${expanded}`;
-        return addSideSuffix(`przy sklepie ${expanded}`, side, true);
+        return addSideSuffix(`przy sklepie ${expanded}`, side, allowSide);
       },
     };
   }
 
   // Tylko znane, duże budynki albo zamki/ratusze o czytelnej odmianie (bez drobnych sklepików i piekarni).
-  if (poi.rank <= 20 && (cls === 'castle' || cls === 'town_hall')) {
+  if (isHighRankPoi(poi, 20) && (cls === 'castle' || cls === 'town_hall')) {
     return {
       displayName: name,
       category: cls,
       salience: 86,
-      phraseFor: (rel, side) => {
+      phraseFor: (rel, side, allowSide = true) => {
         if (rel === 'before') return cls === 'town_hall' ? 'za ratuszem' : 'za zamkiem';
         if (rel === 'ahead') return cls === 'town_hall' ? 'do ratusza' : 'do zamku';
-        return addSideSuffix(cls === 'town_hall' ? 'przy ratuszu' : 'przy zamku', side, true);
+        return addSideSuffix(cls === 'town_hall' ? 'przy ratuszu' : 'przy zamku', side, allowSide);
       },
     };
   }

@@ -1,0 +1,857 @@
+{
+  "schemaVersion": 1,
+  "city": "wroclaw",
+  "generatedAt": "2026-12-31T10:54:45.537Z",
+  "landmarks": {
+    "osm:node/7821220854": {
+      "voice": false
+    },
+    "osm:node/2454669597": {
+      "voice": true,
+      "salience": 85,
+      "street": "Heleny Modrzejewskiej",
+      "at": "przy Hotelu Monopol",
+      "before": "za Hotelem Monopol",
+      "ahead": "do Hotelu Monopol"
+    },
+    "osm:way/1098315188": {
+      "voice": false
+    },
+    "osm:way/1098315210": {
+      "voice": false
+    },
+    "osm:way/308106511": {
+      "voice": true,
+      "salience": 75,
+      "street": "ulica Cypriana Kamila Norwida",
+      "at": "przy Uniwersytecie Przyrodniczym",
+      "before": "za Uniwersytetem Przyrodniczym",
+      "ahead": "do Uniwersytetu Przyrodniczego"
+    },
+    "osm:way/576076286": {
+      "voice": true,
+      "salience": 75,
+      "street": "Aleksandra Zelwerowicza",
+      "at": "przy Akademii Muzycznej",
+      "before": "za Akademią Muzyczną",
+      "ahead": "do Akademii Muzycznej"
+    },
+    "osm:node/5462135577": {
+      "voice": false
+    },
+    "osm:node/5334100305": {
+      "voice": false
+    },
+    "osm:node/2721781533": {
+      "voice": false
+    },
+    "osm:node/7196121477": {
+      "voice": false
+    },
+    "osm:node/5588545122": {
+      "voice": false
+    },
+    "osm:node/6164719285": {
+      "voice": false
+    },
+    "osm:node/2451535100": {
+      "voice": false
+    },
+    "osm:node/4372103191": {
+      "voice": false
+    },
+    "osm:way/101207945": {
+      "voice": true,
+      "salience": 60,
+      "street": "Księcia Witolda",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/4393269550": {
+      "voice": false
+    },
+    "osm:node/7900301200": {
+      "voice": false
+    },
+    "osm:node/6123853860": {
+      "voice": false
+    },
+    "osm:node/6080269040": {
+      "voice": false
+    },
+    "osm:node/7077819111": {
+      "voice": false
+    },
+    "wolt:682f1981fe0456eb98cae0d0": {
+      "voice": false
+    },
+    "osm:way/1100641724": {
+      "voice": true,
+      "salience": 85,
+      "street": "plac Dominikański",
+      "at": "przy Galerii Dominikańskiej",
+      "before": "za Galerią Dominikańską",
+      "ahead": "do Galerii Dominikańskiej"
+    },
+    "osm:node/6842308046": {
+      "voice": false
+    },
+    "osm:node/1535356979": {
+      "voice": false
+    },
+    "osm:node/6181698777": {
+      "voice": false
+    },
+    "osm:node/6419818885": {
+      "voice": false
+    },
+    "osm:node/5121387898": {
+      "voice": false
+    },
+    "osm:node/6086334807": {
+      "voice": false
+    },
+    "osm:node/6311514908": {
+      "voice": false
+    },
+    "osm:node/300461121": {
+      "voice": true,
+      "salience": 65,
+      "street": "Świdnicka",
+      "at": "przy KFC",
+      "before": "za KFC",
+      "ahead": "do KFC"
+    },
+    "osm:node/1363532565": {
+      "voice": false
+    },
+    "osm:node/300461081": {
+      "voice": false
+    },
+    "osm:node/4995266613": {
+      "voice": false
+    },
+    "osm:node/4751085722": {
+      "voice": false
+    },
+    "osm:node/2822168669": {
+      "voice": false
+    },
+    "osm:node/6086313179": {
+      "voice": false
+    },
+    "osm:node/3771255858": {
+      "voice": false
+    },
+    "osm:node/5258697191": {
+      "voice": false
+    },
+    "osm:node/5038349422": {
+      "voice": false
+    },
+    "osm:node/300461042": {
+      "voice": false
+    },
+    "osm:node/3176386031": {
+      "voice": true,
+      "salience": 65,
+      "street": "Mennicza",
+      "at": "przy The Granary",
+      "before": "za The Granary",
+      "ahead": "do The Granary"
+    },
+    "osm:node/2892313545": {
+      "voice": false
+    },
+    "osm:node/4396320606": {
+      "voice": false
+    },
+    "osm:node/5317362788": {
+      "voice": false
+    },
+    "osm:node/6164487788": {
+      "voice": false
+    },
+    "osm:node/6061357598": {
+      "voice": false
+    },
+    "osm:node/6109096907": {
+      "voice": false
+    },
+    "osm:node/6311729107": {
+      "voice": false
+    },
+    "osm:node/2411694547": {
+      "voice": false
+    },
+    "osm:node/935802485": {
+      "voice": true,
+      "salience": 65,
+      "street": "Ruska",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/2389591103": {
+      "voice": false
+    },
+    "osm:node/5317362785": {
+      "voice": false
+    },
+    "osm:node/7656725521": {
+      "voice": false
+    },
+    "osm:node/5469711918": {
+      "voice": false
+    },
+    "osm:node/5929566910": {
+      "voice": false
+    },
+    "osm:node/1281895645": {
+      "voice": false
+    },
+    "osm:node/5469309139": {
+      "voice": false
+    },
+    "osm:node/4931174281": {
+      "voice": false
+    },
+    "osm:node/1200931989": {
+      "voice": false
+    },
+    "osm:node/4396324654": {
+      "voice": false
+    },
+    "osm:node/3239137204": {
+      "voice": false
+    },
+    "osm:node/3909275236": {
+      "voice": false
+    },
+    "osm:node/4931174280": {
+      "voice": false
+    },
+    "osm:node/5016660275": {
+      "voice": false
+    },
+    "osm:way/440603987": {
+      "voice": true,
+      "salience": 80,
+      "street": "plac Grunwaldzki",
+      "at": "przy Pasażu Grunwaldzkim",
+      "before": "za Pasażem Grunwaldzkim",
+      "ahead": "do Pasażu Grunwaldzkiego"
+    },
+    "osm:node/4387428982": {
+      "voice": false
+    },
+    "osm:node/4108351492": {
+      "voice": true,
+      "salience": 65,
+      "street": "Kiełbaśnicza",
+      "at": "przy hotelu Art",
+      "before": "za hotelem Art",
+      "ahead": "do hotelu Art"
+    },
+    "osm:node/9349579421": {
+      "voice": false
+    },
+    "osm:node/5494768333": {
+      "voice": false
+    },
+    "osm:node/6335821268": {
+      "voice": false
+    },
+    "osm:node/2442650580": {
+      "voice": true,
+      "salience": 70,
+      "street": "Świętego Idziego",
+      "at": "przy Hotelu Jana Pawła II",
+      "before": "za Hotelem Jana Pawła II",
+      "ahead": "do Hotelu Jana Pawła II"
+    },
+    "osm:node/6104293655": {
+      "voice": false
+    },
+    "osm:node/3070312752": {
+      "voice": false
+    },
+    "osm:way/101195716": {
+      "voice": true,
+      "salience": 80,
+      "street": "Purkyniego",
+      "at": "przy Radisson Blu",
+      "before": "za Radisson Blu",
+      "ahead": "do Radisson Blu"
+    },
+    "osm:way/101206203": {
+      "voice": true,
+      "salience": 75,
+      "street": "Bolesława Drobnera",
+      "at": "przy Hotelu HP Park Plaza",
+      "before": "za Hotelem HP Park Plaza",
+      "ahead": "do Hotelu HP Park Plaza"
+    },
+    "osm:node/5131198812": {
+      "voice": false
+    },
+    "osm:node/12486384465": {
+      "voice": false
+    },
+    "osm:node/4386023201": {
+      "voice": false
+    },
+    "osm:node/6310607961": {
+      "voice": false
+    },
+    "osm:node/9856964797": {
+      "voice": false
+    },
+    "osm:way/101138762": {
+      "voice": false
+    },
+    "osm:node/1422997353": {
+      "voice": false
+    },
+    "osm:node/5334069768": {
+      "voice": true,
+      "salience": 70,
+      "street": "Powstańców Śląskich",
+      "at": "przy hotelu Novotel",
+      "before": "za hotelem Novotel",
+      "ahead": "do hotelu Novotel"
+    },
+    "osm:node/1721086816": {
+      "voice": false
+    },
+    "osm:node/6287075384": {
+      "voice": false
+    },
+    "osm:node/12015369698": {
+      "voice": false
+    },
+    "osm:way/1223255541": {
+      "voice": false
+    },
+    "osm:node/3150172729": {
+      "voice": true,
+      "salience": 65,
+      "street": "Zaolziańska",
+      "at": "przy Q Hotel Plus",
+      "before": "za Q Hotel Plus",
+      "ahead": "do Q Hotel Plus"
+    },
+    "osm:node/6772300444": {
+      "voice": false
+    },
+    "osm:way/712477066": {
+      "voice": true,
+      "salience": 70,
+      "street": "Plac Katedralny",
+      "at": "przy The Bridge MGallery",
+      "before": "za The Bridge MGallery",
+      "ahead": "do The Bridge MGallery"
+    },
+    "osm:way/1231711429": {
+      "voice": false
+    },
+    "osm:node/6007539209": {
+      "voice": false
+    },
+    "osm:node/6632170458": {
+      "voice": false
+    },
+    "osm:node/3162352749": {
+      "voice": false
+    },
+    "osm:node/6343604982": {
+      "voice": false
+    },
+    "osm:way/101126766": {
+      "voice": true,
+      "salience": 75,
+      "street": "Marszałka Józefa Piłsudskiego",
+      "at": "przy Hotelu Europejskim",
+      "before": "za Hotelem Europejskim",
+      "ahead": "do Hotelu Europejskiego"
+    },
+    "osm:way/993259081": {
+      "voice": false
+    },
+    "osm:node/2892153922": {
+      "voice": false
+    },
+    "osm:node/11784014936": {
+      "voice": false
+    },
+    "osm:node/809921070": {
+      "voice": true,
+      "salience": 60,
+      "street": "Antoniego Cieszyńskiego",
+      "at": "przy Dikul Hotel",
+      "before": "za Dikul Hotel",
+      "ahead": "do Dikul Hotel"
+    },
+    "osm:node/5934139165": {
+      "voice": false
+    },
+    "osm:node/2411691047": {
+      "voice": true,
+      "salience": 70,
+      "street": "Marszałka Józefa Piłsudskiego",
+      "at": "przy Hotelu Polonia",
+      "before": "za Hotelem Polonia",
+      "ahead": "do Hotelu Polonia"
+    },
+    "osm:node/3772479530": {
+      "voice": true,
+      "salience": 65,
+      "street": "Plac Konstytucji 3 Maja",
+      "at": "przy ibis Styles",
+      "before": "za ibis Styles",
+      "ahead": "do ibis Styles"
+    },
+    "osm:way/308611784": {
+      "voice": true,
+      "salience": 70,
+      "street": "Pawła Włodkowica",
+      "at": "przy PURO Hotel",
+      "before": "za PURO Hotel",
+      "ahead": "do PURO Hotel"
+    },
+    "osm:node/2467622438": {
+      "voice": false
+    },
+    "osm:node/6109096913": {
+      "voice": false
+    },
+    "osm:node/6361234274": {
+      "voice": false
+    },
+    "osm:node/6302032900": {
+      "voice": false
+    },
+    "osm:node/5438681521": {
+      "voice": false
+    },
+    "osm:node/300461070": {
+      "voice": false
+    },
+    "osm:node/2315622093": {
+      "voice": false
+    },
+    "osm:node/4732853980": {
+      "voice": false
+    },
+    "osm:relation/1442961": {
+      "voice": true,
+      "salience": 90,
+      "street": "Plac Powstańców Warszawy",
+      "at": "przy Muzeum Narodowym",
+      "before": "za Muzeum Narodowym",
+      "ahead": "do Muzeum Narodowego"
+    },
+    "osm:node/5334069769": {
+      "voice": true,
+      "salience": 65,
+      "street": "Powstańców Śląskich",
+      "at": "przy hotelu ibis",
+      "before": "za hotelem ibis",
+      "ahead": "do hotelu ibis"
+    },
+    "osm:node/1166658581": {
+      "voice": true,
+      "salience": 65,
+      "street": "Piłsudskiego",
+      "at": "przy hotelu Scandic",
+      "before": "za hotelem Scandic",
+      "ahead": "do hotelu Scandic"
+    },
+    "osm:node/5970492575": {
+      "voice": false
+    },
+    "osm:node/2892313552": {
+      "voice": false
+    },
+    "osm:node/6325673979": {
+      "voice": false
+    },
+    "osm:node/6465785245": {
+      "voice": false
+    },
+    "osm:node/3545111043": {
+      "voice": false
+    },
+    "osm:node/2411691044": {
+      "voice": false
+    },
+    "osm:node/4582451185": {
+      "voice": false
+    },
+    "osm:node/6904934936": {
+      "voice": false
+    },
+    "osm:node/3771255893": {
+      "voice": false
+    },
+    "osm:node/5470889885": {
+      "voice": false
+    },
+    "osm:way/1074557188": {
+      "voice": false
+    },
+    "osm:node/3176881767": {
+      "voice": false
+    },
+    "osm:node/6328921225": {
+      "voice": false
+    },
+    "osm:node/6301800480": {
+      "voice": false
+    },
+    "osm:node/1539966275": {
+      "voice": false
+    },
+    "osm:node/2760238749": {
+      "voice": false
+    },
+    "osm:node/2411698340": {
+      "voice": false
+    },
+    "osm:node/5489718491": {
+      "voice": false
+    },
+    "osm:way/1223271324": {
+      "voice": false
+    },
+    "osm:node/6267823485": {
+      "voice": false
+    },
+    "osm:way/101200681": {
+      "voice": true,
+      "salience": 75,
+      "street": "ulica Piaskowa",
+      "at": "przy Hali Targowej",
+      "before": "za Halą Targową",
+      "ahead": "do Hali Targowej"
+    },
+    "osm:way/1223261760": {
+      "voice": false
+    },
+    "osm:node/6606605792": {
+      "voice": false
+    },
+    "osm:node/6287140004": {
+      "voice": false
+    },
+    "osm:node/11673179470": {
+      "voice": false
+    },
+    "osm:node/280727473": {
+      "voice": false
+    },
+    "osm:node/2423826984": {
+      "voice": false
+    },
+    "osm:node/5514927944": {
+      "voice": false
+    },
+    "osm:node/9188496125": {
+      "voice": true,
+      "salience": 60,
+      "street": "Pawła Włodkowica",
+      "at": "przy Herbal Hotel",
+      "before": "za Herbal Hotel",
+      "ahead": "do Herbal Hotel"
+    },
+    "osm:node/5909715043": {
+      "voice": false
+    },
+    "osm:node/11151740703": {
+      "voice": false
+    },
+    "osm:node/5038350522": {
+      "voice": false
+    },
+    "osm:node/6162146049": {
+      "voice": false
+    },
+    "osm:way/1072344584": {
+      "voice": true,
+      "salience": 90,
+      "street": "Purkyniego",
+      "at": "przy Panoramie Racławickiej",
+      "before": "za Panoramą Racławicką",
+      "ahead": "do Panoramy Racławickiej"
+    },
+    "osm:node/8868097940": {
+      "voice": false
+    },
+    "osm:node/2423862809": {
+      "voice": false
+    },
+    "osm:node/5451923381": {
+      "voice": false
+    },
+    "osm:node/6381085337": {
+      "voice": false
+    },
+    "osm:node/4270223111": {
+      "voice": false
+    },
+    "osm:node/6080232318": {
+      "voice": false
+    },
+    "osm:node/2814467172": {
+      "voice": false
+    },
+    "osm:node/8660311525": {
+      "voice": false
+    },
+    "osm:node/5038348822": {
+      "voice": false
+    },
+    "osm:node/9735867313": {
+      "voice": false
+    },
+    "osm:node/9606053117": {
+      "voice": false
+    },
+    "osm:node/4523000192": {
+      "voice": false
+    },
+    "osm:node/4931174282": {
+      "voice": false
+    },
+    "osm:node/1857936388": {
+      "voice": false
+    },
+    "osm:node/4391354156": {
+      "voice": false
+    },
+    "wolt:661d0d3a24cc0d63721babb5": {
+      "voice": true,
+      "salience": 70,
+      "street": "Księcia Witolda",
+      "at": "przy galerii Deseo Bulvary",
+      "before": "za galerią Deseo Bulvary",
+      "ahead": "do galerii Deseo Bulvary"
+    },
+    "osm:node/2760210574": {
+      "voice": false
+    },
+    "osm:node/4989354700": {
+      "voice": false
+    },
+    "osm:node/2410727329": {
+      "voice": false
+    },
+    "osm:node/1538512171": {
+      "voice": false
+    },
+    "osm:node/2411694540": {
+      "voice": false
+    },
+    "osm:way/100933712": {
+      "voice": true,
+      "salience": 65,
+      "street": "OPOROWSKA",
+      "at": "przy Hotelu Śląsk",
+      "before": "za Hotelem Śląsk",
+      "ahead": "do Hotelu Śląsk"
+    },
+    "osm:node/9077842655": {
+      "voice": false
+    },
+    "osm:node/7524307865": {
+      "voice": false
+    },
+    "osm:node/1555553619": {
+      "voice": false
+    },
+    "osm:node/6091139762": {
+      "voice": false
+    },
+    "osm:node/1167286343": {
+      "voice": true,
+      "salience": 60,
+      "street": "Władysława Jagiełły",
+      "at": "przy hotelu Campanile",
+      "before": "za hotelem Campanile",
+      "ahead": "do hotelu Campanile"
+    },
+    "osm:node/13621444689": {
+      "voice": false
+    },
+    "osm:node/2833971125": {
+      "voice": false
+    },
+    "osm:node/3439219897": {
+      "voice": false
+    },
+    "osm:way/369574311": {
+      "voice": true,
+      "salience": 95,
+      "street": "Świdnicka",
+      "at": "przy Operze Wrocławskiej",
+      "before": "za Operą Wrocławską",
+      "ahead": "do Opery Wrocławskiej"
+    },
+    "osm:way/1223255540": {
+      "voice": false
+    },
+    "osm:node/6402930598": {
+      "voice": false
+    },
+    "osm:way/202292887": {
+      "voice": true,
+      "salience": 60,
+      "street": "ŚLĘŻNA",
+      "at": "przy hotelu Campanile",
+      "before": "za hotelem Campanile",
+      "ahead": "do hotelu Campanile"
+    },
+    "osm:node/3745034625": {
+      "voice": false
+    },
+    "osm:node/2892016031": {
+      "voice": false
+    },
+    "osm:node/11987838576": {
+      "voice": false
+    },
+    "osm:node/6573518629": {
+      "voice": false
+    },
+    "osm:node/4331309999": {
+      "voice": false
+    },
+    "osm:node/7683755809": {
+      "voice": false
+    },
+    "osm:node/6387855429": {
+      "voice": false
+    },
+    "osm:node/5455060311": {
+      "voice": false
+    },
+    "osm:node/3902571564": {
+      "voice": false
+    },
+    "osm:node/8307053372": {
+      "voice": true,
+      "salience": 85,
+      "street": "ulica Świdnicka",
+      "at": "przy Renomie",
+      "before": "za Renomą",
+      "ahead": "do Renomy"
+    },
+    "osm:node/13228449611": {
+      "voice": false
+    },
+    "osm:node/7592704251": {
+      "voice": false
+    },
+    "osm:node/1246590947": {
+      "voice": false
+    },
+    "osm:node/6688225162": {
+      "voice": false
+    },
+    "osm:node/2467637763": {
+      "voice": false
+    },
+    "osm:node/9411246126": {
+      "voice": false
+    },
+    "osm:way/436219075": {
+      "voice": false
+    },
+    "osm:node/6080253566": {
+      "voice": false
+    },
+    "osm:node/12133635058": {
+      "voice": false
+    },
+    "osm:node/6486857806": {
+      "voice": true,
+      "salience": 75,
+      "street": "Henryka Sienkiewicza",
+      "at": "przy Muzeum Przyrodniczym",
+      "before": "za Muzeum Przyrodniczym",
+      "ahead": "do Muzeum Przyrodniczego"
+    },
+    "osm:node/11427223112": {
+      "voice": false
+    },
+    "osm:node/11531657468": {
+      "voice": false
+    },
+    "osm:node/5747447563": {
+      "voice": true,
+      "salience": 60,
+      "street": "Ślężna",
+      "at": "przy hotelu Premiere Classe",
+      "before": "za hotelem Premiere Classe",
+      "ahead": "do hotelu Premiere Classe"
+    },
+    "osm:node/3176881762": {
+      "voice": false
+    },
+    "osm:way/101127437": {
+      "voice": true,
+      "salience": 80,
+      "street": "Rynek",
+      "at": "przy Feniksie",
+      "before": "za Feniksem",
+      "ahead": "do Feniksu"
+    },
+    "osm:node/12102659755": {
+      "voice": false
+    },
+    "osm:node/11879915207": {
+      "voice": false
+    },
+    "osm:node/4450839427": {
+      "voice": true,
+      "salience": 75,
+      "street": "plac Uniwersytecki",
+      "at": "przy Muzeum Uniwersytetu Wrocławskiego",
+      "before": "za Muzeum Uniwersytetu Wrocławskiego",
+      "ahead": "do Muzeum Uniwersytetu Wrocławskiego"
+    },
+    "campus:pwr-c13": {
+      "voice": false
+    },
+    "campus:pwr-d20": {
+      "voice": false
+    },
+    "osm:node/5299098597": {
+      "voice": false
+    },
+    "osm:node/3945473766": {
+      "voice": false
+    },
+    "wolt:5e3bfd272992e896aa0a9a6f": {
+      "voice": false
+    },
+    "osm:node/6109096903": {
+      "voice": false
+    },
+    "osm:node/1167228016": {
+      "voice": true,
+      "salience": 75,
+      "street": "plac Teatralny",
+      "at": "przy Teatrze Lalek",
+      "before": "za Teatrem Lalek",
+      "ahead": "do Teatru Lalek"
+    },
+    "osm:node/6616983263": {
+      "voice": false
+    },
+    "campus:pwr-h4": {
+      "voice": false
+    }
+  }
+}

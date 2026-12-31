@@ -46,6 +46,15 @@ async function loadLocalSqlitePoisAlongRoute(
       rank: p.rank,
       lat: p.lat,
       lon: p.lon,
+      source: 'db' as const,
+      street: p.street,
+      extId: p.extId,
+      navVoice: p.navVoice,
+      navSalience: p.navSalience,
+      navStreet: p.navStreet,
+      navAt: p.navAt,
+      navBefore: p.navBefore,
+      navAhead: p.navAhead,
     }));
   } catch {
     return [];

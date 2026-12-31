@@ -1,0 +1,1007 @@
+{
+  "schemaVersion": 1,
+  "city": "poznan",
+  "generatedAt": "2026-12-31T10:54:58.934Z",
+  "landmarks": {
+    "osm:node/553311224": {
+      "voice": false
+    },
+    "osm:way/390832753": {
+      "voice": true,
+      "salience": 95,
+      "street": "Pleszewska",
+      "at": "przy galerii Posnania",
+      "before": "za galerią Posnania",
+      "ahead": "do galerii Posnania"
+    },
+    "osm:way/436592678": {
+      "voice": true,
+      "salience": 80,
+      "street": "Aleja Niepodległości",
+      "at": "przy Uniwersytecie Ekonomicznym",
+      "before": "za Uniwersytetem Ekonomicznym",
+      "ahead": "do Uniwersytetu Ekonomicznego"
+    },
+    "osm:node/3778561997": {
+      "voice": false
+    },
+    "osm:node/4354138285": {
+      "voice": false
+    },
+    "osm:node/6938543354": {
+      "voice": false
+    },
+    "osm:node/4465833289": {
+      "voice": false
+    },
+    "osm:node/1499490585": {
+      "voice": false
+    },
+    "osm:node/5086673708": {
+      "voice": false
+    },
+    "osm:node/5191593587": {
+      "voice": false
+    },
+    "osm:node/2212580603": {
+      "voice": false
+    },
+    "osm:node/9381362663": {
+      "voice": false
+    },
+    "osm:node/5942439644": {
+      "voice": false
+    },
+    "osm:node/553311173": {
+      "voice": false
+    },
+    "osm:node/6868214426": {
+      "voice": false
+    },
+    "osm:node/11769108448": {
+      "voice": false
+    },
+    "osm:node/7716498809": {
+      "voice": false
+    },
+    "osm:node/5048586571": {
+      "voice": false
+    },
+    "osm:node/12339863401": {
+      "voice": false
+    },
+    "osm:way/199239931": {
+      "voice": false
+    },
+    "osm:node/13449275449": {
+      "voice": false
+    },
+    "osm:node/6419117086": {
+      "voice": false
+    },
+    "osm:node/14137796201": {
+      "voice": false
+    },
+    "osm:node/5046750332": {
+      "voice": false
+    },
+    "osm:node/6938543346": {
+      "voice": false
+    },
+    "osm:node/7631477445": {
+      "voice": false
+    },
+    "osm:node/4526576246": {
+      "voice": false
+    },
+    "osm:node/6933322622": {
+      "voice": false
+    },
+    "osm:node/5019497027": {
+      "voice": false
+    },
+    "osm:node/5149879109": {
+      "voice": false
+    },
+    "osm:node/9634372517": {
+      "voice": false
+    },
+    "osm:node/431337332": {
+      "voice": false
+    },
+    "osm:node/583405175": {
+      "voice": false
+    },
+    "osm:node/2511520524": {
+      "voice": false
+    },
+    "osm:node/583405179": {
+      "voice": false
+    },
+    "osm:node/6083736701": {
+      "voice": true,
+      "salience": 75,
+      "street": "Święty Marcin",
+      "at": "przy Hotelu Altus",
+      "before": "za Hotelem Altus",
+      "ahead": "do Hotelu Altus"
+    },
+    "osm:node/12535854743": {
+      "voice": false
+    },
+    "osm:node/583424761": {
+      "voice": false
+    },
+    "osm:node/7805873560": {
+      "voice": false
+    },
+    "osm:node/6949821659": {
+      "voice": false
+    },
+    "osm:node/6956058236": {
+      "voice": false
+    },
+    "osm:node/6928940073": {
+      "voice": false
+    },
+    "osm:node/9563345817": {
+      "voice": false
+    },
+    "osm:way/35276947": {
+      "voice": true,
+      "salience": 85,
+      "street": "Aleje Karola Marcinkowskiego",
+      "at": "przy Muzeum Narodowym",
+      "before": "za Muzeum Narodowym",
+      "ahead": "do Muzeum Narodowego"
+    },
+    "osm:way/366928348": {
+      "voice": false
+    },
+    "osm:node/11053534306": {
+      "voice": false
+    },
+    "osm:node/430552815": {
+      "voice": false
+    },
+    "osm:node/7157107572": {
+      "voice": false
+    },
+    "osm:node/4879032223": {
+      "voice": false
+    },
+    "osm:node/10226559237": {
+      "voice": false
+    },
+    "osm:node/5225001439": {
+      "voice": false
+    },
+    "osm:node/11040228985": {
+      "voice": false
+    },
+    "osm:node/2831089782": {
+      "voice": false
+    },
+    "osm:node/2187766659": {
+      "voice": false
+    },
+    "osm:node/257939373": {
+      "voice": false
+    },
+    "osm:way/199119122": {
+      "voice": false
+    },
+    "osm:node/6513846636": {
+      "voice": false
+    },
+    "osm:node/11795407681": {
+      "voice": false
+    },
+    "osm:node/5050350001": {
+      "voice": false
+    },
+    "osm:node/13968087801": {
+      "voice": false
+    },
+    "osm:node/12925518338": {
+      "voice": false
+    },
+    "osm:node/553311207": {
+      "voice": false
+    },
+    "osm:node/2500594131": {
+      "voice": false
+    },
+    "osm:node/9044954317": {
+      "voice": false
+    },
+    "osm:node/6928940052": {
+      "voice": false
+    },
+    "osm:node/431913437": {
+      "voice": false
+    },
+    "osm:node/4271635901": {
+      "voice": false
+    },
+    "osm:node/5048806528": {
+      "voice": false
+    },
+    "osm:node/431913468": {
+      "voice": false
+    },
+    "osm:way/181129696": {
+      "voice": true,
+      "salience": 95,
+      "street": "Półwiejska",
+      "at": "przy Starym Browarze",
+      "before": "za Starym Browarem",
+      "ahead": "do Starego Browaru"
+    },
+    "osm:node/6614840983": {
+      "voice": false
+    },
+    "osm:node/8947004478": {
+      "voice": false
+    },
+    "osm:way/129346134": {
+      "voice": true,
+      "salience": 75,
+      "street": "Kazimierza Wielkiego",
+      "at": "przy hotelu ibis",
+      "before": "za hotelem ibis",
+      "ahead": "do hotelu ibis"
+    },
+    "osm:node/11756752804": {
+      "voice": false
+    },
+    "osm:way/129447600": {
+      "voice": true,
+      "salience": 60,
+      "street": "ulica Ewarysta Estkowskiego",
+      "at": "przy Wyższej Szkole Logistyki",
+      "before": "za Wyższą Szkołą Logistyki",
+      "ahead": "do Wyższej Szkoły Logistyki"
+    },
+    "osm:node/9124114261": {
+      "voice": true,
+      "salience": 80,
+      "street": "Święty Marcin",
+      "at": "przy Centrum Szyfrów Enigma",
+      "before": "za Centrum Szyfrów Enigma",
+      "ahead": "do Centrum Szyfrów Enigma"
+    },
+    "osm:node/12149450201": {
+      "voice": false
+    },
+    "osm:way/343867710": {
+      "voice": true,
+      "salience": 90,
+      "street": "Aleksandra Fredry",
+      "at": "przy Teatrze Wielkim",
+      "before": "za Teatrem Wielkim",
+      "ahead": "do Teatru Wielkiego"
+    },
+    "osm:node/11698440671": {
+      "voice": false
+    },
+    "osm:way/199239932": {
+      "voice": false
+    },
+    "osm:node/11901414669": {
+      "voice": false
+    },
+    "osm:node/3709571169": {
+      "voice": true,
+      "salience": 60,
+      "street": "Stary Rynek",
+      "at": "przy Muzeum Instrumentów Muzycznych",
+      "before": "za Muzeum Instrumentów Muzycznych",
+      "ahead": "do Muzeum Instrumentów Muzycznych"
+    },
+    "osm:node/3709571170": {
+      "voice": true,
+      "salience": 55,
+      "street": "Stary Rynek",
+      "at": "przy Muzeum Literackim Sienkiewicza",
+      "before": "za Muzeum Literackim Sienkiewicza",
+      "ahead": "do Muzeum Literackiego Sienkiewicza"
+    },
+    "osm:node/11756752803": {
+      "voice": false
+    },
+    "osm:node/6271182065": {
+      "voice": false
+    },
+    "wolt:6353cdef77f5e6efec375232": {
+      "voice": false
+    },
+    "osm:node/4921658112": {
+      "voice": false
+    },
+    "osm:node/583424694": {
+      "voice": false
+    },
+    "osm:node/3602621794": {
+      "voice": false
+    },
+    "osm:node/8992620218": {
+      "voice": false
+    },
+    "osm:node/552815596": {
+      "voice": false
+    },
+    "osm:node/4355305570": {
+      "voice": true,
+      "salience": 65,
+      "street": "Stary Rynek",
+      "at": "przy Rogalowym Muzeum Poznania",
+      "before": "za Rogalowym Muzeum Poznania",
+      "ahead": "do Rogalowego Muzeum Poznania"
+    },
+    "osm:way/441733580": {
+      "voice": true,
+      "salience": 85,
+      "street": "Gdańska",
+      "at": "przy Bramie Poznania ICHOT",
+      "before": "za Bramą Poznania ICHOT",
+      "ahead": "do Bramy Poznania ICHOT"
+    },
+    "osm:node/6933322620": {
+      "voice": false
+    },
+    "osm:relation/5442363": {
+      "voice": false
+    },
+    "osm:node/2532931409": {
+      "voice": false
+    },
+    "osm:way/440458465": {
+      "voice": true,
+      "salience": 65,
+      "street": "Grobla",
+      "at": "przy Muzeum Kultur Świata",
+      "before": "za Muzeum Kultur Świata",
+      "ahead": "do Muzeum Kultur Świata"
+    },
+    "osm:way/104781039": {
+      "voice": true,
+      "salience": 85,
+      "street": "27 Grudnia",
+      "at": "przy Teatrze Polskim",
+      "before": "za Teatrem Polskim",
+      "ahead": "do Teatru Polskiego"
+    },
+    "osm:node/431337413": {
+      "voice": false
+    },
+    "osm:node/6928940069": {
+      "voice": false
+    },
+    "osm:way/101514294": {
+      "voice": true,
+      "salience": 70,
+      "street": "Góra Przemysła",
+      "at": "przy Muzeum Sztuk Użytkowych",
+      "before": "za Muzeum Sztuk Użytkowych",
+      "ahead": "do Muzeum Sztuk Użytkowych"
+    },
+    "osm:relation/409481": {
+      "voice": true,
+      "salience": 55,
+      "street": "Jana Lubrańskiego",
+      "at": "przy Muzeum Archidiecezjalnym",
+      "before": "za Muzeum Archidiecezjalnym",
+      "ahead": "do Muzeum Archidiecezjalnego"
+    },
+    "osm:node/13584558203": {
+      "voice": false
+    },
+    "osm:node/14088025034": {
+      "voice": false
+    },
+    "wolt:6333f782fed34e5fcb45fd6e": {
+      "voice": false
+    },
+    "osm:node/11373338192": {
+      "voice": false
+    },
+    "osm:node/5745983130": {
+      "voice": true,
+      "salience": 75,
+      "street": "Plac Wolności",
+      "at": "przy Bibliotece Raczyńskich",
+      "before": "za Biblioteką Raczyńskich",
+      "ahead": "do Biblioteki Raczyńskich"
+    },
+    "osm:relation/6416447": {
+      "voice": true,
+      "salience": 65,
+      "street": "Generała Tadeusza Kutrzeby",
+      "at": "przy Collegium Da Vinci",
+      "before": "za Collegium Da Vinci",
+      "ahead": "do Collegium Da Vinci"
+    },
+    "osm:node/9935980617": {
+      "voice": false
+    },
+    "wolt:5f9989a035996eef64a3c056": {
+      "voice": false
+    },
+    "osm:node/13246160860": {
+      "voice": false
+    },
+    "osm:node/13289558871": {
+      "voice": false
+    },
+    "osm:node/583405345": {
+      "voice": false
+    },
+    "osm:relation/21443760": {
+      "voice": true,
+      "salience": 90,
+      "street": "Fredry",
+      "at": "przy Uniwersytecie im. Adama Mickiewicza",
+      "before": "za Uniwersytetem im. Adama Mickiewicza",
+      "ahead": "do Uniwersytetu im. Adama Mickiewicza"
+    },
+    "wolt:64c90133714d9e3083356d47": {
+      "voice": false
+    },
+    "osm:way/363747422": {
+      "voice": true,
+      "salience": 90,
+      "street": "ulica Góra Przemysła",
+      "at": "przy Zamku Królewskim",
+      "before": "za Zamkiem Królewskim",
+      "ahead": "do Zamku Królewskiego"
+    },
+    "wolt:6336d1fb27e61c80430f14ad": {
+      "voice": false
+    },
+    "osm:relation/2428418": {
+      "voice": true,
+      "salience": 80,
+      "street": "ulica Powstańców Wielkopolskich",
+      "at": "przy Uniwersytecie Ekonomicznym",
+      "before": "za Uniwersytetem Ekonomicznym",
+      "ahead": "do Uniwersytetu Ekonomicznego"
+    },
+    "wolt:69089baac79742a4a40581f8": {
+      "voice": true,
+      "salience": 85,
+      "street": "Plac Wiosny Ludów",
+      "at": "przy Kupcu Poznańskim",
+      "before": "za Kupcem Poznańskim",
+      "ahead": "do Kupca Poznańskiego"
+    },
+    "osm:node/3778562024": {
+      "voice": false
+    },
+    "wolt:65e6cbc300b3cc2c21ddbe98": {
+      "voice": false
+    },
+    "wolt:5f69e95e23e4a371d9b0692a": {
+      "voice": false
+    },
+    "osm:way/366976799": {
+      "voice": true,
+      "salience": 75,
+      "street": "Stary Rynek",
+      "at": "przy Pałacu Działyńskich",
+      "before": "za Pałacem Działyńskich",
+      "ahead": "do Pałacu Działyńskich"
+    },
+    "wolt:61cc22192c20df6695e27d46": {
+      "voice": false
+    },
+    "osm:node/7044786305": {
+      "voice": false
+    },
+    "osm:way/427983275": {
+      "voice": true,
+      "salience": 85,
+      "street": "Święty Marcin",
+      "at": "przy Galerii MM",
+      "before": "za Galerią MM",
+      "ahead": "do Galerii MM"
+    },
+    "wolt:6343d7919a778d8adaf0ce1a": {
+      "voice": false
+    },
+    "wolt:64c0ee27b514cc2731729305": {
+      "voice": false
+    },
+    "cwoh:585ae432-ea31-4649-abed-0b3ed0dddaa7": {
+      "voice": true,
+      "salience": 85,
+      "street": "Plac Andersa",
+      "at": "przy Hotelu Andersia",
+      "before": "za Hotelem Andersia",
+      "ahead": "do Hotelu Andersia"
+    },
+    "osm:node/13208537547": {
+      "voice": false
+    },
+    "wolt:66e44fc0f100f749df4b41d3": {
+      "voice": false
+    },
+    "wolt:69b40027f1bceb27ea0fc302": {
+      "voice": false
+    },
+    "osm:way/239809211": {
+      "voice": true,
+      "salience": 75,
+      "street": "Powstańców Wielkopolskich",
+      "at": "przy Collegium Altum",
+      "before": "za Collegium Altum",
+      "ahead": "do Collegium Altum"
+    },
+    "wolt:66607785a2968e48c156b8bf": {
+      "voice": false
+    },
+    "osm:node/10221462339": {
+      "voice": true,
+      "salience": 50,
+      "street": "Dziekańska",
+      "at": "przy Galerii Śluza",
+      "before": "za Galerią Śluza",
+      "ahead": "do Galerii Śluza"
+    },
+    "osm:relation/1021065": {
+      "voice": true,
+      "salience": 75,
+      "street": "Fredry",
+      "at": "przy Collegium Maius",
+      "before": "za Collegium Maius",
+      "ahead": "do Collegium Maius"
+    },
+    "osm:way/442012138": {
+      "voice": true,
+      "salience": 60,
+      "street": "Wieżowa",
+      "at": "przy Wydziale Teologicznym UAM",
+      "before": "za Wydziałem Teologicznym UAM",
+      "ahead": "do Wydziału Teologicznego UAM"
+    },
+    "wolt:67f37c526fe5e2b7f25be6e4": {
+      "voice": false
+    },
+    "osm:way/154369097": {
+      "voice": true,
+      "salience": 65,
+      "street": "Al. Niepodległości",
+      "at": "przy Collegium Rubrum",
+      "before": "za Collegium Rubrum",
+      "ahead": "do Collegium Rubrum"
+    },
+    "wolt:635103b95acf2fe361cd261a": {
+      "voice": false
+    },
+    "osm:node/430552671": {
+      "voice": false
+    },
+    "wolt:65a7deb4eac9bb63c9003873": {
+      "voice": false
+    },
+    "osm:node/3778562037": {
+      "voice": false
+    },
+    "osm:way/35273660": {
+      "voice": true,
+      "salience": 65,
+      "street": "Stary Rynek",
+      "at": "przy Wielkopolskim Muzeum Wojskowym",
+      "before": "za Wielkopolskim Muzeum Wojskowym",
+      "ahead": "do Wielkopolskiego Muzeum Wojskowego"
+    },
+    "osm:way/440398219": {
+      "voice": true,
+      "salience": 55,
+      "street": "Garbary",
+      "at": "przy Liceum św. Marii Magdaleny",
+      "before": "za Liceum św. Marii Magdaleny",
+      "ahead": "do Liceum św. Marii Magdaleny"
+    },
+    "wolt:618b8d856d6b902199e23ebc": {
+      "voice": false
+    },
+    "wolt:65eefea17affce3da641458c": {
+      "voice": false
+    },
+    "osm:way/190107031": {
+      "voice": false
+    },
+    "osm:node/14243109401": {
+      "voice": false
+    },
+    "osm:way/366928372": {
+      "voice": true,
+      "salience": 55,
+      "street": "Wroniecka",
+      "at": "przy Muzeum Kraszewskiego",
+      "before": "za Muzeum Kraszewskiego",
+      "ahead": "do Muzeum Kraszewskiego"
+    },
+    "wolt:606c5261832b63afd38d2b90": {
+      "voice": false
+    },
+    "osm:node/7631477446": {
+      "voice": false
+    },
+    "osm:way/27004077": {
+      "voice": true,
+      "salience": 85,
+      "street": "ulica Podgórna",
+      "at": "przy Parku Fryderyka Chopina",
+      "before": "za Parkiem Fryderyka Chopina",
+      "ahead": "do Parku Fryderyka Chopina"
+    },
+    "osm:way/368791550": {
+      "voice": true,
+      "salience": 95,
+      "street": "Stanisława Matyi",
+      "at": "przy galerii Avenida",
+      "before": "za galerią Avenida",
+      "ahead": "do galerii Avenida"
+    },
+    "osm:way/436762070": {
+      "voice": true,
+      "salience": 65,
+      "street": "Al. Niepodległości",
+      "at": "przy Bibliotece Filologicznej Novum",
+      "before": "za Biblioteką Filologiczną Novum",
+      "ahead": "do Biblioteki Filologicznej Novum"
+    },
+    "osm:way/497629148": {
+      "voice": false
+    },
+    "osm:node/798568854": {
+      "voice": false
+    },
+    "wolt:6866855b25072b2af32b07e5": {
+      "voice": false
+    },
+    "wolt:684a9658cd036367c2c3a99f": {
+      "voice": false
+    },
+    "osm:way/366928354": {
+      "voice": true,
+      "salience": 65,
+      "street": "Żydowska",
+      "at": "przy Muzeum PRL",
+      "before": "za Muzeum PRL",
+      "ahead": "do Muzeum PRL"
+    },
+    "osm:node/12182265010": {
+      "voice": true,
+      "salience": 55,
+      "street": "Wroniecka",
+      "at": "przy Scenie Roboczej",
+      "before": "za Sceną Roboczą",
+      "ahead": "do Sceny Roboczej"
+    },
+    "osm:way/99198147": {
+      "voice": true,
+      "salience": 65,
+      "street": "Heliodora Święcickiego",
+      "at": "przy Collegium Anatomicum",
+      "before": "za Collegium Anatomicum",
+      "ahead": "do Collegium Anatomicum"
+    },
+    "osm:way/188408884": {
+      "voice": true,
+      "salience": 65,
+      "street": "Święty Marcin",
+      "at": "przy Collegium Martineum",
+      "before": "za Collegium Martineum",
+      "ahead": "do Collegium Martineum"
+    },
+    "osm:way/423670680": {
+      "voice": false
+    },
+    "wolt:6a460cf2180df38a780d2de9": {
+      "voice": false
+    },
+    "osm:relation/9141269": {
+      "voice": true,
+      "salience": 85,
+      "street": "Łąkowa",
+      "at": "przy Szpitalu Przemienienia Pańskiego",
+      "before": "za Szpitalem Przemienienia Pańskiego",
+      "ahead": "do Szpitala Przemienienia Pańskiego"
+    },
+    "osm:way/586056761": {
+      "voice": true,
+      "salience": 75,
+      "street": "Święty Marcin",
+      "at": "przy hotelu Hampton by Hilton",
+      "before": "za hotelem Hampton by Hilton",
+      "ahead": "do hotelu Hampton by Hilton"
+    },
+    "osm:way/432737906": {
+      "voice": true,
+      "salience": 55,
+      "street": "Strzelecka",
+      "at": "przy III Liceum im. św. Jana Kantego",
+      "before": "za III Liceum im. św. Jana Kantego",
+      "ahead": "do III Liceum im. św. Jana Kantego"
+    },
+    "wolt:637f6fe617fa0be641ea5851": {
+      "voice": false
+    },
+    "osm:node/4352598497": {
+      "voice": false
+    },
+    "osm:node/663444174": {
+      "voice": false
+    },
+    "osm:way/428283266": {
+      "voice": false
+    },
+    "osm:way/344088876": {
+      "voice": false
+    },
+    "osm:node/9736298555": {
+      "voice": false
+    },
+    "osm:way/996672890": {
+      "voice": true,
+      "salience": 80,
+      "street": "Adama Mickiewicza",
+      "at": "przy Szpitalu Raszei",
+      "before": "za Szpitalem Raszei",
+      "ahead": "do Szpitala Raszei"
+    },
+    "osm:way/343486665": {
+      "voice": true,
+      "salience": 65,
+      "street": "Stefana Stuligrosza",
+      "at": "przy Auli Nova",
+      "before": "za Aulą Nova",
+      "ahead": "do Auli Nova"
+    },
+    "osm:node/4344313751": {
+      "voice": true,
+      "salience": 80,
+      "street": "Niezłomnych",
+      "at": "przy Teatrze Muzycznym",
+      "before": "za Teatrem Muzycznym",
+      "ahead": "do Teatru Muzycznego"
+    },
+    "osm:node/1499490559": {
+      "voice": true,
+      "salience": 75,
+      "street": "Rybaki",
+      "at": "przy Kinie Malta",
+      "before": "za Kinem Malta",
+      "ahead": "do Kina Malta"
+    },
+    "osm:way/996682825": {
+      "voice": true,
+      "salience": 90,
+      "street": "ulica Jana Matejki",
+      "at": "przy Palmiarni Poznańskiej",
+      "before": "za Palmiarnią Poznańską",
+      "ahead": "do Palmiarni Poznańskiej"
+    },
+    "osm:way/36855101": {
+      "voice": false
+    },
+    "wolt:6a91579f02ab98b09cb6320f": {
+      "voice": false
+    },
+    "osm:way/440458476": {
+      "voice": true,
+      "salience": 55,
+      "street": "Mostowa",
+      "at": "przy Muzeum Bambrów Poznańskich",
+      "before": "za Muzeum Bambrów Poznańskich",
+      "ahead": "do Muzeum Bambrów Poznańskich"
+    },
+    "osm:node/3710794899": {
+      "voice": true,
+      "salience": 60,
+      "street": "Aleje Karola Marcinkowskiego",
+      "at": "przy Muzeum Farmacji",
+      "before": "za Muzeum Farmacji",
+      "ahead": "do Muzeum Farmacji"
+    },
+    "osm:way/244668634": {
+      "voice": true,
+      "salience": 55,
+      "street": "Aleja Wielkopolska",
+      "at": "przy Muzeum Nowowiejskiego",
+      "before": "za Muzeum Nowowiejskiego",
+      "ahead": "do Muzeum Nowowiejskiego"
+    },
+    "osm:node/4215254918": {
+      "voice": false
+    },
+    "osm:node/4748451197": {
+      "voice": true,
+      "salience": 85,
+      "street": "Pleszewska",
+      "at": "przy restauracji McDonald's",
+      "before": "za restauracją McDonald's",
+      "ahead": "do restauracji McDonald's"
+    },
+    "osm:node/4560911746": {
+      "voice": true,
+      "salience": 80,
+      "street": "Pleszewska",
+      "at": "przy kinie Helios",
+      "before": "za kinem Helios",
+      "ahead": "do kina Helios"
+    },
+    "osm:way/439906452": {
+      "voice": true,
+      "salience": 85,
+      "street": "Garbary",
+      "at": "przy Centrum Onkologii",
+      "before": "za Centrum Onkologii",
+      "ahead": "do Centrum Onkologii"
+    },
+    "osm:node/9229743831": {
+      "voice": true,
+      "salience": 55,
+      "street": "ulica Masztalarska",
+      "at": "przy Scenie na Piętrze",
+      "before": "za Sceną na Piętrze",
+      "ahead": "do Sceny na Piętrze"
+    },
+    "osm:node/583405247": {
+      "voice": true,
+      "salience": 50,
+      "street": "ulica 27 Grudnia",
+      "at": "przy Muzeum Biżuterii",
+      "before": "za Muzeum Biżuterii",
+      "ahead": "do Muzeum Biżuterii"
+    },
+    "osm:node/6685552073": {
+      "voice": false
+    },
+    "osm:node/1084218707": {
+      "voice": false
+    },
+    "osm:node/413446613": {
+      "voice": true,
+      "salience": 65,
+      "street": "ulica Franciszka Ratajczaka",
+      "at": "przy Teatrze Ósmego Dnia",
+      "before": "za Teatrem Ósmego Dnia",
+      "ahead": "do Teatru Ósmego Dnia"
+    },
+    "osm:node/4891631457": {
+      "voice": false
+    },
+    "osm:node/11655896133": {
+      "voice": true,
+      "salience": 60,
+      "street": "Al. Armii",
+      "at": "przy Muzeum Armii Poznań",
+      "before": "za Muzeum Armii Poznań",
+      "ahead": "do Muzeum Armii Poznań"
+    },
+    "osm:way/427467943": {
+      "voice": true,
+      "salience": 75,
+      "street": "Aleja Niepodległości",
+      "at": "przy Urzędzie Wojewódzkim",
+      "before": "za Urzędem Wojewódzkim",
+      "ahead": "do Urzędu Wojewódzkiego"
+    },
+    "wolt:671793326e1c8c15541822c1": {
+      "voice": false
+    },
+    "osm:node/9283554017": {
+      "voice": false
+    },
+    "osm:way/130277718": {
+      "voice": true,
+      "salience": 65,
+      "street": "Święty Marcin",
+      "at": "przy hotelu Don Prestige",
+      "before": "za hotelem Don Prestige",
+      "ahead": "do hotelu Don Prestige"
+    },
+    "osm:way/129447618": {
+      "voice": true,
+      "salience": 80,
+      "street": "Szyperska",
+      "at": "przy hotelu Park Inn",
+      "before": "za hotelem Park Inn",
+      "ahead": "do hotelu Park Inn"
+    },
+    "osm:node/6001228864": {
+      "voice": true,
+      "salience": 70,
+      "street": "Święty Marcin",
+      "at": "przy Teatrze Animacji",
+      "before": "za Teatrem Animacji",
+      "ahead": "do Teatru Animacji"
+    },
+    "osm:node/10275043564": {
+      "voice": false
+    },
+    "osm:way/440993132": {
+      "voice": false
+    },
+    "osm:node/3778562014": {
+      "voice": false
+    },
+    "osm:node/13125546427": {
+      "voice": true,
+      "salience": 65,
+      "street": "Stanisława Taczaka",
+      "at": "przy Polskim Teatrze Tańca",
+      "before": "za Polskim Teatrem Tańca",
+      "ahead": "do Polskiego Teatru Tańca"
+    },
+    "wolt:64e8b9b4b69c97557511f102": {
+      "voice": false
+    },
+    "osm:way/130277765": {
+      "voice": true,
+      "salience": 60,
+      "street": "Piekary",
+      "at": "przy hotelu DeSilva",
+      "before": "za hotelem DeSilva",
+      "ahead": "do hotelu DeSilva"
+    },
+    "wolt:6a844af9c3217087836308dd": {
+      "voice": false
+    },
+    "osm:node/1499490586": {
+      "voice": false
+    },
+    "osm:node/2542911486": {
+      "voice": false
+    },
+    "osm:node/10124284109": {
+      "voice": true,
+      "salience": 60,
+      "street": "Święty Marcin",
+      "at": "przy Kinie Pałacowym",
+      "before": "za Kinem Pałacowym",
+      "ahead": "do Kina Pałacowego"
+    },
+    "osm:node/6426626990": {
+      "voice": false
+    },
+    "osm:way/105643593": {
+      "voice": true,
+      "salience": 75,
+      "street": "Solna",
+      "at": "przy Hotelu Ikar",
+      "before": "za Hotelem Ikar",
+      "ahead": "do Hotelu Ikar"
+    },
+    "osm:way/198944190": {
+      "voice": false
+    },
+    "osm:node/4626257084": {
+      "voice": false
+    },
+    "osm:way/173775898": {
+      "voice": false
+    },
+    "osm:way/128555354": {
+      "voice": true,
+      "salience": 65,
+      "street": "Karola Libelta",
+      "at": "przy hotelu Liberte 33",
+      "before": "za hotelem Liberte 33",
+      "ahead": "do hotelu Liberte 33"
+    },
+    "osm:node/1755174412": {
+      "voice": false
+    },
+    "osm:node/13912880270": {
+      "voice": false
+    },
+    "osm:node/6525542573": {
+      "voice": false
+    }
+  }
+}

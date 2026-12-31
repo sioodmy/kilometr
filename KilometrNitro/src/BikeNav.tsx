@@ -68,6 +68,7 @@ function maneuverIcon(kind: BikeManeuverKind, mode: NavMode = 'bike'): IconName 
     case 'roundabout': return 'roundabout-right';
     case 'uturn': return 'u-turn-left';
     case 'steps': return 'directions-walk';
+    case 'platform': return 'directions-transit';
     case 'arrive': return 'flag';
     case 'enterCycleway':
       return 'directions-bike';
@@ -100,6 +101,9 @@ export function BikeNav() {
     nextStopName,
     nextStopMode,
     nextPlatformCode,
+    entranceNum,
+    entranceWheelchair,
+    entranceHint,
     targetDepartureMs,
     isTransitStop,
     connectionId,
@@ -240,11 +244,14 @@ export function BikeNav() {
     toName: formatStopTitle(nextStopName ?? leg.toStop),
     isTransitStop: Boolean(isTransitStop),
     stopHint: targetStopHintRef.current,
+    entranceNum,
+    entranceWheelchair,
+    entranceHint,
     nextTransitLine,
     nextTransitDirection: nextTransitDirection ? formatStopTitle(nextTransitDirection) : undefined,
     nextDepartureAt,
     targetDepartureMs,
-  }), [isTransitStop, leg.fromStop, leg.toStop, nextDepartureAt, nextStopName, nextTransitDirection, nextTransitLine, targetDepartureMs]);
+  }), [entranceHint, entranceNum, entranceWheelchair, isTransitStop, leg.fromStop, leg.toStop, nextDepartureAt, nextStopName, nextTransitDirection, nextTransitLine, targetDepartureMs]);
 
   useEffect(() => {
     if (!focused) return;
@@ -303,6 +310,7 @@ export function BikeNav() {
           snappedPoint: built.coords[0],
           segmentBearingDeg: 0,
           offsetM: 0,
+          shortcut: false,
           offRoute: false,
           needsReroute: false,
           arrived: false,
@@ -445,7 +453,7 @@ export function BikeNav() {
         if (voiceEnabledRef.current) {
           enqueueWilgaPrefetch(tracker.getInitialPrefetchQueue());
           const first = rebuilt.steps[1];
-          if (first?.cues.approach && initialCueSpokenRef.current) {
+          if (first?.cues.approach && initialCueSpokenRef.current && first.cues.approach !== lastSpokenRef.current?.text) {
             const cue = { key: cueCacheKey(first.id, 'approach', first.cues.approach), text: first.cues.approach };
             tracker.markCueSpoken(cue.key);
             lastSpokenRef.current = cue;
@@ -636,8 +644,12 @@ export function BikeNav() {
   ].filter(Boolean).join(' · ');
   const activeStep: BikeNavStep | undefined = snap?.nextStep;
   const activeSubtitle = activeStep ? maneuverSubtitle(activeStep) : '';
+  const shortcut = Boolean(snap?.shortcut);
   const offRoute = Boolean(snap?.offRoute);
   const arrived = Boolean(snap?.arrived);
+  const shortcutLabel = activeStep?.streetName
+    ? s.bike.navShortcutTo(activeStep.streetName)
+    : s.bike.navShortcut;
   const voiceStatusText = voiceEnabled
     ? wilga.phase === 'downloading' ? s.bike.navVoiceDownloading(Math.round(wilga.progress * 100))
       : wilga.phase === 'warming' ? s.bike.navVoiceWarming
@@ -687,7 +699,7 @@ export function BikeNav() {
   const right = insets.right + 12;
   const panelShadow = [{ offsetX: 0, offsetY: 4, blurRadius: 16, color: '#00000066' }];
   const maneuverColor = offRoute ? scheme.onErrorContainer : scheme.onPrimaryContainer;
-  const showManeuverDistance = !arrived && !offRoute && locationState !== 'denied';
+  const showManeuverDistance = !arrived && !offRoute && !shortcut && locationState !== 'denied';
   const afterNext = showManeuverDistance && !loading && !failed ? snap?.afterNextStep : undefined;
 
   const maneuver = (
@@ -725,22 +737,28 @@ export function BikeNav() {
               style={{ background: offRoute ? scheme.error : scheme.primary, cornerRadius: compact ? 17 : 22, cornerCurve: 'continuous' }}
             >
               <Icon
-                name={offRoute ? 'warning' : arrived ? 'flag' : maneuverIcon(activeStep.kind, navMode)}
+                name={offRoute ? 'warning' : shortcut ? 'navigation' : arrived ? 'flag' : maneuverIcon(activeStep.kind, navMode)}
                 size={compact ? 32 : 40}
                 color={offRoute ? scheme.onError : scheme.onPrimary}
               />
             </View>
             <View layout={{ flex: 1, minWidth: 0, gap: 4 }}>
               <Text
-                fontSize={showManeuverDistance ? (compact ? 32 : 40) : 20}
+                fontSize={showManeuverDistance || shortcut ? (compact ? 32 : 40) : 20}
                 fontWeight="bold"
                 color={maneuverColor}
               >
                 {locationState === 'denied' ? s.bike.navGpsDenied
                   : arrived ? arrivedText
                     : offRoute ? s.bike.navOffRoute
-                      : formatDistance(snap?.distanceToNextStepM ?? activeStep.alongM)}
+                      : shortcut ? formatDistance(snap?.shortcutDistanceM ?? snap?.distanceToNextStepM ?? 0)
+                        : formatDistance(snap?.distanceToNextStepM ?? activeStep.alongM)}
               </Text>
+              {shortcut && (
+                <Text fontSize={17} lineHeight={22} fontWeight="bold" color={maneuverColor}>
+                  {shortcutLabel}
+                </Text>
+              )}
               {showManeuverDistance && (
                 <>
                   <Text fontSize={17} lineHeight={22} fontWeight="bold" color={maneuverColor}>

@@ -47,6 +47,9 @@ export type Routes = {
     nextStopName?: string;
     nextStopMode?: LegMode;
     nextPlatformCode?: string;
+    entranceNum?: string;
+    entranceWheelchair?: boolean;
+    entranceHint?: string;
     targetDepartureMs?: number;
     isTransitStop?: boolean;
     connectionId?: string;
@@ -118,6 +121,9 @@ export function buildLegNavParams(connection: Connection, legIndex: number): Rou
     nextStopName: leadsToTransit ? nextTransit?.fromStop : undefined,
     nextStopMode: nextTransit?.mode,
     nextPlatformCode: leadsToTransit ? nextTransit?.platformCode : undefined,
+    entranceNum: leadsToTransit ? nextTransit?.fromEntrance?.num : undefined,
+    entranceWheelchair: leadsToTransit ? nextTransit?.fromEntrance?.wheelchair : undefined,
+    entranceHint: leadsToTransit ? nextTransit?.fromEntrance?.hint : undefined,
     targetDepartureMs: nextTransit ? targetDepartureMs : undefined,
     isTransitStop: leadsToTransit,
     connectionId: connection.id,
