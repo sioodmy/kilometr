@@ -327,6 +327,118 @@ if (!stack.includes(androidScheduleMarker)) {
     .replace(insertAnchor, '    bindScreen(child)\n    scheduleUpdateScreens()\n  }\n\n  override fun removeChild(')
     .replace(removeChildAnchor, '      releaseScreenSurface(child)\n      scheduleUpdateScreens()\n    }\n  }');
 }
+// AndroidX ChangeTransform z reparent=true oraz przerwane przejścia między ukrywanymi fragmentami
+// potrafią zostawić SharedElement (np. kartę wyszukiwania na ekranie głównym) z alpha=0 lub INVISIBLE.
+const sharedResetMarker = 'private var activeSharedViews: List<View> = emptyList()';
+if (!stack.includes(sharedResetMarker)) {
+  const sharedFieldsAnchor = '  private var screensUpdateScheduled = false\n';
+  const sharedHelpers = `${sharedFieldsAnchor}  private var activeSharedViews: List<View> = emptyList()
+  private var sharedTransitionGeneration = 0
+
+  private fun resetSharedElementView(view: View) {
+    if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
+    if (view.alpha != 1f) view.alpha = 1f
+    if (view.translationX != 0f) view.translationX = 0f
+    if (view.translationY != 0f) view.translationY = 0f
+    if (view.translationZ != 0f) view.translationZ = 0f
+    if (view.scaleX != 1f) view.scaleX = 1f
+    if (view.scaleY != 1f) view.scaleY = 1f
+    if (view.rotation != 0f) view.rotation = 0f
+    if (view.rotationX != 0f) view.rotationX = 0f
+    if (view.rotationY != 0f) view.rotationY = 0f
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+      if (view.transitionAlpha != 1f) view.transitionAlpha = 1f
+      view.setTransitionVisibility(View.VISIBLE)
+      view.setAnimationMatrix(null)
+    }
+  }
+
+  private fun resetSharedElements(screen: HybridNavigationScreen?) {
+    val root = screen?.nativeState?.view ?: return
+    resetSharedElementsIn(root)
+  }
+
+  private fun resetSharedElementsIn(view: View) {
+    if (view is FragmentContainerView) return
+    if (view is SharedElementView) {
+      val child = view.getChildAt(0)
+      if (child != null) resetSharedElementView(child)
+    }
+    if (view is android.view.ViewGroup) {
+      for (index in 0 until view.childCount) {
+        resetSharedElementsIn(view.getChildAt(index))
+      }
+    }
+  }
+`;
+  if (!stack.includes(sharedFieldsAnchor)) {
+    throw new Error('NitroUI navigation stack fields changed; update scripts/patch-navigation.ts.');
+  }
+  stack = stack.replace(sharedFieldsAnchor, sharedHelpers);
+
+  const sharedCallAnchor = '    val sharedTransition =\n      if (animated && previous != null && next != null && previous !== next && content.isLaidOut) {';
+  const sharedCallPatched = `    val previousSharedViews = activeSharedViews
+    activeSharedViews = emptyList()
+    if (previousSharedViews.isNotEmpty()) {
+      androidx.transition.TransitionManager.endTransitions(content)
+      for (view in previousSharedViews) {
+        resetSharedElementView(view)
+        view.requestLayout()
+      }
+    }
+    if (previous !== next) {
+      resetSharedElements(previous)
+      resetSharedElements(next)
+    }
+${sharedCallAnchor}`;
+  if (!stack.includes(sharedCallAnchor)) {
+    throw new Error('NitroUI navigation shared transition call changed; update scripts/patch-navigation.ts.');
+  }
+  stack = stack.replace(sharedCallAnchor, sharedCallPatched);
+
+  const sourceAttachAnchor = '    if (source.transitionName == null) return null\n';
+  if (!stack.includes(sourceAttachAnchor)) {
+    throw new Error('NitroUI shared element source check changed; update scripts/patch-navigation.ts.');
+  }
+  stack = stack.replace(
+    sourceAttachAnchor,
+    `${sourceAttachAnchor}    if (!source.isAttachedToWindow) return null\n`,
+  );
+
+  const transformAnchor = `    val transform = ChangeTransform()
+    transition.addTransition(bounds)
+    transition.addTransition(transform)`;
+  const transformPatched = `    val transform = ChangeTransform()
+    // reparent=true chowa oryginał za GhostView i przy hide/show lub przerwaniu transakcji gubi przywrócenie.
+    transform.reparent = false
+    transition.addTransition(bounds)
+    transition.addTransition(transform)
+    val watchedViews = listOf(source, destination)
+    val generation = ++sharedTransitionGeneration
+    activeSharedViews = watchedViews
+    transition.addListener(object : androidx.transition.Transition.TransitionListener {
+      private fun restore() {
+        for (view in watchedViews) resetSharedElementView(view)
+        if (sharedTransitionGeneration == generation) activeSharedViews = emptyList()
+      }
+
+      override fun onTransitionStart(transition: androidx.transition.Transition) = Unit
+      override fun onTransitionEnd(transition: androidx.transition.Transition) {
+        transition.removeListener(this)
+        restore()
+      }
+      override fun onTransitionCancel(transition: androidx.transition.Transition) {
+        transition.removeListener(this)
+        restore()
+      }
+      override fun onTransitionPause(transition: androidx.transition.Transition) = Unit
+      override fun onTransitionResume(transition: androidx.transition.Transition) = Unit
+    })`;
+  if (!stack.includes(transformAnchor)) {
+    throw new Error('NitroUI shared element transform changed; update scripts/patch-navigation.ts.');
+  }
+  stack = stack.replace(transformAnchor, transformPatched);
+}
 writeFileSync(stackPath, stack);
 
 let screenView = readFileSync(screenViewPath, 'utf8');
