@@ -23,6 +23,8 @@ import {
   clearActiveNavGuidance,
   publishActiveNavGuidance,
 } from '../../src/services/notifications/liveNavGuidance';
+import { getTrackingNative } from '../../src/services/notifications/module';
+import { AppState } from './platform/runtime';
 import { useStopHint } from '../../src/services/stopHints';
 import { BikeNavigationTracker, cueCacheKey, type BikeNavSnapshot } from '../../src/services/bikeNavigation/tracker';
 import {
@@ -137,9 +139,18 @@ export function BikeNav() {
   const [wilga, setWilga] = useState<WilgaEngineState>(() => getWilgaState());
   const [snap, setSnap] = useState<BikeNavSnapshot | null>(null);
   const [clockMs, setClockMs] = useState(() => Date.now());
+  const [appActive, setAppActive] = useState(() => AppState.currentState === 'active');
 
   const trackerRef = useRef<BikeNavigationTracker | null>(null);
   const lastFixByTracker = useRef<{ tracker: BikeNavigationTracker; timestamp: number } | null>(null);
+  const processFixRef = useRef<((fix: {
+    lat: number;
+    lon: number;
+    accuracy: number | null;
+    speed: number | null;
+    heading: number | null;
+    timestamp: number;
+  }) => void) | null>(null);
   const liveSnapRef = useRef<BikeNavSnapshot | null>(null);
   const lastSpokenRef = useRef<VoiceCue | null>(null);
   const initialCueSpokenRef = useRef(false);
@@ -193,6 +204,13 @@ export function BikeNav() {
   }, []));
 
   useEffect(() => subscribeWilgaState(setWilga), []);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      setAppActive(state === 'active');
+    });
+    return () => sub.remove();
+  }, []);
 
   useEffect(() => {
     if (!focused) return;
@@ -393,20 +411,28 @@ export function BikeNav() {
     return () => clearTimeout(timer);
   }, [focused, loading, plan, releaseInitialCue, voiceEnabled, wilga.phase]);
 
-  // Reaktywna aktualizacja pozycji GPS, wyzwalanie głosu Marta i lokalna rekalkulacja off-route.
-  useEffect(() => {
+  // Reaktywna aktualizacja pozycji GPS (z ekranu i z FGS w tle), głos Marta i lokalna rekalkulacja off-route.
+  const processFix = useCallback((fix: {
+    lat: number;
+    lon: number;
+    accuracy: number | null;
+    speed: number | null;
+    heading: number | null;
+    timestamp: number;
+  }) => {
     const tracker = trackerRef.current;
-    if (!focused || !location || !tracker || !plan || loading) return;
-    if (location.accuracy != null && location.accuracy > 65) return;
-    if (lastFixByTracker.current?.tracker === tracker && lastFixByTracker.current.timestamp === location.timestamp) return;
-    lastFixByTracker.current = { tracker, timestamp: location.timestamp };
+    if (!focused || !tracker || !plan || loading) return;
+    if (fix.accuracy != null && fix.accuracy > 65) return;
+    if (lastFixByTracker.current?.tracker === tracker && fix.timestamp <= lastFixByTracker.current.timestamp) return;
+    lastFixByTracker.current = { tracker, timestamp: fix.timestamp };
+    locationRef.current = fix;
     const nextSnap = tracker.update({
-      lat: location.lat,
-      lon: location.lon,
-      speedMps: location.speed,
-      headingDeg: location.heading,
-      accuracyM: location.accuracy,
-      timestampMs: location.timestamp,
+      lat: fix.lat,
+      lon: fix.lon,
+      speedMps: fix.speed,
+      headingDeg: fix.heading,
+      accuracyM: fix.accuracy,
+      timestampMs: fix.timestamp,
     });
     liveSnapRef.current = nextSnap;
     setSnap(nextSnap);
@@ -431,14 +457,14 @@ export function BikeNav() {
       reroutingRef.current = true;
       const rerouteLoader = isWalk
         ? loadWalkNavigationPlan({
-            from: [location.lat, location.lon],
+            from: [fix.lat, fix.lon],
             to: [leg.toLat, leg.toLon],
             cityId: leg.cityId ?? city,
             wheelchairMode: leg.wheelchairPath,
             walkMeta: { ...walkMeta, stopHint: targetStopHintRef.current },
           })
         : loadBikeNavigationPlan({
-            from: [location.lat, location.lon],
+            from: [fix.lat, fix.lon],
             to: [leg.toLat, leg.toLon],
             cityId: leg.cityId ?? city,
             pickupStation: pickupMeta,
@@ -465,7 +491,29 @@ export function BikeNav() {
       });
     }
   }, [city, dropoffMeta, focused, isWalk, leg.cityId, leg.toLat, leg.toLon, leg.wheelchairPath, loading,
-    location, pickupMeta, plan, releaseInitialCue, walkMeta]);
+    pickupMeta, plan, releaseInitialCue, walkMeta]);
+  processFixRef.current = processFix;
+
+  useEffect(() => {
+    if (!location) return;
+    processFix(location);
+  }, [location, processFix]);
+
+  // Na Androidzie FGS `LiveTripService` dostarcza pomiary GPS co 2 s także na zablokowanym ekranie.
+  useEffect(() => {
+    if (!focused || loading || !plan || snap?.arrived) return;
+    const unsub = getTrackingNative()?.subscribeTripLocation?.((fix) => {
+      processFixRef.current?.({
+        lat: fix.lat,
+        lon: fix.lon,
+        accuracy: fix.accuracy ?? null,
+        speed: fix.speed ?? null,
+        heading: fix.heading ?? null,
+        timestamp: fix.timestamp,
+      });
+    });
+    return () => unsub?.();
+  }, [focused, loading, plan, snap?.arrived]);
 
   const publishHeading = useCallback(() => {
     const fix = locationRef.current;
@@ -495,7 +543,8 @@ export function BikeNav() {
   }, [mapReady]);
 
   useEffect(() => {
-    if (!focused || snap?.arrived || !mapReady) return;
+    // Na zablokowanym ekranie wyłączamy kompas, żeby nie marnować baterii w kieszeni.
+    if (!focused || !appActive || snap?.arrived || !mapReady) return;
     let active = true;
     let remove: (() => void) | undefined;
     void watchHeadingAsync((sample) => {
@@ -514,18 +563,19 @@ export function BikeNav() {
       compassRef.current = null;
       filterRef.current = createHeadingFilter();
     };
-  }, [focused, mapReady, publishHeading, snap?.arrived]);
+  }, [appActive, focused, mapReady, publishHeading, snap?.arrived]);
 
   const nextStepAt = snap?.arrived ? null : snap?.nextStep.at;
   useEffect(() => {
-    if (!mapReady || !focused) return;
+    if (!mapReady || !focused || !appActive) return;
+    const latestLoc = locationRef.current ?? location;
     publishHeading();
     map.evaluate(`window.__bikeLive(${JSON.stringify({
-      user: location ? [location.lat, location.lon] : null,
-      accuracy: location?.accuracy,
+      user: latestLoc ? [latestLoc.lat, latestLoc.lon] : null,
+      accuracy: latestLoc?.accuracy,
       nextStepAt,
     })});true;`);
-  }, [focused, location, map, mapReady, nextStepAt, publishHeading]);
+  }, [appActive, focused, location, map, mapReady, nextStepAt, publishHeading]);
 
   // Czas w parametrach uwzględnia opóźnienie znane przy wyznaczaniu połączenia.
   const plannedDepartureMs = targetDepartureMs == null
