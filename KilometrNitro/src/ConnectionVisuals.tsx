@@ -30,7 +30,7 @@ import { getOnboardEstimate } from '../../src/services/onboardGps';
 import { ensureTrainTrack, type TrainTrack } from '../../src/services/trainTrack';
 import { classifyVehicleModel } from '../../src/services/vehicleInfo';
 import { useStopHint } from '../../src/services/stopHints';
-import { findHub3DForStop } from '../../src/services/hub3d';
+import { findHub3DForStop, resolveStopDepartureDir } from '../../src/services/hub3d';
 import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
 import { normalizeConnectionId } from '../../src/services/routing/connectionIdentity';
 import { boardingDepartureMs, boardingDepartureSec, legDurationMin, scheduledLegTimes } from '../../src/services/routing/connectionTimes';
@@ -1172,6 +1172,9 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
                       platformLabel: platform,
                       line: leg.line,
                       mode: leg.mode,
+                      tripId: leg.tripId,
+                      departureDir:
+                        resolveStopDepartureDir(leg.geometry, leg.fromLat, leg.fromLon) ?? undefined,
                     })
                   }
                   layout={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10 }}
