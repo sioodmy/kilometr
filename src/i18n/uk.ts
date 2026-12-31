@@ -2028,6 +2028,7 @@ export const uk: Strings = {
     gpsJamTitleTram: (place: string) => `Затор трамваїв: ${place}`,
     gpsJamTitleBus: (place: string) => `Затор автобусів: ${place}`,
     gpsJamTitleHub: (place: string) => `Великі затримки: ${place}`,
+    gpsJamTitleUnusual: (place: string) => `Нетипові затримки біля ${place}`,
     gpsJamProblemStalled: (stalled: number, avgMin: number, durMin: number) =>
       `${stalled} одиниці стоять поруч уже ${durMin} хв. Середня затримка +${avgMin} хв.`,
     gpsJamProblemAnomaly: (count: number, avgMin: number) =>
@@ -2035,6 +2036,18 @@ export const uk: Strings = {
     gpsJamDelta: (deltaMin: number) => `+${deltaMin} хв вище норми для цієї години.`,
     gpsJamTimeframe: (durMin: number) =>
       durMin >= 2 ? `Триває близько ${durMin} хв (аналіз GPS)` : 'Виявлено щойно (аналіз GPS)',
+    gpsOfficialEnrichSuffix: (avgMin: number) =>
+      `Поточна затримка за GPS: у середньому +${avgMin} хв.`,
+    weatherAlertFreezingTitle: 'Ожеледиця: можливі затримки',
+    weatherAlertSnowTitle: 'Снігопад: можливі затримки',
+    weatherAlertBody: (tempC: number) =>
+      `Температура близько ${tempC}°C. Закладіть більше часу на пересадки.`,
+    weatherAlertTimeframe: 'Погодні умови (Open-Meteo)',
+    railDelayTitle: (agency: string, avgMin: number) =>
+      `Поїзди ${agency}: у середньому +${avgMin} хв`,
+    railDelayBody: (delayedPct: number, activeTrains: number) =>
+      `${delayedPct}% із ${activeTrains} активних поїздів рухаються із затримкою.`,
+    railDelayTimeframe: 'Поточні дані залізниці',
     openBrowser: 'Відкрити в браузері',
     articleFail: 'Не вдалося завантажити цю сторінку.',
     articleEmpty: 'На цій сторінці немає тексту, який застосунок може показати.',

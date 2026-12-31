@@ -54,11 +54,15 @@
 //   Artykuł to podstrona komunikatu (lead w div.standard-page__intro,
 //   treść w div.content).
 // Nowe miasto = wpis w FEEDS + ewentualny parser; UI (news.tsx) bez zmian.
+import { normalizePolish } from '../gtfs/geo';
 import { withTimeout } from './net';
 import { TIMETABLE } from './gtfsConfig';
 import {
+  getCachedTelemetryNewsSignals,
+  type TelemetryNewsSignals,
+} from './delayTelemetry';
+import {
   fetchBackendAnomalies,
-  isKilometrApiAvailable,
   type BackendTrafficAnomaly,
 } from './kilometrApi';
 import { kvGet, kvSet } from './storage';
@@ -2851,8 +2855,10 @@ function anomalyToNewsItem(a: BackendTrafficAnomaly): MpkNewsItem {
   const dict = tr().news;
   const avgMin = Math.max(1, Math.round(a.avgDelaySec / 60));
   const durMin = Math.max(1, Math.round(a.durationSec / 60));
-  const title =
-    a.kind === 'tram_stall'
+  const unusualVsNormal = typeof a.deltaVsNormalSec === 'number' && a.deltaVsNormalSec >= 300;
+  const title = unusualVsNormal
+    ? dict.gpsJamTitleUnusual(a.locationName)
+    : a.kind === 'tram_stall'
       ? dict.gpsJamTitleTram(a.locationName)
       : a.kind === 'bus_congestion'
         ? dict.gpsJamTitleBus(a.locationName)
@@ -2922,15 +2928,272 @@ function anomalyToNewsItem(a: BackendTrafficAnomaly): MpkNewsItem {
   };
 }
 
-function mergeAnomalies(
+const MAX_GPS_ANOMALIES_PER_CITY = 3;
+const MAX_RAIL_CARRIER_ALERTS = 2;
+
+function severityRank(severity: BackendTrafficAnomaly['severity']): number {
+  if (severity === 'blocking') return 3;
+  if (severity === 'major') return 2;
+  return 1;
+}
+
+function isSignificantAnomaly(a: BackendTrafficAnomaly): boolean {
+  if (a.severity === 'blocking') return true;
+  if (a.severity === 'major' && a.durationSec >= 300 && a.avgDelaySec >= 300) return true;
+  if (typeof a.deltaVsNormalSec === 'number' && a.deltaVsNormalSec >= 300) {
+    if (a.avgDelaySec >= 300) return true;
+    const baseline = a.avgDelaySec - a.deltaVsNormalSec;
+    if (baseline >= 120 && a.avgDelaySec >= baseline * 2) return true;
+  }
+  return false;
+}
+
+function selectSignificantAnomalies(anomalies: BackendTrafficAnomaly[]): BackendTrafficAnomaly[] {
+  const byLocation = new Map<string, BackendTrafficAnomaly>();
+  for (const a of anomalies) {
+    if (!isSignificantAnomaly(a)) continue;
+    const key = normalizePolish(a.locationName || a.id);
+    const prev = byLocation.get(key);
+    if (
+      !prev ||
+      severityRank(a.severity) > severityRank(prev.severity) ||
+      (severityRank(a.severity) === severityRank(prev.severity) && a.avgDelaySec > prev.avgDelaySec)
+    ) {
+      byLocation.set(key, a);
+    }
+  }
+  return Array.from(byLocation.values())
+    .sort((a, b) => {
+      const rankDiff = severityRank(b.severity) - severityRank(a.severity);
+      if (rankDiff !== 0) return rankDiff;
+      return b.avgDelaySec - a.avgDelaySec;
+    })
+    .slice(0, MAX_GPS_ANOMALIES_PER_CITY);
+}
+
+function officialCoversAnomaly(item: MpkNewsItem, anomaly: BackendTrafficAnomaly): boolean {
+  if (item.source === 'gps' || item.disruption?.is_resolved) return false;
+  const anomalyLines = anomaly.lines.map((l) => l.trim().toUpperCase()).filter(Boolean);
+  if (anomalyLines.length > 0 && item.lines.length > 0) {
+    const itemLines = new Set(item.lines.map((l) => l.trim().toUpperCase()));
+    if (anomalyLines.some((l) => itemLines.has(l))) return true;
+  }
+  const locNorm = normalizePolish(anomaly.locationName || '');
+  if (locNorm.length >= 4) {
+    const hay = normalizePolish(`${item.title} ${item.description}`);
+    if (hay.includes(locNorm)) return true;
+  }
+  return false;
+}
+
+function enrichOfficialItemWithDelay(item: MpkNewsItem, avgMin: number): MpkNewsItem {
+  if (avgMin < 2) return item;
+  const suffix = tr().news.gpsOfficialEnrichSuffix(avgMin);
+  if (item.description.includes(suffix)) return item;
+  const nextDescription = item.description ? `${item.description} ${suffix}` : suffix;
+  if (!item.disruption) return { ...item, description: nextDescription };
+  const prevProblem = item.disruption.glance.problem;
+  const nextProblem = prevProblem
+    ? prevProblem.includes(suffix)
+      ? prevProblem
+      : `${prevProblem} ${suffix}`
+    : suffix;
+  return {
+    ...item,
+    description: nextDescription,
+    disruption: {
+      ...item.disruption,
+      glance: {
+        ...item.disruption.glance,
+        problem: nextProblem,
+      },
+    },
+  };
+}
+
+function buildWeatherNewsItem(signals: TelemetryNewsSignals | undefined): MpkNewsItem | null {
+  const weather = signals?.weather;
+  if (!weather) return null;
+  const isFreezing = weather.condition === 'freezing';
+  const isHeavySnow = weather.condition === 'snow' && weather.snowfallCm >= 1;
+  if (!isFreezing && !isHeavySnow) return null;
+
+  const dict = tr().news;
+  const title = isFreezing ? dict.weatherAlertFreezingTitle : dict.weatherAlertSnowTitle;
+  const body = dict.weatherAlertBody(weather.tempC);
+  const iso = new Date(weather.updatedAtMs).toISOString();
+  const id = `gps:weather:${weather.condition}`;
+
+  return {
+    id,
+    title,
+    link: '',
+    description: body,
+    imageUrl: null,
+    urgent: isFreezing,
+    pubDate: weather.updatedAtMs,
+    dateLabel: dict.weatherAlertTimeframe,
+    source: 'gps',
+    lines: [],
+    disruption: {
+      id,
+      source_title: dict.sourceGps,
+      link: '',
+      published_at: iso,
+      is_transit_alert: true,
+      headline: title,
+      disruption_type: 'other',
+      is_emergency: isFreezing,
+      is_resolved: false,
+      severity: isFreezing ? 'major' : 'minor',
+      map_label: null,
+      glance: {
+        problem: body,
+        solution: null,
+        timeframe: dict.weatherAlertTimeframe,
+      },
+      stop_coords: {},
+      valid_from: iso,
+      valid_to: null,
+      all_lines: [],
+      impacted_lines: [],
+      stops: [],
+    },
+  };
+}
+
+function buildRailNewsItems(signals: TelemetryNewsSignals | undefined): MpkNewsItem[] {
+  if (!signals) return [];
+  const dict = tr().news;
+  const out: MpkNewsItem[] = [];
+
+  for (const d of signals.railDisruptions) {
+    if (d.severity === 'minor') continue;
+    const id = `gps:rail-disruption:${d.id}`;
+    const startedMs = d.startedAtMs ?? signals.updatedAtMs;
+    const iso = new Date(startedMs).toISOString();
+    const problem = d.description || d.title;
+    out.push({
+      id,
+      title: d.title,
+      link: '',
+      description: problem,
+      imageUrl: null,
+      urgent: true,
+      pubDate: startedMs,
+      dateLabel: dict.railDelayTimeframe,
+      source: 'gps',
+      lines: d.carriers.slice(),
+      disruption: {
+        id,
+        source_title: dict.sourceGps,
+        link: '',
+        published_at: iso,
+        is_transit_alert: true,
+        headline: d.title,
+        disruption_type: 'other',
+        is_emergency: d.severity === 'blocking',
+        is_resolved: false,
+        severity: d.severity,
+        map_label: d.stations[0] ?? null,
+        glance: {
+          problem,
+          solution: null,
+          timeframe: dict.railDelayTimeframe,
+        },
+        stop_coords: {},
+        valid_from: iso,
+        valid_to: null,
+        all_lines: d.carriers.slice(),
+        impacted_lines: [],
+        stops: [],
+      },
+    });
+  }
+
+  const delayedCarriers = signals.railCarriers
+    .filter((c) => c.activeTrains >= 10 && c.delayedRatio >= 0.35 && c.avgDelaySec >= 600)
+    .sort((a, b) => b.avgDelaySec - a.avgDelaySec)
+    .slice(0, MAX_RAIL_CARRIER_ALERTS);
+
+  for (const c of delayedCarriers) {
+    const avgMin = Math.round(c.avgDelaySec / 60);
+    const delayedPct = Math.round(c.delayedRatio * 100);
+    const title = dict.railDelayTitle(c.agency, avgMin);
+    const body = dict.railDelayBody(delayedPct, c.activeTrains);
+    const id = `gps:rail-carrier:${c.agency}`;
+    const iso = new Date(signals.updatedAtMs).toISOString();
+    out.push({
+      id,
+      title,
+      link: '',
+      description: body,
+      imageUrl: null,
+      urgent: avgMin >= 15,
+      pubDate: signals.updatedAtMs,
+      dateLabel: dict.railDelayTimeframe,
+      source: 'gps',
+      lines: [c.agency],
+      disruption: {
+        id,
+        source_title: dict.sourceGps,
+        link: '',
+        published_at: iso,
+        is_transit_alert: true,
+        headline: title,
+        disruption_type: 'other',
+        is_emergency: false,
+        is_resolved: false,
+        severity: avgMin >= 15 ? 'major' : 'minor',
+        map_label: null,
+        glance: {
+          problem: body,
+          solution: null,
+          timeframe: dict.railDelayTimeframe,
+        },
+        stop_coords: {},
+        valid_from: iso,
+        valid_to: null,
+        all_lines: [c.agency],
+        impacted_lines: [],
+        stops: [],
+      },
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Scala oficjalne komunikaty z przesianymi anomaliami GPS, warunkami pogodowymi
+ * (gołoledź, silny śnieg) i zbiorczymi opóźnieniami kolei bez duplikowania wpisów.
+ */
+export function mergeTelemetryIntoNews(
   items: MpkNewsItem[],
   anomalies: BackendTrafficAnomaly[] | null,
+  signals?: TelemetryNewsSignals,
 ): MpkNewsItem[] {
-  const withoutOldGps = items.filter((i) => i.source !== 'gps');
-  if (!anomalies || anomalies.length === 0) return withoutOldGps;
-  const gpsItems = anomalies.map(anomalyToNewsItem);
+  const official = items.filter((i) => i.source !== 'gps').map((i) => ({ ...i }));
+  const significant = anomalies && anomalies.length > 0 ? selectSignificantAnomalies(anomalies) : [];
+
+  const gpsItems: MpkNewsItem[] = [];
+  const weatherItem = buildWeatherNewsItem(signals);
+  if (weatherItem) gpsItems.push(weatherItem);
+
+  for (const anomaly of significant) {
+    const avgMin = Math.max(1, Math.round(anomaly.avgDelaySec / 60));
+    const matchIndex = official.findIndex((item) => officialCoversAnomaly(item, anomaly));
+    if (matchIndex >= 0) {
+      official[matchIndex] = enrichOfficialItemWithDelay(official[matchIndex], avgMin);
+    } else {
+      gpsItems.push(anomalyToNewsItem(anomaly));
+    }
+  }
+
+  gpsItems.push(...buildRailNewsItems(signals));
+
   const seen = new Set(gpsItems.map((i) => i.id));
-  return [...gpsItems, ...withoutOldGps.filter((i) => !seen.has(i.id))];
+  return [...gpsItems, ...official.filter((i) => !seen.has(i.id))];
 }
 
 /**
@@ -2958,9 +3221,7 @@ export async function fetchCityNews(signal?: AbortSignal): Promise<MpkNewsItem[]
   });
 
   const richPromise = fetchDisruptionsFromWorker(city.id, signal).catch(() => null);
-  const anomaliesPromise = isKilometrApiAvailable()
-    ? fetchBackendAnomalies(city.id, signal).catch(() => null)
-    : Promise.resolve(null);
+  const anomaliesPromise = fetchBackendAnomalies(city.id, signal).catch(() => null);
   let richTimedOut = false;
   let richTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -2980,7 +3241,7 @@ export async function fetchCityNews(signal?: AbortSignal): Promise<MpkNewsItem[]
     if (richItems && richItems.length > 0) {
       cityAbort.abort();
       const anomalies = await anomaliesPromise;
-      const merged = mergeAnomalies(richItems, anomalies);
+      const merged = mergeTelemetryIntoNews(richItems, anomalies, getCachedTelemetryNewsSignals(city.id));
       if (signal?.aborted || activeCityId() !== city.id) return merged;
       return rememberNews(merged, city.id);
     }
@@ -2988,14 +3249,17 @@ export async function fetchCityNews(signal?: AbortSignal): Promise<MpkNewsItem[]
     const cityItems = await cityPromise;
     if (cityItems !== null) {
       const anomalies = await anomaliesPromise;
-      const merged = mergeAnomalies(cityItems, anomalies);
+      const merged = mergeTelemetryIntoNews(cityItems, anomalies, getCachedTelemetryNewsSignals(city.id));
       if (signal?.aborted || activeCityId() !== city.id) return merged;
       const saved = await rememberNews(merged, city.id);
       if (richTimedOut) {
         void richPromise.then((lateRich) => {
           if (signal?.aborted || activeCityId() !== city.id) return;
           if (lateRich && lateRich.length > 0) {
-            void rememberNews(mergeAnomalies(lateRich, anomalies), city.id);
+            void rememberNews(
+              mergeTelemetryIntoNews(lateRich, anomalies, getCachedTelemetryNewsSignals(city.id)),
+              city.id,
+            );
           }
         });
       }
@@ -3005,14 +3269,14 @@ export async function fetchCityNews(signal?: AbortSignal): Promise<MpkNewsItem[]
     // Miasto bez własnego feedu (albo feed padł): R2 jest jedynym źródłem.
     const [lateRich, anomalies] = await Promise.all([richPromise, anomaliesPromise]);
     if (lateRich && lateRich.length > 0) {
-      const merged = mergeAnomalies(lateRich, anomalies);
+      const merged = mergeTelemetryIntoNews(lateRich, anomalies, getCachedTelemetryNewsSignals(city.id));
       if (signal?.aborted || activeCityId() !== city.id) return merged;
       return rememberNews(merged, city.id);
     }
-    if (anomalies && anomalies.length > 0) {
-      const merged = mergeAnomalies([], anomalies);
-      if (signal?.aborted || activeCityId() !== city.id) return merged;
-      return rememberNews(merged, city.id);
+    const telemetryOnly = mergeTelemetryIntoNews([], anomalies, getCachedTelemetryNewsSignals(city.id));
+    if (telemetryOnly.length > 0) {
+      if (signal?.aborted || activeCityId() !== city.id) return telemetryOnly;
+      return rememberNews(telemetryOnly, city.id);
     }
     if (cityFailed) throw new Error('news');
     return [];

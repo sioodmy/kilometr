@@ -2044,6 +2044,84 @@ export function getCachedHistoricalDelayHeatmap(
   }
 }
 
+export interface TelemetryNewsSignals {
+  updatedAtMs: number;
+  weather: {
+    tempC: number;
+    condition: 'dry' | 'rain' | 'snow' | 'freezing';
+    snowfallCm: number;
+    updatedAtMs: number;
+  } | null;
+  railCarriers: Array<{
+    agency: string;
+    activeTrains: number;
+    avgDelaySec: number;
+    p90DelaySec: number;
+    delayedRatio: number;
+    cancelledCount: number;
+    typicalDelaySec?: number;
+  }>;
+  railDisruptions: Array<{
+    id: string;
+    title: string;
+    description?: string;
+    severity: 'minor' | 'major' | 'blocking';
+    carriers: string[];
+    stations: string[];
+    startedAtMs?: number;
+  }>;
+}
+
+/** Synchroniczny odczyt świeżych sygnałów z Warstwy B pod zakładkę informacji pasażerskich. */
+export function getCachedTelemetryNewsSignals(
+  cityId: string,
+  nowMs: number = Date.now(),
+): TelemetryNewsSignals {
+  try {
+    const cleanCity = (cityId || '').trim();
+    const cityLiveCandidate = cleanCity ? (cityLiveStates.get(cleanCity)?.data ?? null) : null;
+    const cityLive =
+      cityLiveCandidate &&
+      isLayerBFresh(cityLiveCandidate.updatedAtMs, cityLiveCandidate.ttlSec, nowMs)
+        ? cityLiveCandidate
+        : null;
+    const railLiveCandidate = railLiveState.data;
+    const railLive =
+      railLiveCandidate &&
+      isLayerBFresh(railLiveCandidate.updatedAtMs, railLiveCandidate.ttlSec, nowMs)
+        ? railLiveCandidate
+        : null;
+
+    const rawWeather = cityLive?.weather;
+    const weather =
+      rawWeather && Number.isFinite(rawWeather.tempC)
+        ? {
+            tempC: Math.round(rawWeather.tempC),
+            condition: rawWeather.condition,
+            snowfallCm:
+              typeof rawWeather.snowfallCm === 'number' && Number.isFinite(rawWeather.snowfallCm)
+                ? rawWeather.snowfallCm
+                : 0,
+            updatedAtMs: rawWeather.updatedAtMs ?? cityLive!.updatedAtMs,
+          }
+        : null;
+
+    return {
+      updatedAtMs: cityLive?.updatedAtMs ?? railLive?.updatedAtMs ?? nowMs,
+      weather,
+      railCarriers: railLive ? railLive.carriers.slice() : [],
+      railDisruptions: railLive ? railLive.disruptions.slice() : [],
+    };
+  } catch {
+    return {
+      updatedAtMs: nowMs,
+      weather: null,
+      railCarriers: [],
+      railDisruptions: [],
+    };
+  }
+}
+
 /** Czyści wyłącznie pamięć RAM telemetrii R2 (do testów jednostkowych i symulacji restartu). */
 export function resetDelayTelemetryForTests(): void {
   cityProfileStates.clear();
