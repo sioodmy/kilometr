@@ -9,7 +9,7 @@ import type { RouteMapCamera } from '../../src/map/types';
 import { isLegNavigable } from '../../src/services/bikeNavigation/eligibility';
 import { computeLegTimeline } from '../../src/services/notifications/tripProgress';
 
-export type TripMapOptions = { stageId?: string; sharedId?: string; camera?: RouteMapCamera };
+type TripMapOptions = { stageId?: string; sharedId?: string; camera?: RouteMapCamera };
 
 export type Routes = {
   Welcome: undefined;

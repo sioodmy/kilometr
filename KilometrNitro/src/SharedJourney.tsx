@@ -10,12 +10,12 @@ import { sharedJourneySeconds } from '../../src/sharing/progress';
 import { useSharedJourney } from '../../src/sharing/useSharedJourney';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import { buildLegNavParams, useKilometrNavigation, useKilometrRoute, type TripMapOptions } from './navigation';
+import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
 import { Action, IconButton, Page, Pressable } from './layout';
 import { Button, Card } from './Controls';
 import { useStrings } from './locale';
 import { JourneyStripPreview, LegCard, ScreenHeader } from './ConnectionVisuals';
-import { RouteMapHero } from './Maps';
+import { RouteDetailsMapLayout } from './Maps';
 import { TripTracking } from './TripTracking';
 import { Icon } from './icons';
 import { KineticRail } from './Motion';
@@ -37,9 +37,6 @@ export function SharedJourney() {
   const { location, state: gpsState } = useCurrentLocation(focused && Boolean(hasActiveLeg));
   const [sharing, setSharing] = useState(false);
   const [switching, setSwitching] = useState(false);
-  const openMap = useCallback((options: TripMapOptions) => {
-    if (connection) nav.push('TripMap', { connection, ...options });
-  }, [connection, nav]);
 
   if (!journey || !connection) {
     return (
@@ -140,38 +137,86 @@ export function SharedJourney() {
     </View>
   );
 
+  const sharedBottomBar = sameCity ? (() => {
+    const shareButton = (
+      <Pressable label={s.share.share} onPress={() => setSharing(true)}
+        layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+        style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+        <Icon name="share" size={20} color={scheme.onSurface} />
+      </Pressable>
+    );
+    const detailsButton = (
+      <Pressable label={s.routeDetails.title} onPress={() => nav.push('Connection', { connection })}
+        layout={{ minHeight: 48, paddingHorizontal: 14, flex: ended ? 1 : undefined,
+          flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }}
+        style={{
+          background: ended ? scheme.primary : scheme.surfaceContainerHigh,
+          cornerRadius: shape.full,
+        }}>
+        <Icon name="alt-route" size={19} color={ended ? scheme.onPrimary : scheme.onSurface} />
+        <Text fontSize={14.5} fontWeight="bold" color={ended ? scheme.onPrimary : scheme.onSurface}>
+          {s.routeDetails.title}
+        </Text>
+      </Pressable>
+    );
+    const trailing = (
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        {detailsButton}
+        {shareButton}
+      </View>
+    );
+    return (
+      <View layout={{
+        paddingTop: 10, paddingBottom: Math.max(insets.bottom, 12),
+        paddingLeft: insets.left + 14, paddingRight: insets.right + 14,
+      }}
+        style={{ background: scheme.surface }}>
+        <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 0.5 }}
+          style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
+        {!ended ? <TripTracking connection={connection} shared bar trailing={trailing} /> : (
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            {detailsButton}
+            {shareButton}
+          </View>
+        )}
+      </View>
+    );
+  })() : undefined;
+
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       {sameCity ? (
-        <Page horizontal={0} gap={0} top={0} bottom={88 + insets.bottom}>
-          <RouteMapHero connection={base ?? connection} onBack={nav.goBack} onOpenMap={openMap}
-            centerChip={contextChip} />
-          <View layout={{ paddingHorizontal: 14, paddingTop: 12, gap: 12 }}>
-            {progressCard}
-            {loading && <KineticRail active height={2.5} />}
-            {failed && (
-              <Action icon="refresh" title={s.share.retry} detail={s.share.stopsUnavailable} onPress={retry} />
-            )}
-            <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}
-              layout={{ paddingHorizontal: 4 }}>{s.share.itinerary}</Text>
-            <View>
-              {connection.legs.map((leg, index) => {
-                const navParams = gpsState === 'ok' && isLegNearUserForNav(leg, location)
-                  ? buildLegNavParams(connection, index) : null;
-                return (
-                  <LegCard
-                    key={leg.id}
-                    leg={leg}
-                    legs={connection.legs}
-                    index={index}
-                    onStartBikeNav={navParams?.mode === 'bike' ? () => nav.push('BikeNav', navParams) : undefined}
-                    onStartWalkNav={navParams?.mode === 'walk' ? () => nav.push('BikeNav', navParams) : undefined}
-                  />
-                );
-              })}
-            </View>
+        <RouteDetailsMapLayout
+          connection={base ?? connection}
+          onBack={nav.goBack}
+          centerChip={contextChip}
+          bottomInset={88 + insets.bottom}
+          bottomBar={sharedBottomBar}
+        >
+          {progressCard}
+          {loading && <KineticRail active height={2.5} />}
+          {failed && (
+            <Action icon="refresh" title={s.share.retry} detail={s.share.stopsUnavailable} onPress={retry} />
+          )}
+          <Text fontSize={type.titleMedium.fontSize} fontWeight="bold" color={scheme.onSurface}
+            layout={{ paddingHorizontal: 4 }}>{s.share.itinerary}</Text>
+          <View>
+            {connection.legs.map((leg, index) => {
+              const navParams = gpsState === 'ok' && isLegNearUserForNav(leg, location)
+                ? buildLegNavParams(connection, index) : null;
+              return (
+                <LegCard
+                  key={leg.id}
+                  leg={leg}
+                  legs={connection.legs}
+                  index={index}
+                  onStartBikeNav={navParams?.mode === 'bike' ? () => nav.push('BikeNav', navParams) : undefined}
+                  onStartWalkNav={navParams?.mode === 'walk' ? () => nav.push('BikeNav', navParams) : undefined}
+                />
+              );
+            })}
           </View>
-        </Page>
+        </RouteDetailsMapLayout>
       ) : (
         <>
           <ScreenHeader plain title={s.share.pageTitle} subtitle={contextChip} back={nav.goBack}>
@@ -211,51 +256,6 @@ export function SharedJourney() {
           </Page>
         </>
       )}
-
-      {sameCity && (() => {
-        const shareButton = (
-          <Pressable label={s.share.share} onPress={() => setSharing(true)}
-            layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-            <Icon name="share" size={20} color={scheme.onSurface} />
-          </Pressable>
-        );
-        const detailsButton = (
-          <Pressable label={s.routeDetails.title} onPress={() => nav.push('Connection', { connection })}
-            layout={{ minHeight: 48, paddingHorizontal: 14, flex: ended ? 1 : undefined,
-              flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 }}
-            style={{
-              background: ended ? scheme.primary : scheme.surfaceContainerHigh,
-              cornerRadius: shape.full,
-            }}>
-            <Icon name="alt-route" size={19} color={ended ? scheme.onPrimary : scheme.onSurface} />
-            <Text fontSize={14.5} fontWeight="bold" color={ended ? scheme.onPrimary : scheme.onSurface}>
-              {s.routeDetails.title}
-            </Text>
-          </Pressable>
-        );
-        const trailing = (
-          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            {detailsButton}
-            {shareButton}
-          </View>
-        );
-        return (
-          <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0,
-            paddingTop: 10, paddingBottom: Math.max(insets.bottom, 12),
-            paddingLeft: insets.left + 14, paddingRight: insets.right + 14 }}
-            style={{ background: scheme.surface }}>
-            <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 0.5 }}
-              style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
-            {!ended ? <TripTracking connection={connection} shared bar trailing={trailing} /> : (
-              <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                {detailsButton}
-                {shareButton}
-              </View>
-            )}
-          </View>
-        );
-      })()}
       {sharing && <ShareSheet journey={journey} onClose={() => setSharing(false)} />}
     </View>
   );
