@@ -5,6 +5,7 @@ import type { LiveMapStopItem } from '../../src/map/liveVehiclesMapDocument';
 import type { MatchedStopDisruption } from '../../src/services/disruptionMatching';
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
 import type { StopDepartureItem, VehicleStopEta } from '../../src/services/liveMapBoard';
+import type { LiveVehicleStanding } from '../../src/services/liveVehicleStatus';
 import type { TrackedVehicle } from '../../src/services/liveTracker';
 import type { MpkNewsItem } from '../../src/services/mpkNews';
 import { resolveRailStrokeColor } from '../../src/theme/colorContrast';
@@ -18,9 +19,52 @@ import { useStrings } from './locale';
 import { useEntrance } from './Motion';
 import { formatStopTitle } from './textFormat';
 
+export function useVehicleStatusLabel() {
+  const { liveMap: s } = useStrings();
+  return (delay: number | null, standing?: LiveVehicleStanding) => {
+    if (standing?.kind === 'depot') {
+      if (standing.phase === 'pull_in') {
+        return { text: s.vehicleStandingDepotPullIn, color: scheme.onSurfaceVariant };
+      }
+      if (standing.phase === 'waiting' && standing.minutesToDeparture != null) {
+        return {
+          text: s.vehicleStandingDepotWait(standing.minutesToDeparture),
+          color: scheme.onSurfaceVariant,
+        };
+      }
+      return { text: s.vehicleStandingDepot, color: scheme.onSurfaceVariant };
+    }
+    if (standing?.kind === 'terminus_waiting') {
+      if (delay !== null && delay >= 2 && (standing.minutesToDeparture ?? 0) <= 0) {
+        return { text: s.vehicleStandingTerminusLate(delay), color: scheme.warning };
+      }
+      return {
+        text: s.vehicleStandingTerminusWait(standing.minutesToDeparture ?? 0),
+        color: scheme.onSurfaceVariant,
+      };
+    }
+    if (standing?.kind === 'terminus_arrived') {
+      if (delay !== null && delay >= 2) {
+        return { text: s.vehicleStandingTerminusLate(delay), color: scheme.warning };
+      }
+      return { text: s.vehicleStandingTerminus, color: scheme.onSurfaceVariant };
+    }
+    if (delay === null) return { text: s.delayUnknown, color: scheme.onSurfaceVariant };
+    if (delay > 0) return { text: s.delayLate(delay), color: scheme.warning };
+    if (delay < 0) return { text: s.delayEarly(-delay), color: scheme.primary };
+    return { text: s.delayOnTime, color: scheme.success };
+  };
+}
+
 function useDelayStatus() {
   const { liveMap: s } = useStrings();
-  return (delay: number | null, scheduled = false, typicalDelayMin?: number) => {
+  const vehicleStatus = useVehicleStatusLabel();
+  return (
+    delay: number | null,
+    scheduled = false,
+    typicalDelayMin?: number,
+    standing?: LiveVehicleStanding,
+  ) => {
     if (scheduled) {
       if (typicalDelayMin != null && typicalDelayMin >= 3) {
         return {
@@ -30,10 +74,7 @@ function useDelayStatus() {
       }
       return { text: s.scheduledOnly, color: scheme.onSurfaceVariant };
     }
-    if (delay === null) return { text: s.delayUnknown, color: scheme.onSurfaceVariant };
-    if (delay > 0) return { text: s.delayLate(delay), color: scheme.warning };
-    if (delay < 0) return { text: s.delayEarly(-delay), color: scheme.primary };
-    return { text: s.delayOnTime, color: scheme.success };
+    return vehicleStatus(delay, standing);
   };
 }
 
@@ -172,7 +213,7 @@ function Board({ title, badge, subtitle, color, distance, notice, rows, empty, o
   );
 }
 
-export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehicle, onClose, onPlan, size, cityId, stopDisruptions, onOpenDisruption }: {
+export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehicle, onClose, onPlan, size, cityId, stopDisruptions, onOpenDisruption, vehicleStandings }: {
   stop: LiveMapStopItem;
   departures: StopDepartureItem[];
   scheduleAvailable: boolean;
@@ -184,6 +225,7 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
   cityId: string;
   stopDisruptions?: MatchedStopDisruption[];
   onOpenDisruption?: (item: MpkNewsItem) => void;
+  vehicleStandings?: Map<string, LiveVehicleStanding>;
 }) {
   const { liveMap: s, news } = useStrings();
   const status = useDelayStatus();
@@ -227,7 +269,8 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
     </View>
   ) : undefined;
   const rows = departures.map((item, index) => {
-    const delay = status(item.delayMin ?? null, !item.live, item.typicalDelayMin);
+    const standing = item.vehicleId ? vehicleStandings?.get(item.vehicleId) : undefined;
+    const delay = status(item.delayMin ?? null, !item.live, item.typicalDelayMin, standing);
     const time = secondsToTimeString(item.expectedSec);
     const countdown = s.departInMin(Math.round((item.expectedSec - now) / 60));
     const countdownColor = item.live ? delay.color : scheme.onSurface;
@@ -263,9 +306,10 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
     actions={<Button variant="filled" icon="route" title={s.poiRouteCta} onPress={onPlan} />} />;
 }
 
-export function LiveVehicleBoard({ vehicle, direction, nextStops, now, onStop, onClose, onBoard, onTimetable, size, distance, cityId }: {
+export function LiveVehicleBoard({ vehicle, direction, standing, nextStops, now, onStop, onClose, onBoard, onTimetable, size, distance, cityId }: {
   vehicle: TrackedVehicle;
   direction?: string;
+  standing?: LiveVehicleStanding;
   nextStops: VehicleStopEta[];
   now: number;
   onStop: (id: string) => void;
@@ -278,7 +322,12 @@ export function LiveVehicleBoard({ vehicle, direction, nextStops, now, onStop, o
 }) {
   const { liveMap: s } = useStrings();
   const status = useDelayStatus();
-  const delay = status(vehicle.delaySec == null ? null : Math.round(vehicle.delaySec / 60));
+  const delay = status(
+    vehicle.delaySec == null ? null : Math.round(vehicle.delaySec / 60),
+    false,
+    undefined,
+    standing,
+  );
   const railColor = resolveRailStrokeColor(
     resolveLineBadgeIdentity({ mode: vehicle.type, line: vehicle.line, cityId }).bg,
     scheme.surfaceContainer,

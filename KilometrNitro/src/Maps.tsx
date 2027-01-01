@@ -67,6 +67,10 @@ import { MapHost } from './MapHost';
 import { MapButtons } from './MapTools';
 import { LiveStopBoard, LiveVehicleBoard, liveBoardListHeight } from './LiveMapBoards';
 import { LiveMapControls, type LiveModeFilter, normalizeMapSearch, matchesLiveMode } from './LiveMapControls';
+import {
+  classifyLiveVehicleStanding,
+  type LiveVehicleStanding,
+} from '../../src/services/liveVehicleStatus';
 import { formatStopTitle } from './textFormat';
 import { PLANNER_GUTTER, PLANNER_TOP } from './plannerLayout';
 import { haptic, useEntrance } from './Motion';
@@ -1858,6 +1862,24 @@ export function LiveMap() {
   const boarded = useMemo(() => selected && schedule ? buildBoardedOriginFromVehicle(selected, gtfsStore) : null,
     [selected, schedule]);
   const matchedTrip = selected?.matchedTripId ? gtfsStore.trips.get(selected.matchedTripId) : undefined;
+  const selectedDirection = boarded?.direction ?? matchedTrip?.trip_headsign;
+  const selectedStanding = useMemo(() => selected
+    ? classifyLiveVehicleStanding(selected, schedule ? gtfsStore : null, now, selectedDirection)
+    : undefined, [now, schedule, selected, selectedDirection]);
+  const stopVehicleStandings = useMemo(() => {
+    const out = new Map<string, LiveVehicleStanding>();
+    if (!departures.length) return out;
+    const byId = new Map(vehicles.map((item) => [item.vehicleId, item]));
+    const storeRef = schedule ? gtfsStore : null;
+    for (const dep of departures) {
+      if (!dep.vehicleId || out.has(dep.vehicleId)) continue;
+      const veh = byId.get(dep.vehicleId);
+      if (!veh) continue;
+      const standing = classifyLiveVehicleStanding(veh, storeRef, now, dep.headsign);
+      if (standing.kind !== 'moving') out.set(dep.vehicleId, standing);
+    }
+    return out;
+  }, [departures, now, schedule, vehicles]);
   const position = selected ? getCurrentLocationSnapshot().location : null;
   const vehicleDistance = position && selected
     ? Math.round(distanceMeters(position.lat, position.lon, selected.lat, selected.lon)) : undefined;
@@ -2023,9 +2045,14 @@ export function LiveMap() {
         left: insets.left + PLANNER_GUTTER, right: insets.right + PLANNER_GUTTER, gap: 8 }}>
         <LiveMapControls cityId={city} vehicles={vehicles} visibleCount={mapVehicles.length} stops={stops} mode={mode} line={lineFilter}
           sharedId={params?.sharedId}
+          selectedVehicleId={vehicleId}
+          now={now}
+          scheduleLoaded={Boolean(schedule)}
+          windowHeight={boardSize.windowHeight}
           waiting={getCity(city).features.live && !liveWaitExpired && !vehicles.length}
           offline={!tilesAvailable} onBack={nav.goBack} onMode={(value) => { clearSelection(); setMode(value); setLineFilter(null); }}
           onLine={filterLine}
+          onVehicle={selectVehicle}
           onStop={selectStop} layers={[
             { icon: 'directions-bus', title: s.liveMap.filterStops, active: showStops, toggle: () => setShowStops(!showStops) },
             { icon: 'place', title: s.liveMap.filterPois, active: showPois, toggle: () => setShowPois(!showPois) },
@@ -2223,6 +2250,7 @@ export function LiveMap() {
           <LiveStopBoard key={selectedStop.id} stop={selectedStop} departures={departures} scheduleAvailable={!!schedule}
             now={now} onVehicle={selectVehicle} onClose={clearSelection} size={boardSize} cityId={city}
             stopDisruptions={stopDisruptions}
+            vehicleStandings={stopVehicleStandings}
             onOpenDisruption={(item) => nav.push('Article', { item, fromMap: true })}
             onPlan={() => planToPlace({
               id: `stop-${selectedStop.id}`, title: selectedStop.name, address: '', kind: 'stop',
@@ -2230,12 +2258,13 @@ export function LiveMap() {
             })} />
         )}
         {selected && (
-          <LiveVehicleBoard key={selected.vehicleId} vehicle={selected} direction={boarded?.direction ?? matchedTrip?.trip_headsign}
+          <LiveVehicleBoard key={selected.vehicleId} vehicle={selected} direction={selectedDirection}
+            standing={selectedStanding}
             nextStops={upcoming} now={now} onStop={selectStop} onClose={clearSelection}
             size={boardSize} distance={vehicleDistance} cityId={city}
             onTimetable={() => nav.push('Line', { routeId: matchedTrip?.route_id ?? '', line: selected.line,
               vehicle: { mode: selected.type, tripId: national?.route.tripId ?? selected.matchedTripId,
-                direction: boarded?.direction ?? matchedTrip?.trip_headsign } })}
+                direction: selectedDirection } })}
             onBoard={boarded ? () => {
               setPendingBoardedOrigin({ origin: boarded, target: params?.returnTo ?? 'home', openDestination: !params?.returnTo });
               nav.goBack();
