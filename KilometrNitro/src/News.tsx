@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'reac
 import { List, ListDataSource, ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets, type ListRenderers } from 'nitro-ui-renderer';
 import { Linking } from 'nitro-links';
 import type { CityId } from '../../src/cities';
+import type { LegMode } from '../../src/types/models';
 import { getLocaleSync } from '../../src/i18n';
 import { useActiveCityId } from '../../src/services/cityStore';
 import type { CityDelaySummary } from '../../src/services/delayTelemetry';
@@ -17,7 +18,7 @@ import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { Button, Divider } from './Controls';
-import { CityDelayHeroCard, CompactLinePill, useCityDelaySummary } from './DelaySummary';
+import { CityDelayHeroCard, useCityDelaySummary } from './DelaySummary';
 import { Icon, type IconName } from './icons';
 import { IconButton, Page, Pressable } from './layout';
 import { RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
@@ -100,13 +101,33 @@ function noticeDate({ item, section }: Notice) {
   return item.pubDate ? formatNewsDate(item.pubDate) : item.dateLabel;
 }
 
-function NoticeLines({ lines, limit = lines.length }: { lines: string[]; limit?: number }) {
-  const city = useActiveCityId();
+function parseBadgeMode(raw: string | undefined): LegMode {
+  const m = (raw ?? '').trim().toLowerCase();
+  if (m === 'tram') return 'tram';
+  if (m === 'train' || m === 'rail') return 'train';
+  if (m === 'subway') return 'subway';
+  if (m === 'trolleybus') return 'trolleybus';
+  return 'bus';
+}
+
+function NoticeLines({ lines, limit = lines.length, cityId, lineModes }: {
+  lines: string[];
+  limit?: number;
+  cityId?: CityId;
+  lineModes?: Record<string, string>;
+}) {
+  const activeCity = useActiveCityId();
+  const resolvedCity = cityId ?? activeCity;
   if (!lines.length) return null;
   return (
     <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
       {lines.slice(0, limit).map((line) => (
-        <RouteLineBadge key={line} leg={{ mode: 'bus', line }} cityId={city} compact />
+        <RouteLineBadge
+          key={line}
+          leg={{ mode: parseBadgeMode(lineModes?.[line.trim().toUpperCase()]), line }}
+          cityId={resolvedCity}
+          compact
+        />
       ))}
       {lines.length > limit && (
         <Text fontSize={12} color={scheme.onSurfaceVariant}>{`+${lines.length - limit}`}</Text>
@@ -115,22 +136,8 @@ function NoticeLines({ lines, limit = lines.length }: { lines: string[]; limit?:
   );
 }
 
-function CompactNoticeLines({ lines, city, limit = 4 }: { lines: string[]; city: CityId; limit?: number }) {
-  if (!lines.length) return null;
-  return (
-    <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
-      {lines.slice(0, limit).map((line) => (
-        <CompactLinePill key={line} line={line} cityId={city} />
-      ))}
-      {lines.length > limit && (
-        <Text fontSize={11.5} fontWeight="medium" color={scheme.onSurfaceVariant}>{`+${lines.length - limit}`}</Text>
-      )}
-    </View>
-  );
-}
-
-function NoticeRow({ notice, city, onOpen }: {
-  notice: Feed['notice']; city: CityId; onOpen: (item: MpkNewsItem) => void;
+function NoticeRow({ notice, city, lineModes, onOpen }: {
+  notice: Feed['notice']; city: CityId; lineModes?: Record<string, string>; onOpen: (item: MpkNewsItem) => void;
 }) {
   const strings = useStrings();
   const { item, section, last, muted } = notice;
@@ -207,7 +214,7 @@ function NoticeRow({ notice, city, onOpen }: {
               {summary}
             </Text>
           )}
-          <CompactNoticeLines lines={item.lines} city={city} limit={4} />
+          <NoticeLines lines={item.lines} cityId={city} lineModes={lineModes} limit={4} />
         </View>
       </Pressable>
       {!urgent && !last && <View layout={{ marginLeft: 18 }}><Divider /></View>}
@@ -330,6 +337,7 @@ export function News() {
   const openSummary = useCallback(() => nav.push('DelaySummary'), [nav]);
   const openMap = useCallback(() => nav.push('LiveMap'), [nav]);
 
+  const lineModes = delaySummary?.lineModes;
   const renderers: ListRenderers<Feed> = useMemo(() => ({
     hero: ({ item }) => (
       <CityDelayHeroCard summary={item.data} onOpenSummary={openSummary} onOpenMap={openMap} />
@@ -338,8 +346,8 @@ export function News() {
       <Text fontSize={12.5} fontWeight="semibold" color={scheme.onSurfaceVariant}
         layout={{ paddingTop: 14, paddingBottom: 4, paddingHorizontal: 2 }}>{item.data}</Text>
     ),
-    notice: ({ item }) => <NoticeRow notice={item.data} city={city} onOpen={onOpen} />,
-  }), [city, onOpen, openMap, openSummary]);
+    notice: ({ item }) => <NoticeRow notice={item.data} city={city} lineModes={lineModes} onOpen={onOpen} />,
+  }), [city, lineModes, onOpen, openMap, openSummary]);
 
   const selectScope = (next: 'all' | 'mine') => {
     setScope(next);

@@ -10,7 +10,6 @@ import {
   type CityDelayBottleneck,
   type CityDelaySummary,
 } from '../../src/services/delayTelemetry';
-import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
 import {
   getCachedNews,
   loadNewsCache,
@@ -70,42 +69,6 @@ function parseMode(raw: string): LegMode {
   if (m === 'subway') return 'subway';
   if (m === 'trolleybus') return 'trolleybus';
   return 'bus';
-}
-
-/** Lekka pigułka numeru linii bez ikony pojazdu (do list komunikatów i rankingów). */
-export function CompactLinePill({
-  line,
-  mode = 'bus',
-  cityId,
-}: {
-  line: string;
-  mode?: LegMode;
-  cityId: CityId;
-}) {
-  const { bg, fg, normalizedLine } = resolveLineBadgeIdentity({
-    mode,
-    line,
-    compact: true,
-    cityId,
-  });
-  return (
-    <View
-      layout={{
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        minHeight: 22,
-        minWidth: 28,
-        alignItems: 'center',
-        justifyContent: 'center',
-        flexShrink: 0,
-      }}
-      style={{ background: bg, cornerRadius: shape.full, cornerCurve: 'continuous' }}
-    >
-      <Text fontSize={12} lineHeight={15} fontWeight="bold" numberOfLines={1} color={fg}>
-        {normalizedLine || line}
-      </Text>
-    </View>
-  );
 }
 
 export function useCityDelaySummary(city: CityId, revision = 0): CityDelaySummary | null {
