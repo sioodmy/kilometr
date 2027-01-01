@@ -21,6 +21,8 @@ export interface LegStop {
   seq: number;
   arriveSec?: number;
   departSec?: number;
+  isDetour?: boolean;
+  isEstimatedTime?: boolean;
 }
 
 export interface Leg {
@@ -63,6 +65,7 @@ export interface Leg {
   wheelchairAccessibility?: import('../../gtfs/types').WheelchairAccess;
   wheelchairPath?: boolean;
   intermediateStops?: LegStop[];
+  detour?: import('../../types/models').LegDetourInfo;
   bikeSystemName?: string;
   bikeSystemColor?: string;
   bikeAvailable?: number;
@@ -106,6 +109,9 @@ export interface JourneySegment {
   walkMeters?: number;
   wheelchairAccessibility?: import('../../gtfs/types').WheelchairAccess;
   vehicleModel?: string;
+  detour?: import('../../types/models').LegDetourInfo;
+  detourStops?: LegStop[];
+  detourGeometry?: [number, number][];
 }
 
 export interface RawJourney {

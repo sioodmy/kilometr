@@ -10,10 +10,11 @@ User=kilometr
 Group=kilometr
 WorkingDirectory=/var/lib/kilometr
 EnvironmentFile=/etc/kilometr/env
+Environment=MALLOC_ARENA_MAX=2
 ExecStart=/usr/local/bin/kilometr-api
 Restart=always
 RestartSec=5s
-MemoryMax=512M
+MemoryMax=2560M
 ProtectSystem=strict
 ProtectHome=true
 ReadWritePaths=/var/lib/kilometr

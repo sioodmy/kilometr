@@ -403,6 +403,39 @@ function ConnectionCardBody({
     contextRightText,
   } = model;
 
+  const detourInfo = useMemo(() => {
+    const lines: string[] = [];
+    let allShortened = true;
+    let allTemporary = true;
+    let hasAny = false;
+    let firstEstimated = false;
+    let lastEstimated = false;
+    const transitLegs = item.legs.filter((l) => l.mode !== 'walk' && l.mode !== 'bike');
+    for (let i = 0; i < transitLegs.length; i++) {
+      const l = transitLegs[i];
+      if (!l.detour) continue;
+      hasAny = true;
+      if (l.line && !lines.includes(l.line)) lines.push(l.line);
+      if (l.detour.change !== 'shortened') allShortened = false;
+      if (l.detour.change !== 'temporary_line') allTemporary = false;
+      if (i === 0 && (l.detour.boardsOnDetour || l.detour.change === 'temporary_line')) {
+        firstEstimated = true;
+      }
+      if (i === transitLegs.length - 1 && l.detour.estimatedTimes) lastEstimated = true;
+    }
+    if (!hasAny || lines.length === 0) return null;
+    const joined = lines.join(', ');
+    return {
+      text: allTemporary
+        ? s.connection.temporaryLineInline(joined)
+        : allShortened
+          ? s.connection.detourShortenedInline(joined)
+          : s.connection.detourInline(joined),
+      firstEstimated,
+      lastEstimated,
+    };
+  }, [item.legs, s]);
+
   return (
     <>
       <View style={styles.headerRow}>
@@ -456,7 +489,9 @@ function ConnectionCardBody({
 
       <View style={[styles.timeRow, fontScale > 1.3 && styles.timeRowStacked]}>
         <View style={[styles.timeRange, verticalTimes && styles.timeRangeStacked]}>
-          <Text style={[styles.departClock, dimmed && styles.textDimmed]}>{departAt}</Text>
+          <Text style={[styles.departClock, dimmed && styles.textDimmed]}>
+            {detourInfo?.firstEstimated ? `~${departAt}` : departAt}
+          </Text>
           {verticalTimes ? (
             <M3SolidArrowDown
               size={15}
@@ -469,7 +504,9 @@ function ConnectionCardBody({
               color={dimmed ? scheme.onSurfaceVariant : scheme.primary}
             />
           )}
-          <Text style={[styles.arriveClock, dimmed && styles.textDimmed]}>{item.arriveAt}</Text>
+          <Text style={[styles.arriveClock, dimmed && styles.textDimmed]}>
+            {detourInfo?.lastEstimated ? `~${item.arriveAt}` : item.arriveAt}
+          </Text>
           {scheduledDeparture != null && item.live && item.delayMin !== 0 && (
             <Text style={styles.plannedInline}>
               {s.connection.plannedShort(secondsToTimeString(scheduledDeparture))}
@@ -532,6 +569,15 @@ function ConnectionCardBody({
           <JourneyStrip insights={insights} dimmed={dimmed} interactive={interactive} />
         )
       ) : null}
+
+      {detourInfo && (
+        <View style={styles.detourRow}>
+          <AltRoute size={13} color={scheme.onSurfaceVariant} />
+          <Text style={styles.detourRowText} numberOfLines={1}>
+            {detourInfo.text}
+          </Text>
+        </View>
+      )}
 
       {notice && (
         <Text
@@ -1277,6 +1323,16 @@ const styles = StyleSheet.create({
   walkOnlyLabelLong: {
     color: scheme.onWarningContainer,
     fontWeight: '700',
+  },
+  detourRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  detourRowText: {
+    ...type.labelSmall,
+    color: scheme.onSurfaceVariant,
+    fontWeight: '600',
   },
   noticeText: {
     ...type.labelSmall,

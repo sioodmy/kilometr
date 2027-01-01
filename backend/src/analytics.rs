@@ -1,6 +1,7 @@
 use jiff::civil::{Date, Weekday};
 use dashmap::DashMap;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, RwLock};
 
 use crate::models::{
@@ -191,16 +192,37 @@ pub struct RailFeedCache {
     pub by_number: HashMap<String, Vec<RailTripLive>>,
 }
 
+#[derive(Debug, Clone)]
+struct TrackedProfile {
+    profile: HistoricalProfile,
+    /// Czas ostatniej aktualizacji profilu [epoch s]; 0 dla wpisow wczytanych ze starszego zrzutu.
+    updated_at: i64,
+}
+
+impl Deref for TrackedProfile {
+    type Target = HistoricalProfile;
+
+    fn deref(&self) -> &Self::Target {
+        &self.profile
+    }
+}
+
+impl DerefMut for TrackedProfile {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.profile
+    }
+}
+
 pub struct AnalyticsEngine {
     cities: DashMap<String, CityVehicleBucket>,
     windows: DashMap<String, VecDeque<WindowSample>>,
     rail_feed: RwLock<RailFeedCache>,
     rail_disruptions: RwLock<(i64, Vec<RailDisruption>)>,
     line_profiles: DashMap<LineProfileKey, HistoricalProfile>,
-    line_dir_profiles: DashMap<LineDirProfileKey, HistoricalProfile>,
+    line_dir_profiles: DashMap<LineDirProfileKey, TrackedProfile>,
     line_dir_meta: DashMap<LineDirMetaKey, String>,
-    hub_profiles: DashMap<HubProfileKey, HistoricalProfile>,
-    cell_profiles: DashMap<CellProfileKey, HistoricalProfile>,
+    hub_profiles: DashMap<HubProfileKey, TrackedProfile>,
+    cell_profiles: DashMap<CellProfileKey, TrackedProfile>,
     rail_profiles: DashMap<RailProfileKey, RailHistoricalProfile>,
     hub_meta: DashMap<HubMetaKey, (String, f64, f64)>,
     line_modes: DashMap<(String, String), String>,
@@ -219,7 +241,13 @@ impl AnalyticsEngine {
         }
         let line_dir_profiles = DashMap::with_capacity(loaded.line_dirs.len());
         for (k, v) in loaded.line_dirs {
-            line_dir_profiles.insert(k, v);
+            line_dir_profiles.insert(
+                k,
+                TrackedProfile {
+                    profile: v,
+                    updated_at: 0,
+                },
+            );
         }
         let line_dir_meta = DashMap::with_capacity(loaded.line_dir_meta.len());
         for (k, v) in loaded.line_dir_meta {
@@ -227,11 +255,23 @@ impl AnalyticsEngine {
         }
         let hub_profiles = DashMap::with_capacity(loaded.hubs.len());
         for (k, v) in loaded.hubs {
-            hub_profiles.insert(k, v);
+            hub_profiles.insert(
+                k,
+                TrackedProfile {
+                    profile: v,
+                    updated_at: 0,
+                },
+            );
         }
         let cell_profiles = DashMap::with_capacity(loaded.cells.len());
         for (k, v) in loaded.cells {
-            cell_profiles.insert(k, v);
+            cell_profiles.insert(
+                k,
+                TrackedProfile {
+                    profile: v,
+                    updated_at: 0,
+                },
+            );
         }
         let rail_profiles = DashMap::with_capacity(loaded.rails.len());
         for (k, v) in loaded.rails {
@@ -311,6 +351,82 @@ impl AnalyticsEngine {
             .iter()
             .map(|c| c.urban.len() + c.rail.len())
             .sum()
+    }
+
+    /// Zwraca biezace swieze pojazdy miejskie z pamieci RAM (do prognoz korytarzowych).
+    pub fn city_vehicles_snapshot(&self, city: &str, now_ms: i64) -> Vec<VehicleSnapshot> {
+        const FRESH_MS: i64 = 300_000;
+        let Some(bucket) = self.cities.get(city) else {
+            return Vec::new();
+        };
+        bucket
+            .urban
+            .iter()
+            .filter(|v| now_ms - v.timestamp_ms <= FRESH_MS)
+            .cloned()
+            .collect()
+    }
+
+    /// Usuwa z pamieci szumowe profile o niskiej liczbie probek oraz przeterminowane bufory tymczasowe.
+    pub fn prune_low_signal_in_memory_profiles(&self, now_sec: i64) -> usize {
+        const DAY_SEC: i64 = 24 * 3600;
+        const THREE_DAYS_SEC: i64 = 72 * 3600;
+        const PREV_MOVING_TTL_MS: i64 = 2 * 3600 * 1000;
+        const BOOSTED_CITY_TTL_MS: i64 = 3600 * 1000;
+        const SHRINK_THRESHOLD: usize = 1000;
+
+        let should_prune = |p: &TrackedProfile| {
+            let age_sec = now_sec.saturating_sub(p.updated_at);
+            (p.sample_count <= 1 && age_sec > DAY_SEC)
+                || (p.sample_count <= 2 && age_sec > THREE_DAYS_SEC)
+        };
+
+        let mut total_removed = 0usize;
+
+        let before = self.hub_profiles.len();
+        self.hub_profiles.retain(|_, p| !should_prune(p));
+        let removed = before.saturating_sub(self.hub_profiles.len());
+        if removed > SHRINK_THRESHOLD {
+            self.hub_profiles.shrink_to_fit();
+        }
+        total_removed += removed;
+
+        let before = self.cell_profiles.len();
+        self.cell_profiles.retain(|_, p| !should_prune(p));
+        let removed = before.saturating_sub(self.cell_profiles.len());
+        if removed > SHRINK_THRESHOLD {
+            self.cell_profiles.shrink_to_fit();
+        }
+        total_removed += removed;
+
+        let before = self.line_dir_profiles.len();
+        self.line_dir_profiles.retain(|_, p| !should_prune(p));
+        let removed = before.saturating_sub(self.line_dir_profiles.len());
+        if removed > SHRINK_THRESHOLD {
+            self.line_dir_profiles.shrink_to_fit();
+        }
+        total_removed += removed;
+
+        let now_ms = now_sec.saturating_mul(1000);
+        let before = self.prev_moving_delay.len();
+        self.prev_moving_delay
+            .retain(|_, st| now_ms.saturating_sub(st.ts_ms) <= PREV_MOVING_TTL_MS);
+        let removed = before.saturating_sub(self.prev_moving_delay.len());
+        if removed > SHRINK_THRESHOLD {
+            self.prev_moving_delay.shrink_to_fit();
+        }
+        total_removed += removed;
+
+        let before = self.boosted_cities.len();
+        self.boosted_cities
+            .retain(|_, ts| now_ms.saturating_sub(*ts) <= BOOSTED_CITY_TTL_MS);
+        let removed = before.saturating_sub(self.boosted_cities.len());
+        if removed > SHRINK_THRESHOLD {
+            self.boosted_cities.shrink_to_fit();
+        }
+        total_removed += removed;
+
+        total_removed
     }
 
     pub fn active_city_count(&self, now_ms: i64) -> usize {
@@ -699,7 +815,13 @@ impl AnalyticsEngine {
                     day_type.clone(),
                     hour_bucket,
                 );
-                update_in_memory_profile(&self.line_dir_profiles, dir_key, pos_delay, is_late);
+                update_in_memory_tracked_profile(
+                    &self.line_dir_profiles,
+                    dir_key,
+                    pos_delay,
+                    is_late,
+                    s.ts_sec,
+                );
                 self.line_dir_meta
                     .insert((city.to_string(), s.line.clone(), dkey.clone()), dname.clone());
                 batch.line_dirs.push(LineDirProfileDelta {
@@ -717,7 +839,13 @@ impl AnalyticsEngine {
             if let (Some(hkey), Some(hname)) = (s.hub_key.clone(), s.hub_name.clone()) {
                 let display_name = clean_hub_display_name(&hname);
                 let hub_key = (city.to_string(), hkey.clone(), day_type.clone(), hour_bucket);
-                update_in_memory_profile(&self.hub_profiles, hub_key, pos_delay, is_late);
+                update_in_memory_tracked_profile(
+                    &self.hub_profiles,
+                    hub_key,
+                    pos_delay,
+                    is_late,
+                    s.ts_sec,
+                );
                 self.hub_meta
                     .entry((city.to_string(), hkey.clone()))
                     .and_modify(|(name, lat, lon)| {
@@ -746,7 +874,13 @@ impl AnalyticsEngine {
                 day_type.clone(),
                 hour_bucket,
             );
-            update_in_memory_profile(&self.cell_profiles, cell_key, pos_delay, is_late);
+            update_in_memory_tracked_profile(
+                &self.cell_profiles,
+                cell_key,
+                pos_delay,
+                is_late,
+                s.ts_sec,
+            );
             batch.cells.push(CellProfileDelta {
                 city: city.to_string(),
                 cell_lat: s.cell_lat,
@@ -2507,12 +2641,15 @@ impl AnalyticsEngine {
                 .insert((city.to_string(), hkey.to_string()), (hname.to_string(), lat, lon));
             self.hub_profiles.insert(
                 (city.to_string(), hkey.to_string(), day_type.clone(), cur_hour),
-                HistoricalProfile {
-                    sample_count: 95,
-                    mean_delay_sec: 150.0,
-                    p90_delay_sec: 280.0,
-                    late_rate: 0.28,
-                    ema_delay_sec: 155.0,
+                TrackedProfile {
+                    profile: HistoricalProfile {
+                        sample_count: 95,
+                        mean_delay_sec: 150.0,
+                        p90_delay_sec: 280.0,
+                        late_rate: 0.28,
+                        ema_delay_sec: 155.0,
+                    },
+                    updated_at: now_ms / 1000,
                 },
             );
 
@@ -3141,6 +3278,9 @@ impl AnalyticsEngine {
             hubs,
             anomalies,
             bottlenecks,
+            verified_detours: Vec::new(),
+            verified_temporary_lines: Vec::new(),
+            corridor_forecasts: Vec::new(),
         }
     }
 
@@ -3843,6 +3983,42 @@ fn update_in_memory_profile<K: Eq + std::hash::Hash>(
             p90_delay_sec: pos_delay,
             late_rate: late,
             ema_delay_sec: pos_delay,
+        });
+}
+
+fn update_in_memory_tracked_profile<K: Eq + std::hash::Hash>(
+    map: &DashMap<K, TrackedProfile>,
+    key: K,
+    pos_delay: f64,
+    is_late: bool,
+    now_sec: i64,
+) {
+    let late = if is_late { 1.0 } else { 0.0 };
+    map.entry(key)
+        .and_modify(|p| {
+            p.sample_count += 1;
+            let n = p.sample_count as f64;
+            p.mean_delay_sec += (pos_delay - p.mean_delay_sec) / n;
+            if pos_delay > p.p90_delay_sec {
+                p.p90_delay_sec += 0.12 * (pos_delay - p.p90_delay_sec);
+            } else {
+                p.p90_delay_sec -= 0.015 * (p.p90_delay_sec - pos_delay);
+            }
+            p.late_rate += (late - p.late_rate) / n;
+            p.ema_delay_sec = 0.92 * p.ema_delay_sec + 0.08 * pos_delay;
+            if now_sec > p.updated_at {
+                p.updated_at = now_sec;
+            }
+        })
+        .or_insert(TrackedProfile {
+            profile: HistoricalProfile {
+                sample_count: 1,
+                mean_delay_sec: pos_delay,
+                p90_delay_sec: pos_delay,
+                late_rate: late,
+                ema_delay_sec: pos_delay,
+            },
+            updated_at: now_sec,
         });
 }
 
@@ -5039,5 +5215,75 @@ mod tests {
         assert_eq!(bn.cause, "tram_stall");
         assert_eq!(bn.top_lines.len(), 2);
         assert!(live.hubs.iter().all(|h| h.name != "Tyrmanda"));
+    }
+
+    #[test]
+    fn prunes_low_signal_in_memory_profiles_and_keeps_valuable_ones() {
+        let now_sec: i64 = 1_795_600_000;
+        let now_ms = now_sec * 1000;
+        let engine = AnalyticsEngine::new(LoadedProfiles::default());
+
+        let mk = |sample_count: u64, updated_at: i64| TrackedProfile {
+            profile: HistoricalProfile {
+                sample_count,
+                mean_delay_sec: 120.0,
+                p90_delay_sec: 200.0,
+                late_rate: 0.25,
+                ema_delay_sec: 120.0,
+            },
+            updated_at,
+        };
+
+        // Szumowe wpisy do usuniecia.
+        engine
+            .hub_profiles
+            .insert(("wroclaw".into(), "old1".into(), "weekday".into(), 8), mk(1, now_sec - 25 * 3600));
+        engine
+            .cell_profiles
+            .insert(("wroclaw".into(), 100, 200, "weekday".into(), 8), mk(2, now_sec - 73 * 3600));
+        engine.line_dir_profiles.insert(
+            ("wroclaw".into(), "4".into(), "dir_old".into(), "weekday".into(), 8),
+            mk(1, 0),
+        );
+
+        // Wpisy, ktore musza zostac w pamieci.
+        engine
+            .hub_profiles
+            .insert(("wroclaw".into(), "fresh1".into(), "weekday".into(), 8), mk(1, now_sec - 3600));
+        engine
+            .hub_profiles
+            .insert(("wroclaw".into(), "keep5".into(), "weekday".into(), 8), mk(5, now_sec - 10 * 24 * 3600));
+        engine
+            .cell_profiles
+            .insert(("wroclaw".into(), 101, 201, "weekday".into(), 8), mk(2, now_sec - 48 * 3600));
+        engine.line_dir_profiles.insert(
+            ("wroclaw".into(), "4".into(), "dir_keep".into(), "weekday".into(), 8),
+            mk(6, now_sec - 10 * 24 * 3600),
+        );
+
+        // Przeterminowane i swieze bufory pomocnicze.
+        engine.prev_moving_delay.insert(
+            ("wroclaw".into(), "v_old".into()),
+            PrevMovingDelay { lat: 51.1, lon: 17.0, delay_sec: 100, ts_ms: now_ms - 3 * 3600 * 1000 },
+        );
+        engine.prev_moving_delay.insert(
+            ("wroclaw".into(), "v_new".into()),
+            PrevMovingDelay { lat: 51.1, lon: 17.0, delay_sec: 100, ts_ms: now_ms - 1800 * 1000 },
+        );
+        engine.boosted_cities.insert("old_city".into(), now_ms - 2 * 3600 * 1000);
+        engine.boosted_cities.insert("new_city".into(), now_ms - 1800 * 1000);
+
+        let removed = engine.prune_low_signal_in_memory_profiles(now_sec);
+        assert_eq!(removed, 5);
+
+        assert!(!engine.hub_profiles.contains_key(&("wroclaw".into(), "old1".into(), "weekday".into(), 8)));
+        assert!(engine.hub_profiles.contains_key(&("wroclaw".into(), "fresh1".into(), "weekday".into(), 8)));
+        assert!(engine.hub_profiles.contains_key(&("wroclaw".into(), "keep5".into(), "weekday".into(), 8)));
+        assert!(!engine.cell_profiles.contains_key(&("wroclaw".into(), 100, 200, "weekday".into(), 8)));
+        assert!(engine.cell_profiles.contains_key(&("wroclaw".into(), 101, 201, "weekday".into(), 8)));
+        assert!(!engine.line_dir_profiles.contains_key(&("wroclaw".into(), "4".into(), "dir_old".into(), "weekday".into(), 8)));
+        assert!(engine.line_dir_profiles.contains_key(&("wroclaw".into(), "4".into(), "dir_keep".into(), "weekday".into(), 8)));
+        assert_eq!(engine.prev_moving_delay.len(), 1);
+        assert_eq!(engine.boosted_cities.len(), 1);
     }
 }

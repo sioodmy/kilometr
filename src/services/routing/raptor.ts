@@ -16,6 +16,7 @@ import {
   type RaptorNet,
 } from './network';
 
+import { distanceMeters } from '../../gtfs/geo';
 import { isLowFloorVehicle, wheelchairBoarding, wheelchairRidePenalty } from './accessibility';
 
 export { classifyTransitMode };
@@ -426,6 +427,39 @@ export function mergeConsecutiveWalks(segments: JourneySegment[]): JourneySegmen
   return out;
 }
 
+function sliceDetourGeometry(
+  geometry: [number, number][],
+  fromLat: number,
+  fromLon: number,
+  toLat: number,
+  toLon: number,
+): [number, number][] | undefined {
+  if (geometry.length < 2) return undefined;
+  let iFrom = 0;
+  let bestFrom = Infinity;
+  let iTo = 0;
+  let bestTo = Infinity;
+  for (let i = 0; i < geometry.length; i++) {
+    const pt = geometry[i];
+    const df = distanceMeters(pt[0], pt[1], fromLat, fromLon);
+    if (df < bestFrom) {
+      bestFrom = df;
+      iFrom = i;
+    }
+    const dt = distanceMeters(pt[0], pt[1], toLat, toLon);
+    if (dt < bestTo) {
+      bestTo = dt;
+      iTo = i;
+    }
+  }
+  if (!Number.isFinite(bestFrom) || !Number.isFinite(bestTo) || iFrom === iTo) return undefined;
+  const sliced =
+    iFrom < iTo
+      ? geometry.slice(iFrom, iTo + 1)
+      : geometry.slice(iTo, iFrom + 1).reverse();
+  return sliced.length >= 2 ? sliced : undefined;
+}
+
 function unpackJourneys(
   store: GtfsStore,
   net: RaptorNet,
@@ -509,14 +543,84 @@ function unpackJourneys(
         });
       }
 
+      const isTemporaryLine = pat.detour?.info.change === 'temporary_line';
       const tripId = pat.tripIds[jIdx];
-      const trip = store.trips.get(tripId);
-      const route = store.routes.get(trip?.route_id ?? pat.routeId);
-      const line = route?.route_short_name || 'MPK';
+      const trip = isTemporaryLine ? undefined : store.trips.get(tripId);
+      const route = isTemporaryLine ? undefined : store.routes.get(trip?.route_id ?? pat.routeId);
+      const line = isTemporaryLine
+        ? pat.syntheticLine || pat.detour?.info.headline || 'Z'
+        : route?.route_short_name || 'MPK';
+      const mode = isTemporaryLine
+        ? pat.kind
+        : classifyTransitMode(route?.route_type, line);
+      const direction = isTemporaryLine ? pat.syntheticDirection || '' : trip?.trip_headsign || '';
+
+      let segDetour: JourneySegment['detour'];
+      let segDetourStops: JourneySegment['detourStops'];
+      let segDetourGeometry: JourneySegment['detourGeometry'];
+      const patDetour = pat.detour;
+      if (patDetour) {
+        const touchesDetour =
+          patDetour.info.change !== 'detour' ||
+          aPos > patDetour.changeStartPos;
+        if (touchesDetour) {
+          const boardsOnDetour = patDetour.temporaryMask[bPos] === 1;
+          const alightsOnDetour = patDetour.temporaryMask[aPos] === 1;
+          const estimatedTimes =
+            patDetour.info.estimatedTimes &&
+            (bPos >= patDetour.estimatedFromPos || aPos >= patDetour.estimatedFromPos);
+          segDetour = {
+            ...patDetour.info,
+            estimatedTimes,
+            boardsOnDetour: boardsOnDetour || undefined,
+            alightsOnDetour: alightsOnDetour || undefined,
+          };
+          const baseOff = jIdx * pat.n;
+          const stopsOut: NonNullable<JourneySegment['detourStops']> = [];
+          for (let pos = bPos; pos <= aPos; pos++) {
+            const sId = ids[pat.stops[pos]];
+            const st = store.stops.get(sId);
+            stopsOut.push({
+              stopId: sId,
+              name: st?.stop_name || sId,
+              lat: st?.stop_lat,
+              lon: st?.stop_lon,
+              seq: pos - bPos + 1,
+              arriveSec: pat.arr[baseOff + pos] - pat.offset,
+              departSec: pat.dep[baseOff + pos] - pat.offset,
+              isDetour: patDetour.temporaryMask[pos] === 1 || undefined,
+              isEstimatedTime:
+                (patDetour.info.estimatedTimes && pos >= patDetour.estimatedFromPos) || undefined,
+            });
+          }
+          segDetourStops = stopsOut;
+
+          const overlapsDetour =
+            isTemporaryLine ||
+            (bPos < patDetour.changeEndPos && aPos > patDetour.changeStartPos);
+          if (overlapsDetour && patDetour.info.geometry && patDetour.info.geometry.length >= 2) {
+            const fromSt = store.stops.get(ids[from]);
+            const toSt = store.stops.get(ids[to]);
+            if (fromSt && toSt) {
+              segDetourGeometry = sliceDetourGeometry(
+                patDetour.info.geometry,
+                fromSt.stop_lat,
+                fromSt.stop_lon,
+                toSt.stop_lat,
+                toSt.stop_lon,
+              );
+            }
+          }
+        }
+      }
+
       segments.push({
         type: 'transit',
         tripId,
-        vehicleModel: pat.offset === 0 && tripId ? options.vehicleModels?.get(tripId) : undefined,
+        vehicleModel:
+          !isTemporaryLine && pat.offset === 0 && tripId
+            ? options.vehicleModels?.get(tripId)
+            : undefined,
         wheelchairAccessibility: options.wheelchairMode
           ? wheelchairBoarding(
               trip?.wheelchair_accessible,
@@ -524,10 +628,10 @@ function unpackJourneys(
               store.stops.get(ids[to])?.wheelchair_boarding,
             )
           : undefined,
-        routeId: route?.route_id ?? pat.routeId,
+        routeId: isTemporaryLine ? pat.routeId : route?.route_id ?? pat.routeId,
         line,
-        mode: classifyTransitMode(route?.route_type, line),
-        direction: trip?.trip_headsign || '',
+        mode,
+        direction,
         fromStopId: ids[from],
         fromStopName: stopName(from),
         toStopId: ids[to],
@@ -535,6 +639,9 @@ function unpackJourneys(
         departSec: depSec,
         arriveSec: arrSec,
         stopsCount: aPos - bPos,
+        detour: segDetour,
+        detourStops: segDetourStops,
+        detourGeometry: segDetourGeometry,
       });
 
       prevStop = to;

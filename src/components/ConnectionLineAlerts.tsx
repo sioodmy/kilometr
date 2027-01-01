@@ -1,7 +1,7 @@
 import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { InteractionManager, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { BusFront, ChevronRight, CircleCheck, Clock3, MapPin, RouteOff, Ticket, TriangleAlert } from './icons';
+import { AltRoute, BusFront, ChevronRight, CircleCheck, Clock3, MapPin, RouteOff, Ticket, TriangleAlert } from './icons';
 import { SkeletonBone, SkeletonPulse } from './SkeletonPulse';
 import { elev, scheme, shape, type } from '../theme/tokens';
 import { useStrings } from '../i18n';
@@ -238,17 +238,21 @@ const AlertSubCard = memo(function AlertSubCard({
   lineSet,
   grounded,
   match,
+  appliedInRoute,
   onPress,
 }: {
   item: MpkNewsItem;
   lineSet: Set<string>;
   grounded?: GroundedDisruption;
   match?: MatchedConnectionDisruption;
+  appliedInRoute?: boolean;
   onPress: () => void;
 }) {
   const s = useStrings();
   const isResolved = Boolean(item.disruption?.is_resolved);
-  const isUrgent = Boolean((item.disruption?.is_emergency || item.urgent) && !isResolved);
+  const isUrgent = Boolean(
+    (item.disruption?.is_emergency || item.urgent) && !isResolved && !appliedInRoute,
+  );
   const headline = item.disruption?.headline || item.title;
   const problem = item.disruption?.glance?.problem;
   const solution = item.disruption?.glance?.solution;
@@ -379,6 +383,11 @@ const AlertSubCard = memo(function AlertSubCard({
             <View style={styles.resolvedBadge}>
               <CircleCheck size={12} color={scheme.onPrimaryContainer} />
               <Text style={styles.resolvedBadgeText}>{s.news.resolved}</Text>
+            </View>
+          ) : appliedInRoute ? (
+            <View style={styles.resolvedBadge}>
+              <AltRoute size={12} color={scheme.onPrimaryContainer} />
+              <Text style={styles.resolvedBadgeText}>{s.news.appliedInRoute}</Text>
             </View>
           ) : isUrgent ? (
             <View style={styles.urgentBadge}>
@@ -989,6 +998,15 @@ export const ConnectionLineAlerts = memo(function ConnectionLineAlerts({
   const shownTrain = flatTrainAlerts.slice(0, MAX_ROWS);
   const remainingSlots = Math.max(0, MAX_ROWS - shownTrain.length);
   const shownMpk = matchedMpk.slice(0, remainingSlots);
+  const appliedDetourAlertIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const leg of connection?.legs ?? []) {
+      if (leg.detour?.alertId && leg.detour.source !== 'gps_detected') {
+        ids.add(leg.detour.alertId);
+      }
+    }
+    return ids;
+  }, [connection?.legs]);
 
   return (
     <View style={styles.container}>
@@ -1028,6 +1046,10 @@ export const ConnectionLineAlerts = memo(function ConnectionLineAlerts({
             item={item}
             lineSet={lineSet}
             grounded={grounded.get(item.id)}
+            appliedInRoute={
+              appliedDetourAlertIds.has(item.id) ||
+              (item.disruption?.id != null && appliedDetourAlertIds.has(item.disruption.id))
+            }
             match={matchById.get(item.id)}
             onPress={() => openMpkItem(item)}
           />

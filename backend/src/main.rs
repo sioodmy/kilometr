@@ -4,7 +4,10 @@ mod api;
 mod cities;
 mod collectors;
 mod config;
+mod corridor_intel;
+mod detours;
 mod models;
+mod quality_canary;
 mod r2_publisher;
 mod storage;
 
@@ -22,6 +25,9 @@ use crate::cities::CityRegistry;
 use crate::collectors::pdp_plk::check_pdp_api;
 use crate::collectors::{spawn_background_tasks, SourceHealthRegistry};
 use crate::config::AppConfig;
+use crate::corridor_intel::CorridorIntelEngine;
+use crate::detours::DetourEngine;
+use crate::quality_canary::QualityCanaryEngine;
 use crate::r2_publisher::{check_r2_connection, spawn_r2_publisher, R2PublisherStatus};
 use crate::storage::StorageHandle;
 
@@ -62,13 +68,20 @@ async fn main() {
         CityRegistry::load(config.cities_config_path.as_deref())
             .expect("Nie udalo sie wczytac rejestru miast"),
     );
-    let (storage, loaded_profiles) = StorageHandle::open(&config.db_path, config.store_raw_observations)
-        .expect("Nie udalo sie otworzyc bazy SQLite");
+    let (storage, mut loaded_profiles) =
+        StorageHandle::open(&config.db_path, config.store_raw_observations)
+            .expect("Nie udalo sie otworzyc bazy SQLite");
     let storage = Arc::new(storage);
     let loaded_line_count = loaded_profiles.lines.len();
     let loaded_hub_count = loaded_profiles.hubs.len();
     let loaded_rail_count = loaded_profiles.rails.len();
+    let corridors = Arc::new(CorridorIntelEngine::new(
+        std::mem::take(&mut loaded_profiles.stop_segments),
+        std::mem::take(&mut loaded_profiles.rail_hotspots),
+    ));
+    let quality = Arc::new(QualityCanaryEngine::new());
     let engine = Arc::new(AnalyticsEngine::new(loaded_profiles));
+    let detours = Arc::new(DetourEngine::new(&config.db_path));
     if config.seed_demo {
         engine.seed_demo_data(jiff::Timestamp::now().as_millisecond());
         info!("Zasiano lokalne dane demonstracyjne (KILOMETR_SEED_DEMO=true)");
@@ -105,15 +118,22 @@ async fn main() {
         config.clone(),
         cities.clone(),
         engine.clone(),
+        detours.clone(),
+        corridors.clone(),
+        quality.clone(),
         storage.clone(),
         health.clone(),
         r2_status.clone(),
+        started_at,
         shutdown_rx.clone(),
     );
     spawn_r2_publisher(
         config.clone(),
         cities.clone(),
         engine.clone(),
+        detours.clone(),
+        corridors.clone(),
+        quality.clone(),
         storage.clone(),
         health.clone(),
         r2_status.clone(),
@@ -125,6 +145,9 @@ async fn main() {
         config: config.clone(),
         cities,
         engine,
+        detours,
+        corridors,
+        quality,
         storage,
         health,
         r2_status,
