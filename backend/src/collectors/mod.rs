@@ -17,6 +17,7 @@ use crate::alerting::{send_webhook, AlertManager};
 use crate::analytics::AnalyticsEngine;
 use crate::cities::{CityConfig, CityRegistry};
 use crate::config::AppConfig;
+use crate::detours::DetourEngine;
 use crate::models::SourceHealthSummary;
 use crate::r2_publisher::R2PublisherStatus;
 use crate::storage::StorageHandle;
@@ -147,6 +148,7 @@ pub fn spawn_background_tasks(
     config: Arc<AppConfig>,
     cities: Arc<CityRegistry>,
     engine: Arc<AnalyticsEngine>,
+    detours: Arc<DetourEngine>,
     storage: Arc<StorageHandle>,
     health: Arc<SourceHealthRegistry>,
     r2_status: Arc<R2PublisherStatus>,
@@ -280,11 +282,64 @@ pub fn spawn_background_tasks(
         }
     }
 
+    // Task odswiezania komunikatow (disruptions.json) i grafow GTFS pod weryfikacje objazdow 3x live.
+    if config.enable_detour_verifier {
+        let cfg = config.clone();
+        let reg = cities.clone();
+        let det = detours.clone();
+        let http = Client::builder()
+            .timeout(Duration::from_secs(45))
+            .pool_max_idle_per_host(4)
+            .user_agent("KilometrAPI-Detours/1.0 (+https://kilometr.app)")
+            .build()
+            .expect("reqwest detour client build");
+        let mut rx = shutdown_rx.clone();
+        let target_cities = cfg.r2_target_cities(&reg);
+        if !target_cities.is_empty() {
+            tokio::spawn(async move {
+                tokio::select! {
+                    _ = rx.changed() => return,
+                    _ = tokio::time::sleep(Duration::from_secs(8)) => {}
+                }
+                let mut ticker = tokio::time::interval(Duration::from_secs(900));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    let mut total_candidates = 0usize;
+                    for city_id in &target_cities {
+                        if *rx.borrow() {
+                            return;
+                        }
+                        let now_ms = jiff::Timestamp::now().as_millisecond();
+                        match det
+                            .refresh_city_from_r2(&http, &cfg.data_base_url, city_id, now_ms)
+                            .await
+                        {
+                            Ok(n) => total_candidates += n,
+                            Err(err) => {
+                                debug!(city = %city_id, "Blad odswiezania objazdow: {err}");
+                            }
+                        }
+                    }
+                    info!(
+                        cities = target_cities.len(),
+                        candidates = total_candidates,
+                        "Zsynchronizowano kandydatow objazdow z disruptions.json"
+                    );
+                    tokio::select! {
+                        _ = rx.changed() => break,
+                        _ = ticker.tick() => {}
+                    }
+                }
+            });
+        }
+    }
+
     // Glowna petla adaptacyjnego schedulera miast (Tier 1/2/3 + demand-driven boost).
     {
         let cfg = config.clone();
         let reg = cities.clone();
         let eng = engine.clone();
+        let det = detours.clone();
         let hlt = health.clone();
         let http = client.clone();
         let mut rx = shutdown_rx.clone();
@@ -343,12 +398,13 @@ pub fn spawn_background_tasks(
                             let http_c = http.clone();
                             let cfg_c = cfg.clone();
                             let eng_c = eng.clone();
+                            let det_c = det.clone();
                             let hlt_c = hlt.clone();
                             let kp_c = kp_cache.clone();
 
                             tokio::spawn(async move {
                                 let _permit = permit;
-                                poll_single_city(&http_c, &cfg_c, &city_owned, &eng_c, &hlt_c, &kp_c).await;
+                                poll_single_city(&http_c, &cfg_c, &city_owned, &eng_c, &det_c, &hlt_c, &kp_c).await;
                             });
                         }
                     }
@@ -566,11 +622,13 @@ pub fn spawn_background_tasks(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn poll_single_city(
     client: &Client,
     config: &AppConfig,
     city: &CityConfig,
     engine: &AnalyticsEngine,
+    detours: &DetourEngine,
     health: &SourceHealthRegistry,
     kp_cache: &KpCollectorCache,
 ) {
@@ -580,6 +638,7 @@ async fn poll_single_city(
         let key = format!("kp:{}", city.id);
         match kp_cache.fetch_city_positions(client, city).await {
             Ok(vehicles) => {
+                detours.observe_vehicles(&city.id, &vehicles, now_ms);
                 engine.ingest_city_vehicles(&city.id, vehicles, false, now_ms);
                 health.record_ok(&key, now_ms);
             }
@@ -594,6 +653,7 @@ async fn poll_single_city(
     let key = format!("zbiorkom:{}", city.id);
     match fetch_city_positions(client, &config.zbiorkom_base_url, city).await {
         Ok(vehicles) => {
+            detours.observe_vehicles(&city.id, &vehicles, now_ms);
             engine.ingest_city_vehicles(&city.id, vehicles, false, now_ms);
             health.record_ok(&key, now_ms);
         }
@@ -603,6 +663,7 @@ async fn poll_single_city(
             if city.direct_bus_position {
                 match fetch_mpk_wroclaw_fallback(client, &config.mpk_wroclaw_url).await {
                     Ok(fallback_veh) => {
+                        detours.observe_vehicles(&city.id, &fallback_veh, now_ms);
                         engine.ingest_city_vehicles(&city.id, fallback_veh, false, now_ms);
                         health.record_ok("mpk_wroclaw_fallback", now_ms);
                     }
