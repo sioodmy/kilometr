@@ -3,9 +3,7 @@ import type { RouteQuery, Suggestion } from '../../src/types/models';
 
 type Endpoint = Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>;
 
-type TripTimeChoice = { mode: 'departure' | 'arrival'; seconds?: number };
-
-export function routeQuery(origin: Endpoint, destination: Endpoint, time?: TripTimeChoice): RouteQuery {
+export function routeQuery(origin: Endpoint, destination: Endpoint): RouteQuery {
   const settings = getSettingsSync();
   return {
     ...settings,
@@ -13,10 +11,5 @@ export function routeQuery(origin: Endpoint, destination: Endpoint, time?: TripT
     toId: destination.id, toLat: destination.lat, toLon: destination.lon, toTitle: destination.title,
     allowedTransferModes: settings.allowedModes,
     walkSpeedMps: profileWalkSpeedMps(settings.walkPace),
-    ...(time?.seconds !== undefined
-      ? time.mode === 'arrival'
-        ? { arriveBySec: time.seconds, departureTimeSec: undefined }
-        : { departureTimeSec: time.seconds, arriveBySec: undefined }
-      : {}),
   };
 }

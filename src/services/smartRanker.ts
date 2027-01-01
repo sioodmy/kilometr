@@ -10,6 +10,10 @@ import {
 } from './smartRanking';
 import type { SavedPlace, SmartDestination } from '../types/models';
 
+// Typ przejazdu i cała logika rankingu mieszkają w czystym module bez natywnych
+// zależności (`npm run check:smart-rank` policzy je bez telefonu).
+export type { TripHistoryItem } from './smartRanking';
+
 // Klucze per-miasto ze wspólnego helpera (cities.cityKey): historia z Wrocławia
 // nie może wyskakiwać na ekranie Krakowa (pozycje z innego miasta nigdy nie
 // mają trasy w bazie). Wrocław trzyma klucze bez sufiksu.
@@ -22,7 +26,7 @@ const MAX_HISTORY_ITEMS = 80;
 // Fallback gdy ustawień nie da się odczytać (np. pierwsze uruchomienie).
 const EXCLUSION_RADIUS_FALLBACK_M = 300;
 
-async function loadTripHistory(): Promise<TripHistoryItem[]> {
+export async function loadTripHistory(): Promise<TripHistoryItem[]> {
   await ensureTripHistoryMigrated();
   return readRawHistory(STORAGE_KEYS.tripHistory());
 }
