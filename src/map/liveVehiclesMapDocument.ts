@@ -194,6 +194,11 @@ export type LiveMapInMessage =
       t: 'pad';
       bottom: number;
       top?: number;
+      animate?: boolean;
+    }
+  | {
+      t: 'pinMode';
+      enabled: boolean;
     };
 
 export type LiveMapOutMessage =
@@ -237,6 +242,9 @@ export interface LiveVehiclesMapDocumentOptions {
   savedPlaces?: LiveMapSavedPlaceItem[];
   selectedSavedPlaceId?: string | null;
   pin?: { lat: number; lon: number } | null;
+  allowDropPin?: boolean;
+  initialPad?: { top: number; bottom: number };
+  initialZoom?: number;
   userPos: [number, number] | null;
   mapLibreHead?: string;
 }
@@ -315,11 +323,12 @@ const runtime = [
   'var savedPlaces = Array.isArray(P.savedPlaces) ? P.savedPlaces : [];',
   'var selectedSavedPlaceId = P.selectedSavedPlaceId || null;',
   'var droppedPin = P.pin || null;',
+  'var allowDropPin = P.allowDropPin !== false;',
   'var suppressClickUntil = 0;',
   'var viewportTimer = null;',
   'var lastZoomMode = null;',
-  'var bottomPadPx = 0;',
-  'var topPadPx = 0;',
+  'var bottomPadPx = P.initialPad && isFinite(P.initialPad.bottom) ? Math.max(0, Number(P.initialPad.bottom)) : 0;',
+  'var topPadPx = P.initialPad && isFinite(P.initialPad.top) ? Math.max(0, Number(P.initialPad.top)) : 0;',
   'var userPos = P.userPos || null;',
   'var spriteCache = Object.create(null);',
   'var badgeMeta = Object.create(null);',
@@ -1933,7 +1942,7 @@ const runtime = [
   '      id: "live-stops-hit",',
   '      type: "circle",',
   '      source: "live-stops",',
-  '      minzoom: 15,',
+  '      minzoom: 14,',
   '      paint: { "circle-radius": 22, "circle-opacity": 0, "circle-pitch-alignment": "viewport" },',
   '    });',
   '  }',
@@ -1942,7 +1951,7 @@ const runtime = [
   '      id: "live-stops-arrow",',
   '      type: "symbol",',
   '      source: "live-stops",',
-  '      minzoom: 15,',
+  '      minzoom: 14,',
   '      filter: ["has", "bearing"],',
   '      layout: {',
   '        "icon-image": "stop-arrow",',
@@ -1958,7 +1967,7 @@ const runtime = [
   '      id: "live-stops-icons",',
   '      type: "symbol",',
   '      source: "live-stops",',
-  '      minzoom: 15,',
+  '      minzoom: 14,',
   '      layout: {',
   '        "icon-image": ["get", "spriteId"],',
   '        "icon-allow-overlap": true,',
@@ -2363,17 +2372,28 @@ const runtime = [
   '  }',
   '  if (msg.t === "pad") {',
   '    setBottomOffset(msg.bottom || 0, msg.top);',
+  '    if (map && msg.animate) {',
+  '      map.easeTo({ padding: { top: topPadPx, right: 0, bottom: bottomPadPx, left: 0 }, duration: 280 });',
+  '    }',
+  '    return;',
+  '  }',
+  '  if (msg.t === "pinMode") {',
+  '    allowDropPin = msg.enabled !== false;',
   '    return;',
   '  }',
   '}',
   '',
   compassScript,
   'function init() {',
+  '  var startZoom = typeof P.initialZoom === "number" && isFinite(P.initialZoom)',
+  '    ? P.initialZoom',
+  '    : (P.userPos ? 14.0 : ' + MIN_VEHICLE_ZOOM + ');',
+  '  var startCenter = P.center || [17.0385, 51.1079];',
   '  map = new maplibregl.Map({',
   '    container: "map",',
   '    style: P.style,',
-  '    center: P.center || [17.0385, 51.1079],',
-  '    zoom: P.userPos ? 14.2 : ' + MIN_VEHICLE_ZOOM + ',',
+  '    center: startCenter,',
+  '    zoom: startZoom,',
   '    minZoom: 5,',
   '    maxZoom: 19,',
   '    attributionControl: false,',
@@ -2382,6 +2402,9 @@ const runtime = [
   '    pitchWithRotate: false,',
   '    touchPitch: false,',
   '  });',
+  '  if (topPadPx > 0 || bottomPadPx > 0) {',
+  '    map.jumpTo({ center: startCenter, zoom: startZoom, padding: { top: topPadPx, right: 0, bottom: bottomPadPx, left: 0 } });',
+  '  }',
   '  installCompass();',
   '  map.keyboard.disable();',
   '  var attribution = new maplibregl.AttributionControl({ compact: false, customAttribution: P.attribution });',
@@ -2442,7 +2465,7 @@ const runtime = [
   '    lpStart = { x: x, y: y };',
   '    lpTimer = setTimeout(function () {',
   '      lpTimer = null;',
-  '      if (!lpStart || isMapMoving || !styleReady) return;',
+  '      if (!allowDropPin || !lpStart || isMapMoving || !styleReady) return;',
   '      var pt = [lpStart.x, lpStart.y];',
   '      var ll = map.unproject(pt);',
   '      lpStart = null;',
@@ -2553,7 +2576,7 @@ const runtime = [
   '    var hasActive = Boolean(selectedId || selectedStopId || selectedPoiId !== null || selectedSavedPlaceId || droppedPin || selectedDisruptionId || selectedDelayId);',
   '    if (hasActive) {',
   '      post({ t: "clearSelect" });',
-  '    } else if (e.lngLat && isFinite(e.lngLat.lat) && isFinite(e.lngLat.lng)) {',
+  '    } else if (allowDropPin && e.lngLat && isFinite(e.lngLat.lat) && isFinite(e.lngLat.lng)) {',
   '      post({ t: "dropPin", lat: e.lngLat.lat, lon: e.lngLat.lng, longPress: false });',
   '    }',
   '  });',
@@ -2642,6 +2665,9 @@ function bootstrapPayload(opts: LiveVehiclesMapDocumentOptions): string {
     savedPlaces: opts.savedPlaces ?? [],
     selectedSavedPlaceId: opts.selectedSavedPlaceId ?? null,
     pin: opts.pin ?? null,
+    allowDropPin: opts.allowDropPin ?? true,
+    initialPad: opts.initialPad ?? null,
+    initialZoom: opts.initialZoom ?? null,
     userPos: opts.userPos,
     userAccent: scheme.primary,
   };

@@ -83,8 +83,8 @@ import { discardMapPreloads, HomeLiveMapSurface, preloadRouteMap, RouteDetailsMa
 import { ConnectionPeek } from './ConnectionPeek';
 import { ConnectionPagination } from './ConnectionPagination';
 import { AnimatedSegment, DisclosureIcon, haptic, Reveal } from './Motion';
-import { HomeDeparturesList, HomeDownloadStatus, HomePlanner, HomeTabs, HomeTopBar, HomeTrackedTrip, RecentPlacesList, SavedPlacesStrip, type HomeTab } from './HomeVisuals';
-import { getStopDepartureBoard, loadLiveMapSchedule, type StopDepartureItem } from '../../src/services/liveMapBoard';
+import { HomeDeparturesBoard, HomeDownloadStatus, HomePlanner, HomeTabs, HomeTopBar, HomeTrackedTrip, RecentPlacesList, SavedPlacesStrip, type HomeTab } from './HomeVisuals';
+import { buildNearbyDepartureHubs, loadLiveMapSchedule, type DepartureHub } from '../../src/services/liveMapBoard';
 import { SearchSheet } from './SearchSheet';
 import { CityTimetableDownload, searchCityScope, useSearchCityReady } from './CityTimetableDownload';
 import { scopedRouteCities } from '../../src/services/routing/query';
@@ -587,34 +587,55 @@ export function Planner() {
   const [homeSchedule, setHomeSchedule] = useState<Awaited<ReturnType<typeof loadLiveMapSchedule>>>(null);
   const [departureNowSec, setDepartureNowSec] = useState(() => warsawNow().sec);
   const [departureLiveTick, setDepartureLiveTick] = useState(0);
+  const [selectedHubId, setSelectedHubId] = useState<string>('');
+  const [selectedDirId, setSelectedDirId] = useState<string>('all');
   useEffect(() => {
-    if (activeTab !== 'departures' || !departureClockActive || sheet || !from || data.state !== 'ready') return;
+    if (!departureClockActive || sheet || !from || data.state !== 'ready') return;
     let active = true;
     const refreshSchedule = () => {
       void loadLiveMapSchedule().then((value) => { if (active) setHomeSchedule(value); }).catch(() => undefined);
     };
     refreshSchedule();
     const clock = setInterval(() => setDepartureNowSec(warsawNow().sec), 30_000);
-    const unsub = liveTracker.subscribe(() => setDepartureLiveTick((v) => v + 1));
-    return () => { active = false; clearInterval(clock); unsub(); };
+    const unsub = activeTab === 'departures'
+      ? liveTracker.subscribe(() => setDepartureLiveTick((v) => v + 1))
+      : undefined;
+    return () => { active = false; clearInterval(clock); unsub?.(); };
   }, [activeTab, city, data.state, departureClockActive, from, sheet]);
 
-  const nearbyBoard = useMemo<{ stopName?: string; items: StopDepartureItem[] }>(() => {
-    if (activeTab !== 'departures' || !homeSchedule || !from) return { items: [] };
-    let stopId = from.id.startsWith('stop-') ? from.id.slice(5) : undefined;
-    let stopName = stopId ? gtfsStore.stops.get(stopId)?.stop_name ?? from.title : undefined;
-    if (!stopId || !gtfsStore.stops.has(stopId)) {
-      const nearest = gtfsStore.findNearestStops(from.lat, from.lon, 500, 1)[0];
-      stopId = nearest?.stop.stop_id;
-      stopName = nearest?.stop.stop_name;
-    }
-    if (!stopId) return { items: [] };
-    const items = getStopDepartureBoard(
-      stopId, gtfsStore, homeSchedule.dayIndex, homeSchedule.offsets,
+  const departureHubs = useMemo<DepartureHub[]>(() => {
+    if (!homeSchedule || !from) return [];
+    return buildNearbyDepartureHubs(
+      from.lat, from.lon, gtfsStore, homeSchedule.dayIndex, homeSchedule.offsets,
       liveTracker.snapshot(), liveTracker.getTripDelays(), departureNowSec, city,
     );
-    return { stopName, items };
-  }, [activeTab, city, departureLiveTick, departureNowSec, from, homeSchedule]);
+  }, [city, departureLiveTick, departureNowSec, from, homeSchedule]);
+
+  const departureStopIds = useMemo(
+    () => departureHubs.flatMap((hub) => hub.stopIds),
+    [departureHubs],
+  );
+
+  // Jeśli user wybrał konkretny słupek jako Start, domyślnie zaznaczamy jego węzeł i kierunek.
+  useEffect(() => {
+    if (!from?.id.startsWith('stop-') || !departureHubs.length) return;
+    const sid = from.id.slice(5);
+    const hub = departureHubs.find((item) => item.stopIds.includes(sid));
+    if (!hub) return;
+    setSelectedHubId(hub.id);
+    const dir = hub.directions.find((entry) => entry.stopIds.includes(sid));
+    setSelectedDirId(dir?.id ?? 'all');
+  }, [departureHubs, from?.id]);
+
+  const handlePickDepartureStopFromMap = useCallback((stopId: string) => {
+    const hub = departureHubs.find((item) => item.stopIds.includes(stopId));
+    if (!hub) return;
+    tabTouchedRef.current = true;
+    setSelectedTab('departures');
+    setSelectedHubId(hub.id);
+    const dir = hub.directions.find((entry) => entry.stopIds.includes(stopId));
+    setSelectedDirId(dir?.id ?? 'all');
+  }, [departureHubs]);
 
   const [, updatePreviews] = useState(0);
   useEffect(() => {
@@ -690,6 +711,8 @@ export function Planner() {
       <HomeLiveMapSurface
         userLocation={from ? { lat: from.lat, lon: from.lon } : undefined}
         savedPlaces={places}
+        departureStopIds={departureStopIds}
+        onPickDepartureStop={handlePickDepartureStopFromMap}
         paused={Boolean(sheet) || choosingTime}
         extraBottom={trip ? 84 : 0}
         onSelectDestination={selectDestination}
@@ -784,8 +807,13 @@ export function Planner() {
             </ScrollView>
           </View>
         )}
-        <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')}
-          onAdd={() => navigation.push('Place', {})} onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })} />
+        <SavedPlacesStrip
+          places={places}
+          onManage={() => navigation.push('Places')}
+          onAdd={() => navigation.push('Place', {})}
+          onEdit={(place) => navigation.push('Place', { id: place.id })}
+          onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })}
+        />
         <HomeTabs tab={activeTab} count={savedRoutes.length + railTickets.tickets.length} onChange={handleTabChange} />
         {activeTab === 'saved' ? (
           <View layout={{ gap: 10 }}>
@@ -817,12 +845,18 @@ export function Planner() {
             )}
           </View>
         ) : activeTab === 'departures' ? (
-          nearbyBoard.items.length > 0 ? (
-            <HomeDeparturesList
-              items={nearbyBoard.items}
-              stopName={nearbyBoard.stopName ?? from?.title ?? ''}
+          departureHubs.length > 0 ? (
+            <HomeDeparturesBoard
+              hubs={departureHubs}
+              activeHubId={selectedHubId}
+              activeDirectionId={selectedDirId}
               nowSec={departureNowSec}
-              onSelect={(item) => navigation.push('Line', { routeId: item.routeId, line: item.line })}
+              onSelectHub={(hubId) => {
+                setSelectedHubId(hubId);
+                setSelectedDirId('all');
+              }}
+              onSelectDirection={setSelectedDirId}
+              onSelectDeparture={(item) => navigation.push('Line', { routeId: item.routeId, line: item.line })}
             />
           ) : (
             <Reveal key="departures-empty" y={10}>

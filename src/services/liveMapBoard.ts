@@ -3,7 +3,7 @@
 // - budowa warstwy przystanków z kierunkiem odjazdu (strzałka z geometrii linii),
 // - tablice odjazdów, kolejne przystanki oraz przebieg trasy wybranego pojazdu.
 
-import { bearingDegrees, distanceMeters, shiftWarsawDate, warsawNow } from '../gtfs/geo';
+import { bearingDegrees, distanceMeters, normalizePolish, shiftWarsawDate, warsawNow } from '../gtfs/geo';
 import { isFareBoundary } from '../gtfs/fareBoundary';
 import { inferTransitMode, mapLineColor, resolveLineBadgeIdentity } from './lineIdentity';
 import { getCachedBackendDelayIntel } from './kilometrApi';
@@ -344,6 +344,185 @@ export function getStopDepartureBoard(
 
   items.sort((a, b) => a.expectedSec - b.expectedSec);
   return items.slice(0, limit);
+}
+
+export interface DepartureBoardRow extends StopDepartureItem {
+  directionId: string;
+  directionLabel: string;
+}
+
+interface DepartureDirectionGroup {
+  id: string;
+  label: string;
+  stopIds: string[];
+  items: DepartureBoardRow[];
+  distanceM: number;
+}
+
+export interface DepartureHub {
+  id: string;
+  name: string;
+  distanceM: number;
+  lat: number;
+  lon: number;
+  stopIds: string[];
+  directions: DepartureDirectionGroup[];
+  allItems: DepartureBoardRow[];
+}
+
+function dominantHeadsign(items: readonly StopDepartureItem[]): string | null {
+  if (!items.length) return null;
+  const counts = new Map<string, { label: string; count: number; firstSec: number }>();
+  for (const item of items) {
+    const raw = item.headsign.trim();
+    if (!raw) continue;
+    const key = normalizePolish(raw);
+    const prev = counts.get(key);
+    if (prev) prev.count += 1;
+    else counts.set(key, { label: raw, count: 1, firstSec: item.expectedSec });
+  }
+  let best: { label: string; count: number; firstSec: number } | null = null;
+  for (const entry of counts.values()) {
+    if (!best || entry.count > best.count || (entry.count === best.count && entry.firstSec < best.firstSec)) {
+      best = entry;
+    }
+  }
+  return best?.label ?? null;
+}
+
+/**
+ * Grupuje pobliskie słupki GTFS w węzły według nazwy przystanku i łączy je w czytelne
+ * kierunki na podstawie najczęstszego kierunku najbliższych odjazdów.
+ */
+export function buildNearbyDepartureHubs(
+  lat: number,
+  lon: number,
+  store: LocalGtfsStore,
+  dayIndex: DayIndex | null,
+  offsets: Map<string, number> | undefined,
+  vehicles: readonly TrackedVehicle[],
+  tripDelays: Map<string, number> | undefined,
+  nowSec: number,
+  cityId: string,
+  maxHubs = 4,
+  radiusM = 500,
+): DepartureHub[] {
+  if (!dayIndex || !Number.isFinite(lat) || !Number.isFinite(lon)) return [];
+  const nearest = store.findNearestStops(lat, lon, radiusM, 28);
+  if (!nearest.length) return [];
+
+  const grouped = new Map<string, {
+    id: string;
+    name: string;
+    distanceM: number;
+    lat: number;
+    lon: number;
+    poles: { stopId: string; distanceM: number }[];
+  }>();
+
+  for (const entry of nearest) {
+    const rawName = entry.stop.stop_name?.trim();
+    if (!rawName) continue;
+    const key = normalizePolish(rawName);
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.poles.push({ stopId: entry.stop.stop_id, distanceM: entry.distanceM });
+      if (entry.distanceM < existing.distanceM) {
+        existing.distanceM = entry.distanceM;
+        existing.lat = entry.stop.stop_lat;
+        existing.lon = entry.stop.stop_lon;
+      }
+    } else {
+      grouped.set(key, {
+        id: key,
+        name: rawName,
+        distanceM: entry.distanceM,
+        lat: entry.stop.stop_lat,
+        lon: entry.stop.stop_lon,
+        poles: [{ stopId: entry.stop.stop_id, distanceM: entry.distanceM }],
+      });
+    }
+  }
+
+  const orderedHubs = [...grouped.values()].sort((a, b) => a.distanceM - b.distanceM).slice(0, maxHubs * 2);
+  const out: DepartureHub[] = [];
+
+  for (const rawHub of orderedHubs) {
+    if (out.length >= maxHubs) break;
+    const dirMap = new Map<string, DepartureDirectionGroup>();
+    const stopIds: string[] = [];
+
+    for (const pole of rawHub.poles) {
+      const board = getStopDepartureBoard(
+        pole.stopId, store, dayIndex, offsets, vehicles, tripDelays, nowSec, cityId, 10,
+      );
+      if (!board.length) continue;
+      stopIds.push(pole.stopId);
+      const label = dominantHeadsign(board) ?? rawHub.name;
+      const dirId = normalizePolish(label) || pole.stopId;
+      const tagged: DepartureBoardRow[] = board.map((item) => ({
+        ...item,
+        directionId: dirId,
+        directionLabel: label,
+      }));
+      const prevDir = dirMap.get(dirId);
+      if (prevDir) {
+        if (!prevDir.stopIds.includes(pole.stopId)) prevDir.stopIds.push(pole.stopId);
+        prevDir.distanceM = Math.min(prevDir.distanceM, pole.distanceM);
+        prevDir.items.push(...tagged);
+      } else {
+        dirMap.set(dirId, {
+          id: dirId,
+          label,
+          stopIds: [pole.stopId],
+          items: tagged,
+          distanceM: pole.distanceM,
+        });
+      }
+    }
+
+    if (!dirMap.size) continue;
+    const directions = [...dirMap.values()]
+      .map((dir) => {
+        const seen = new Set<string>();
+        const deduped = dir.items
+          .sort((a, b) => a.expectedSec - b.expectedSec)
+          .filter((item) => {
+            const k = `${item.tripId}:${item.expectedSec}`;
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+          });
+        return { ...dir, items: deduped.slice(0, 8) };
+      })
+      .sort((a, b) => (a.items[0]?.expectedSec ?? Infinity) - (b.items[0]?.expectedSec ?? Infinity))
+      .slice(0, 6);
+
+    const seenAll = new Set<string>();
+    const allItems = directions
+      .flatMap((dir) => dir.items)
+      .sort((a, b) => a.expectedSec - b.expectedSec)
+      .filter((item) => {
+        const k = `${item.tripId}:${item.expectedSec}`;
+        if (seenAll.has(k)) return false;
+        seenAll.add(k);
+        return true;
+      })
+      .slice(0, 12);
+
+    out.push({
+      id: rawHub.id,
+      name: rawHub.name,
+      distanceM: Math.round(rawHub.distanceM),
+      lat: rawHub.lat,
+      lon: rawHub.lon,
+      stopIds,
+      directions,
+      allItems,
+    });
+  }
+
+  return out;
 }
 
 /**
