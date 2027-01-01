@@ -79,6 +79,47 @@ interface R2RailDelayProfiles {
   carriers?: Record<string, R2RailCarrierProfile>;
 }
 
+export interface VerifiedDetourStopRef {
+  stopId: string;
+  name: string;
+  lat: number;
+  lon: number;
+}
+
+interface VerifiedDetourStop extends VerifiedDetourStopRef {
+  offsetSec: number;
+  isTemporary: boolean;
+}
+
+export interface VerifiedDetourHours {
+  from: string;
+  to: string;
+}
+
+/** Objazd zweryfikowany na RPi (>= 3 przejazdy GPS) i opublikowany w live-delays.json. */
+export interface VerifiedDetour {
+  id: string;
+  alertId: string;
+  headline: string;
+  line: string;
+  mode: string;
+  direction?: string;
+  change: 'detour' | 'shortened' | 'stops_skipped' | 'cancelled';
+  fromStop?: VerifiedDetourStopRef;
+  toStop?: VerifiedDetourStopRef;
+  stops?: VerifiedDetourStop[];
+  omittedStops?: VerifiedDetourStopRef[];
+  normalDurationSec: number;
+  detourDurationSec: number;
+  deltaSec: number;
+  confirmations: number;
+  verifiedAtMs: number;
+  lastConfirmedMs: number;
+  validFromMs?: number;
+  validUntilMs?: number;
+  hours?: VerifiedDetourHours[];
+}
+
 interface R2CityLiveDelays {
   schemaVersion: 1;
   city: string;
@@ -118,6 +159,7 @@ interface R2CityLiveDelays {
   }>;
   anomalies: BackendTrafficAnomaly[];
   weather?: R2CityWeather;
+  verifiedDetours?: VerifiedDetour[];
 }
 
 interface R2RailLiveTrain {
@@ -2475,6 +2517,104 @@ export function getCachedTelemetryNewsSignals(
       railDisruptions: [],
     };
   }
+}
+
+/** Twardy limit wieku zweryfikowanych objazdów (3h), żeby offline nie routował po starych zmianach. */
+const VERIFIED_DETOURS_MAX_AGE_MS = 3 * 60 * 60_000;
+const MIN_VERIFIED_DETOUR_CONFIRMATIONS = 3;
+
+function isValidVerifiedDetour(v: unknown): v is VerifiedDetour {
+  if (!isPlainObject(v)) return false;
+  if (
+    typeof v.id !== 'string' ||
+    typeof v.alertId !== 'string' ||
+    typeof v.line !== 'string' ||
+    typeof v.mode !== 'string' ||
+    typeof v.confirmations !== 'number'
+  ) {
+    return false;
+  }
+  if (
+    v.change !== 'detour' &&
+    v.change !== 'shortened' &&
+    v.change !== 'stops_skipped' &&
+    v.change !== 'cancelled'
+  ) {
+    return false;
+  }
+  return v.confirmations >= MIN_VERIFIED_DETOUR_CONFIRMATIONS;
+}
+
+/** Synchroniczny odczyt zweryfikowanych objazdów z Warstwy B pod kompilację sieci RAPTOR. */
+export function getCachedVerifiedDetours(
+  cityId: string,
+  nowMs: number = Date.now(),
+): VerifiedDetour[] {
+  try {
+    const cleanCity = (cityId || '').trim();
+    if (!cleanCity) return [];
+    const live = cityLiveStates.get(cleanCity)?.data ?? null;
+    if (!live || !Array.isArray(live.verifiedDetours) || live.verifiedDetours.length === 0) {
+      return [];
+    }
+    if (!Number.isFinite(live.updatedAtMs) || nowMs - live.updatedAtMs > VERIFIED_DETOURS_MAX_AGE_MS) {
+      return [];
+    }
+    if (live.updatedAtMs - nowMs > 5 * 60_000) return [];
+
+    const out: VerifiedDetour[] = [];
+    for (const raw of live.verifiedDetours) {
+      if (!isValidVerifiedDetour(raw)) continue;
+      if (typeof raw.validFromMs === 'number' && nowMs + 15 * 60_000 < raw.validFromMs) continue;
+      if (typeof raw.validUntilMs === 'number' && nowMs > raw.validUntilMs) continue;
+      out.push(raw);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** Deterministyczna sygnatura aktywnych objazdów do klucza cache'a sieci RAPTOR. */
+export function getVerifiedDetoursSignature(
+  cityId: string,
+  nowMs: number = Date.now(),
+): string {
+  const list = getCachedVerifiedDetours(cityId, nowMs);
+  if (list.length === 0) return '';
+  return list
+    .map((d) => `${d.id}:${d.change}:${d.deltaSec}:${d.stops?.length ?? 0}:${d.lastConfirmedMs}`)
+    .sort()
+    .join('|');
+}
+
+/** Wstrzykuje zweryfikowane objazdy do pamięci RAM (wyłącznie do testów jednostkowych). */
+export function setVerifiedDetoursForTests(
+  cityId: string,
+  detours: VerifiedDetour[] | null,
+  updatedAtMs: number = Date.now(),
+): void {
+  const cleanCity = (cityId || '').trim();
+  if (!cleanCity) return;
+  if (!detours) {
+    cityLiveStates.delete(cleanCity);
+    return;
+  }
+  const state = getCityLiveState(cleanCity);
+  state.data = {
+    schemaVersion: 1,
+    city: cleanCity,
+    updatedAtMs,
+    ttlSec: 180,
+    dayType: 'weekday',
+    hour: 12,
+    activeVehicles: 20,
+    lines: [],
+    hubs: [],
+    anomalies: [],
+    verifiedDetours: detours,
+  };
+  state.fetchedAt = updatedAtMs;
 }
 
 /** Czyści wyłącznie pamięć RAM telemetrii R2 (do testów jednostkowych i symulacji restartu). */

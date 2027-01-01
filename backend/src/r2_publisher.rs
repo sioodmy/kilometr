@@ -15,6 +15,7 @@ use crate::analytics::{warsaw_hour, AnalyticsEngine};
 use crate::cities::CityRegistry;
 use crate::collectors::SourceHealthRegistry;
 use crate::config::AppConfig;
+use crate::detours::DetourEngine;
 use crate::models::R2StatusSummary;
 use crate::storage::StorageHandle;
 
@@ -305,6 +306,7 @@ pub fn spawn_r2_publisher(
     config: Arc<AppConfig>,
     cities: Arc<CityRegistry>,
     engine: Arc<AnalyticsEngine>,
+    detours: Arc<DetourEngine>,
     storage: Arc<StorageHandle>,
     health: Arc<SourceHealthRegistry>,
     r2_status: Arc<R2PublisherStatus>,
@@ -383,6 +385,7 @@ pub fn spawn_r2_publisher(
                             &config,
                             &target_cities,
                             &engine,
+                            &detours,
                             &r2_status,
                             &mut last_live_empty,
                             live_interval_secs,
@@ -456,6 +459,7 @@ async fn publish_live_cycle(
     config: &AppConfig,
     target_cities: &[String],
     engine: &AnalyticsEngine,
+    detours: &DetourEngine,
     status: &R2PublisherStatus,
     last_live_empty: &mut HashMap<String, bool>,
     ttl_sec: u64,
@@ -465,8 +469,9 @@ async fn publish_live_cycle(
 
     for city in target_cities {
         let now_ms = jiff::Timestamp::now().as_millisecond();
-        let payload = engine.export_city_live_delays(city, now_ms, ttl_sec);
-        let is_empty = payload.active_vehicles == 0;
+        let mut payload = engine.export_city_live_delays(city, now_ms, ttl_sec);
+        payload.verified_detours = detours.export_verified(city, now_ms);
+        let is_empty = payload.active_vehicles == 0 && payload.verified_detours.is_empty();
         if is_empty && last_live_empty.get(city).copied() == Some(true) {
             status.record_skipped();
             continue;

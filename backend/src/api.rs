@@ -21,6 +21,7 @@ use crate::analytics::AnalyticsEngine;
 use crate::cities::CityRegistry;
 use crate::collectors::SourceHealthRegistry;
 use crate::config::AppConfig;
+use crate::detours::DetourEngine;
 use crate::models::{Bbox, DelayEstimateRequest, RouteInsightsRequest, SystemStatus};
 use crate::r2_publisher::R2PublisherStatus;
 use crate::storage::StorageHandle;
@@ -29,6 +30,7 @@ pub struct AppState {
     pub config: Arc<AppConfig>,
     pub cities: Arc<CityRegistry>,
     pub engine: Arc<AnalyticsEngine>,
+    pub detours: Arc<DetourEngine>,
     pub storage: Arc<StorageHandle>,
     pub health: Arc<SourceHealthRegistry>,
     pub r2_status: Arc<R2PublisherStatus>,
@@ -90,6 +92,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v1/delays/estimate", post(handle_estimate))
         .route("/v1/routes/insights", post(handle_route_insights))
         .route("/v1/anomalies", get(handle_anomalies))
+        .route("/v1/detours", get(handle_detours))
         .route("/v1/shared/live", post(handle_estimate))
         .route("/v1/rail/delays", get(handle_rail_delays))
         .route("/metrics", get(handle_metrics))
@@ -552,6 +555,33 @@ async fn handle_metrics(State(state): State<Arc<AppState>>) -> Response {
         .into_response()
 }
 
+#[derive(Deserialize)]
+struct DetoursQuery {
+    city: String,
+}
+
+async fn handle_detours(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<DetoursQuery>,
+) -> Response {
+    let city = q.city.trim().to_ascii_lowercase();
+    if state.cities.get(&city).is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "unknown_city", "city": city })),
+        )
+            .into_response();
+    }
+    let now_ms = jiff::Timestamp::now().as_millisecond();
+    let resp = state.detours.status_for_city(&city, now_ms);
+    (
+        StatusCode::OK,
+        [(CACHE_CONTROL, HeaderValue::from_static("public, max-age=15"))],
+        Json(resp),
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,11 +600,13 @@ mod tests {
         let cities = Arc::new(CityRegistry::load(None).expect("cities"));
         let (storage, loaded) = StorageHandle::open(&cfg.db_path, true).expect("sqlite");
         let engine = Arc::new(AnalyticsEngine::new(loaded));
+        let detours = Arc::new(DetourEngine::new(&cfg.db_path));
         let r2_status = Arc::new(R2PublisherStatus::new(false, cfg.r2_bucket.clone(), 0));
         Arc::new(AppState {
             config: Arc::new(cfg),
             cities,
             engine,
+            detours,
             storage: Arc::new(storage),
             health: Arc::new(SourceHealthRegistry::new()),
             r2_status,
@@ -613,6 +645,7 @@ mod tests {
         assert_eq!(json["boosted"], true);
 
         let res_404 = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .uri("/v1/vehicles?city=atlantyda")
@@ -622,6 +655,21 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res_404.status(), StatusCode::NOT_FOUND);
+
+        let res_det = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/detours?city=wroclaw")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_det.status(), StatusCode::OK);
+        let det_bytes = res_det.into_body().collect().await.unwrap().to_bytes();
+        let det_json: serde_json::Value = serde_json::from_slice(&det_bytes).unwrap();
+        assert_eq!(det_json["city"], "wroclaw");
+        assert_eq!(det_json["requiredConfirmations"], 3);
     }
 
     #[tokio::test]

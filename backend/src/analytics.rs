@@ -2749,6 +2749,7 @@ impl AnalyticsEngine {
             lines,
             hubs,
             anomalies,
+            verified_detours: Vec::new(),
         }
     }
 

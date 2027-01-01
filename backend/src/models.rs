@@ -660,6 +660,70 @@ pub struct NetworkSummaryWeather {
     pub buffer_multiplier: f64,
 }
 
+/// Referencja przystanku w zweryfikowanym objezdzie (do uziemienia w lokalnym GTFS na telefonie).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetourStopRefExport {
+    pub stop_id: String,
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// Przystanek na zweryfikowanej trasie objazdowej wraz z czasem wzgledem `fromStop`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetourStopExport {
+    pub stop_id: String,
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub offset_sec: i32,
+    pub is_temporary: bool,
+}
+
+/// Okno godzinowe obowiazywania zmiany w ciagu doby ("HH:MM").
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetourHoursExport {
+    pub from: String,
+    pub to: String,
+}
+
+/// Objazd lub skrocenie linii zweryfikowane na RPi przez >= 3 niezalezne przejazdy GPS.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifiedDetourExport {
+    pub id: String,
+    pub alert_id: String,
+    pub headline: String,
+    pub line: String,
+    pub mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    pub change: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_stop: Option<DetourStopRefExport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_stop: Option<DetourStopRefExport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stops: Vec<DetourStopExport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub omitted_stops: Vec<DetourStopRefExport>,
+    pub normal_duration_sec: i32,
+    pub detour_duration_sec: i32,
+    pub delta_sec: i32,
+    pub confirmations: u32,
+    pub verified_at_ms: i64,
+    pub last_confirmed_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid_from_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid_until_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hours: Vec<DetourHoursExport>,
+}
+
 /// Eksport Warstwy B dla miasta: `{city}/live-delays.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -676,6 +740,8 @@ pub struct CityLiveDelaysExport {
     pub lines: Vec<CityLiveLineExport>,
     pub hubs: Vec<CityLiveHubExport>,
     pub anomalies: Vec<CityLiveAnomalyExport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verified_detours: Vec<VerifiedDetourExport>,
 }
 
 /// Eksport Warstwy B: statystyki przewoznika kolejowego (camelCase).
