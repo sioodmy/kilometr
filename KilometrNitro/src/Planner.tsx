@@ -1416,14 +1416,16 @@ export function Connections() {
             </Pressable>
           );
         })()}
-        {result.loading && (result.connections.length > 0 || showSkeleton) && (
-          <View layout={{ minHeight: 44, justifyContent: 'center', alignItems: 'center' }}>
-            <Text fontSize={12.5} fontWeight="medium" color={scheme.onSurfaceVariant}>
-              {s.routes.loadingConnections}
-            </Text>
+        {result.loading && !result.connections.length && showSkeleton && (
+          <View layout={{ gap: 8 }}>
+            <View layout={{ minHeight: 36, justifyContent: 'center', alignItems: 'center' }}>
+              <Text fontSize={12.5} fontWeight="medium" color={scheme.onSurfaceVariant}>
+                {s.routes.loadingConnections}
+              </Text>
+            </View>
+            <ConnectionSkeletonList />
           </View>
         )}
-        {result.loading && !result.connections.length && showSkeleton && <ConnectionSkeletonList />}
         {result.issue === 'failed' && <Action title={s.common.retry} detail={s.routes.calcFail} onPress={() => setRetry(retry + 1)} />}
         {result.issue === 'rail' && <RailDownload onReady={railReady} />}
         {result.issue === 'trains' && <Caption text={s.settings.cityTrainsRequired} />}

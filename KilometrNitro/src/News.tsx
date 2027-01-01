@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { SharedElement } from 'nitro-ui-navigation';
 import { List, ListDataSource, ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets, type ListRenderers } from 'nitro-ui-renderer';
 import { Linking } from 'nitro-links';
 import type { CityId } from '../../src/cities';
+import type { LegMode } from '../../src/types/models';
 import { getLocaleSync } from '../../src/i18n';
 import { useActiveCityId } from '../../src/services/cityStore';
 import type { CityDelaySummary } from '../../src/services/delayTelemetry';
@@ -18,7 +18,7 @@ import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { Button, Divider } from './Controls';
-import { CityDelayHeroCard, CompactLinePill, useCityDelaySummary } from './DelaySummary';
+import { CityDelayHeroCard, useCityDelaySummary } from './DelaySummary';
 import { Icon, type IconName } from './icons';
 import { IconButton, Page, Pressable } from './layout';
 import { RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
@@ -101,13 +101,33 @@ function noticeDate({ item, section }: Notice) {
   return item.pubDate ? formatNewsDate(item.pubDate) : item.dateLabel;
 }
 
-function NoticeLines({ lines, limit = lines.length }: { lines: string[]; limit?: number }) {
-  const city = useActiveCityId();
+function parseBadgeMode(raw: string | undefined): LegMode {
+  const m = (raw ?? '').trim().toLowerCase();
+  if (m === 'tram') return 'tram';
+  if (m === 'train' || m === 'rail') return 'train';
+  if (m === 'subway') return 'subway';
+  if (m === 'trolleybus') return 'trolleybus';
+  return 'bus';
+}
+
+function NoticeLines({ lines, limit = lines.length, cityId, lineModes }: {
+  lines: string[];
+  limit?: number;
+  cityId?: CityId;
+  lineModes?: Record<string, string>;
+}) {
+  const activeCity = useActiveCityId();
+  const resolvedCity = cityId ?? activeCity;
   if (!lines.length) return null;
   return (
     <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
       {lines.slice(0, limit).map((line) => (
-        <RouteLineBadge key={line} leg={{ mode: 'bus', line }} cityId={city} compact />
+        <RouteLineBadge
+          key={line}
+          leg={{ mode: parseBadgeMode(lineModes?.[line.trim().toUpperCase()]), line }}
+          cityId={resolvedCity}
+          compact
+        />
       ))}
       {lines.length > limit && (
         <Text fontSize={12} color={scheme.onSurfaceVariant}>{`+${lines.length - limit}`}</Text>
@@ -116,22 +136,8 @@ function NoticeLines({ lines, limit = lines.length }: { lines: string[]; limit?:
   );
 }
 
-function CompactNoticeLines({ lines, city, limit = 4 }: { lines: string[]; city: CityId; limit?: number }) {
-  if (!lines.length) return null;
-  return (
-    <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
-      {lines.slice(0, limit).map((line) => (
-        <CompactLinePill key={line} line={line} cityId={city} />
-      ))}
-      {lines.length > limit && (
-        <Text fontSize={11.5} fontWeight="medium" color={scheme.onSurfaceVariant}>{`+${lines.length - limit}`}</Text>
-      )}
-    </View>
-  );
-}
-
-function NoticeRow({ notice, city, onOpen }: {
-  notice: Feed['notice']; city: CityId; onOpen: (item: MpkNewsItem) => void;
+function NoticeRow({ notice, city, lineModes, onOpen }: {
+  notice: Feed['notice']; city: CityId; lineModes?: Record<string, string>; onOpen: (item: MpkNewsItem) => void;
 }) {
   const strings = useStrings();
   const { item, section, last, muted } = notice;
@@ -208,7 +214,7 @@ function NoticeRow({ notice, city, onOpen }: {
               {summary}
             </Text>
           )}
-          <CompactNoticeLines lines={item.lines} city={city} limit={4} />
+          <NoticeLines lines={item.lines} cityId={city} lineModes={lineModes} limit={4} />
         </View>
       </Pressable>
       {!urgent && !last && <View layout={{ marginLeft: 18 }}><Divider /></View>}
@@ -235,12 +241,11 @@ function NewsState({ icon, title, body, action }: {
 
 export function News() {
   useThemeSetting();
-  const { params } = useKilometrRoute<'News'>();
   const s = useStrings();
   const city = useActiveCityId();
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
-  const feedEntrance = useEntrance(0, 0, 1, 0.34, Boolean(params?.sharedId), true);
+  const feedEntrance = useEntrance(0, 10, 1, 0, true, true);
   const [feed] = useState(() => new ListDataSource<Feed>());
   const [items, setItems] = useState(() => getCachedNews() ?? []);
   const [lines, setLines] = useState<string[] | null>(null);
@@ -332,6 +337,7 @@ export function News() {
   const openSummary = useCallback(() => nav.push('DelaySummary'), [nav]);
   const openMap = useCallback(() => nav.push('LiveMap'), [nav]);
 
+  const lineModes = delaySummary?.lineModes;
   const renderers: ListRenderers<Feed> = useMemo(() => ({
     hero: ({ item }) => (
       <CityDelayHeroCard summary={item.data} onOpenSummary={openSummary} onOpenMap={openMap} />
@@ -340,8 +346,8 @@ export function News() {
       <Text fontSize={12.5} fontWeight="semibold" color={scheme.onSurfaceVariant}
         layout={{ paddingTop: 14, paddingBottom: 4, paddingHorizontal: 2 }}>{item.data}</Text>
     ),
-    notice: ({ item }) => <NoticeRow notice={item.data} city={city} onOpen={onOpen} />,
-  }), [city, onOpen, openMap, openSummary]);
+    notice: ({ item }) => <NoticeRow notice={item.data} city={city} lineModes={lineModes} onOpen={onOpen} />,
+  }), [city, lineModes, onOpen, openMap, openSummary]);
 
   const selectScope = (next: 'all' | 'mine') => {
     setScope(next);
@@ -355,35 +361,31 @@ export function News() {
   const search = () => nav.popTo('Planner', { openSearch: Date.now() });
   const waiting = (loading && !items.length) || (scope === 'mine' && lines === null);
 
-  const headerBar = (
-    <View
-      layout={{
-        flexDirection: 'row',
-        alignItems: 'baseline',
-        justifyContent: 'space-between',
-        gap: 12,
-        paddingTop: (params?.sharedId ? 0 : insets.top) + 10,
-        paddingBottom: 10,
-        paddingLeft: insets.left + 18,
-        paddingRight: insets.right + 18,
-      }}
-    >
-      <Text fontSize={28} lineHeight={33} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>
-        {s.news.title}
-      </Text>
-      <Text fontSize={13.5} fontWeight="medium" color={scheme.onSurfaceVariant} numberOfLines={1}>
-        {s.city.name(city)}
-      </Text>
-    </View>
-  );
-
+  // Stały kontener bez SharedElement eliminuje skok i ucinanie nagłówka ponad krawędzią ekranu.
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <View layout={params?.sharedId ? { paddingTop: insets.top } : undefined} style={{ background: scheme.surface }}>
-        {params?.sharedId
-          ? <SharedElement id={params.sharedId} layout={{ minHeight: 54, flexShrink: 0 }}>{headerBar}</SharedElement>
-          : headerBar}
-        {loading && !visible.length && <KineticRail active height={2.5} />}
+      <View layout={{ flexShrink: 0 }} style={{ background: scheme.surface }}>
+        <View
+          layout={{
+            flexDirection: 'row',
+            alignItems: 'baseline',
+            justifyContent: 'space-between',
+            gap: 12,
+            paddingTop: insets.top + 10,
+            paddingBottom: 10,
+            paddingLeft: insets.left + 18,
+            paddingRight: insets.right + 18,
+            minHeight: insets.top + 54,
+          }}
+        >
+          <Text fontSize={28} lineHeight={33} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>
+            {s.news.title}
+          </Text>
+          <Text fontSize={13.5} fontWeight="medium" color={scheme.onSurfaceVariant} numberOfLines={1}>
+            {s.city.name(city)}
+          </Text>
+        </View>
+        <KineticRail active={loading && !visible.length} height={2.5} />
       </View>
 
       <View
@@ -445,6 +447,7 @@ export function News() {
       {/* Dolny dock pod kciuk: opcjonalny pasek linii + Wróć / Wszystkie|Moje / Filtr */}
       <View
         layout={{
+          flexShrink: 0,
           gap: 8,
           paddingTop: 8,
           paddingBottom: Math.max(insets.bottom, 10) + 6,

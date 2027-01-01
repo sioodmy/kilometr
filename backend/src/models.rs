@@ -660,6 +660,42 @@ pub struct NetworkSummaryWeather {
     pub buffer_multiplier: f64,
 }
 
+/// Linia tracaca czas na danym waskim gardle (camelCase).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityLiveBottleneckLineExport {
+    pub line: String,
+    pub mode: String,
+    pub avg_gain_sec: i32,
+}
+
+/// Odcinek, ulica lub wezel, w ktorym pojazdy realnie lapia opoznienie (camelCase).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityLiveBottleneckExport {
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_stop: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_stop: Option<String>,
+    pub lat: f64,
+    pub lon: f64,
+    pub avg_gain_sec: i32,
+    pub avg_delay_sec: i32,
+    pub affected_vehicles: u32,
+    pub stalled_vehicles: u32,
+    /// "tram", "bus" lub "mixed".
+    pub mode: String,
+    /// "tram_stall", "bus_congestion", "mixed_congestion" lub "slow_segment".
+    pub cause: String,
+    pub top_lines: Vec<CityLiveBottleneckLineExport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typical_delay_sec: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delta_vs_typical_sec: Option<i32>,
+}
+
 /// Eksport Warstwy B dla miasta: `{city}/live-delays.json`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -676,6 +712,8 @@ pub struct CityLiveDelaysExport {
     pub lines: Vec<CityLiveLineExport>,
     pub hubs: Vec<CityLiveHubExport>,
     pub anomalies: Vec<CityLiveAnomalyExport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bottlenecks: Vec<CityLiveBottleneckExport>,
 }
 
 /// Eksport Warstwy B: statystyki przewoznika kolejowego (camelCase).

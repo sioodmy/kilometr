@@ -522,9 +522,7 @@ export function App() {
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [route.params.fullscreen ? 1 : 0.77],
           sheetGrabberVisible: false, sheetCornerRadius: route.params.fullscreen ? 0 : 28,
         })} />
-        <Stack.Screen name="News" component={News} options={({ route }) => ({
-          headerShown: false, sharedElementId: route.params?.sharedId,
-        })} />
+        <Stack.Screen name="News" component={News} options={{ headerShown: false }} />
         <Stack.Screen name="DelaySummary" component={DelaySummary} options={{
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.88],
           sheetGrabberVisible: true, sheetCornerRadius: 28,
