@@ -2366,6 +2366,9 @@ export const pl = {
       n === 1 ? '1 komunikat' : isFew(n) ? `${n} komunikaty` : `${n} komunikatów`,
     lineAlertsLoading: 'Sprawdzam utrudnienia…',
     lineAlertsError: 'Nie udało się sprawdzić utrudnień.',
+    previousConnectionA11y: 'Wcześniejsze połączenie',
+    nextConnectionA11y: 'Późniejsze połączenie',
+    connectionPagerA11y: (index: number, total: number) => `Połączenie ${index} z ${total}`,
   },
   search: {
     vehicleDirectionTo: (dir: string) => `kierunek ${dir}`,

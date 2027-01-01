@@ -4,7 +4,7 @@ import { reliabilityNoticeDetail } from '../../src/components/reliabilityNotice'
 import { resolveRailStrokeColor } from '../../src/theme/colorContrast';
 import { DisclosureIcon, KineticRail, SkeletonPulse, useEntrance, useValuePop } from './Motion';
 import { formatStopTitle } from './textFormat';
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
 import { SystemPreferences } from 'app-systempreferences';
 import { SharedElement } from 'nitro-ui-navigation';
 import { Image, Text, View, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
@@ -718,11 +718,56 @@ export function ConnectionVariants({ options, selectedId, onSelect, compact = fa
   );
 }
 
-export function ConnectionSummary({ connection, compact = false, sharedId, now }: {
+function normalizeHexForAlpha(color: string | undefined): string | undefined {
+  if (!color) return undefined;
+  const trimmed = color.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed;
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    const [, r, g, b] = trimmed;
+    return `#${r}${r}${g}${g}${b}${b}`;
+  }
+  return undefined;
+}
+
+export function primaryLineAmbientColor(connection: Connection, cityId?: string): string | undefined {
+  const firstTransit = connection.legs.find((leg) => leg.mode !== 'walk' && leg.mode !== 'bike')
+    ?? connection.legs.find((leg) => leg.mode !== 'walk');
+  if (!firstTransit) return undefined;
+  const legCity = firstTransit.cityId ?? cityId;
+  const identity = resolveLineBadgeIdentity({
+    mode: firstTransit.mode,
+    line: railBadgeLine(firstTransit),
+    railColorOverride: firstTransit.railColor,
+    bikeColorOverride: firstTransit.bikeSystemColor,
+    railAgencyOverride: inferRailAgency(firstTransit, legCity),
+    compact: true,
+    cityId: legCity,
+  });
+  return normalizeHexForAlpha(identity.bg);
+}
+
+export type ConnectionSummaryParallaxRefs = {
+  header?: RefObject<ViewRef | null>;
+  meta?: RefObject<ViewRef | null>;
+  strip?: RefObject<ViewRef | null>;
+};
+
+export function ConnectionSummary({
+  connection,
+  compact = false,
+  sharedId,
+  now,
+  ambientColor,
+  suppressPop = false,
+  parallaxRefs,
+}: {
   connection: Connection;
   compact?: boolean;
   sharedId?: string;
   now?: number;
+  ambientColor?: string;
+  suppressPop?: boolean;
+  parallaxRefs?: ConnectionSummaryParallaxRefs;
 }) {
   const insights = useInsights(connection);
   const s = useStrings();
@@ -746,32 +791,54 @@ export function ConnectionSummary({ connection, compact = false, sharedId, now }
   const arrivalDelay = delayAtArrival === departureDelay ? undefined : delayAtArrival;
   const fromLabel = formatStopTitle(connection.boarded ? connection.fromTitle : first?.fromStop ?? connection.fromTitle);
   const toLabel = formatStopTitle(connection.toTitle);
-  const bodyPop = useValuePop(`${connection.id}:${departure}:${connection.arriveAt}`, 'y', 1);
+  const bodyPop = useValuePop(suppressPop ? 'static' : `${connection.id}:${departure}:${connection.arriveAt}`, 'y', 1);
+  const washBase = normalizeHexForAlpha(ambientColor);
   const summary = (
     <View
+      layout={{ overflow: 'hidden' }}
       style={{ background: scheme.surfaceContainer, cornerRadius: 24, cornerCurve: 'continuous' }}>
+      {washBase && (
+        <View isUserInteractionEnabled={false}
+          layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 112 }}
+          style={{
+            background: {
+              type: 'linear-gradient',
+              colors: [`${washBase}28`, `${washBase}0D`, '#00000000'],
+              start: { x: 0.08, y: 0 },
+              end: { x: 0.55, y: 1 },
+            },
+          }} />
+      )}
       <View ref={bodyPop} layout={{ padding: 16, gap: 8 }}>
-        <JourneyTimes large departure={departure} arrival={connection.arriveAt} duration={connection.durationMin}
-          departureDelay={departureDelay} arrivalDelay={arrivalDelay}
-          departureLabel={connection.boarded ? s.connection.boardedBadge : undefined} />
-        <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 }}>
-          {countdown ? (
-            <DepartureCountdown key={String(departing)} label={countdown} departing={departing} />
-          ) : departedLabel ? (
-            <Text fontSize={12.5} color={scheme.onSurfaceVariant}>{departedLabel}</Text>
-          ) : null}
-          <Text fontSize={13} color={scheme.onSurfaceVariant}>{transfers}</Text>
+        <View ref={parallaxRefs?.header}>
+          <JourneyTimes large departure={departure} arrival={connection.arriveAt} duration={connection.durationMin}
+            departureDelay={departureDelay} arrivalDelay={arrivalDelay}
+            departureLabel={connection.boarded ? s.connection.boardedBadge : undefined} />
         </View>
-        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-          <Text fontSize={13} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
-            {fromLabel}
-          </Text>
-          <Icon name="arrow-forward" size={14} color={scheme.onSurfaceVariant} />
-          <Text fontSize={13} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
-            {toLabel}
-          </Text>
+        <View ref={parallaxRefs?.meta} layout={{ gap: 8 }}>
+          <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 }}>
+            {countdown ? (
+              <DepartureCountdown key={String(departing)} label={countdown} departing={departing} />
+            ) : departedLabel ? (
+              <Text fontSize={12.5} color={scheme.onSurfaceVariant}>{departedLabel}</Text>
+            ) : null}
+            <Text fontSize={13} color={scheme.onSurfaceVariant}>{transfers}</Text>
+          </View>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+            <Text fontSize={13} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
+              {fromLabel}
+            </Text>
+            <Icon name="arrow-forward" size={14} color={scheme.onSurfaceVariant} />
+            <Text fontSize={13} numberOfLines={1} layout={{ flexShrink: 1, minWidth: 0 }} color={scheme.onSurfaceVariant}>
+              {toLabel}
+            </Text>
+          </View>
         </View>
-        {!compact && <JourneyStrip connection={connection} insights={insights} />}
+        {!compact && (
+          <View ref={parallaxRefs?.strip}>
+            <JourneyStrip connection={connection} insights={insights} />
+          </View>
+        )}
       </View>
     </View>
   );
