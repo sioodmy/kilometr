@@ -5,6 +5,7 @@ import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { describeRequestStop } from '../gtfs/requestStop';
 import {
+  AltRoute,
   ArrowRight,
   BusFront,
   ChevronDown,
@@ -229,10 +230,14 @@ const IntermediateStopRow = memo(function IntermediateStopRow({
   const boundary = parseFareBoundary(stop.name);
   const stopDescription = describeRequestStop(stop.name, stop.requestStop);
 
-  const arrClock =
-    stop.arriveSec != null ? secondsToTimeString(stop.arriveSec + delayShiftSec) : null;
-  const depClock =
-    stop.departSec != null ? secondsToTimeString(stop.departSec + delayShiftSec) : null;
+  const formatClock = (raw: string | null) =>
+    raw ? (stop.isEstimatedTime ? `~${raw}` : raw) : null;
+  const arrClock = formatClock(
+    stop.arriveSec != null ? secondsToTimeString(stop.arriveSec + delayShiftSec) : null,
+  );
+  const depClock = formatClock(
+    stop.departSec != null ? secondsToTimeString(stop.departSec + delayShiftSec) : null,
+  );
   const dwellMin =
     stop.arriveSec != null && stop.departSec != null
       ? Math.floor((stop.departSec - stop.arriveSec) / 60)
@@ -241,7 +246,11 @@ const IntermediateStopRow = memo(function IntermediateStopRow({
     !showStationArrivals && (stop.platform || stop.track)
       ? formatPlatformLabel(t, stop.platform, vehicleMode, stop.name, stop.track)
       : null;
-  const subMeta = [stationPlatform, dwellMin >= 2 ? t.leg.dwellMin(dwellMin) : null]
+  const subMeta = [
+    stop.isDetour ? t.leg.detourStopMeta : null,
+    stationPlatform,
+    dwellMin >= 2 ? t.leg.dwellMin(dwellMin) : null,
+  ]
     .filter(Boolean)
     .join(' \u00b7 ');
 
@@ -300,7 +309,14 @@ const IntermediateStopRow = memo(function IntermediateStopRow({
       </View>
 
       <View style={s.railCol}>
-        <View style={[s.railHalfTop, { backgroundColor: topColor }]} />
+        <View
+          style={[
+            s.railHalfTop,
+            stop.isDetour
+              ? { borderLeftWidth: SPINE_W, borderStyle: 'dashed', borderColor: topColor, backgroundColor: 'transparent' }
+              : { backgroundColor: topColor },
+          ]}
+        />
         {isAtStop ? (
           <View
             accessible
@@ -315,7 +331,14 @@ const IntermediateStopRow = memo(function IntermediateStopRow({
         ) : (
           <View style={[s.upcomingStopRing, { borderColor: railStroke }]} />
         )}
-        <View style={[s.railHalfBottom, { backgroundColor: bottomColor }]} />
+        <View
+          style={[
+            s.railHalfBottom,
+            stop.isDetour
+              ? { borderLeftWidth: SPINE_W, borderStyle: 'dashed', borderColor: bottomColor, backgroundColor: 'transparent' }
+              : { backgroundColor: bottomColor },
+          ]}
+        />
       </View>
 
       <View style={s.stopContentCol}>
@@ -896,12 +919,15 @@ const TransitLegCard = memo(function TransitLegCard({
     [isTrain, leg.platformCode, leg.trackCode],
   );
 
-  const cacheKey = leg.tripId || leg.id;
+  const cacheKey = leg.detour
+    ? `${leg.tripId || leg.id}:detour:${leg.detour.id}`
+    : leg.tripId || leg.id;
   const [stops, setStops] = useState<LegStop[]>(
     () => stopsCache.get(cacheKey) ?? buildFallbackStops(leg),
   );
   const [loading, setLoading] = useState(
     () =>
+      !leg.detour &&
       !stopsCache.has(cacheKey) &&
       !!leg.tripId &&
       !(leg.intermediateStops && leg.intermediateStops.length >= 2),
@@ -915,6 +941,13 @@ const TransitLegCard = memo(function TransitLegCard({
   useEffect(() => {
     let mounted = true;
     const currentLeg = legRef.current;
+    // Odcinek ze zweryfikowanym objazdem ma już przeliczoną sekwencję przystanków
+    // z RAPTOR-a: nie nadpisujemy jej statycznym kursem ze SQLite.
+    if (currentLeg.detour && hasInlineStops) {
+      setStops(buildFallbackStops(currentLeg));
+      setLoading(false);
+      return;
+    }
     const cached = stopsCache.get(cacheKey);
     if (cached) {
       setStops(cached);
@@ -1351,7 +1384,9 @@ const TransitLegCard = memo(function TransitLegCard({
       <View style={s.gridRow}>
         <View style={s.endpointTimeCol}>
           <Text style={s.endpointTime} numberOfLines={1}>
-            {boardedDepartAt ?? leg.departAt}
+            {leg.detour?.boardsOnDetour && !isBoardedLeg
+              ? `~${boardedDepartAt ?? leg.departAt}`
+              : (boardedDepartAt ?? leg.departAt)}
           </Text>
           {delayMin !== 0 && !isBoardedLeg && scheduledDeparture != null ? (
             <Text style={s.scheduledStrike} numberOfLines={1}>
@@ -1561,6 +1596,20 @@ const TransitLegCard = memo(function TransitLegCard({
             </View>
           )}
 
+          {/* Dyskretna informacja o aktywnym objeździe uwzględnionym w trasie */}
+          {leg.detour ? (
+            <View style={s.detourBanner}>
+              <AltRoute size={14} color={scheme.tertiary} />
+              <Text style={s.detourBannerText}>
+                {leg.detour.change === 'shortened'
+                  ? t.leg.detourShortened
+                  : leg.detour.change === 'stops_skipped'
+                    ? t.leg.detourSkippedStops
+                    : t.leg.detourEstimated}
+              </Text>
+            </View>
+          ) : null}
+
           {/* Baner statusu na żywo / opóźnienia / wiarygodności lub jego lekki skeleton podczas ładowania live kolei */}
           {showLiveBanner ? (
             <View style={s.liveBanner}>
@@ -1670,7 +1719,7 @@ const TransitLegCard = memo(function TransitLegCard({
       <View style={s.gridRow}>
         <View style={s.endpointTimeCol}>
           <Text style={s.endpointTime} numberOfLines={1}>
-            {leg.arriveAt}
+            {leg.detour?.estimatedTimes ? `~${leg.arriveAt}` : leg.arriveAt}
           </Text>
           {arrivalDelayMin !== 0 && arrivalDelayMin !== delayMin ? (
             <Text
@@ -2848,6 +2897,18 @@ const s = StyleSheet.create({
   guardPillText: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  detourBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+  },
+  detourBannerText: {
+    ...type.labelMedium,
+    color: scheme.onSurfaceVariant,
+    fontWeight: '600',
+    flexShrink: 1,
   },
   connectorContentCol: {
     flex: 1,
