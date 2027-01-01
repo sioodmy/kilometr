@@ -21,7 +21,7 @@ import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
 import { routeBridgeKey, routeCenter, toGeoJson } from '../../src/map/routeViewport';
 import { buildNavMapDocument } from '../../src/map/navMapDocument';
 import { buildRouteMapDocument } from '../../src/map/routeMapDocument';
-import { buildLiveVehiclesMapDocument, type LiveMapDelaySegmentItem, type LiveMapInMessage, type LiveMapOutMessage, type LiveMapStopItem, type LiveMapVehicleItem } from '../../src/map/liveVehiclesMapDocument';
+import { buildLiveVehiclesMapDocument, type LiveMapDelaySegmentItem, type LiveMapInMessage, type LiveMapOutMessage, type LiveMapSavedPlaceItem, type LiveMapStopItem, type LiveMapVehicleItem } from '../../src/map/liveVehiclesMapDocument';
 import type { MapInMessage, MapOutMessage, MapRoute, MapStop, MapVehicle, RouteMapCamera } from '../../src/map/types';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { setPendingBoardedOrigin } from '../../src/services/boardedOriginSelection';
@@ -41,6 +41,9 @@ import { navigationTarget, rideNavigation, type NavigationTarget } from '../../s
 import { computeLegTimeline } from '../../src/services/notifications/tripProgress';
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
 import { buildBoardedOriginFromVehicle } from '../../src/services/onboardDetector';
+import { FavoritesService } from '../../src/services/api';
+import { reverseNominatimDirect } from '../../src/services/nominatimDirect';
+import { placeIconTone } from '../../src/services/placeIcons';
 import { queryPoisInViewport, type MapPoiItem } from '../../src/services/poiDatabase';
 import { ensureCityPoiDb } from '../../src/services/poiSync';
 import { buildMapRoute, getCachedLiveVehicleRouteGeometry, resolveGeometry, resolveLiveVehicleRouteGeometry, splitPolylineAtPoint, type Coord } from '../../src/services/routeGeometry';
@@ -52,9 +55,9 @@ import { gtfsStore } from '../../src/services/routing/store';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { onSchemeChanged, scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import type { Connection, Suggestion, VehiclePosition } from '../../src/types/models';
+import type { BoardedTripOrigin, Connection, SavedPlace, SavedPlaceIcon, Suggestion, VehiclePosition } from '../../src/types/models';
 import { Action, IconButton, Pressable } from './layout';
-import { Icon } from './icons';
+import { Icon, placeIcon, type IconName } from './icons';
 import { Button } from './Controls';
 import { useStrings } from './locale';
 import { buildLegNavParams, useKilometrNavigation, useKilometrRoute } from './navigation';
@@ -66,7 +69,11 @@ import { useRouteLive } from '../../src/map/useRouteLive';
 import { MapHost } from './MapHost';
 import { MapButtons } from './MapTools';
 import { LiveStopBoard, LiveVehicleBoard, liveBoardListHeight } from './LiveMapBoards';
-import { LiveMapControls, type LiveModeFilter, normalizeMapSearch, matchesLiveMode } from './LiveMapControls';
+import { LiveMapBottomDock, type LiveModeFilter, normalizeMapSearch, matchesLiveMode } from './LiveMapControls';
+import {
+  classifyLiveVehicleStanding,
+  type LiveVehicleStanding,
+} from '../../src/services/liveVehicleStatus';
 import { formatStopTitle } from './textFormat';
 import { PLANNER_GUTTER, PLANNER_TOP } from './plannerLayout';
 import { haptic, useEntrance } from './Motion';
@@ -175,7 +182,6 @@ export function preloadRouteMap(
   const route = buildMapRoute(connection);
   const key = routeBridgeKey(route);
   if (!route.legs.length || width <= 0 || height <= 0 || canReuseRouteMap(preloadedRouteMap, route, key, city, preview)) return;
-  discardLiveMapPreload();
   discardRouteMap(preloadedRouteMap);
   const entry: PreloadedRouteMap = {
     key, city, preview, fromTitle: route.fromTitle, toTitle: route.toTitle,
@@ -228,92 +234,147 @@ function takeRouteMap(route: MapRoute, key: string, city: CityId, preview: boole
 
 type Viewport = { bbox: [number, number, number, number]; zoom: number };
 
-function liveMapDocument(center: { lat: number; lon: number }, head: string, base: string | null) {
+function liveMapDocument(
+  center: { lat: number; lon: number },
+  head: string,
+  base: string | null,
+  options?: {
+    initialPad?: { top: number; bottom: number };
+    initialZoom?: number;
+    allowDropPin?: boolean;
+  },
+) {
   return buildLiveVehiclesMapDocument({
-    center: [center.lon, center.lat], offlineBase: base, mapLibreHead: head,
-    vehicles: [], stops: [], selectedId: null, selectedStopId: null, userPos: null,
+    center: [center.lon, center.lat],
+    offlineBase: base,
+    mapLibreHead: head,
+    vehicles: [],
+    stops: [],
+    selectedId: null,
+    selectedStopId: null,
+    userPos: null,
+    initialPad: options?.initialPad,
+    initialZoom: options?.initialZoom,
+    allowDropPin: options?.allowDropPin,
   });
 }
 
-type LiveMapPreload = {
-  city: CityId;
-  map?: TransitMap;
-  lease?: MapServerLease;
-  ready: boolean;
-  rendered: boolean;
-  tilesAvailable: boolean;
-  failed?: boolean;
-  viewport?: Viewport;
-  expiry?: ReturnType<typeof setTimeout>;
+type DroppedPin = {
+  lat: number;
+  lon: number;
+  title: string;
+  subtitle: string;
+  resolving: boolean;
 };
 
-let liveMapPreload: LiveMapPreload | undefined;
+function savedPlaceMarkerColors(icon: SavedPlaceIcon) {
+  const tone = placeIconTone(icon);
+  const bg = tone.bg === 'primaryContainer'
+    ? scheme.primary
+    : tone.bg === 'tertiaryContainer'
+      ? scheme.tertiary
+      : scheme.secondary;
+  const fg = tone.bg === 'primaryContainer'
+    ? scheme.onPrimary
+    : tone.bg === 'tertiaryContainer'
+      ? scheme.onTertiary
+      : scheme.onSecondary;
+  return {
+    bg,
+    fg,
+    containerBg: scheme[tone.bg],
+    containerFg: scheme[tone.fg],
+  };
+}
 
-function discardLiveMapPreload() {
-  const entry = liveMapPreload;
-  if (!entry) return;
-  liveMapPreload = undefined;
-  clearTimeout(entry.expiry);
-  entry.map?.discardPreload();
-  entry.lease?.release();
+function toMapSavedPlaces(places: SavedPlace[]): LiveMapSavedPlaceItem[] {
+  return places.map((place) => {
+    const colors = savedPlaceMarkerColors(place.icon);
+    return {
+      id: place.id,
+      name: place.name,
+      icon: place.icon,
+      lat: place.lat,
+      lon: place.lon,
+      bg: colors.bg,
+      fg: colors.fg,
+    };
+  });
+}
+
+function formatPinCoords(lat: number, lon: number) {
+  return `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
+}
+
+function LivePointCard({
+  icon,
+  iconBg,
+  iconFg,
+  title,
+  subtitle,
+  distanceM,
+  onClose,
+  onNavigate,
+  onOrigin,
+}: {
+  icon: IconName;
+  iconBg: string;
+  iconFg: string;
+  title: string;
+  subtitle?: string;
+  distanceM?: number;
+  onClose: () => void;
+  onNavigate: () => void;
+  onOrigin?: () => void;
+}) {
+  const s = useStrings();
+  const detail = [subtitle, distanceM !== undefined ? formatDistance(distanceM) : undefined]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <View layout={{ padding: 14, gap: 10 }} style={{
+      background: scheme.surfaceContainerLow,
+      cornerRadius: 24,
+      cornerCurve: 'continuous',
+      boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 22, color: '#00000066' }],
+    }}>
+      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <View layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          style={{ background: iconBg, cornerRadius: 14 }}>
+          <Icon name={icon} size={20} color={iconFg} />
+        </View>
+        <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+          <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface} numberOfLines={2}>
+            {title}
+          </Text>
+          {!!detail && (
+            <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant} numberOfLines={1}>
+              {detail}
+            </Text>
+          )}
+        </View>
+        <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+          <IconButton grouped icon="close" label={s.liveMap.poiCloseA11y} onPress={onClose} />
+        </View>
+      </View>
+      <View layout={{ flexDirection: 'row', gap: 8 }}>
+        <View layout={{ flex: 1 }}>
+          <Button variant="filled" icon="route" title={s.liveMap.poiRouteCta} onPress={onNavigate} />
+        </View>
+        {onOrigin && (
+          <Button variant="tonal" icon="my-location" title={s.liveMap.droppedPinOriginCta} onPress={onOrigin} />
+        )}
+      </View>
+    </View>
+  );
 }
 
 export function discardMapPreloads() {
-  discardLiveMapPreload();
   discardRouteMap(preloadedRouteMap);
 }
 
 // Dokumenty WebView mapy wypalają kolory motywu w CSS/stylu, więc po zmianie palety unieważniamy cache.
 onSchemeChanged(discardMapPreloads);
-
-export function preloadLiveMap(city: CityId, width: number, height: number) {
-  if (width <= 0 || height <= 0 || liveMapPreload?.city === city) return;
-  discardMapPreloads();
-  const entry: LiveMapPreload = { city, ready: false, rendered: false, tilesAvailable: true };
-  liveMapPreload = entry;
-  entry.expiry = setTimeout(discardLiveMapPreload, 30_000);
-  void (async () => {
-    const head = await loadBundledMapLibreHead();
-    if (liveMapPreload !== entry) return;
-    const lease = await acquireMapServerForRoute(null);
-    if (liveMapPreload !== entry) {
-      lease.release();
-      return;
-    }
-    entry.lease = lease;
-    const map = new TransitMap();
-    entry.map = map;
-    map.onMessage = (raw) => {
-      let message: LiveMapOutMessage;
-      try {
-        message = JSON.parse(raw) as LiveMapOutMessage;
-      } catch {
-        return;
-      }
-      if (message.t === 'ready') entry.ready = true;
-      if (message.t === 'rendered') entry.rendered = true;
-      if (message.t === 'tiles') entry.tilesAvailable = message.ok;
-      if (message.t === 'viewport') entry.viewport = { bbox: message.bbox, zoom: message.zoom };
-      if (message.t === 'error') {
-        entry.failed = true;
-        if (liveMapPreload === entry) discardLiveMapPreload();
-      }
-    };
-    map.preload(liveMapDocument(getCity(city).center, head, lease.base), width, height, lease.base ?? undefined);
-  })().catch(() => { if (liveMapPreload === entry) discardLiveMapPreload(); });
-}
-
-function takeLiveMapPreload(city: CityId) {
-  const entry = liveMapPreload;
-  if (entry?.city !== city) return;
-  if (!entry.map) {
-    discardLiveMapPreload();
-    return;
-  }
-  liveMapPreload = undefined;
-  clearTimeout(entry.expiry);
-  return entry;
-}
 
 function useViewportPois(city: CityId, showPois: boolean, viewport?: Viewport) {
   const [pois, setPois] = useState<MapPoiItem[]>([]);
@@ -622,62 +683,74 @@ function MapRouteCard({
       {topContent}
       {stages.length > 0 && (
         <View layout={{ gap: 8 }}>
-          <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-            {stages.map((st) => {
-              const active = stage?.id === st.id;
-              const dimmed = Boolean(stage && !active);
-              const minutes = stageMinutes(st);
-              const isTransit = st.leg.mode !== 'walk' && st.leg.mode !== 'bike';
-              const a11y = `${formatStopTitle(st.toStop)}, ${st.departAt} ${st.arriveAt}`;
-              const toggle = () => {
-                if (active) onFitRoute();
-                else onSelectStage(st.id);
-              };
-              if (isTransit) {
+          <ScrollView layout={{ height: 48, flexGrow: 0, marginHorizontal: -16 }} showsHorizontalScrollIndicator={false}>
+            <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16 }}>
+              {stages.map((st) => {
+                const active = stage?.id === st.id;
+                const dimmed = Boolean(stage && !active);
+                const minutes = stageMinutes(st);
+                const isTransit = st.leg.mode !== 'walk' && st.leg.mode !== 'bike';
+                const a11y = `${formatStopTitle(st.toStop)}, ${st.departAt} ${st.arriveAt}`;
+                const toggle = () => {
+                  if (active) onFitRoute();
+                  else onSelectStage(st.id);
+                };
+                const chipStyle = {
+                  background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh,
+                  borderColor: active ? scheme.primary : scheme.outlineVariant,
+                  cornerRadius: shape.full,
+                  cornerCurve: 'continuous' as const,
+                  boxShadow: active ? undefined : [{ offsetX: 0, offsetY: 1, blurRadius: 3, color: '#00000033' }],
+                };
+                const textColor = active ? scheme.onPrimaryContainer : scheme.onSurface;
+                if (isTransit) {
+                  return (
+                    <Pressable key={st.id} label={a11y} selected={active} haptic="selection" onPress={toggle}
+                      layout={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center', flexShrink: 0 }}
+                      style={{ opacity: dimmed ? 0.45 : 1 }}>
+                      <View layout={{
+                        height: 38,
+                        paddingLeft: 5,
+                        paddingRight: 11,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 7,
+                        borderWidth: active ? 1.5 : 1,
+                      }} style={chipStyle}>
+                        <RouteLineBadge leg={st.leg} compact cityId={st.leg.cityId ?? city} />
+                        <Text fontSize={12.5} fontWeight="bold" color={textColor}>
+                          {`${minutes}'`}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                }
                 return (
                   <Pressable key={st.id} label={a11y} selected={active} haptic="selection" onPress={toggle}
-                    layout={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center' }}
-                    style={{ opacity: dimmed ? 0.42 : 1 }}>
+                    layout={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center', flexShrink: 0 }}
+                    style={{ opacity: dimmed ? 0.45 : 1 }}>
                     <View layout={{
-                      paddingHorizontal: active ? 2 : 0,
-                      paddingVertical: active ? 2 : 0,
-                      borderWidth: active ? 1.5 : 0,
-                    }}
-                      style={{ borderColor: scheme.primary, cornerRadius: shape.full }}>
-                      <RouteLineBadge leg={st.leg} compact cityId={st.leg.cityId ?? city} />
+                      height: 38,
+                      paddingHorizontal: 11,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 5,
+                      borderWidth: active ? 1.5 : 1,
+                    }} style={chipStyle}>
+                      <Icon
+                        name={st.leg.mode === 'bike' ? 'directions-bike' : 'directions-walk'}
+                        size={15}
+                        color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}
+                      />
+                      <Text fontSize={12.5} fontWeight="bold" color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
+                        {`${minutes}'`}
+                      </Text>
                     </View>
                   </Pressable>
                 );
-              }
-              return (
-                <Pressable key={st.id} label={a11y} selected={active} haptic="selection" onPress={toggle}
-                  layout={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center' }}
-                  style={{ opacity: dimmed ? 0.42 : 1 }}>
-                  <View layout={{
-                    height: 30,
-                    paddingHorizontal: 9,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 4,
-                  }}
-                    style={{
-                      background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh,
-                      cornerRadius: shape.full,
-                    }}>
-                    <Icon
-                      name={st.leg.mode === 'bike' ? 'directions-bike' : 'directions-walk'}
-                      size={14}
-                      color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}
-                    />
-                    <Text fontSize={12} fontWeight="semibold"
-                      color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
-                      {`${minutes}'`}
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
+              })}
+            </ScrollViewContent>
+          </ScrollView>
           <View layout={{ flexDirection: 'row', gap: 4, height: 5 }}>
             {stages.map((st) => {
               const active = !stage || stage.id === st.id;
@@ -1516,25 +1589,26 @@ export function LiveMap() {
   const { params } = useKilometrRoute<'LiveMap'>();
   const s = useStrings();
   const theme = useThemeSetting();
-  const warmTheme = useRef<typeof theme | null>(theme);
-  if (warmTheme.current !== theme) warmTheme.current = null;
   const city = useActiveCityId();
   const notice = params?.notice;
   const focus = params?.focus;
   const center = notice ?? focus ?? getCity(city).center;
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
-  const [warm] = useState(() => notice || focus ? undefined : takeLiveMapPreload(city));
-  const [map] = useState(() => warm?.map ?? new TransitMap());
+  const [map] = useState(() => new TransitMap());
   const [revision, setRevision] = useState(0);
-  const [ready, setReady] = useState(warm?.ready ?? false);
-  const [rendered, setRendered] = useState(warm?.rendered ?? false);
-  const [tilesAvailable, setTilesAvailable] = useState(warm?.tilesAvailable ?? true);
+  const [ready, setReady] = useState(false);
+  const [rendered, setRendered] = useState(false);
+  const [tilesAvailable, setTilesAvailable] = useState(true);
   const [failure, setFailure] = useState(false);
   const [vehicleId, setVehicleId] = useState<string | null>(null);
   const [stopId, setStopId] = useState<string | null>(null);
   const [disruptionId, setDisruptionId] = useState<string | null>(notice?.id ?? null);
   const [poiId, setPoiId] = useState<number | null>(null);
+  const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>([]);
+  const [savedPlaceId, setSavedPlaceId] = useState<string | null>(null);
+  const [droppedPin, setDroppedPin] = useState<DroppedPin | null>(null);
+  const pinLookupRef = useRef(0);
   const [showStops, setShowStops] = useState(true);
   const [showPois, setShowPois] = useState(true);
   const [showDisruptions, setShowDisruptions] = useState(true);
@@ -1547,7 +1621,7 @@ export function LiveMap() {
     Record<string, { coords: [number, number][]; lat: number; lon: number }>
   >({});
   const [resolvedRouteGeom, setResolvedRouteGeom] = useState<{ key: string; coords: Coord[] }>();
-  const [viewport, setViewport] = useState<Viewport | undefined>(warm?.viewport);
+  const [viewport, setViewport] = useState<Viewport | undefined>();
   const pois = useViewportPois(city, showPois, viewport);
   const [news, setNews] = useState<MpkNewsItem[]>([]);
   const [schedule, setSchedule] = useState<Awaited<ReturnType<typeof loadLiveMapSchedule>>>(null);
@@ -1557,25 +1631,15 @@ export function LiveMap() {
   const [lineFilter, setLineFilter] = useState<string | null>(null);
   const [follow, setFollow] = useState(false);
   const [boardExpanded, setBoardExpanded] = useState(false);
+  const [dockOverlayOpen, setDockOverlayOpen] = useState(false);
   const [now, setNow] = useState(() => warsawNow().sec);
   const [routeStop, setRouteStop] = useState<LiveMapStopItem>();
   const [nationalRoute, setNationalRoute] = useState<{
     vehicleId: string;
     data: NonNullable<Awaited<ReturnType<typeof resolveNationalTrainVehicleRoute>>>;
   }>();
-  const { resources, failed } = useMapResources(null, revision,
-    warm?.city === city && revision === 0 && warmTheme.current !== null);
+  const { resources, failed } = useMapResources(null, revision, false);
   const focused = useRef(false);
-
-  useEffect(() => {
-    if (!warm) return;
-    if (warm.ready) setReady(true);
-    if (warm.rendered) setRendered(true);
-    if (!warm.tilesAvailable) setTilesAvailable(false);
-    if (warm.failed) setFailure(true);
-    if (warm.viewport) setViewport(warm.viewport);
-    return () => warm.lease?.release();
-  }, [warm]);
 
   useEffect(() => {
     function refresh() {
@@ -1587,7 +1651,6 @@ export function LiveMap() {
       if (focused.current) return;
       focused.current = true;
       liveTracker.acquire(true);
-      if (warm?.viewport) liveTracker.setMapViewport(warm.viewport.bbox);
       void liveTracker.ensureFresh();
       refresh();
     }
@@ -1602,7 +1665,7 @@ export function LiveMap() {
     const unblur = nav.addListener('blur', blur);
     const unsubscribe = liveTracker.subscribe(refresh);
     return () => { blur(); unfocus(); unblur(); unsubscribe(); };
-  }, [city, nav, warm]);
+  }, [city, nav]);
 
   useFocusEffect(useCallback(() => {
     if (!rendered) return;
@@ -1748,6 +1811,23 @@ export function LiveMap() {
     }
   }, [focus, map, notice, ready]);
 
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    void FavoritesService.list().then((items) => { if (active) setSavedPlaces(items); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [city]));
+
+  const mapSavedPlaces = useMemo(() => toMapSavedPlaces(savedPlaces), [savedPlaces, theme]);
+  const selectedSavedPlace = savedPlaceId ? savedPlaces.find((item) => item.id === savedPlaceId) : undefined;
+
+  useEffect(() => {
+    if (ready) mailMap(map, { t: 'savedPlaces', places: mapSavedPlaces, selectedPlaceId: savedPlaceId });
+  }, [map, mapSavedPlaces, ready, savedPlaceId]);
+
+  useEffect(() => {
+    if (ready) mailMap(map, { t: 'pin', pin: droppedPin ? { lat: droppedPin.lat, lon: droppedPin.lon } : null });
+  }, [droppedPin, map, ready]);
+
   useEffect(() => {
     if (ready) mailMap(map, { t: 'pois', pois, selectedPoiId: poiId, visible: showPois });
   }, [map, poiId, pois, ready, showPois]);
@@ -1858,6 +1938,24 @@ export function LiveMap() {
   const boarded = useMemo(() => selected && schedule ? buildBoardedOriginFromVehicle(selected, gtfsStore) : null,
     [selected, schedule]);
   const matchedTrip = selected?.matchedTripId ? gtfsStore.trips.get(selected.matchedTripId) : undefined;
+  const selectedDirection = boarded?.direction ?? matchedTrip?.trip_headsign;
+  const selectedStanding = useMemo(() => selected
+    ? classifyLiveVehicleStanding(selected, schedule ? gtfsStore : null, now, selectedDirection)
+    : undefined, [now, schedule, selected, selectedDirection]);
+  const stopVehicleStandings = useMemo(() => {
+    const out = new Map<string, LiveVehicleStanding>();
+    if (!departures.length) return out;
+    const byId = new Map(vehicles.map((item) => [item.vehicleId, item]));
+    const storeRef = schedule ? gtfsStore : null;
+    for (const dep of departures) {
+      if (!dep.vehicleId || out.has(dep.vehicleId)) continue;
+      const veh = byId.get(dep.vehicleId);
+      if (!veh) continue;
+      const standing = classifyLiveVehicleStanding(veh, storeRef, now, dep.headsign);
+      if (standing.kind !== 'moving') out.set(dep.vehicleId, standing);
+    }
+    return out;
+  }, [departures, now, schedule, vehicles]);
   const position = selected ? getCurrentLocationSnapshot().location : null;
   const vehicleDistance = position && selected
     ? Math.round(distanceMeters(position.lat, position.lon, selected.lat, selected.lon)) : undefined;
@@ -1874,23 +1972,28 @@ export function LiveMap() {
   const noticeHeight = selectedStop ? Math.min(stopDisruptions.length, 2) * 62 : 0;
   const boardHeight = departureBoardOpen
     ? 92 + bodyHeight + noticeHeight + (selected ? 88 : 66) + Math.max(insets.bottom, 14) : 0;
-  const overlayCardHeight = !departureBoardOpen && (disruption || delay || poi)
-    ? (delay?.topLines.length || disruption?.lines.length ? 154 : 108) + insets.bottom
+  const overlayCardHeight = !departureBoardOpen && (disruption || delay || poi || selectedSavedPlace || droppedPin)
+    ? (delay?.topLines.length || disruption?.lines.length ? 168 : 132) + insets.bottom
     : 0;
+  const dockActive = !departureBoardOpen && !poi && !selectedSavedPlace && !droppedPin && !disruption && !delay;
+  const dockHeight = dockActive ? 112 + Math.max(insets.bottom, 12) : 0;
 
   function planToPlace(place: Suggestion) {
     nav.popTo('Planner', { selection: { field: 'to', place } });
   }
 
   useEffect(() => {
-    if (ready) mailMap(map, { t: 'pad', bottom: boardHeight || overlayCardHeight || insets.bottom });
-  }, [boardHeight, insets.bottom, map, overlayCardHeight, ready]);
+    if (ready) mailMap(map, { t: 'pad', bottom: boardHeight || overlayCardHeight || dockHeight || insets.bottom });
+  }, [boardHeight, dockHeight, insets.bottom, map, overlayCardHeight, ready]);
 
   const clearSelection = useCallback(() => {
     setVehicleId(null);
     setStopId(null);
     setDisruptionId(null);
     setPoiId(null);
+    setSavedPlaceId(null);
+    setDroppedPin(null);
+    pinLookupRef.current += 1;
     setDelayId(null);
     setRouteStop(undefined);
     setFollow(false);
@@ -1898,7 +2001,15 @@ export function LiveMap() {
     setNationalRoute(undefined);
   }, []);
 
-  const hasSelection = !!(vehicleId || stopId || (disruption && disruption.id !== notice?.id) || poiId !== null || delayId);
+  const hasSelection = !!(
+    vehicleId ||
+    stopId ||
+    (disruption && disruption.id !== notice?.id) ||
+    poiId !== null ||
+    savedPlaceId ||
+    droppedPin ||
+    delayId
+  );
   useEffect(() => {
     nav.setOptions({ onAndroidBackPress: hasSelection ? clearSelection : undefined });
     return () => nav.setOptions({ onAndroidBackPress: undefined });
@@ -1948,6 +2059,39 @@ export function LiveMap() {
       if (data.t === 'clearSelect') clearSelection();
       if (data.t === 'selectDisruption') { clearSelection(); setDisruptionId(data.disruptionId); }
       if (data.t === 'selectPoi') { clearSelection(); setPoiId(data.poiId); }
+      if (data.t === 'selectSavedPlace') {
+        const hit = savedPlaces.find((item) => item.id === data.placeId);
+        if (hit) {
+          haptic('selection');
+          clearSelection();
+          setSavedPlaceId(hit.id);
+          mailMap(map, { t: 'pad', bottom: 200 });
+          mailMap(map, { t: 'center', lat: hit.lat, lon: hit.lon, zoom: Math.max(viewport?.zoom ?? 15.5, 15.5) });
+        }
+      }
+      if (data.t === 'dropPin') {
+        haptic(data.longPress ? 'medium' : 'selection');
+        clearSelection();
+        const nearest = gtfsStore.isLoaded ? gtfsStore.findNearestStops(data.lat, data.lon, 250, 1)[0] : undefined;
+        const initialTitle = nearest
+          ? s.liveMap.droppedPinNear(formatStopTitle(nearest.stop.stop_name))
+          : s.liveMap.droppedPinTitle;
+        const coordsLabel = formatPinCoords(data.lat, data.lon);
+        const token = ++pinLookupRef.current;
+        setDroppedPin({ lat: data.lat, lon: data.lon, title: initialTitle, subtitle: coordsLabel, resolving: true });
+        mailMap(map, { t: 'pad', bottom: 200 });
+        mailMap(map, { t: 'center', lat: data.lat, lon: data.lon, zoom: Math.max(viewport?.zoom ?? 15.5, 15.5) });
+        void reverseNominatimDirect(data.lat, data.lon).then((rev) => {
+          if (pinLookupRef.current !== token) return;
+          if (rev) {
+            setDroppedPin((prev) => prev ? { ...prev, title: rev.title, subtitle: rev.address || coordsLabel, resolving: false } : null);
+          } else {
+            setDroppedPin((prev) => prev ? { ...prev, resolving: false } : null);
+          }
+        }).catch(() => {
+          if (pinLookupRef.current === token) setDroppedPin((prev) => prev ? { ...prev, resolving: false } : null);
+        });
+      }
       if (data.t === 'selectDelay') { clearSelection(); setDelayId(data.delayId); }
       if (data.t === 'viewport' && Array.isArray(data.bbox) && data.bbox.length === 4 &&
         data.bbox.every((value: unknown) => typeof value === 'number' && Number.isFinite(value))) {
@@ -2011,40 +2155,71 @@ export function LiveMap() {
           <Text color={scheme.onSurfaceVariant}>{s.compass.mapLoading}</Text>
         </View>
       )}
-      {ready && !poi && !disruption && !delay &&
-        <MapButtons bottom={departureBoardOpen ? boardHeight + 14 : insets.bottom + 28}
+      {ready && dockActive && !dockOverlayOpen && (
+        <MapButtons bottom={dockHeight + 12}
           send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
           {selected && <IconButton grouped icon="center-focus-strong" label={s.liveMap.followVehicleA11y} selected={follow}
             onPress={() => setFollow(!follow)} />}
           {selected && vehicleRoute && <IconButton grouped icon="route" label={s.liveMap.fitRouteA11y}
             onPress={() => { setFollow(false); mailMap(map, { t: 'fitRoute' }); }} />}
-        </MapButtons>}
-      <View layout={{ position: 'absolute', top: insets.top + PLANNER_TOP,
-        left: insets.left + PLANNER_GUTTER, right: insets.right + PLANNER_GUTTER, gap: 8 }}>
-        <LiveMapControls cityId={city} vehicles={vehicles} visibleCount={mapVehicles.length} stops={stops} mode={mode} line={lineFilter}
-          sharedId={params?.sharedId}
-          waiting={getCity(city).features.live && !liveWaitExpired && !vehicles.length}
-          offline={!tilesAvailable} onBack={nav.goBack} onMode={(value) => { clearSelection(); setMode(value); setLineFilter(null); }}
-          onLine={filterLine}
-          onStop={selectStop} layers={[
-            { icon: 'directions-bus', title: s.liveMap.filterStops, active: showStops, toggle: () => setShowStops(!showStops) },
-            { icon: 'place', title: s.liveMap.filterPois, active: showPois, toggle: () => setShowPois(!showPois) },
-            { icon: 'traffic', title: s.liveMap.filterDelays, active: showDelays,
-              count: corridors.length > 0 ? corridors.length : undefined,
-              toggle: () => setShowDelays(!showDelays) },
-            ...(getCity(city).features.news ? [{ icon: 'warning' as const, title: s.liveMap.filterDisruptions,
-              active: showDisruptions,
-              count: disruptions.length > 0 ? disruptions.length : undefined,
-              toggle: () => setShowDisruptions(!showDisruptions) }] : []),
-          ]} />
-        {failed || failure ? (
-          <View layout={{ padding: 12, gap: 8, borderWidth: 0.5 }}
-            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.large }}>
-            <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.map.mapLoadFail}</Text>
-            <Button variant="tonal" icon="refresh" title={s.map.retryMap} onPress={() => setRevision((value) => value + 1)} />
-          </View>
-        ) : null}
+        </MapButtons>
+      )}
+      {ready && departureBoardOpen && (
+        <MapButtons bottom={boardHeight + 14}
+          send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
+          {selected && <IconButton grouped icon="center-focus-strong" label={s.liveMap.followVehicleA11y} selected={follow}
+            onPress={() => setFollow(!follow)} />}
+          {selected && vehicleRoute && <IconButton grouped icon="route" label={s.liveMap.fitRouteA11y}
+            onPress={() => { setFollow(false); mailMap(map, { t: 'fitRoute' }); }} />}
+        </MapButtons>
+      )}
+      {/* Na pełnej mapie u góry zostaje tylko stały przycisk Wstecz; sterowanie żyje na dole pod kciukiem. */}
+      <View layout={{ position: 'absolute', top: insets.top + 8, left: insets.left + 12 }}
+        style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full, boxShadow: [FLOATING_SHADOW] }}>
+        <IconButton grouped icon="arrow-back" label={s.liveMap.backA11y} onPress={nav.goBack} />
       </View>
+      {(failed || failure) && (
+        <View layout={{ position: 'absolute', top: insets.top + 60, left: insets.left + 14, right: insets.right + 14,
+          padding: 12, gap: 8, borderWidth: 0.5 }}
+          style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.large }}>
+          <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.map.mapLoadFail}</Text>
+          <Button variant="tonal" icon="refresh" title={s.map.retryMap} onPress={() => setRevision((value) => value + 1)} />
+        </View>
+      )}
+      {dockActive && (
+        <View layout={{ position: 'absolute', bottom: Math.max(insets.bottom, 12), left: insets.left + 14, right: insets.right + 14 }}>
+          <LiveMapBottomDock
+            cityId={city}
+            vehicles={vehicles}
+            visibleCount={mapVehicles.length}
+            stops={stops}
+            mode={mode}
+            line={lineFilter}
+            selectedVehicleId={vehicleId}
+            now={now}
+            scheduleLoaded={Boolean(schedule)}
+            windowHeight={boardSize.windowHeight}
+            waiting={getCity(city).features.live && !liveWaitExpired && !vehicles.length}
+            offline={!tilesAvailable}
+            onMode={(value) => { clearSelection(); setMode(value); setLineFilter(null); }}
+            onLine={filterLine}
+            onVehicle={selectVehicle}
+            onStop={selectStop}
+            onOverlayChange={setDockOverlayOpen}
+            layers={[
+              { icon: 'directions-bus', title: s.liveMap.filterStops, active: showStops, toggle: () => setShowStops(!showStops) },
+              { icon: 'place', title: s.liveMap.filterPois, active: showPois, toggle: () => setShowPois(!showPois) },
+              { icon: 'traffic', title: s.liveMap.filterDelays, active: showDelays,
+                count: corridors.length > 0 ? corridors.length : undefined,
+                toggle: () => setShowDelays(!showDelays) },
+              ...(getCity(city).features.news ? [{ icon: 'warning' as const, title: s.liveMap.filterDisruptions,
+                active: showDisruptions,
+                count: disruptions.length > 0 ? disruptions.length : undefined,
+                toggle: () => setShowDisruptions(!showDisruptions) }] : []),
+            ]}
+          />
+        </View>
+      )}
       <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: insets.left + 12, right: insets.right + 12, gap: 8 }}>
         {disruption && (() => {
           const urgent = disruption.isEmergency || disruption.severity === 'blocking' || disruption.severity === 'major';
@@ -2185,37 +2360,59 @@ export function LiveMap() {
           );
         })()}
         {poi && (
-          <View layout={{ padding: 14, gap: 10 }} style={{
-            background: scheme.surfaceContainerLow,
-            cornerRadius: 24,
-            cornerCurve: 'continuous',
-            boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 22, color: '#00000066' }],
-          }}>
-            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-              <View layout={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-                style={{ background: scheme.primaryContainer, cornerRadius: 14 }}>
-                <Icon name="place" size={20} color={scheme.onPrimaryContainer} />
-              </View>
-              <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={scheme.onSurface} numberOfLines={2}>
-                  {poi.name}
-                </Text>
-                {!!poi.address && (
-                  <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant} numberOfLines={1}>
-                    {poi.address}
-                  </Text>
-                )}
-              </View>
-              <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-                <IconButton grouped icon="close" label={s.liveMap.poiCloseA11y} onPress={() => setPoiId(null)} />
-              </View>
-            </View>
-            <Button variant="filled" icon="route" title={s.liveMap.poiRouteCta} onPress={() => {
+          <LivePointCard
+            icon="place"
+            iconBg={scheme.primaryContainer}
+            iconFg={scheme.onPrimaryContainer}
+            title={poi.name}
+            subtitle={poi.address || undefined}
+            onClose={() => setPoiId(null)}
+            onNavigate={() => {
               planToPlace({
                 id: `poi:${poi.id}`, title: poi.name, address: poi.address, lat: poi.lat, lon: poi.lon, kind: 'place',
               });
-            }} />
-          </View>
+            }}
+          />
+        )}
+        {selectedSavedPlace && (
+          <LivePointCard
+            icon={placeIcon(selectedSavedPlace.icon)}
+            iconBg={savedPlaceMarkerColors(selectedSavedPlace.icon).containerBg}
+            iconFg={savedPlaceMarkerColors(selectedSavedPlace.icon).containerFg}
+            title={selectedSavedPlace.name}
+            subtitle={selectedSavedPlace.address || undefined}
+            onClose={() => setSavedPlaceId(null)}
+            onNavigate={() => {
+              planToPlace({
+                id: selectedSavedPlace.placeId || `saved:${selectedSavedPlace.id}`,
+                title: selectedSavedPlace.name,
+                address: selectedSavedPlace.address,
+                lat: selectedSavedPlace.lat,
+                lon: selectedSavedPlace.lon,
+                kind: 'place',
+              });
+            }}
+          />
+        )}
+        {droppedPin && (
+          <LivePointCard
+            icon="place"
+            iconBg={scheme.errorContainer}
+            iconFg={scheme.onErrorContainer}
+            title={droppedPin.title}
+            subtitle={droppedPin.subtitle}
+            onClose={() => { pinLookupRef.current += 1; setDroppedPin(null); }}
+            onNavigate={() => {
+              planToPlace({
+                id: `pin:${droppedPin.lat.toFixed(5)},${droppedPin.lon.toFixed(5)}`,
+                title: droppedPin.title,
+                address: droppedPin.subtitle,
+                lat: droppedPin.lat,
+                lon: droppedPin.lon,
+                kind: 'place',
+              });
+            }}
+          />
         )}
       </View>
       {departureBoardOpen && <View layout={{ position: 'absolute', bottom: 0, left: 0, right: 0 }}>
@@ -2223,6 +2420,7 @@ export function LiveMap() {
           <LiveStopBoard key={selectedStop.id} stop={selectedStop} departures={departures} scheduleAvailable={!!schedule}
             now={now} onVehicle={selectVehicle} onClose={clearSelection} size={boardSize} cityId={city}
             stopDisruptions={stopDisruptions}
+            vehicleStandings={stopVehicleStandings}
             onOpenDisruption={(item) => nav.push('Article', { item, fromMap: true })}
             onPlan={() => planToPlace({
               id: `stop-${selectedStop.id}`, title: selectedStop.name, address: '', kind: 'stop',
@@ -2230,12 +2428,13 @@ export function LiveMap() {
             })} />
         )}
         {selected && (
-          <LiveVehicleBoard key={selected.vehicleId} vehicle={selected} direction={boarded?.direction ?? matchedTrip?.trip_headsign}
+          <LiveVehicleBoard key={selected.vehicleId} vehicle={selected} direction={selectedDirection}
+            standing={selectedStanding}
             nextStops={upcoming} now={now} onStop={selectStop} onClose={clearSelection}
             size={boardSize} distance={vehicleDistance} cityId={city}
             onTimetable={() => nav.push('Line', { routeId: matchedTrip?.route_id ?? '', line: selected.line,
               vehicle: { mode: selected.type, tripId: national?.route.tripId ?? selected.matchedTripId,
-                direction: boarded?.direction ?? matchedTrip?.trip_headsign } })}
+                direction: selectedDirection } })}
             onBoard={boarded ? () => {
               setPendingBoardedOrigin({ origin: boarded, target: params?.returnTo ?? 'home', openDestination: !params?.returnTo });
               nav.goBack();
@@ -2427,3 +2626,1038 @@ export function Guide() {
     </View>
   );
 }
+
+/**
+ * Ekran główny połączony z jedną instancją mapy live (tryb peek i pełny ekran).
+ * Unika przeładowania WebView i ogranicza polling oraz warstwy w trybie podglądu.
+ */
+export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
+  userLocation,
+  savedPlaces,
+  departureStopIds,
+  onPickDepartureStop,
+  paused = false,
+  header,
+  bottomBar,
+  extraBottom = 0,
+  onSelectDestination,
+  onSelectOrigin,
+  onBoardedVehicle,
+  children,
+}: {
+  userLocation?: { lat: number; lon: number };
+  savedPlaces: SavedPlace[];
+  departureStopIds?: string[];
+  onPickDepartureStop?: (stopId: string) => void;
+  paused?: boolean;
+  header: ReactNode;
+  bottomBar?: ReactNode;
+  extraBottom?: number;
+  onSelectDestination: (place: Suggestion) => void;
+  onSelectOrigin?: (place: Suggestion) => void;
+  onBoardedVehicle: (origin: BoardedTripOrigin) => void;
+  children: ReactNode;
+}) {
+  const s = useStrings();
+  const theme = useThemeSetting();
+  const city = useActiveCityId();
+  const cityCenter = getCity(city).center;
+  const insets = useSafeAreaInsets();
+  const nav = useKilometrNavigation();
+  const root = useRootContext();
+  const subscribeSize = useCallback((update: () => void) => root.addOnSizeChangedListener(update).remove, [root]);
+  const windowHeight = useSyncExternalStore(subscribeSize, () => root.view.getFrame().height);
+  const effectiveHeight = windowHeight > 0 ? windowHeight : 820;
+  // ~38% widocznej mapy na górze (łącznie z paskiem statusu i pływającym top barem).
+  const peekMapHeight = Math.max(240, Math.round(effectiveHeight * 0.38));
+  const peekTopPad = insets.top + 54;
+  const peekBottomPad = Math.max(260, effectiveHeight - peekMapHeight);
+  const peekY = Math.max(150, peekMapHeight - insets.top);
+  const dockHeight = 132;
+  const fullBottomOffset = Math.max(insets.bottom, 12);
+  const fullY = Math.max(peekY + 180, effectiveHeight - insets.top - fullBottomOffset - dockHeight);
+  const peekYRef = useRef(peekY);
+  peekYRef.current = peekY;
+  const fullYRef = useRef(fullY);
+  fullYRef.current = fullY;
+
+  type SheetDetent = 'top' | 'peek' | 'full';
+  const [detent, setDetent] = useState<SheetDetent>('peek');
+  const detentRef = useRef<SheetDetent>('peek');
+  detentRef.current = detent;
+  const expanded = detent === 'full';
+  const expandedRef = useRef(false);
+  expandedRef.current = expanded;
+
+  const [dockOverlayOpen, setDockOverlayOpen] = useState(false);
+  const [topBarHidden, setTopBarHidden] = useState(false);
+  const topBarHiddenRef = useRef(false);
+  const [map] = useState(() => new TransitMap());
+  const [revision, setRevision] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [rendered, setRendered] = useState(false);
+  const [tilesAvailable, setTilesAvailable] = useState(true);
+  const [failure, setFailure] = useState(false);
+  const [vehicles, setVehicles] = useState<TrackedVehicle[]>(() => liveTracker.snapshot());
+  const [viewport, setViewport] = useState<Viewport>();
+  const [mode, setMode] = useState<LiveModeFilter>('all');
+  const [lineFilter, setLineFilter] = useState<string | null>(null);
+  const [showStops, setShowStops] = useState(true);
+  const [showPois, setShowPois] = useState(true);
+  const [vehicleId, setVehicleId] = useState<string | null>(null);
+  const [stopId, setStopId] = useState<string | null>(null);
+  const [poiId, setPoiId] = useState<number | null>(null);
+  const [savedPlaceId, setSavedPlaceId] = useState<string | null>(null);
+  const [droppedPin, setDroppedPin] = useState<DroppedPin | null>(null);
+  const pinLookupRef = useRef(0);
+  const [routeStop, setRouteStop] = useState<LiveMapStopItem>();
+  const [follow, setFollow] = useState(false);
+  const [boardExpanded, setBoardExpanded] = useState(false);
+  const [schedule, setSchedule] = useState<Awaited<ReturnType<typeof loadLiveMapSchedule>>>(null);
+  const [now, setNow] = useState(() => warsawNow().sec);
+  const [liveWaitExpired, setLiveWaitExpired] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const { resources, failed } = useMapResources(null, revision, false);
+  const pois = useViewportPois(city, expanded && showPois, viewport);
+
+  const departureStopIdsRef = useRef(departureStopIds);
+  departureStopIdsRef.current = departureStopIds;
+  const onPickDepartureStopRef = useRef(onPickDepartureStop);
+  onPickDepartureStopRef.current = onPickDepartureStop;
+
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    return () => setFocused(false);
+  }, []));
+
+  // Delikatny poll 5 s w peek, szybki poll 1.5 s dopiero po rozwinięciu mapy.
+  const activePoll = focused && !paused;
+  useEffect(() => {
+    if (!activePoll) return;
+    const fast = expanded;
+    liveTracker.acquire(fast);
+    if (fast) void liveTracker.ensureFresh();
+    const refresh = () => {
+      setVehicles(liveTracker.snapshot());
+      setNow(warsawNow().sec);
+    };
+    refresh();
+    const unsub = liveTracker.subscribe(refresh);
+    return () => {
+      unsub();
+      liveTracker.setMapViewport(null);
+      liveTracker.release(fast);
+    };
+  }, [activePoll, expanded]);
+
+  // Rozkład przystanków ładujemy po pierwszym wyrysowaniu mapy, żeby przystanki były klikalne już w peek.
+  useEffect(() => {
+    if (!rendered || !focused) return;
+    let active = true;
+    setLiveWaitExpired(false);
+    const refresh = () => {
+      void loadLiveMapSchedule().then((value) => { if (active) setSchedule(value); }).catch(() => undefined);
+    };
+    refresh();
+    const timer = setInterval(refresh, 120_000);
+    const clock = setInterval(() => setNow(warsawNow().sec), 15_000);
+    const wait = setTimeout(() => setLiveWaitExpired(true), 12_000);
+    return () => { active = false; clearInterval(timer); clearInterval(clock); clearTimeout(wait); };
+  }, [city, focused, rendered]);
+
+  const initialCenteredRef = useRef(false);
+  const lastCenteredRef = useRef<{ lat: number; lon: number } | null>(null);
+  const userLocationRef = useRef(userLocation);
+  userLocationRef.current = userLocation;
+  const peekTopPadRef = useRef(peekTopPad);
+  peekTopPadRef.current = peekTopPad;
+  const peekBottomPadRef = useRef(peekBottomPad);
+  peekBottomPadRef.current = peekBottomPad;
+
+  useEffect(() => {
+    if (!resources) return;
+    setReady(false);
+    setRendered(false);
+    setTilesAvailable(true);
+    setFailure(false);
+    initialCenteredRef.current = false;
+    lastCenteredRef.current = null;
+    const target = userLocationRef.current ?? cityCenter;
+    map.load(
+      liveMapDocument(target, resources.head, resources.base, {
+        initialPad: { top: peekTopPadRef.current, bottom: peekBottomPadRef.current },
+        initialZoom: userLocationRef.current ? 14.3 : 13.6,
+        allowDropPin: false,
+      }),
+      resources.base ?? undefined,
+    );
+  }, [city, cityCenter, map, resources, theme]);
+
+  // Po pierwszym `ready` zawsze centrujemy kamerę z paddingiem pod dolnym sheetem (naprawa ucinania pozycji GPS).
+  useEffect(() => {
+    if (!ready) return;
+    const lat = userLocation?.lat ?? null;
+    const lon = userLocation?.lon ?? null;
+    mailMap(map, { t: 'user', lat, lon });
+    if (expanded) return;
+    if (!initialCenteredRef.current) {
+      initialCenteredRef.current = true;
+      const target = lat != null && lon != null ? { lat, lon } : cityCenter;
+      lastCenteredRef.current = target;
+      mailMap(map, { t: 'pad', bottom: peekBottomPad, top: peekTopPad });
+      mailMap(map, {
+        t: 'center',
+        lat: target.lat,
+        lon: target.lon,
+        zoom: lat != null ? 14.3 : 13.6,
+        animate: false,
+      });
+      return;
+    }
+    if (lat != null && lon != null) {
+      const prev = lastCenteredRef.current;
+      if (!prev || distanceMeters(prev.lat, prev.lon, lat, lon) > 120) {
+        lastCenteredRef.current = { lat, lon };
+        mailMap(map, { t: 'pad', bottom: peekBottomPad, top: peekTopPad });
+        mailMap(map, { t: 'center', lat, lon, zoom: 14.3, animate: true });
+      }
+    }
+  }, [cityCenter, expanded, map, peekBottomPad, peekTopPad, ready, userLocation?.lat, userLocation?.lon]);
+
+  const mapVehicles = useMemo<LiveMapVehicleItem[]>(() => vehicles
+    .filter((vehicle) => matchesLiveMode(vehicle.type, mode) && (!lineFilter ||
+      [vehicle.line, ...(vehicle.aliases ?? [])].some((line) => normalizeMapSearch(line) === normalizeMapSearch(lineFilter))))
+    .map((vehicle) => ({
+      id: vehicle.vehicleId, line: vehicle.line, mode: vehicle.type, lat: vehicle.lat, lon: vehicle.lon,
+      delaySec: vehicle.delaySec, bearing: vehicle.bearing, updatedAt: vehicle.updatedAt,
+      ...getLineColors(vehicle.line, vehicle.type, city),
+    })), [city, lineFilter, mode, vehicles]);
+
+  const mapSavedPlaces = useMemo(() => toMapSavedPlaces(savedPlaces), [savedPlaces, theme]);
+  const selectedSavedPlace = savedPlaceId ? savedPlaces.find((item) => item.id === savedPlaceId) : undefined;
+  const selectedPoi = expanded && showPois && poiId !== null ? pois.find((item) => item.id === poiId) : undefined;
+  const pointCardOpen = expanded && Boolean(selectedSavedPlace || selectedPoi || droppedPin);
+
+  const stops = useMemo(
+    () => (schedule ? buildLiveMapStops(gtfsStore, schedule.dayIndex, city) : []),
+    [city, schedule],
+  );
+  const selectedStop = stopId ? stops.find((stop) => stop.id === stopId) ?? routeStop : undefined;
+  const selected = vehicles.find((vehicle) => vehicle.vehicleId === vehicleId);
+  const localRoute = useMemo(
+    () => (expanded && selected && schedule ? buildSelectedVehicleRoute(selected, gtfsStore, schedule.dayIndex, city, selected.bearing) : null),
+    [city, expanded, schedule, selected],
+  );
+  const upcoming = useMemo(
+    () => (expanded && selected && schedule ? getVehicleUpcomingBoard(selected, gtfsStore, now) : []),
+    [expanded, now, schedule, selected],
+  );
+  const departures = useMemo(
+    () => (expanded && selectedStop && schedule ? getStopDepartureBoard(
+      selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles, liveTracker.getTripDelays(), now, city,
+    ) : []),
+    [city, expanded, now, schedule, selectedStop, vehicles],
+  );
+
+  const departureBoardOpen = expanded && Boolean(selected || selectedStop);
+  const rowCount = selected ? upcoming.length : selectedStop ? departures.length : 0;
+  const bodyHeight = rowCount ? liveBoardListHeight(rowCount, Boolean(selected), boardExpanded, effectiveHeight) + 8 : 48;
+  const boardHeight = departureBoardOpen ? 92 + bodyHeight + (selected ? 88 : 66) + Math.max(insets.bottom, 14) : 0;
+  const fullDockVisible = expanded && !departureBoardOpen && !pointCardOpen;
+  const fullDockPad = fullDockVisible ? dockHeight + fullBottomOffset + 12 : insets.bottom + 40;
+
+  useEffect(() => {
+    if (!ready) return;
+    mailMap(map, { t: 'pinMode', enabled: expanded });
+    mailMap(map, { t: 'savedPlaces', places: mapSavedPlaces, selectedPlaceId: expanded ? savedPlaceId : null });
+  }, [expanded, map, mapSavedPlaces, ready, savedPlaceId]);
+
+  useEffect(() => {
+    if (!ready) return;
+    mailMap(map, { t: 'pin', pin: expanded && droppedPin ? { lat: droppedPin.lat, lon: droppedPin.lon } : null });
+  }, [droppedPin, expanded, map, ready]);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (expanded) {
+      const bottomPad = boardHeight || (pointCardOpen ? insets.bottom + 188 : fullDockPad);
+      mailMap(map, { t: 'pad', bottom: bottomPad, top: insets.top + 56, animate: true });
+      mailMap(map, { t: 'stopsVisible', visible: showStops });
+      mailMap(map, { t: 'pois', pois, selectedPoiId: poiId, visible: showPois });
+    } else {
+      mailMap(map, { t: 'pad', bottom: peekBottomPad, top: peekTopPad, animate: true });
+      mailMap(map, { t: 'stopsVisible', visible: true });
+      mailMap(map, { t: 'pois', pois: [], selectedPoiId: null, visible: false });
+      mailMap(map, { t: 'selectedRoute', route: null });
+    }
+  }, [boardHeight, expanded, fullDockPad, insets.bottom, insets.top, map, peekBottomPad, peekTopPad, poiId, pointCardOpen, pois, ready, showPois, showStops]);
+
+  useEffect(() => {
+    if (ready) mailMap(map, { t: 'stops', stops, selectedStopId: expanded ? stopId : null });
+  }, [expanded, map, ready, stopId, stops]);
+
+  useEffect(() => {
+    if (ready && rendered) mailMap(map, { t: 'vehicles', vehicles: mapVehicles, selectedId: expanded ? vehicleId : null });
+  }, [expanded, map, mapVehicles, ready, rendered, vehicleId]);
+
+  useEffect(() => {
+    if (!ready || !expanded || !localRoute) {
+      if (ready && expanded) mailMap(map, { t: 'selectedRoute', route: null });
+      return;
+    }
+    mailMap(map, {
+      t: 'selectedRoute',
+      route: {
+        color: localRoute.color,
+        coords: localRoute.coords,
+        approx: localRoute.mode !== 'cable',
+        stops: localRoute.stops.map(({ stopId: id, stopName: name, lat, lon, passed, isNext }) => ({
+          id, name, lat, lon, passed, isNext,
+        })),
+      },
+    });
+  }, [expanded, localRoute, map, ready]);
+
+  const sheetWrapRef = useRef<ViewRef>(null);
+  const topBarRef = useRef<ViewRef>(null);
+  const bottomBarRef = useRef<ViewRef>(null);
+  const fullBackRef = useRef<ViewRef>(null);
+  const fullControlsRef = useRef<ViewRef>(null);
+  const fullDockRef = useRef<ViewRef>(null);
+  const topScrimRef = useRef<ViewRef>(null);
+  const scrollYRef = useRef(0);
+  const atTopRef = useRef(true);
+  const currentYRef = useRef(peekY);
+  const draggingRef = useRef(false);
+  const activeAnimRef = useRef<ReturnType<ViewRef['animateSpring']> | undefined>(undefined);
+
+  const detentToY = useCallback((d: SheetDetent) => {
+    if (d === 'top') return 0;
+    if (d === 'full') return fullYRef.current;
+    return peekYRef.current;
+  }, []);
+
+  const applySheetY = useCallback((rawY: number) => {
+    const pY = peekYRef.current;
+    const fY = fullYRef.current;
+    const y = Math.max(-18, Math.min(fY + 26, rawY));
+    currentYRef.current = y;
+
+    const p = Math.max(0, Math.min(1, (y - pY) / Math.max(1, fY - pY)));
+    const up = Math.max(0, Math.min(1, (pY - y) / Math.max(1, pY)));
+    const scrollY = scrollYRef.current;
+
+    const sheet = sheetWrapRef.current;
+    if (sheet) {
+      sheet.setTranslation(0, y, 0);
+      sheet.opacity = Math.max(0, 1 - p * 1.45);
+    }
+
+    const bar = bottomBarRef.current;
+    if (bar) {
+      bar.setTranslation(0, Math.min(120, p * 110), 0);
+      bar.opacity = Math.max(0, 1 - p * 2.1);
+    }
+
+    const topBar = topBarRef.current;
+    const scrollFade = Math.max(0, Math.min(1, (scrollY - 24) / 48));
+    if (topBar) {
+      const fade = Math.max(0, 1 - p * 2.4) * Math.max(0, 1 - up * 1.8) * (1 - scrollFade * 0.85);
+      topBar.opacity = fade;
+      topBar.setTranslation(0, -10 * p - 12 * up, 0);
+    }
+
+    const topScrim = topScrimRef.current;
+    if (topScrim) {
+      const ratio = Math.max(up, Math.max(0, Math.min(1, scrollY / 44)) * 0.45);
+      topScrim.opacity = ratio * 0.96 * Math.max(0, 1 - p * 3);
+    }
+
+    const fullBack = fullBackRef.current;
+    if (fullBack) {
+      const bp = Math.max(0, Math.min(1, (p - 0.24) / 0.58));
+      fullBack.opacity = bp;
+      fullBack.setTranslation(0, -10 * (1 - bp), 0);
+    }
+
+    const fullControls = fullControlsRef.current;
+    if (fullControls) {
+      const cp = Math.max(0, Math.min(1, (p - 0.36) / 0.64));
+      fullControls.opacity = cp;
+      const cs = 0.92 + 0.08 * cp;
+      fullControls.setScale(cs, cs, 1);
+    }
+
+    const fullDock = fullDockRef.current;
+    if (fullDock) {
+      const dp = Math.max(0, Math.min(1, (p - 0.28) / 0.72));
+      fullDock.opacity = dp;
+      fullDock.setTranslation(0, 26 * (1 - dp), 0);
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (draggingRef.current) return;
+    applySheetY(detentToY(detentRef.current));
+  }, [applySheetY, detent, detentToY, droppedPin, effectiveHeight, peekY, ready, selected, selectedPoi, selectedSavedPlace, selectedStop]);
+
+  useEffect(() => () => {
+    activeAnimRef.current?.stopAnimation(true);
+    activeAnimRef.current = undefined;
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setVehicleId(null);
+    setStopId(null);
+    setPoiId(null);
+    setSavedPlaceId(null);
+    setDroppedPin(null);
+    pinLookupRef.current += 1;
+    setRouteStop(undefined);
+    setFollow(false);
+    setBoardExpanded(false);
+  }, []);
+
+  const animateTo = useCallback((next: SheetDetent, withHaptic: boolean) => {
+    activeAnimRef.current?.stopAnimation(true);
+    activeAnimRef.current = undefined;
+    if (withHaptic) haptic('soft');
+    const wasFull = detentRef.current === 'full';
+    const isFull = next === 'full';
+    detentRef.current = next;
+    expandedRef.current = isFull;
+    setDetent(next);
+    const hiddenTop = next === 'top' || next === 'full';
+    if (hiddenTop !== topBarHiddenRef.current) {
+      topBarHiddenRef.current = hiddenTop;
+      setTopBarHidden(hiddenTop);
+    }
+    if (wasFull && !isFull) {
+      setDockOverlayOpen(false);
+      clearSelection();
+      setLineFilter(null);
+      setMode('all');
+      const target = userLocationRef.current ?? cityCenter;
+      if (ready) {
+        mailMap(map, { t: 'pad', bottom: peekBottomPad, top: peekTopPad, animate: true });
+        mailMap(map, { t: 'center', lat: target.lat, lon: target.lon, zoom: userLocationRef.current ? 14.3 : 13.6, animate: true });
+      }
+    }
+    const targetY = detentToY(next);
+    const driver = sheetWrapRef.current;
+    if (driver && SystemPreferences.motionEnabled()) {
+      const anim = driver.animateSpring(isFull ? 0.38 : 0.34, isFull ? 0.88 : 0.86, () => {
+        applySheetY(targetY);
+      });
+      activeAnimRef.current = anim;
+      anim.startAnimation();
+    } else {
+      applySheetY(targetY);
+    }
+  }, [applySheetY, cityCenter, clearSelection, detentToY, map, peekBottomPad, peekTopPad, ready]);
+
+  const collapseMap = useCallback(() => {
+    if (detentRef.current !== 'full' || draggingRef.current) return;
+    animateTo('peek', true);
+  }, [animateTo]);
+
+  useEffect(() => {
+    if (detent === 'peek') return;
+    const hasSelection = expanded && Boolean(vehicleId || stopId || poiId !== null || savedPlaceId || droppedPin);
+    nav.setOptions({
+      onAndroidBackPress: hasSelection
+        ? clearSelection
+        : () => animateTo('peek', true),
+    });
+    return () => nav.setOptions({ onAndroidBackPress: undefined });
+  }, [animateTo, clearSelection, detent, droppedPin, expanded, nav, poiId, savedPlaceId, stopId, vehicleId]);
+
+  const handleSheetScroll = useCallback((event: ScrollEvent) => {
+    const y = Math.max(0, event.contentOffset.y);
+    scrollYRef.current = y;
+    atTopRef.current = y <= 1;
+    if (!draggingRef.current && detentRef.current !== 'full') {
+      applySheetY(currentYRef.current);
+    }
+  }, [applySheetY]);
+
+  const sheetHandlePan = useMemo(() => {
+    const gesture = new PanGestureRecognizer();
+    let startY = 0;
+    let armed: SheetDetent | null = null;
+    gesture.gestureRecognizerShouldBegin = (recognizer) => {
+      if (expandedRef.current || paused) return false;
+      const { x, y } = recognizer.translation(root.view);
+      return Math.abs(y) > Math.abs(x) * 1.1;
+    };
+    gesture.onPan = (recognizer) => {
+      const dy = recognizer.translation(root.view).y;
+      if (recognizer.state === GestureRecognizerState.Began) {
+        activeAnimRef.current?.stopAnimation(true);
+        activeAnimRef.current = undefined;
+        draggingRef.current = true;
+        startY = currentYRef.current;
+        armed = null;
+      }
+      if (recognizer.state === GestureRecognizerState.Changed) {
+        const nextY = startY + dy;
+        applySheetY(nextY);
+        const target: SheetDetent | null = nextY > peekYRef.current + EXPAND_DRAG_THRESHOLD
+          ? 'full'
+          : nextY < peekYRef.current - EXPAND_DRAG_THRESHOLD
+            ? 'top'
+            : null;
+        if (target !== armed) {
+          armed = target;
+          if (target) haptic('threshold');
+          else haptic('thresholdReset');
+        }
+      }
+      if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
+        draggingRef.current = false;
+        const vy = recognizer.velocity(root.view).y;
+        const endY = startY + dy;
+        let dest: SheetDetent = detentRef.current;
+        if (recognizer.state === GestureRecognizerState.Ended) {
+          if (endY > peekYRef.current + EXPAND_DRAG_THRESHOLD || (detentRef.current === 'peek' && vy > EXPAND_FLICK_VELOCITY)) {
+            dest = 'full';
+          } else if (endY < peekYRef.current - EXPAND_DRAG_THRESHOLD || (detentRef.current === 'peek' && vy < -EXPAND_FLICK_VELOCITY)) {
+            dest = 'top';
+          } else {
+            dest = 'peek';
+          }
+        }
+        armed = null;
+        animateTo(dest, dest !== detentRef.current);
+      }
+    };
+    return gesture;
+  }, [animateTo, applySheetY, paused, root]);
+
+  const pullDownPan = useMemo(() => {
+    const gesture = new PanGestureRecognizer();
+    let startY = 0;
+    let armed = false;
+    gesture.gestureRecognizerShouldBegin = (recognizer) => {
+      if (expandedRef.current || !atTopRef.current || paused) return false;
+      const { x, y } = recognizer.translation(root.view);
+      return y > 0 && y > Math.abs(x) * 1.2;
+    };
+    gesture.onPan = (recognizer) => {
+      const dy = Math.max(0, recognizer.translation(root.view).y);
+      if (recognizer.state === GestureRecognizerState.Began) {
+        activeAnimRef.current?.stopAnimation(true);
+        activeAnimRef.current = undefined;
+        draggingRef.current = true;
+        startY = currentYRef.current;
+        armed = false;
+      }
+      if (recognizer.state === GestureRecognizerState.Changed) {
+        const nextY = startY + dy;
+        applySheetY(nextY);
+        const nextArmed = dy > EXPAND_DRAG_THRESHOLD;
+        if (nextArmed !== armed) {
+          armed = nextArmed;
+          haptic(armed ? 'threshold' : 'thresholdReset');
+        }
+      }
+      if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
+        draggingRef.current = false;
+        const vy = recognizer.velocity(root.view).y;
+        const commit = recognizer.state === GestureRecognizerState.Ended
+          && (dy > EXPAND_DRAG_THRESHOLD || vy > EXPAND_FLICK_VELOCITY);
+        armed = false;
+        const dest: SheetDetent = commit
+          ? (detentRef.current === 'top' && dy < 180 ? 'peek' : 'full')
+          : detentRef.current;
+        animateTo(dest, dest !== detentRef.current);
+      }
+    };
+    return gesture;
+  }, [animateTo, applySheetY, paused, root]);
+
+  const dockPullUpPan = useMemo(() => {
+    const gesture = new PanGestureRecognizer();
+    let armed = false;
+    gesture.gestureRecognizerShouldBegin = (recognizer) => {
+      if (!expandedRef.current || paused) return false;
+      const { x, y } = recognizer.translation(root.view);
+      return y < 0 && Math.abs(y) > Math.abs(x) * 1.15;
+    };
+    gesture.onPan = (recognizer) => {
+      const up = Math.max(0, -recognizer.translation(root.view).y);
+      if (recognizer.state === GestureRecognizerState.Began) {
+        activeAnimRef.current?.stopAnimation(true);
+        activeAnimRef.current = undefined;
+        draggingRef.current = true;
+        armed = false;
+      }
+      if (recognizer.state === GestureRecognizerState.Changed) {
+        applySheetY(fullYRef.current - up);
+        const nextArmed = up > EXPAND_DRAG_THRESHOLD;
+        if (nextArmed !== armed) {
+          armed = nextArmed;
+          haptic(armed ? 'threshold' : 'thresholdReset');
+        }
+      }
+      if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
+        draggingRef.current = false;
+        const vy = recognizer.velocity(root.view).y;
+        const commit = recognizer.state === GestureRecognizerState.Ended
+          && (up > EXPAND_DRAG_THRESHOLD || vy < -EXPAND_FLICK_VELOCITY);
+        armed = false;
+        animateTo(commit ? 'peek' : 'full', commit);
+      }
+    };
+    return gesture;
+  }, [animateTo, applySheetY, paused, root]);
+
+  const grabberTap = useMemo(() => {
+    const gesture = new TapGestureRecognizer();
+    gesture.onTap = () => {
+      if (draggingRef.current || paused) return;
+      if (detentRef.current === 'full') animateTo('peek', true);
+      else if (detentRef.current === 'peek') animateTo('top', true);
+      else animateTo('peek', true);
+    };
+    return gesture;
+  }, [animateTo, paused]);
+
+  useEffect(() => () => {
+    sheetHandlePan.dispose();
+    pullDownPan.dispose();
+    dockPullUpPan.dispose();
+    grabberTap.dispose();
+  }, [dockPullUpPan, grabberTap, pullDownPan, sheetHandlePan]);
+
+  const sheetBodyGestures = useMemo(() => [pullDownPan], [pullDownPan]);
+  const sheetHandleGestures = useMemo(() => [sheetHandlePan, grabberTap], [grabberTap, sheetHandlePan]);
+  const dockGrabberGestures = useMemo(() => [dockPullUpPan, grabberTap], [dockPullUpPan, grabberTap]);
+
+  const selectVehicle = useCallback((id: string) => {
+    const vehicle = vehicles.find((item) => item.vehicleId === id);
+    if (!vehicle) return;
+    const openingFromPeek = !expandedRef.current;
+    clearSelection();
+    setVehicleId(id);
+    if (openingFromPeek) animateTo('full', true);
+    mailMap(map, { t: 'center', lat: vehicle.lat, lon: vehicle.lon, zoom: Math.max(viewport?.zoom ?? 14.8, 14.8), animate: true });
+  }, [animateTo, clearSelection, map, vehicles, viewport?.zoom]);
+
+  const selectStop = useCallback((id: string) => {
+    const stop = stops.find((item) => item.id === id);
+    if (!stop) return;
+    if (!expandedRef.current && departureStopIdsRef.current?.includes(id) && onPickDepartureStopRef.current) {
+      haptic('selection');
+      onPickDepartureStopRef.current(id);
+      mailMap(map, { t: 'center', lat: stop.lat, lon: stop.lon, zoom: Math.max(viewport?.zoom ?? 15, 15), animate: true });
+      return;
+    }
+    const openingFromPeek = !expandedRef.current;
+    clearSelection();
+    setStopId(id);
+    setRouteStop(stop);
+    if (openingFromPeek) animateTo('full', true);
+    mailMap(map, { t: 'center', lat: stop.lat, lon: stop.lon, zoom: Math.max(viewport?.zoom ?? 16, 16), animate: true });
+  }, [animateTo, clearSelection, map, stops, viewport?.zoom]);
+
+  const filterLine = useCallback((line: string) => {
+    clearSelection();
+    setMode('all');
+    setLineFilter(line);
+    const key = normalizeMapSearch(line);
+    const vehicle = vehicles.find((item) => [item.line, ...(item.aliases ?? [])]
+      .some((name) => normalizeMapSearch(name) === key));
+    if (vehicle) mailMap(map, { t: 'center', lat: vehicle.lat, lon: vehicle.lon, zoom: 14.5 });
+  }, [clearSelection, map, vehicles]);
+
+  const selectSavedPlace = useCallback((id: string) => {
+    const place = savedPlaces.find((item) => item.id === id);
+    if (!place) return;
+    const openingFromPeek = !expandedRef.current;
+    haptic('selection');
+    clearSelection();
+    setSavedPlaceId(place.id);
+    if (openingFromPeek) animateTo('full', true);
+    mailMap(map, { t: 'pad', bottom: insets.bottom + 188, top: insets.top + 56, animate: true });
+    mailMap(map, { t: 'center', lat: place.lat, lon: place.lon, zoom: Math.max(viewport?.zoom ?? 15.5, 15.5), animate: true });
+  }, [animateTo, clearSelection, insets.bottom, insets.top, map, savedPlaces, viewport?.zoom]);
+
+  const selectPoi = useCallback((id: number) => {
+    const item = pois.find((poi) => poi.id === id);
+    if (!item) return;
+    haptic('selection');
+    clearSelection();
+    setPoiId(item.id);
+    mailMap(map, { t: 'pad', bottom: insets.bottom + 188, top: insets.top + 56, animate: true });
+    mailMap(map, { t: 'center', lat: item.lat, lon: item.lon, zoom: Math.max(viewport?.zoom ?? 16, 16), animate: true });
+  }, [clearSelection, insets.bottom, insets.top, map, pois, viewport?.zoom]);
+
+  const dropPinAt = useCallback((lat: number, lon: number, longPress: boolean) => {
+    if (!longPress) {
+      const nearbySaved = savedPlaces.find((item) => distanceMeters(lat, lon, item.lat, item.lon) <= 35);
+      if (nearbySaved) {
+        selectSavedPlace(nearbySaved.id);
+        return;
+      }
+    }
+    haptic(longPress ? 'medium' : 'selection');
+    clearSelection();
+    const nearest = gtfsStore.isLoaded ? gtfsStore.findNearestStops(lat, lon, 250, 1)[0] : undefined;
+    const initialTitle = nearest
+      ? s.liveMap.droppedPinNear(formatStopTitle(nearest.stop.stop_name))
+      : s.liveMap.droppedPinTitle;
+    const coordsLabel = formatPinCoords(lat, lon);
+    const token = ++pinLookupRef.current;
+    setDroppedPin({ lat, lon, title: initialTitle, subtitle: coordsLabel, resolving: true });
+    mailMap(map, { t: 'pad', bottom: insets.bottom + 188, top: insets.top + 56, animate: true });
+    mailMap(map, { t: 'center', lat, lon, zoom: Math.max(viewport?.zoom ?? 15.5, 15.5), animate: true });
+    void reverseNominatimDirect(lat, lon).then((rev) => {
+      if (pinLookupRef.current !== token) return;
+      if (rev) {
+        setDroppedPin((prev) => prev ? { ...prev, title: rev.title, subtitle: rev.address || coordsLabel, resolving: false } : null);
+      } else {
+        setDroppedPin((prev) => prev ? { ...prev, resolving: false } : null);
+      }
+    }).catch(() => {
+      if (pinLookupRef.current === token) setDroppedPin((prev) => prev ? { ...prev, resolving: false } : null);
+    });
+  }, [clearSelection, insets.bottom, insets.top, map, s.liveMap, savedPlaces, selectSavedPlace, viewport?.zoom]);
+
+  const receive = useCallback((raw: string) => {
+    try {
+      const data = JSON.parse(raw) as LiveMapOutMessage;
+      if (data.t === 'ready') setReady(true);
+      if (data.t === 'rendered') setRendered(true);
+      if (data.t === 'tiles') setTilesAvailable(data.ok);
+      if (data.t === 'error') setFailure(true);
+      if (data.t === 'select') { selectVehicle(data.vehicleId); return; }
+      if (data.t === 'selectStop') { selectStop(data.stopId); return; }
+      if (data.t === 'selectSavedPlace') { selectSavedPlace(data.placeId); return; }
+      if (!expandedRef.current) return;
+      if (data.t === 'userDrag') setFollow(false);
+      if (data.t === 'selectPoi') selectPoi(data.poiId);
+      if (data.t === 'dropPin') dropPinAt(data.lat, data.lon, Boolean(data.longPress));
+      if (data.t === 'clearSelect') clearSelection();
+      if (data.t === 'viewport' && Array.isArray(data.bbox) && data.bbox.length === 4 &&
+        data.bbox.every((value: unknown) => typeof value === 'number' && Number.isFinite(value))) {
+        if (focused) liveTracker.setMapViewport(data.bbox);
+        if (typeof data.zoom === 'number' && Number.isFinite(data.zoom)) {
+          setViewport({ bbox: data.bbox, zoom: data.zoom });
+        }
+      }
+    } catch { }
+  }, [clearSelection, dropPinAt, focused, selectPoi, selectSavedPlace, selectStop, selectVehicle]);
+
+  useEffect(() => {
+    if (ready && follow && selected) mailMap(map, { t: 'center', lat: selected.lat, lon: selected.lon });
+  }, [follow, map, ready, selected]);
+
+  const boarded = useMemo(() => selected && schedule ? buildBoardedOriginFromVehicle(selected, gtfsStore) : null,
+    [schedule, selected]);
+  const matchedTrip = selected?.matchedTripId ? gtfsStore.trips.get(selected.matchedTripId) : undefined;
+  const selectedDirection = boarded?.direction ?? matchedTrip?.trip_headsign;
+  const standing = useMemo(
+    () => (expanded && selected ? classifyLiveVehicleStanding(selected, schedule ? gtfsStore : null, now, selectedDirection) : undefined),
+    [expanded, now, schedule, selected, selectedDirection],
+  );
+  const position = selected ? getCurrentLocationSnapshot().location : null;
+  const vehicleDistance = position && selected
+    ? Math.round(distanceMeters(position.lat, position.lon, selected.lat, selected.lon))
+    : undefined;
+  const boardSize = {
+    expanded: boardExpanded,
+    onToggle: () => setBoardExpanded((value) => !value),
+    windowHeight: effectiveHeight,
+    bottomInset: insets.bottom,
+  };
+
+  return (
+    <View layout={{ flex: 1, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
+      {/* Mapa jest zawsze interaktywna również w trybie podglądu: można ją przesuwać, zoomować i klikać pojazdy/przystanki. */}
+      <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
+        <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} isUserInteractionEnabled={!paused} />
+      </View>
+
+      {ready && fullDockVisible && !dockOverlayOpen && (
+        <MapButtons containerRef={fullControlsRef} interactive={expanded}
+          bottom={dockHeight + fullBottomOffset + 12}
+          send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
+          {selected && <IconButton grouped icon="center-focus-strong" label={s.liveMap.followVehicleA11y}
+            selected={follow} onPress={() => setFollow(!follow)} />}
+        </MapButtons>
+      )}
+      {ready && departureBoardOpen && (
+        <MapButtons interactive={expanded}
+          bottom={boardHeight + 14}
+          send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
+          {selected && <IconButton grouped icon="center-focus-strong" label={s.liveMap.followVehicleA11y}
+            selected={follow} onPress={() => setFollow(!follow)} />}
+        </MapButtons>
+      )}
+
+      {/* Na pełnej mapie u góry zostaje wyłącznie stały przycisk powrotu do ekranu głównego. */}
+      <View ref={fullBackRef} isUserInteractionEnabled={expanded}
+        layout={{ position: 'absolute', top: insets.top + 8, left: insets.left + 12 }}
+        style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full, boxShadow: [FLOATING_SHADOW] }}>
+        <IconButton grouped icon="arrow-back" label={s.liveMap.backA11y} onPress={collapseMap} />
+      </View>
+
+      {expanded && (failed || failure) && (
+        <View layout={{ position: 'absolute', top: insets.top + 60, left: insets.left + 14, right: insets.right + 14,
+          padding: 12, gap: 8, borderWidth: 0.5 }}
+          style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.large }}>
+          <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.map.mapLoadFail}</Text>
+          <Button variant="tonal" icon="refresh" title={s.map.retryMap} onPress={() => setRevision((value) => value + 1)} />
+        </View>
+      )}
+
+      <View ref={fullDockRef} isUserInteractionEnabled={fullDockVisible}
+        layout={{
+          position: 'absolute',
+          left: insets.left + 14,
+          right: insets.right + 14,
+          bottom: fullBottomOffset,
+        }}>
+        {fullDockVisible && (
+          <LiveMapBottomDock
+            cityId={city}
+            vehicles={vehicles}
+            visibleCount={mapVehicles.length}
+            stops={stops}
+            mode={mode}
+            line={lineFilter}
+            selectedVehicleId={vehicleId}
+            now={now}
+            scheduleLoaded={Boolean(schedule)}
+            windowHeight={effectiveHeight}
+            waiting={getCity(city).features.live && !liveWaitExpired && !vehicles.length}
+            offline={!tilesAvailable}
+            showGrabber
+            grabberGestures={dockGrabberGestures}
+            onOverlayChange={setDockOverlayOpen}
+            onMode={(value) => { clearSelection(); setMode(value); setLineFilter(null); }}
+            onLine={filterLine}
+            onVehicle={selectVehicle}
+            onStop={selectStop}
+            layers={[
+              { icon: 'directions-bus', title: s.liveMap.filterStops, active: showStops, toggle: () => setShowStops(!showStops) },
+              { icon: 'place', title: s.liveMap.filterPois, active: showPois, toggle: () => setShowPois(!showPois) },
+            ]}
+          />
+        )}
+      </View>
+
+      {pointCardOpen && (
+        <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: insets.left + 12, right: insets.right + 12 }}>
+          {selectedSavedPlace && (
+            <LivePointCard
+              icon={placeIcon(selectedSavedPlace.icon)}
+              iconBg={savedPlaceMarkerColors(selectedSavedPlace.icon).containerBg}
+              iconFg={savedPlaceMarkerColors(selectedSavedPlace.icon).containerFg}
+              title={selectedSavedPlace.name}
+              subtitle={selectedSavedPlace.address || undefined}
+              distanceM={userLocation ? Math.round(distanceMeters(userLocation.lat, userLocation.lon, selectedSavedPlace.lat, selectedSavedPlace.lon)) : undefined}
+              onClose={clearSelection}
+              onNavigate={() => {
+                collapseMap();
+                onSelectDestination({
+                  id: selectedSavedPlace.placeId || `saved:${selectedSavedPlace.id}`,
+                  title: selectedSavedPlace.name,
+                  address: selectedSavedPlace.address,
+                  kind: 'place',
+                  lat: selectedSavedPlace.lat,
+                  lon: selectedSavedPlace.lon,
+                });
+              }}
+              onOrigin={onSelectOrigin ? () => {
+                collapseMap();
+                onSelectOrigin({
+                  id: selectedSavedPlace.placeId || `saved:${selectedSavedPlace.id}`,
+                  title: selectedSavedPlace.name,
+                  address: selectedSavedPlace.address,
+                  kind: 'place',
+                  lat: selectedSavedPlace.lat,
+                  lon: selectedSavedPlace.lon,
+                });
+              } : undefined}
+            />
+          )}
+          {selectedPoi && !selectedSavedPlace && (
+            <LivePointCard
+              icon="place"
+              iconBg={scheme.primaryContainer}
+              iconFg={scheme.onPrimaryContainer}
+              title={selectedPoi.name}
+              subtitle={selectedPoi.address || undefined}
+              distanceM={userLocation ? Math.round(distanceMeters(userLocation.lat, userLocation.lon, selectedPoi.lat, selectedPoi.lon)) : undefined}
+              onClose={clearSelection}
+              onNavigate={() => {
+                collapseMap();
+                onSelectDestination({
+                  id: `poi:${selectedPoi.id}`,
+                  title: selectedPoi.name,
+                  address: selectedPoi.address,
+                  kind: 'place',
+                  lat: selectedPoi.lat,
+                  lon: selectedPoi.lon,
+                });
+              }}
+              onOrigin={onSelectOrigin ? () => {
+                collapseMap();
+                onSelectOrigin({
+                  id: `poi:${selectedPoi.id}`,
+                  title: selectedPoi.name,
+                  address: selectedPoi.address,
+                  kind: 'place',
+                  lat: selectedPoi.lat,
+                  lon: selectedPoi.lon,
+                });
+              } : undefined}
+            />
+          )}
+          {droppedPin && !selectedSavedPlace && !selectedPoi && (
+            <LivePointCard
+              icon="place"
+              iconBg={scheme.errorContainer}
+              iconFg={scheme.onErrorContainer}
+              title={droppedPin.title}
+              subtitle={droppedPin.subtitle}
+              distanceM={userLocation ? Math.round(distanceMeters(userLocation.lat, userLocation.lon, droppedPin.lat, droppedPin.lon)) : undefined}
+              onClose={clearSelection}
+              onNavigate={() => {
+                collapseMap();
+                onSelectDestination({
+                  id: `pin:${droppedPin.lat.toFixed(5)},${droppedPin.lon.toFixed(5)}`,
+                  title: droppedPin.title,
+                  address: droppedPin.subtitle,
+                  kind: 'place',
+                  lat: droppedPin.lat,
+                  lon: droppedPin.lon,
+                });
+              }}
+              onOrigin={onSelectOrigin ? () => {
+                collapseMap();
+                onSelectOrigin({
+                  id: `pin:${droppedPin.lat.toFixed(5)},${droppedPin.lon.toFixed(5)}`,
+                  title: droppedPin.title,
+                  address: droppedPin.subtitle,
+                  kind: 'place',
+                  lat: droppedPin.lat,
+                  lon: droppedPin.lon,
+                });
+              } : undefined}
+            />
+          )}
+        </View>
+      )}
+
+      {expanded && (selected || selectedStop) && (
+        <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: insets.left + 12, right: insets.right + 12 }}>
+          {selected && (
+            <LiveVehicleBoard
+              vehicle={selected}
+              direction={selectedDirection}
+              standing={standing}
+              nextStops={upcoming}
+              now={now}
+              size={boardSize}
+              distance={vehicleDistance}
+              cityId={city}
+              onClose={clearSelection}
+              onStop={selectStop}
+              onBoard={boarded ? () => {
+                onBoardedVehicle(boarded);
+                collapseMap();
+              } : undefined}
+              onTimetable={() => {
+                if (matchedTrip?.route_id) {
+                  nav.push('Line', {
+                    routeId: matchedTrip.route_id,
+                    line: selected.line,
+                    vehicle: { mode: selected.type, tripId: selected.matchedTripId, direction: selectedDirection },
+                  });
+                }
+              }}
+            />
+          )}
+          {selectedStop && !selected && (
+            <LiveStopBoard
+              stop={selectedStop}
+              departures={departures}
+              scheduleAvailable={Boolean(schedule)}
+              now={now}
+              size={boardSize}
+              cityId={city}
+              onVehicle={selectVehicle}
+              onClose={clearSelection}
+              onPlan={() => {
+                collapseMap();
+                onSelectDestination({
+                  id: selectedStop.id, title: selectedStop.name, address: '',
+                  kind: 'stop', lat: selectedStop.lat, lon: selectedStop.lon,
+                });
+              }}
+            />
+          )}
+        </View>
+      )}
+
+      {/* Dolny sheet zaczyna się od y = insets.top i jest przesuwany w dół przez translationY,
+          więc odsłonięte górne 38% mapy pozostaje fizycznie odkryte dla gestów MapLibre. */}
+      <View ref={sheetWrapRef} isUserInteractionEnabled={!expanded && !paused}
+        layout={{ position: 'absolute', top: insets.top, left: 0, right: 0, bottom: 0 }}
+        style={{
+          background: scheme.surface,
+          cornerRadius: SHEET_CORNER_RADIUS,
+          maskedCorners: ['topLeft', 'topRight'],
+          cornerCurve: 'continuous',
+          boxShadow: [SHEET_SHADOW],
+        }}>
+        <View isUserInteractionEnabled={false}
+          layout={{ position: 'absolute', left: 0, right: 0, bottom: -420, height: 420 }}
+          style={{ background: scheme.surface }} />
+        <View gestureRecognizers={sheetHandleGestures}
+          layout={{ height: 28, justifyContent: 'center', alignItems: 'center', flexShrink: 0 }}>
+          <View layout={{ width: 38, height: 4 }}
+            style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.78 }} />
+        </View>
+        <View gestureRecognizers={sheetBodyGestures} layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
+          <ScrollView onScroll={handleSheetScroll} layout={{ flex: 1 }}
+            showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
+            <ScrollViewContent
+              layout={{
+                paddingLeft: insets.left + PLANNER_GUTTER,
+                paddingRight: insets.right + PLANNER_GUTTER,
+                paddingBottom: Math.max(insets.bottom, 14) + peekY + 28 + extraBottom,
+                gap: 10,
+              }}>
+              {children}
+            </ScrollViewContent>
+          </ScrollView>
+        </View>
+      </View>
+
+      {insets.top > 0 && (
+        <View ref={topScrimRef} isUserInteractionEnabled={false}
+          layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top }}
+          style={{ background: scheme.surface }} />
+      )}
+
+      <View ref={topBarRef} isUserInteractionEnabled={!expanded && !paused && !topBarHidden}
+        layout={{
+          position: 'absolute', top: insets.top + PLANNER_TOP,
+          left: insets.left + PLANNER_GUTTER, right: insets.right + PLANNER_GUTTER,
+        }}>
+        {header}
+      </View>
+
+      {bottomBar && (
+        <View ref={bottomBarRef} isUserInteractionEnabled={!expanded && !paused}
+          layout={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
+          {bottomBar}
+        </View>
+      )}
+    </View>
+  );
+});
