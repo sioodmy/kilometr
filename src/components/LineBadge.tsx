@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { BusFront, CableCar, DirectionsBike, TrainFront, TramFront } from './icons';
+import { AltRoute, BusFront, CableCar, DirectionsBike, TrainFront, TramFront } from './icons';
 import { DirectionsWalk } from './DirectionsWalk';
 import { scheme, shape, type } from '../theme/tokens';
 import type { Leg, LegMode } from '../types/models';
@@ -150,6 +150,13 @@ export const LineBadge = memo(function LineBadge({
       >
         {normalizedLine}
       </Text>
+      {leg?.detour ? (
+        <AltRoute
+          size={Math.max(9, iconSize - 1)}
+          color={fg}
+          style={{ opacity: 0.85 }}
+        />
+      ) : null}
     </View>
   );
 });

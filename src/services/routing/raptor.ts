@@ -513,6 +513,48 @@ function unpackJourneys(
       const trip = store.trips.get(tripId);
       const route = store.routes.get(trip?.route_id ?? pat.routeId);
       const line = route?.route_short_name || 'MPK';
+
+      let segDetour: JourneySegment['detour'];
+      let segDetourStops: JourneySegment['detourStops'];
+      const patDetour = pat.detour;
+      if (patDetour) {
+        const touchesDetour =
+          patDetour.info.change !== 'detour' ||
+          aPos > patDetour.changeStartPos;
+        if (touchesDetour) {
+          const boardsOnDetour = patDetour.temporaryMask[bPos] === 1;
+          const alightsOnDetour = patDetour.temporaryMask[aPos] === 1;
+          const estimatedTimes =
+            patDetour.info.estimatedTimes &&
+            (bPos >= patDetour.estimatedFromPos || aPos >= patDetour.estimatedFromPos);
+          segDetour = {
+            ...patDetour.info,
+            estimatedTimes,
+            boardsOnDetour: boardsOnDetour || undefined,
+            alightsOnDetour: alightsOnDetour || undefined,
+          };
+          const baseOff = jIdx * pat.n;
+          const stopsOut: NonNullable<JourneySegment['detourStops']> = [];
+          for (let pos = bPos; pos <= aPos; pos++) {
+            const sId = ids[pat.stops[pos]];
+            const st = store.stops.get(sId);
+            stopsOut.push({
+              stopId: sId,
+              name: st?.stop_name || sId,
+              lat: st?.stop_lat,
+              lon: st?.stop_lon,
+              seq: pos - bPos + 1,
+              arriveSec: pat.arr[baseOff + pos] - pat.offset,
+              departSec: pat.dep[baseOff + pos] - pat.offset,
+              isDetour: patDetour.temporaryMask[pos] === 1 || undefined,
+              isEstimatedTime:
+                (patDetour.info.estimatedTimes && pos >= patDetour.estimatedFromPos) || undefined,
+            });
+          }
+          segDetourStops = stopsOut;
+        }
+      }
+
       segments.push({
         type: 'transit',
         tripId,
@@ -535,6 +577,8 @@ function unpackJourneys(
         departSec: depSec,
         arriveSec: arrSec,
         stopsCount: aPos - bPos,
+        detour: segDetour,
+        detourStops: segDetourStops,
       });
 
       prevStop = to;

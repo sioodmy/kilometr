@@ -1594,6 +1594,7 @@ export const de: Strings = {
     filterNoHistoryBody:
       'Suche eine Verbindung in der App, danach siehst du hier Meldungen zu diesen Linien.',
     resolved: 'Verkehr wieder frei',
+    appliedInRoute: 'In Route berücksichtigt',
     solutionLabel: 'Umleitung',
     detourLabel: 'Umleitung',
     detourAndReplacement: 'Umleitung und Ersatzverkehr',
@@ -2205,6 +2206,8 @@ export const de: Strings = {
     ) =>
       `${dep}, Fahrzeit ${formatDuration(dur)}, Abfahrt ${depAt}, Ankunft ${arrAt}, ${via}${lines ? `, Linien ${lines}` : ''}`,
     walkRoute: 'Fußweg',
+    detourInline: (lines: string) => `Umleitung · ${lines}`,
+    detourShortenedInline: (lines: string) => `Verkürzte Route · ${lines}`,
     riskyTransferA11y: (stop: string, min: number) =>
       min <= 0
         ? `Knapper Umstieg an ${stop}, weniger als 1 Minute Puffer`
@@ -2271,6 +2274,10 @@ export const de: Strings = {
     arrTime: (time: string) => `an ${time}`,
     depTime: (time: string) => `ab ${time}`,
     dwellMin: (min: number) => `${min} Min. Halt`,
+    detourEstimated: 'Umleitungsroute · geschätzte Zeiten',
+    detourShortened: 'Verkürzte Route (bestätigt)',
+    detourSkippedStops: 'Lässt ausgewählte Halte aus',
+    detourStopMeta: 'Umleitungshalt',
     platformPeron: (code: string) => `Bahnsteig ${code}`,
     platformPeronTrack: (code: string, track: string) => `Bahnsteig ${code}, Gleis ${track}`,
     platformTrack: (track: string) => `Gleis ${track}`,

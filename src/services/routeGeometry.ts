@@ -159,6 +159,7 @@ function legToMapLeg(leg: Leg): MapLeg {
     trackCode: leg.trackCode,
     fromEntrance: leg.fromEntrance,
     toEntrance: leg.toEntrance,
+    detour: leg.detour,
     stops,
     approx: !leg.geometry,
   };
@@ -604,7 +605,7 @@ async function fetchLegGeometry(
   // Pociągi ogólnopolskie i regionalne mają najpierw kształt PLK z bazy polska.db.
   // Gdy brakuje shape'u (albo nie pasuje do stacji pośrednich), spadamy na lokalny
   // router kolejowy po torach w kafelkach MVT.
-  if (leg.mode === 'train') {
+  if (leg.mode === 'train' && !leg.detour) {
     const coords = await nationalRailShape(leg, signal);
     if (coords && coords.length > 1) return { coords, fromCache: true };
   }
@@ -951,6 +952,7 @@ async function nationalRailShape(leg: MapLeg, signal?: AbortSignal): Promise<Coo
 export async function loadTrainTrackShape(leg: Leg, signal?: AbortSignal): Promise<Coord[] | null> {
   if (leg.mode !== 'train') return null;
   if (leg.geometry && leg.geometry.length > 1) return leg.geometry;
+  if (leg.detour) return null;
   const mapLeg = legToMapLeg(leg);
   if (mapLeg.stops.length < 2) return null;
   return nationalRailShape(mapLeg, signal);

@@ -2072,6 +2072,7 @@ export const uk: Strings = {
     filterNoHistoryBody:
       'Знайди сполучення в застосунку, тоді тут з’являться повідомлення про ці лінії.',
     resolved: 'Рух відновлено',
+    appliedInRoute: 'Враховано в маршруті',
     solutionLabel: "Траса об'їзду",
     detourLabel: "Траса об'їзду",
     detourAndReplacement: "Об'їзд та компенсаційний автобус",
@@ -2692,6 +2693,8 @@ export const uk: Strings = {
     ) =>
       `${dep}, час їзди ${formatDuration(dur)}, відправлення ${depAt}, прибуття ${arrAt}, ${via}${lines ? `, лінії ${lines}` : ''}`,
     walkRoute: 'піший маршрут',
+    detourInline: (lines: string) => `Об'їзд · ${lines}`,
+    detourShortenedInline: (lines: string) => `Скорочений маршрут · ${lines}`,
     riskyTransferA11y: (stop: string, min: number) =>
       min <= 0
         ? `Ризикована пересадка на зупинці ${stop}, менше хвилини запасу`
@@ -2763,6 +2766,10 @@ export const uk: Strings = {
     arrTime: (time: string) => `приб. ${time}`,
     depTime: (time: string) => `відпр. ${time}`,
     dwellMin: (min: number) => `зупинка ${min} хв`,
+    detourEstimated: "Об'їзний маршрут · орієнтовний час",
+    detourShortened: 'Скорочений маршрут (підтверджено)',
+    detourSkippedStops: 'Пропускає окремі зупинки',
+    detourStopMeta: "зупинка на об'їзді",
     platformPeron: (code: string) => `Платформа ${code}`,
     platformPeronTrack: (code: string, track: string) => `Платформа ${code}, колія ${track}`,
     platformTrack: (track: string) => `Колія ${track}`,

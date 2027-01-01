@@ -1584,6 +1584,7 @@ export const en: Strings = {
     filterNoHistoryBody:
       'Look up a connection in the app, then you will see updates for those lines here.',
     resolved: 'Traffic restored',
+    appliedInRoute: 'Applied in route',
     solutionLabel: 'Detour route',
     detourLabel: 'Detour route',
     detourAndReplacement: 'Detour & replacement bus',
@@ -2190,6 +2191,8 @@ export const en: Strings = {
     ) =>
       `${dep}, ride time ${formatDuration(dur)}, departure ${depAt}, arrival ${arrAt}, ${via}${lines ? `, lines ${lines}` : ''}`,
     walkRoute: 'walking route',
+    detourInline: (lines: string) => `Detour · ${lines}`,
+    detourShortenedInline: (lines: string) => `Shortened route · ${lines}`,
     riskyTransferA11y: (stop: string, min: number) =>
       min <= 0
         ? `Risky transfer at ${stop}, less than 1 minute margin`
@@ -2255,6 +2258,10 @@ export const en: Strings = {
     arrTime: (time: string) => `arr. ${time}`,
     depTime: (time: string) => `dep. ${time}`,
     dwellMin: (min: number) => `${min} min stop`,
+    detourEstimated: 'Detour route · estimated times',
+    detourShortened: 'Shortened route (verified)',
+    detourSkippedStops: 'Skips selected stops',
+    detourStopMeta: 'detour stop',
     platformPeron: (code: string) => `Platform ${code}`,
     platformPeronTrack: (code: string, track: string) => `Platform ${code}, track ${track}`,
     platformTrack: (track: string) => `Track ${track}`,

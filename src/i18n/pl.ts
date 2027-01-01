@@ -2064,6 +2064,7 @@ export const pl = {
     filterNoHistoryBody:
       'Sprawdź połączenie w aplikacji, a tu zobaczysz komunikaty o liniach z tej trasy.',
     resolved: 'Ruch przywrócony',
+    appliedInRoute: 'Uwzględniono w trasie',
     solutionLabel: 'Trasa objazdu',
     detourLabel: 'Trasa objazdu',
     detourAndReplacement: 'Objazd i autobus zastępczy',
@@ -2683,6 +2684,8 @@ export const pl = {
     ) =>
       `${dep}, czas jazdy ${formatDuration(dur)}, odjazd ${depAt}, przyjazd ${arrAt}, ${via}${lines ? `, linie ${lines}` : ''}`,
     walkRoute: 'trasa piesza',
+    detourInline: (lines: string) => `Objazd · ${lines}`,
+    detourShortenedInline: (lines: string) => `Skrócona trasa · ${lines}`,
     riskyTransferA11y: (stop: string, min: number) =>
       min <= 0
         ? `Ryzykowna przesiadka na przystanku ${stop}, mniej niż minuta zapasu`
@@ -2750,6 +2753,10 @@ export const pl = {
     arrTime: (time: string) => `przyj. ${time}`,
     depTime: (time: string) => `odj. ${time}`,
     dwellMin: (min: number) => `postój ${min} min`,
+    detourEstimated: 'Trasa objazdowa · czasy szacowane',
+    detourShortened: 'Trasa skrócona (zweryfikowana)',
+    detourSkippedStops: 'Pomija wybrane przystanki',
+    detourStopMeta: 'przystanek na objeździe',
     platformPeron: (code: string) => `Peron ${code}`,
     platformPeronTrack: (code: string, track: string) => `Peron ${code}, Tor ${track}`,
     platformTrack: (track: string) => `Tor ${track}`,

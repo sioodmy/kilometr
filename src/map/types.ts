@@ -2,7 +2,7 @@
 // od domenowego `Connection`: mapa potrzebuje kolorów, ról przystanków i flag
 // „geometria jeszcze się dociąga”, a nie całej reszty planera.
 
-import type { LatLon, LegMode, MetroEntranceRef } from '../types/models';
+import type { LatLon, LegDetourInfo, LegMode, MetroEntranceRef } from '../types/models';
 
 export type MapStopRole = 'board' | 'alight' | 'intermediate' | 'walk';
 
@@ -47,6 +47,7 @@ export interface MapLeg {
   trackCode?: string;
   fromEntrance?: MetroEntranceRef;
   toEntrance?: MetroEntranceRef;
+  detour?: LegDetourInfo;
   stops: MapStop[];
   /**
    * true = noga rysowana po prostych między przystankami, dopóki nie wróci

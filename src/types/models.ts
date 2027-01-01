@@ -130,6 +130,10 @@ export interface LegStop {
   /** Peron i tor stacji pośredniej (kolej ogólnopolska). */
   platform?: string;
   track?: string;
+  /** Przystanek należący do aktywnego odcinka objazdowego (spoza stałej trasy). */
+  isDetour?: boolean;
+  /** Godzina przyjazdu/odjazdu na tym przystanku jest oszacowana dla trasy objazdowej. */
+  isEstimatedTime?: boolean;
 }
 
 export interface MetroEntranceRef {
@@ -166,6 +170,24 @@ export interface VehiclePosition {
 }
 
 export type DelayConfidence = 'live' | 'estimated' | 'historical' | 'untracked' | 'scheduled';
+
+/** Metadane zweryfikowanego objazdu zastosowanego przez silnik RAPTOR na tym odcinku. */
+export interface LegDetourInfo {
+  id: string;
+  alertId: string;
+  headline?: string;
+  change: 'detour' | 'shortened' | 'stops_skipped' | 'cancelled';
+  /** Różnica czasu przejazdu względem stałego rozkładu w sekundach (+ dłużej, - krócej). */
+  deltaSec: number;
+  /** Liczba niezależnych przejazdów GPS, które potwierdziły objazd na serwerze. */
+  confirmations: number;
+  /** Czy godziny na odcinku są szacowane na podstawie przejazdów live po objeździe. */
+  estimatedTimes: boolean;
+  /** Czy przystanek wsiadania leży na trasie objazdowej (spoza stałej trasy). */
+  boardsOnDetour?: boolean;
+  /** Czy przystanek wysiadania leży na trasie objazdowej (spoza stałej trasy). */
+  alightsOnDetour?: boolean;
+}
 
 export interface Leg {
   id: string;
@@ -221,6 +243,8 @@ export interface Leg {
   trainName?: string;
   /** Odwołany przez PLK / tablicę odjazdów (kolej). */
   cancelled?: boolean;
+  /** Aktywny zweryfikowany objazd uwzględniony przez RAPTOR na tym odcinku. */
+  detour?: LegDetourInfo;
   /** GTFS trip_id kursu - klucz do /trips/:id/stops i matchowania pojazdu */
   tripId?: string;
   routeId?: string;

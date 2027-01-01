@@ -3141,6 +3141,7 @@ impl AnalyticsEngine {
             hubs,
             anomalies,
             bottlenecks,
+            verified_detours: Vec::new(),
         }
     }
 

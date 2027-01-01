@@ -772,19 +772,21 @@ export function mapJourneysToConnections(
       const tripDelaySec =
         seg.type === 'transit' && seg.tripId ? ctx.tripDelays.get(seg.tripId) : undefined;
       const intermediateStops =
-        seg.type === 'transit' && seg.tripId && seg.fromStopId && seg.toStopId
-          ? buildLegStops(
-              seg.tripId,
-              seg.fromStopId,
-              seg.toStopId,
-              seg.departSec,
-              seg.arriveSec,
-              tripDelaySec,
-              ctx.currentSec,
-              seg.mode,
-              store,
-            )
-          : undefined;
+        seg.type === 'transit' && seg.detourStops && seg.detourStops.length >= 2
+          ? seg.detourStops
+          : seg.type === 'transit' && seg.tripId && seg.fromStopId && seg.toStopId
+            ? buildLegStops(
+                seg.tripId,
+                seg.fromStopId,
+                seg.toStopId,
+                seg.departSec,
+                seg.arriveSec,
+                tripDelaySec,
+                ctx.currentSec,
+                seg.mode,
+                store,
+              )
+            : undefined;
 
       const leg: Leg = {
         id: `c${idx + 1}l${lIdx + 1}`,
@@ -813,6 +815,7 @@ export function mapJourneysToConnections(
         tripId: seg.type === 'transit' ? seg.tripId : undefined,
         routeId: seg.type === 'transit' ? seg.routeId : undefined,
         intermediateStops,
+        detour: seg.type === 'transit' ? seg.detour : undefined,
       };
       if (seg.type === 'transit') {
         const tripKey = seg.tripId ?? '';
