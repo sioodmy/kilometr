@@ -112,6 +112,50 @@ pub struct ObservationRecord {
     pub delay_sec: i32,
 }
 
+#[derive(Debug, Clone)]
+pub struct StopSegmentDelta {
+    pub city: String,
+    pub mode: String,
+    pub from_stop_id: String,
+    pub to_stop_id: String,
+    pub from_stop_name: String,
+    pub to_stop_name: String,
+    pub day_type: String,
+    pub hour_bucket: u8,
+    pub scheduled_sec: i32,
+    pub actual_sec: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct RailStationHotspotDelta {
+    pub agency: String,
+    pub station_name: String,
+    pub day_type: String,
+    pub hour_bucket: u8,
+    pub delay_gain_sec: f64,
+    pub dwell_sec: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LoadedStopSegment {
+    pub from_stop_name: String,
+    pub to_stop_name: String,
+    pub scheduled_sec: i32,
+    pub sample_count: u64,
+    pub mean_actual_sec: f64,
+    pub ema_actual_sec: f64,
+    pub p90_actual_sec: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct LoadedRailHotspot {
+    pub sample_count: u64,
+    pub mean_delay_gain_sec: f64,
+    pub ema_delay_gain_sec: f64,
+    pub p90_delay_gain_sec: f64,
+    pub mean_dwell_sec: f64,
+}
+
 #[derive(Debug, Default)]
 pub struct PersistenceBatch {
     pub lines: Vec<LineProfileDelta>,
@@ -120,6 +164,8 @@ pub struct PersistenceBatch {
     pub cells: Vec<CellProfileDelta>,
     pub rails: Vec<RailProfileDelta>,
     pub observations: Vec<ObservationRecord>,
+    pub stop_segments: Vec<StopSegmentDelta>,
+    pub rail_hotspots: Vec<RailStationHotspotDelta>,
 }
 
 impl PersistenceBatch {
@@ -130,6 +176,8 @@ impl PersistenceBatch {
             && self.cells.is_empty()
             && self.rails.is_empty()
             && self.observations.is_empty()
+            && self.stop_segments.is_empty()
+            && self.rail_hotspots.is_empty()
     }
 }
 
@@ -140,6 +188,8 @@ pub type HubProfileKey = (String, String, String, u8);
 pub type CellProfileKey = (String, i32, i32, String, u8);
 pub type RailProfileKey = (String, String, String, u8);
 pub type HubMetaKey = (String, String);
+pub type StopSegmentKey = (String, String, String, String, String, u8);
+pub type RailHotspotKey = (String, String, String, u8);
 
 #[derive(Debug, Default)]
 pub struct LoadedProfiles {
@@ -150,6 +200,8 @@ pub struct LoadedProfiles {
     pub cells: HashMap<CellProfileKey, HistoricalProfile>,
     pub rails: HashMap<RailProfileKey, RailHistoricalProfile>,
     pub hub_meta: HashMap<HubMetaKey, (String, f64, f64)>,
+    pub stop_segments: HashMap<StopSegmentKey, LoadedStopSegment>,
+    pub rail_hotspots: HashMap<RailHotspotKey, LoadedRailHotspot>,
 }
 
 pub enum StorageCommand {
@@ -424,7 +476,39 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
             cell_lon INTEGER NOT NULL,
             delay_sec INTEGER NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS idx_obs_ts ON delay_observations(ts_sec);",
+        CREATE INDEX IF NOT EXISTS idx_obs_ts ON delay_observations(ts_sec);
+
+        CREATE TABLE IF NOT EXISTS stop_segment_profiles (
+            city TEXT NOT NULL,
+            mode TEXT NOT NULL,
+            from_stop_id TEXT NOT NULL,
+            to_stop_id TEXT NOT NULL,
+            from_stop_name TEXT NOT NULL,
+            to_stop_name TEXT NOT NULL,
+            day_type TEXT NOT NULL,
+            hour_bucket INTEGER NOT NULL,
+            scheduled_sec INTEGER NOT NULL,
+            sample_count INTEGER NOT NULL DEFAULT 0,
+            mean_actual_sec REAL NOT NULL DEFAULT 0,
+            ema_actual_sec REAL NOT NULL DEFAULT 0,
+            p90_actual_sec REAL NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (city, mode, from_stop_id, to_stop_id, day_type, hour_bucket)
+        ) WITHOUT ROWID;
+
+        CREATE TABLE IF NOT EXISTS rail_station_hotspots (
+            agency TEXT NOT NULL,
+            station_name TEXT NOT NULL,
+            day_type TEXT NOT NULL,
+            hour_bucket INTEGER NOT NULL,
+            sample_count INTEGER NOT NULL DEFAULT 0,
+            mean_delay_gain_sec REAL NOT NULL DEFAULT 0,
+            ema_delay_gain_sec REAL NOT NULL DEFAULT 0,
+            p90_delay_gain_sec REAL NOT NULL DEFAULT 0,
+            mean_dwell_sec REAL NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (agency, station_name, day_type, hour_bucket)
+        ) WITHOUT ROWID;",
     )
     .map_err(|e| format!("Blad inicjalizacji schematu SQLite: {e}"))?;
     Ok(())
@@ -610,6 +694,72 @@ fn load_all_profiles(conn: &Connection) -> Result<LoadedProfiles, String> {
             .map_err(|e| e.to_string())?;
         for r in rows.flatten() {
             loaded.rails.insert(r.0, r.1);
+        }
+    }
+
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT city, mode, from_stop_id, to_stop_id, from_stop_name, to_stop_name, day_type, hour_bucket, scheduled_sec, sample_count, mean_actual_sec, ema_actual_sec, p90_actual_sec
+                 FROM stop_segment_profiles",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    (
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(6)?,
+                        row.get::<_, u8>(7)?,
+                    ),
+                    LoadedStopSegment {
+                        from_stop_name: row.get(4)?,
+                        to_stop_name: row.get(5)?,
+                        scheduled_sec: row.get(8)?,
+                        sample_count: row.get::<_, i64>(9)?.max(0) as u64,
+                        mean_actual_sec: row.get(10)?,
+                        ema_actual_sec: row.get(11)?,
+                        p90_actual_sec: row.get(12)?,
+                    },
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for r in rows.flatten() {
+            loaded.stop_segments.insert(r.0, r.1);
+        }
+    }
+
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT agency, station_name, day_type, hour_bucket, sample_count, mean_delay_gain_sec, ema_delay_gain_sec, p90_delay_gain_sec, mean_dwell_sec
+                 FROM rail_station_hotspots",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    (
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, u8>(3)?,
+                    ),
+                    LoadedRailHotspot {
+                        sample_count: row.get::<_, i64>(4)?.max(0) as u64,
+                        mean_delay_gain_sec: row.get(5)?,
+                        ema_delay_gain_sec: row.get(6)?,
+                        p90_delay_gain_sec: row.get(7)?,
+                        mean_dwell_sec: row.get(8)?,
+                    },
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        for r in rows.flatten() {
+            loaded.rail_hotspots.insert(r.0, r.1);
         }
     }
 
@@ -820,6 +970,80 @@ fn apply_batch(
         }
     }
 
+    if !batch.stop_segments.is_empty() {
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT INTO stop_segment_profiles
+                    (city, mode, from_stop_id, to_stop_id, from_stop_name, to_stop_name, day_type, hour_bucket, scheduled_sec, sample_count, mean_actual_sec, ema_actual_sec, p90_actual_sec, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1, ?10, ?10, ?10, ?11)
+                 ON CONFLICT(city, mode, from_stop_id, to_stop_id, day_type, hour_bucket) DO UPDATE SET
+                    from_stop_name = ?5,
+                    to_stop_name = ?6,
+                    scheduled_sec = ?9,
+                    sample_count = sample_count + 1,
+                    mean_actual_sec = mean_actual_sec + (?10 - mean_actual_sec) / (sample_count + 1),
+                    ema_actual_sec = 0.88 * ema_actual_sec + 0.12 * ?10,
+                    p90_actual_sec = CASE
+                        WHEN ?10 > p90_actual_sec THEN p90_actual_sec + 0.135 * (?10 - p90_actual_sec)
+                        ELSE p90_actual_sec - 0.015 * (p90_actual_sec - ?10)
+                    END,
+                    updated_at = ?11",
+            )
+            .map_err(|e| e.to_string())?;
+        for d in &batch.stop_segments {
+            stmt.execute(params![
+                d.city,
+                d.mode,
+                d.from_stop_id,
+                d.to_stop_id,
+                d.from_stop_name,
+                d.to_stop_name,
+                d.day_type,
+                d.hour_bucket,
+                d.scheduled_sec,
+                d.actual_sec,
+                now
+            ])
+            .map_err(|e| e.to_string())?;
+        }
+    }
+
+    if !batch.rail_hotspots.is_empty() {
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT INTO rail_station_hotspots
+                    (agency, station_name, day_type, hour_bucket, sample_count, mean_delay_gain_sec, ema_delay_gain_sec, p90_delay_gain_sec, mean_dwell_sec, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, 1, ?5, ?5, ?5, COALESCE(?6, 0.0), ?7)
+                 ON CONFLICT(agency, station_name, day_type, hour_bucket) DO UPDATE SET
+                    sample_count = sample_count + 1,
+                    mean_delay_gain_sec = mean_delay_gain_sec + (?5 - mean_delay_gain_sec) / (sample_count + 1),
+                    ema_delay_gain_sec = 0.88 * ema_delay_gain_sec + 0.12 * ?5,
+                    p90_delay_gain_sec = CASE
+                        WHEN ?5 > p90_delay_gain_sec THEN p90_delay_gain_sec + 0.135 * (?5 - p90_delay_gain_sec)
+                        ELSE p90_delay_gain_sec - 0.015 * (p90_delay_gain_sec - ?5)
+                    END,
+                    mean_dwell_sec = CASE
+                        WHEN ?6 IS NULL THEN mean_dwell_sec
+                        WHEN mean_dwell_sec <= 0 THEN ?6
+                        ELSE 0.8 * mean_dwell_sec + 0.2 * ?6
+                    END,
+                    updated_at = ?7",
+            )
+            .map_err(|e| e.to_string())?;
+        for d in &batch.rail_hotspots {
+            stmt.execute(params![
+                d.agency,
+                d.station_name,
+                d.day_type,
+                d.hour_bucket,
+                d.delay_gain_sec,
+                d.dwell_sec,
+                now
+            ])
+            .map_err(|e| e.to_string())?;
+        }
+    }
+
     tx.commit().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -847,6 +1071,18 @@ fn run_maintenance(
             params![stale_cell_cutoff],
         )
         .map_err(|e| e.to_string())?;
+    let deleted_segments = conn
+        .execute(
+            "DELETE FROM stop_segment_profiles WHERE sample_count <= 2 AND updated_at < ?1",
+            params![stale_cell_cutoff],
+        )
+        .map_err(|e| e.to_string())?;
+    let deleted_hotspots = conn
+        .execute(
+            "DELETE FROM rail_station_hotspots WHERE sample_count <= 2 AND updated_at < ?1",
+            params![stale_cell_cutoff],
+        )
+        .map_err(|e| e.to_string())?;
 
     // Twarde zabezpieczenie dysku: jesli baza przekroczy prog, skracamy surowe obserwacje.
     let size_mb = sqlite_db_size_bytes(db_path) / (1024 * 1024);
@@ -862,9 +1098,9 @@ fn run_maintenance(
     }
 
     let _ = conn.execute_batch("PRAGMA incremental_vacuum(500); PRAGMA wal_checkpoint(PASSIVE);");
-    if deleted > 0 || deleted_cells > 0 {
+    if deleted > 0 || deleted_cells > 0 || deleted_segments > 0 || deleted_hotspots > 0 {
         info!(
-            "Konserwacja SQLite: usunieto {deleted} starych obserwacji, {deleted_cells} komorek szumu, rozmiar DB={size_mb} MB"
+            "Konserwacja SQLite: usunieto {deleted} starych obserwacji, {deleted_cells} komorek szumu, {deleted_segments} segmentow, {deleted_hotspots} hotspotow kolejowych, rozmiar DB={size_mb} MB"
         );
     }
     Ok(())
@@ -936,6 +1172,8 @@ mod tests {
                 cell_lon: 3412,
                 delay_sec: 240,
             }],
+            stop_segments: Vec::new(),
+            rail_hotspots: Vec::new(),
         };
 
         handle.send_batch(batch).await;
@@ -1031,6 +1269,138 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM cell_delay_profiles", [], |r| r.get(0))
             .unwrap();
         assert_eq!(remaining, 2);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[tokio::test]
+    async fn stop_segments_and_rail_hotspots_round_trip_and_maintenance() {
+        let base = std::env::temp_dir().join(format!(
+            "kilometr-corridor-storage-test-{}",
+            jiff::Timestamp::now().as_nanosecond()
+        ));
+        let db_path = base.join("delays.db");
+        let backup_path = base.join("backup.db");
+
+        let (handle, initial) = StorageHandle::open(&db_path, false).expect("open db");
+        assert!(initial.stop_segments.is_empty());
+        assert!(initial.rail_hotspots.is_empty());
+
+        let mut batch = PersistenceBatch::default();
+        batch.stop_segments.push(StopSegmentDelta {
+            city: "wroclaw".to_string(),
+            mode: "tram".to_string(),
+            from_stop_id: "s1".to_string(),
+            to_stop_id: "s2".to_string(),
+            from_stop_name: "Rynek".to_string(),
+            to_stop_name: "Swidnicka".to_string(),
+            day_type: "weekday".to_string(),
+            hour_bucket: 8,
+            scheduled_sec: 90,
+            actual_sec: 140.0,
+        });
+        batch.stop_segments.push(StopSegmentDelta {
+            city: "wroclaw".to_string(),
+            mode: "tram".to_string(),
+            from_stop_id: "s1".to_string(),
+            to_stop_id: "s2".to_string(),
+            from_stop_name: "Rynek".to_string(),
+            to_stop_name: "Swidnicka".to_string(),
+            day_type: "weekday".to_string(),
+            hour_bucket: 8,
+            scheduled_sec: 90,
+            actual_sec: 160.0,
+        });
+        batch.rail_hotspots.push(RailStationHotspotDelta {
+            agency: "PKP".to_string(),
+            station_name: "Wroclaw Glowny".to_string(),
+            day_type: "weekday".to_string(),
+            hour_bucket: 8,
+            delay_gain_sec: 240.0,
+            dwell_sec: None,
+        });
+        batch.rail_hotspots.push(RailStationHotspotDelta {
+            agency: "PKP".to_string(),
+            station_name: "Wroclaw Glowny".to_string(),
+            day_type: "weekday".to_string(),
+            hour_bucket: 8,
+            delay_gain_sec: 360.0,
+            dwell_sec: Some(120.0),
+        });
+
+        handle.send_batch(batch).await;
+        // Backup czeka w kolejce za WriteBatch, wiec gwarantuje utrwalenie obu tabel przed odczytem.
+        handle
+            .backup_to_path(backup_path.clone())
+            .await
+            .expect("sync backup");
+        handle.shutdown().await;
+
+        let mut conn = open_sqlite(&backup_path).expect("reopen backup");
+        let loaded = load_all_profiles(&conn).expect("load profiles");
+        let seg_key = (
+            "wroclaw".to_string(),
+            "tram".to_string(),
+            "s1".to_string(),
+            "s2".to_string(),
+            "weekday".to_string(),
+            8u8,
+        );
+        let seg = loaded.stop_segments.get(&seg_key).expect("segment loaded");
+        assert_eq!(seg.sample_count, 2);
+        assert_eq!(seg.from_stop_name, "Rynek");
+        assert_eq!(seg.to_stop_name, "Swidnicka");
+        assert_eq!(seg.scheduled_sec, 90);
+        assert!((seg.mean_actual_sec - 150.0).abs() < 0.01);
+
+        let hs_key = (
+            "PKP".to_string(),
+            "Wroclaw Glowny".to_string(),
+            "weekday".to_string(),
+            8u8,
+        );
+        let hs = loaded.rail_hotspots.get(&hs_key).expect("hotspot loaded");
+        assert_eq!(hs.sample_count, 2);
+        assert!((hs.mean_delay_gain_sec - 300.0).abs() < 0.01);
+        assert!((hs.mean_dwell_sec - 120.0).abs() < 0.01);
+
+        let now = jiff::Timestamp::now().as_second();
+        let old = now - 20 * 86_400;
+        let fresh = now - 2 * 86_400;
+
+        conn.execute(
+            "INSERT INTO stop_segment_profiles VALUES ('wroclaw', 'bus', 'a', 'b', 'A', 'B', 'weekday', 9, 60, 1, 90.0, 90.0, 90.0, ?1)",
+            params![old],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO stop_segment_profiles VALUES ('wroclaw', 'bus', 'c', 'd', 'C', 'D', 'weekday', 9, 60, 3, 90.0, 90.0, 90.0, ?1)",
+            params![old],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO stop_segment_profiles VALUES ('wroclaw', 'bus', 'e', 'f', 'E', 'F', 'weekday', 9, 60, 1, 90.0, 90.0, 90.0, ?1)",
+            params![fresh],
+        ).unwrap();
+
+        conn.execute(
+            "INSERT INTO rail_station_hotspots VALUES ('KD', 'Legnica', 'weekday', 9, 2, 120.0, 120.0, 120.0, 60.0, ?1)",
+            params![old],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO rail_station_hotspots VALUES ('KD', 'Opole', 'weekday', 9, 4, 120.0, 120.0, 120.0, 60.0, ?1)",
+            params![old],
+        ).unwrap();
+
+        run_maintenance(&mut conn, &db_path, 48, 4096).expect("maintenance");
+
+        let seg_remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM stop_segment_profiles", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(seg_remaining, 3);
+
+        let hs_remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM rail_station_hotspots", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(hs_remaining, 2);
 
         let _ = std::fs::remove_dir_all(&base);
     }

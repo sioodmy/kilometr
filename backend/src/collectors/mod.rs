@@ -9,16 +9,18 @@ pub mod zbiorkom;
 use dashmap::DashMap;
 use reqwest::Client;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{watch, Semaphore};
 use tracing::{debug, info, warn};
 
-use crate::alerting::{send_webhook, AlertManager};
+use crate::alerting::{send_webhook, AlertEvent, AlertKind, AlertManager};
 use crate::analytics::AnalyticsEngine;
 use crate::cities::{CityConfig, CityRegistry};
 use crate::config::AppConfig;
+use crate::corridor_intel::{CorridorGraphView, CorridorIntelEngine};
 use crate::detours::DetourEngine;
 use crate::models::SourceHealthSummary;
+use crate::quality_canary::QualityCanaryEngine;
 use crate::r2_publisher::R2PublisherStatus;
 use crate::storage::StorageHandle;
 
@@ -149,15 +151,19 @@ pub fn spawn_background_tasks(
     cities: Arc<CityRegistry>,
     engine: Arc<AnalyticsEngine>,
     detours: Arc<DetourEngine>,
+    corridors: Arc<CorridorIntelEngine>,
+    quality: Arc<QualityCanaryEngine>,
     storage: Arc<StorageHandle>,
     health: Arc<SourceHealthRegistry>,
     r2_status: Arc<R2PublisherStatus>,
+    started_at: Instant,
     shutdown_rx: watch::Receiver<bool>,
 ) {
-    // Task zrzutu batcha statystyk do SQLite i okresowej konserwacji dysku.
+    // Task zrzutu batcha statystyk do SQLite i okresowej konserwacji dysku oraz RAM.
     {
         let cfg = config.clone();
         let eng = engine.clone();
+        let cor = corridors.clone();
         let st = storage.clone();
         let mut rx = shutdown_rx.clone();
         tokio::spawn(async move {
@@ -170,16 +176,27 @@ pub fn spawn_background_tasks(
             loop {
                 tokio::select! {
                     _ = rx.changed() => {
-                        let batch = eng.drain_persistence_batch();
+                        let mut batch = eng.drain_persistence_batch();
+                        let (seg_deltas, rail_deltas) = cor.drain_deltas();
+                        batch.stop_segments.extend(seg_deltas);
+                        batch.rail_hotspots.extend(rail_deltas);
                         st.send_batch(batch).await;
                         st.shutdown().await;
                         break;
                     }
                     _ = flush_ticker.tick() => {
-                        let batch = eng.drain_persistence_batch();
+                        let mut batch = eng.drain_persistence_batch();
+                        let (seg_deltas, rail_deltas) = cor.drain_deltas();
+                        batch.stop_segments.extend(seg_deltas);
+                        batch.rail_hotspots.extend(rail_deltas);
                         st.send_batch(batch).await;
                     }
                     _ = maint_ticker.tick() => {
+                        let now_sec = jiff::Timestamp::now().as_second();
+                        let pruned = eng.prune_low_signal_in_memory_profiles(now_sec);
+                        if pruned > 0 {
+                            info!(pruned, "Wyczyszczono szumowe profile z pamieci RAM");
+                        }
                         st.send_maintenance(cfg.raw_retention_hours, cfg.max_db_size_mb).await;
                     }
                 }
@@ -203,16 +220,20 @@ pub fn spawn_background_tasks(
     let kp_cache = Arc::new(KpCollectorCache::new());
     let last_poll_ms: Arc<DashMap<String, i64>> = Arc::new(DashMap::new());
 
-    // Task alertow o awariach zrodel, cichych degradacjach delay i bledach R2.
+    // Task alertow o awariach zrodel, cichych degradacjach delay, canary i bledach R2.
     if let Some(webhook_url) = config.alert_webhook_url.clone() {
         let eng = engine.clone();
         let hlt = health.clone();
         let r2 = r2_status;
+        let qual = quality.clone();
+        let cfg_al = config.clone();
         let http = client.clone();
         let mut rx = shutdown_rx.clone();
         tokio::spawn(async move {
             let mut mgr = AlertManager::default();
             let mut ticker = tokio::time::interval(Duration::from_secs(60));
+            let mut last_quality_alert_ms: std::collections::HashMap<String, i64> =
+                std::collections::HashMap::new();
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tokio::select! {
@@ -228,10 +249,61 @@ pub fn spawn_background_tasks(
                                 warn!(key = %ev.key, "Nie udalo sie wyslac webhooka alertu: {err}");
                             }
                         }
+                        let _ = qual.export_report(
+                            Vec::new(),
+                            &cfg_al.db_path,
+                            started_at.elapsed().as_secs(),
+                            now_ms,
+                        );
+                        for (qkey, qmsg) in qual.alert_messages(now_ms) {
+                            let prev = last_quality_alert_ms.get(&qkey).copied().unwrap_or(0);
+                            if now_ms - prev < 30 * 60 * 1000 {
+                                continue;
+                            }
+                            last_quality_alert_ms.insert(qkey.clone(), now_ms);
+                            let ev = AlertEvent {
+                                key: qkey.clone(),
+                                kind: AlertKind::SilentDegradation,
+                                source: qkey,
+                                message: qmsg,
+                            };
+                            if let Err(err) = send_webhook(&http, &webhook_url, &ev).await {
+                                warn!(key = %ev.key, "Nie udalo sie wyslac webhooka jakosci: {err}");
+                            }
+                        }
                     }
                 }
             }
         });
+    }
+
+    // Task canary swiezosci manifest.json na data.kilometr.app (start po 45 s, potem co 30 min).
+    {
+        let cfg = config.clone();
+        let reg = cities.clone();
+        let qual = quality.clone();
+        let http = client.clone();
+        let mut rx = shutdown_rx.clone();
+        let target_cities = cfg.r2_target_cities(&reg);
+        if !target_cities.is_empty() {
+            tokio::spawn(async move {
+                tokio::select! {
+                    _ = rx.changed() => return,
+                    _ = tokio::time::sleep(Duration::from_secs(45)) => {}
+                }
+                let mut ticker = tokio::time::interval(Duration::from_secs(1800));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    let now_ms = jiff::Timestamp::now().as_millisecond();
+                    qual.check_manifests(&http, &cfg.data_base_url, &target_cities, now_ms)
+                        .await;
+                    tokio::select! {
+                        _ = rx.changed() => break,
+                        _ = ticker.tick() => {}
+                    }
+                }
+            });
+        }
     }
 
     // Task pogody per miasto z Open-Meteo (raz po starcie, potem co 30 min).
@@ -340,6 +412,8 @@ pub fn spawn_background_tasks(
         let reg = cities.clone();
         let eng = engine.clone();
         let det = detours.clone();
+        let cor = corridors.clone();
+        let qual = quality.clone();
         let hlt = health.clone();
         let http = client.clone();
         let mut rx = shutdown_rx.clone();
@@ -399,12 +473,25 @@ pub fn spawn_background_tasks(
                             let cfg_c = cfg.clone();
                             let eng_c = eng.clone();
                             let det_c = det.clone();
+                            let cor_c = cor.clone();
+                            let qual_c = qual.clone();
                             let hlt_c = hlt.clone();
                             let kp_c = kp_cache.clone();
 
                             tokio::spawn(async move {
                                 let _permit = permit;
-                                poll_single_city(&http_c, &cfg_c, &city_owned, &eng_c, &det_c, &hlt_c, &kp_c).await;
+                                poll_single_city(
+                                    &http_c,
+                                    &cfg_c,
+                                    &city_owned,
+                                    &eng_c,
+                                    &det_c,
+                                    &cor_c,
+                                    &qual_c,
+                                    &hlt_c,
+                                    &kp_c,
+                                )
+                                .await;
                             });
                         }
                     }
@@ -418,6 +505,7 @@ pub fn spawn_background_tasks(
         if let Some(pdp_key) = config.pdp_api_key.clone() {
             let cfg = config.clone();
             let eng = engine.clone();
+            let cor = corridors.clone();
             let hlt = health.clone();
             let http = client.clone();
             let mut rx = shutdown_rx.clone();
@@ -470,6 +558,8 @@ pub fn spawn_background_tasks(
                                     if let Some(dv) = data_version.clone() {
                                         last_dv = Some(dv);
                                     }
+                                    let trips_vec: Vec<_> = by_trip_id.values().cloned().collect();
+                                    cor.observe_rail_trips(&trips_vec, now_ms);
                                     eng.ingest_rail_updates(
                                         by_trip_id,
                                         by_number,
@@ -560,6 +650,7 @@ pub fn spawn_background_tasks(
         // Kolektor mkuran.pl: zrodlo glowne bez klucza PDP lub automatyczny zapas przy awarii PDP.
         let cfg = config.clone();
         let eng = engine.clone();
+        let cor = corridors.clone();
         let hlt = health.clone();
         let http = client.clone();
         let sched = schedule_index;
@@ -598,6 +689,8 @@ pub fn spawn_background_tasks(
                             Ok(RailFetchOutcome::Updated { mut by_trip_id, mut by_number, timestamp_iso, etag }) => {
                                 let matched = sched.apply_delays_to_feed(&mut by_trip_id, &mut by_number, now_ms);
                                 let count = by_trip_id.len();
+                                let trips_vec: Vec<_> = by_trip_id.values().cloned().collect();
+                                cor.observe_rail_trips(&trips_vec, now_ms);
                                 eng.ingest_rail_updates(
                                     by_trip_id,
                                     by_number,
@@ -629,16 +722,30 @@ async fn poll_single_city(
     city: &CityConfig,
     engine: &AnalyticsEngine,
     detours: &DetourEngine,
+    corridors: &CorridorIntelEngine,
+    quality: &QualityCanaryEngine,
     health: &SourceHealthRegistry,
     kp_cache: &KpCollectorCache,
 ) {
     let now_ms = jiff::Timestamp::now().as_millisecond();
 
+    let observe_city_telemetry = |vehicles: &[crate::models::VehicleSnapshot]| {
+        detours.observe_vehicles(&city.id, vehicles, now_ms);
+        detours.with_city_graph(&city.id, |g| {
+            let view = CorridorGraphView::from_gtfs(g);
+            corridors.observe_vehicles(&city.id, vehicles, &view, now_ms);
+        });
+        let active_hours = detours.active_line_hours_with_modes(&city.id);
+        if !active_hours.is_empty() {
+            quality.observe_city_quality(&city.id, &active_hours, vehicles, now_ms);
+        }
+    };
+
     if city.kp_prefix.is_some() {
         let key = format!("kp:{}", city.id);
         match kp_cache.fetch_city_positions(client, city).await {
             Ok(vehicles) => {
-                detours.observe_vehicles(&city.id, &vehicles, now_ms);
+                observe_city_telemetry(&vehicles);
                 engine.ingest_city_vehicles(&city.id, vehicles, false, now_ms);
                 health.record_ok(&key, now_ms);
             }
@@ -653,7 +760,7 @@ async fn poll_single_city(
     let key = format!("zbiorkom:{}", city.id);
     match fetch_city_positions(client, &config.zbiorkom_base_url, city).await {
         Ok(vehicles) => {
-            detours.observe_vehicles(&city.id, &vehicles, now_ms);
+            observe_city_telemetry(&vehicles);
             engine.ingest_city_vehicles(&city.id, vehicles, false, now_ms);
             health.record_ok(&key, now_ms);
         }
@@ -663,7 +770,7 @@ async fn poll_single_city(
             if city.direct_bus_position {
                 match fetch_mpk_wroclaw_fallback(client, &config.mpk_wroclaw_url).await {
                     Ok(fallback_veh) => {
-                        detours.observe_vehicles(&city.id, &fallback_veh, now_ms);
+                        observe_city_telemetry(&fallback_veh);
                         engine.ingest_city_vehicles(&city.id, fallback_veh, false, now_ms);
                         health.record_ok("mpk_wroclaw_fallback", now_ms);
                     }
