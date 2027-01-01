@@ -412,55 +412,6 @@ function stageMinutes(stage: MapStage): number {
   return 4;
 }
 
-// nitro-ui-renderer nie ma borderStyle: 'dashed' ani SVG stroke-dasharray na Androidzie,
-// więc nacięcia w kolorze tła karty tworzą gładki przerywany obrys wokół pilla o dowolnej szerokości.
-function DashedPillBorder({ active, dashCount = 2, children }: {
-  active: boolean;
-  dashCount?: 2 | 3;
-  children: ReactNode;
-}) {
-  const maskColor = scheme.surfaceContainer;
-  const edgeGaps = dashCount === 3 ? [0, 1, 2] : [0, 1];
-  return (
-    <View layout={{ position: 'relative', padding: 3, borderWidth: 2.5 }}
-      style={{ borderColor: active ? scheme.primary : scheme.outline, cornerRadius: shape.full }}>
-      {children}
-      <View isUserInteractionEnabled={false}
-        layout={{ position: 'absolute', top: -0.5, left: 16, right: 16, height: 4, flexDirection: 'row', justifyContent: 'space-evenly', alignItems: 'center' }}>
-        {edgeGaps.map((idx) => (
-          <View key={idx} layout={{ width: 5, height: 4 }} style={{ background: maskColor }} />
-        ))}
-      </View>
-      <View isUserInteractionEnabled={false}
-        layout={{ position: 'absolute', bottom: -0.5, left: 16, right: 16, height: 4, flexDirection: 'row', justifyContent: 'space-evenly', alignItems: 'center' }}>
-        {edgeGaps.map((idx) => (
-          <View key={idx} layout={{ width: 5, height: 4 }} style={{ background: maskColor }} />
-        ))}
-      </View>
-      <View isUserInteractionEnabled={false}
-        layout={{ position: 'absolute', left: -0.5, top: 0, bottom: 0, width: 4, justifyContent: 'center', alignItems: 'center' }}>
-        <View layout={{ width: 4, height: 5 }} style={{ background: maskColor }} />
-      </View>
-      <View isUserInteractionEnabled={false}
-        layout={{ position: 'absolute', right: -0.5, top: 0, bottom: 0, width: 4, justifyContent: 'center', alignItems: 'center' }}>
-        <View layout={{ width: 4, height: 5 }} style={{ background: maskColor }} />
-      </View>
-      <View isUserInteractionEnabled={false}
-        layout={{ position: 'absolute', left: 4, top: 3.8, width: 4.5, height: 5 }}
-        style={{ background: maskColor, rotate: 45 }} />
-      <View isUserInteractionEnabled={false}
-        layout={{ position: 'absolute', left: 4, bottom: 3.8, width: 4.5, height: 5 }}
-        style={{ background: maskColor, rotate: -45 }} />
-      <View isUserInteractionEnabled={false}
-        layout={{ position: 'absolute', right: 4, top: 3.8, width: 4.5, height: 5 }}
-        style={{ background: maskColor, rotate: -45 }} />
-      <View isUserInteractionEnabled={false}
-        layout={{ position: 'absolute', right: 4, bottom: 3.8, width: 4.5, height: 5 }}
-        style={{ background: maskColor, rotate: 45 }} />
-    </View>
-  );
-}
-
 function MapRouteCard({
   connection,
   stages,
@@ -714,60 +665,74 @@ function MapRouteCard({
       {topContent}
       {stages.length > 0 && (
         <View layout={{ gap: 8 }}>
-          <View layout={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-            {stages.map((st) => {
-              const active = stage?.id === st.id;
-              const dimmed = Boolean(stage && !active);
-              const minutes = stageMinutes(st);
-              const isTransit = st.leg.mode !== 'walk' && st.leg.mode !== 'bike';
-              const a11y = `${formatStopTitle(st.toStop)}, ${st.departAt} ${st.arriveAt}`;
-              const toggle = () => {
-                if (active) onFitRoute();
-                else onSelectStage(st.id);
-              };
-              if (isTransit) {
-                const lineLen = (st.leg.line ?? '').trim().length;
+          <ScrollView layout={{ height: 48, flexGrow: 0, marginHorizontal: -16 }} showsHorizontalScrollIndicator={false}>
+            <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16 }}>
+              {stages.map((st) => {
+                const active = stage?.id === st.id;
+                const dimmed = Boolean(stage && !active);
+                const minutes = stageMinutes(st);
+                const isTransit = st.leg.mode !== 'walk' && st.leg.mode !== 'bike';
+                const a11y = `${formatStopTitle(st.toStop)}, ${st.departAt} ${st.arriveAt}`;
+                const toggle = () => {
+                  if (active) onFitRoute();
+                  else onSelectStage(st.id);
+                };
+                const chipStyle = {
+                  background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh,
+                  borderColor: active ? scheme.primary : scheme.outlineVariant,
+                  cornerRadius: shape.full,
+                  cornerCurve: 'continuous' as const,
+                  boxShadow: active ? undefined : [{ offsetX: 0, offsetY: 1, blurRadius: 3, color: '#00000033' }],
+                };
+                const textColor = active ? scheme.onPrimaryContainer : scheme.onSurface;
+                if (isTransit) {
+                  return (
+                    <Pressable key={st.id} label={a11y} selected={active} haptic="selection" onPress={toggle}
+                      layout={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center', flexShrink: 0 }}
+                      style={{ opacity: dimmed ? 0.45 : 1 }}>
+                      <View layout={{
+                        height: 38,
+                        paddingLeft: 5,
+                        paddingRight: 11,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 7,
+                        borderWidth: active ? 1.5 : 1,
+                      }} style={chipStyle}>
+                        <RouteLineBadge leg={st.leg} compact cityId={st.leg.cityId ?? city} />
+                        <Text fontSize={12.5} fontWeight="bold" color={textColor}>
+                          {`${minutes}'`}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                }
                 return (
                   <Pressable key={st.id} label={a11y} selected={active} haptic="selection" onPress={toggle}
-                    layout={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center' }}
-                    style={{ opacity: dimmed ? 0.42 : 1 }}>
-                    <DashedPillBorder active={active} dashCount={lineLen >= 3 ? 3 : 2}>
-                      <RouteLineBadge leg={st.leg} compact cityId={st.leg.cityId ?? city} />
-                    </DashedPillBorder>
-                  </Pressable>
-                );
-              }
-              return (
-                <Pressable key={st.id} label={a11y} selected={active} haptic="selection" onPress={toggle}
-                  layout={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center' }}
-                  style={{ opacity: dimmed ? 0.42 : 1 }}>
-                  <DashedPillBorder active={active} dashCount={2}>
+                    layout={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center', flexShrink: 0 }}
+                    style={{ opacity: dimmed ? 0.45 : 1 }}>
                     <View layout={{
-                      height: 26,
-                      paddingHorizontal: 9,
+                      height: 38,
+                      paddingHorizontal: 11,
                       flexDirection: 'row',
                       alignItems: 'center',
-                      gap: 4,
-                    }}
-                      style={{
-                        background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh,
-                        cornerRadius: shape.full,
-                      }}>
+                      gap: 5,
+                      borderWidth: active ? 1.5 : 1,
+                    }} style={chipStyle}>
                       <Icon
                         name={st.leg.mode === 'bike' ? 'directions-bike' : 'directions-walk'}
-                        size={14}
+                        size={15}
                         color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}
                       />
-                      <Text fontSize={12} fontWeight="semibold"
-                        color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
+                      <Text fontSize={12.5} fontWeight="bold" color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
                         {`${minutes}'`}
                       </Text>
                     </View>
-                  </DashedPillBorder>
-                </Pressable>
-              );
-            })}
-          </View>
+                  </Pressable>
+                );
+              })}
+            </ScrollViewContent>
+          </ScrollView>
           <View layout={{ flexDirection: 'row', gap: 4, height: 5 }}>
             {stages.map((st) => {
               const active = !stage || stage.id === st.id;
