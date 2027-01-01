@@ -1,18 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Text, View, useSafeAreaInsets } from 'nitro-ui-renderer';
 import type { CityId } from '../../src/cities';
+import { distanceMeters, normalizePolish } from '../../src/gtfs/geo';
 import { getLocaleSync } from '../../src/i18n';
 import { useActiveCityId } from '../../src/services/cityStore';
 import {
   ensureDelayTelemetry,
   getCachedCityDelaySummary,
+  type CityDelayBottleneck,
   type CityDelaySummary,
 } from '../../src/services/delayTelemetry';
 import { resolveLineBadgeIdentity } from '../../src/services/lineIdentity';
+import {
+  getCachedNews,
+  loadNewsCache,
+  subscribeNewsCache,
+  type MpkNewsItem,
+} from '../../src/services/mpkNews';
+import { gtfsStore } from '../../src/services/routing/store';
 import { shape } from '../../src/theme/material';
 import { scheme } from '../../src/theme/scheme';
 import { useThemeSetting } from '../../src/theme/personalization';
 import type { LegMode } from '../../src/types/models';
+import { RouteLineBadge } from './ConnectionVisuals';
+import { Divider } from './Controls';
 import { Icon, type IconName } from './icons';
 import { Page, Pressable } from './layout';
 import { useStrings } from './locale';
@@ -316,6 +327,144 @@ function weatherBadge(
   return { icon: 'wb-sunny', label: temp, impactLabel: null, adverse: false };
 }
 
+const COORD_LABEL_RE = /^-?\d+\.\d+\s*,\s*-?\d+\.\d+$/;
+
+function formatPlaceTitle(label: string): string {
+  const parts = label.split('\u2192').map((part) => formatStopTitle(part.trim())).filter(Boolean);
+  return parts.length > 1 ? parts.join(' \u2192 ') : formatStopTitle(label);
+}
+
+/** Zamienia surowe współrzędne (np. feed bez nazw przystanków) na najbliższy przystanek z GTFS. */
+function resolveBottleneckLabel(item: CityDelayBottleneck): string {
+  if (!COORD_LABEL_RE.test(item.label.trim())) {
+    return formatPlaceTitle(item.label);
+  }
+  if (!gtfsStore.isLoaded || gtfsStore.stops.size === 0) {
+    return formatPlaceTitle(item.label);
+  }
+  let nearestName: string | null = null;
+  let nearestDist = 450;
+  for (const stop of gtfsStore.stops.values()) {
+    const dist = distanceMeters(item.lat, item.lon, stop.stop_lat, stop.stop_lon);
+    if (dist < nearestDist) {
+      nearestDist = dist;
+      nearestName = stop.stop_name;
+    }
+  }
+  return nearestName ? formatStopTitle(nearestName) : formatPlaceTitle(item.label);
+}
+
+function noticeTypeLabel(
+  disruptionType: NonNullable<MpkNewsItem['disruption']>['disruption_type'],
+  detail: ReturnType<typeof useStrings>['news']['detail'],
+): string | null {
+  switch (disruptionType) {
+    case 'accident': return detail.typeAccident;
+    case 'infrastructure_failure': return detail.typeInfra;
+    case 'planned_works': return detail.typeWorks;
+    case 'event': return detail.typeEvent;
+    case 'weather': return detail.typeWeather;
+    default: return null;
+  }
+}
+
+/** Dopasowuje komunikat MPK wyłącznie wtedy, gdy wymienia przystanek lub korytarz danego miejsca. */
+function findMatchingNoticeCause(
+  item: CityDelayBottleneck,
+  news: readonly MpkNewsItem[],
+  nowMs: number,
+  detail: ReturnType<typeof useStrings>['news']['detail'],
+): string | null {
+  const placeTokens = [item.fromStop, item.toStop, ...item.label.split('\u2192')]
+    .map((part) => normalizePolish(part ?? '').trim())
+    .filter((norm) => norm.length >= 4 && !COORD_LABEL_RE.test(norm));
+  if (!placeTokens.length) return null;
+
+  for (const notice of news) {
+    if (notice.source === 'gps') continue;
+    const alert = notice.disruption;
+    if (alert?.is_resolved) continue;
+    if (alert?.valid_to && Date.parse(alert.valid_to) < nowMs) continue;
+    const haystack = normalizePolish([
+      notice.title,
+      alert?.corridor?.label ?? '',
+      alert?.corridor?.from_stop ?? '',
+      alert?.corridor?.to_stop ?? '',
+      ...(alert?.corridor?.stops ?? []),
+    ].join(' '));
+    if (!haystack) continue;
+    if (!placeTokens.some((token) => haystack.includes(token))) continue;
+
+    const typed = alert ? noticeTypeLabel(alert.disruption_type, detail) : null;
+    if (typed) return typed;
+    const glance = alert?.glance?.problem?.trim();
+    if (glance) return glance;
+  }
+  return null;
+}
+
+function bottleneckCauseText(
+  item: CityDelayBottleneck,
+  news: readonly MpkNewsItem[],
+  nowMs: number,
+  s: ReturnType<typeof useStrings>,
+  weatherImpact: string | null,
+): string {
+  const d = s.news.delay;
+  const matchedNews = findMatchingNoticeCause(item, news, nowMs, s.news.detail);
+  const parts: string[] = [];
+
+  if (matchedNews) {
+    parts.push(matchedNews);
+  } else {
+    switch (item.cause) {
+      case 'tram_stall':
+        parts.push(d.causeTramStall);
+        break;
+      case 'bus_congestion':
+        parts.push(d.causeBusCongestion);
+        break;
+      case 'mixed_congestion':
+        parts.push(d.causeMixedCongestion);
+        break;
+      case 'above_normal':
+        parts.push(
+          typeof item.deltaVsTypicalSec === 'number' && item.deltaVsTypicalSec >= 60
+            ? d.aboveNormalDelta(formatDelayMin(item.deltaVsTypicalSec, true))
+            : d.causeAboveNormal,
+        );
+        break;
+      case 'chronic':
+        parts.push(d.causeChronic);
+        break;
+      default:
+        parts.push(d.causeSlowSegment);
+        break;
+    }
+  }
+
+  if (item.stalledVehicles > 0) {
+    parts.push(d.stalledCount(item.stalledVehicles));
+  } else if (item.affectedVehicles > 0) {
+    parts.push(d.affectedShort(item.affectedVehicles));
+  }
+
+  if (
+    !matchedNews &&
+    item.cause !== 'above_normal' &&
+    typeof item.deltaVsTypicalSec === 'number' &&
+    item.deltaVsTypicalSec >= 180
+  ) {
+    parts.push(d.aboveNormalDelta(formatDelayMin(item.deltaVsTypicalSec, true)));
+  }
+
+  if (!matchedNews && parts.length < 3 && weatherImpact && item.cause !== 'chronic') {
+    parts.push(weatherImpact);
+  }
+
+  return parts.join(' · ');
+}
+
 function updatedLabel(updatedAtMs: number | null, d: ReturnType<typeof useStrings>['news']['delay']): string {
   if (!updatedAtMs) return d.offlineProfile;
   const ageMin = Math.max(0, Math.round((Date.now() - updatedAtMs) / 60_000));
@@ -332,10 +481,25 @@ export function DelaySummary() {
   const insets = useSafeAreaInsets();
   const summary = useCityDelaySummary(city);
   const [selectedHour, setSelectedHour] = useState<number | null>(null);
-  const [rankTab, setRankTab] = useState<'lines' | 'hubs'>('lines');
+  const [rankTab, setRankTab] = useState<'lines' | 'places'>('lines');
+  const [news, setNews] = useState<MpkNewsItem[]>(() => getCachedNews() ?? []);
 
   useEffect(() => {
     setSelectedHour(null);
+  }, [city]);
+
+  useEffect(() => {
+    let active = true;
+    const apply = (next: MpkNewsItem[] | null) => {
+      if (active && next) setNews(next);
+    };
+    apply(getCachedNews());
+    void loadNewsCache(city).then(apply).catch(() => undefined);
+    const unsub = subscribeNewsCache(() => apply(getCachedNews()));
+    return () => {
+      active = false;
+      unsub();
+    };
   }, [city]);
 
   if (!summary) {
@@ -371,10 +535,18 @@ export function DelaySummary() {
   const tramShare = Math.max(12, Math.min(88, Math.round((tramSec / modeTotal) * 100)));
 
   const hasLines = summary.slowestLines.length > 0;
-  const hasHubs = summary.hottestHubs.length > 0;
-  const effectiveRank: 'lines' | 'hubs' =
-    rankTab === 'hubs' && hasHubs ? 'hubs' : hasLines ? 'lines' : 'hubs';
+  const hasPlaces = summary.bottlenecks.length > 0;
+  const hasGainPlaces = summary.bottlenecks.some((item) => item.isGain);
+  const effectiveRank: 'lines' | 'places' =
+    rankTab === 'places' && hasPlaces ? 'places' : hasLines ? 'lines' : 'places';
   const topAnomaly = summary.anomalies[0] ?? null;
+  const nowMs = Date.now();
+  const weatherImpact = weatherBoostPct > 0 && wx?.impactLabel ? wx.impactLabel : null;
+
+  const resolveBadgeMode = (line: string, fallback: string): LegMode => {
+    const mapped = summary.lineModes[line.trim().toUpperCase()];
+    return parseMode(mapped || fallback);
+  };
 
   const openMap = (focus?: { lat: number; lon: number }) => {
     nav.replace('LiveMap', focus ? { focus } : undefined);
@@ -622,29 +794,34 @@ export function DelaySummary() {
               </Text>
             </View>
             <View layout={{ flexDirection: 'row', gap: 4, flexShrink: 0 }}>
-              {topAnomaly.lines.slice(0, 3).map((line) => (
-                <CompactLinePill key={line} line={line} mode={parseMode(topAnomaly.mode)} cityId={city} />
+              {topAnomaly.lines.slice(0, 2).map((line) => (
+                <RouteLineBadge
+                  key={line}
+                  leg={{ mode: resolveBadgeMode(line, topAnomaly.mode), line }}
+                  cityId={city}
+                  compact
+                />
               ))}
             </View>
           </Pressable>
         )}
 
-        {/* Ranking najwolniejszych linii i węzłów */}
-        {(hasLines || hasHubs) && (
+        {/* Ranking najwolniejszych linii i miejsc, w których pojazdy łapią opóźnienie */}
+        {(hasLines || hasPlaces) && (
           <View
             layout={{ padding: 15, gap: 12 }}
             style={{ background: scheme.surfaceContainer, cornerRadius: shape.extraLarge, cornerCurve: 'continuous' }}
           >
             <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-              {hasLines && hasHubs ? (
+              {hasLines && hasPlaces ? (
                 <View layout={{ width: 176 }}>
-                  <AnimatedSegment<'lines' | 'hubs'>
+                  <AnimatedSegment<'lines' | 'places'>
                     compact
                     value={effectiveRank}
                     onChange={setRankTab}
                     options={[
                       { value: 'lines', label: d.rankLines },
-                      { value: 'hubs', label: d.rankHubs },
+                      { value: 'places', label: d.rankHubs },
                     ]}
                   />
                 </View>
@@ -654,13 +831,13 @@ export function DelaySummary() {
                 </Text>
               )}
               <Text fontSize={12} color={scheme.onSurfaceVariant}>
-                {effectiveRank === 'lines' ? d.rankSlowest : d.rankHeaviest}
+                {effectiveRank === 'lines' ? d.rankSlowest : hasGainPlaces ? d.rankGainHint : d.rankHeaviest}
               </Text>
             </View>
 
-            <View layout={{ gap: 10 }}>
+            <View layout={{ gap: effectiveRank === 'lines' ? 10 : 0 }}>
               {effectiveRank === 'lines'
-                ? summary.slowestLines.slice(0, 4).map((entry) => {
+                ? summary.slowestLines.slice(0, 5).map((entry) => {
                     const maxSec = Math.max(60, summary.slowestLines[0]?.avgDelaySec ?? 60);
                     const pct = Math.max(12, Math.min(100, Math.round((entry.avgDelaySec / maxSec) * 100)));
                     const barColor = delayToneColor(delayTone(entry.avgDelaySec));
@@ -670,10 +847,14 @@ export function DelaySummary() {
                         key={entry.line}
                         label={`${s.news.forLine(entry.line)} ${formatDelayMin(entry.avgDelaySec, true)} ${d.unitMin}`}
                         onPress={() => nav.replace('Line', { routeId: '', line: entry.line })}
-                        layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 34 }}
+                        layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 36 }}
                       >
-                        <View layout={{ minWidth: 44, alignItems: 'flex-start' }}>
-                          <CompactLinePill line={entry.line} mode={parseMode(entry.mode)} cityId={city} />
+                        <View layout={{ minWidth: 68, alignItems: 'flex-start', flexShrink: 0 }}>
+                          <RouteLineBadge
+                            leg={{ mode: parseMode(entry.mode), line: entry.line }}
+                            cityId={city}
+                            compact
+                          />
                         </View>
                         <View
                           layout={{ flex: 1, flexDirection: 'row', height: 8, overflow: 'hidden' }}
@@ -687,53 +868,89 @@ export function DelaySummary() {
                           fontWeight="bold"
                           color={scheme.onSurface}
                           textAlign="end"
-                          layout={{ minWidth: 54 }}
+                          layout={{ minWidth: 54, flexShrink: 0 }}
                         >
                           {`${formatDelayMin(entry.avgDelaySec, true)}${arrow}`}
                         </Text>
                       </Pressable>
                     );
                   })
-                : summary.hottestHubs.slice(0, 4).map((hub) => {
-                    const maxSec = Math.max(60, summary.hottestHubs[0]?.avgDelaySec ?? 60);
-                    const pct = Math.max(12, Math.min(100, Math.round((hub.avgDelaySec / maxSec) * 100)));
+                : summary.bottlenecks.slice(0, 5).map((place, index) => {
+                    const maxSec = Math.max(
+                      place.isGain ? 60 : 120,
+                      summary.bottlenecks[0]?.delaySec ?? 60,
+                    );
+                    const pct = Math.max(12, Math.min(100, Math.round((place.delaySec / maxSec) * 100)));
                     const barColor =
-                      hub.severity === 'severe' || hub.severity === 'heavy'
+                      place.cause === 'tram_stall' || place.cause === 'mixed_congestion'
                         ? scheme.error
-                        : delayToneColor(delayTone(hub.avgDelaySec));
+                        : place.isGain
+                          ? place.delaySec >= 180 ? scheme.error : scheme.warning
+                          : delayToneColor(delayTone(place.delaySec));
+                    const title = resolveBottleneckLabel(place);
+                    const causeText = bottleneckCauseText(place, news, nowMs, s, weatherImpact);
+                    const valueText = `${formatDelayMin(place.delaySec, true)} ${d.unitMin}`;
                     return (
-                      <Pressable
-                        key={hub.id}
-                        label={d.openHubOnMapA11y(hub.name)}
-                        onPress={() => openMap({ lat: hub.lat, lon: hub.lon })}
-                        layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 34 }}
-                      >
-                        <Text
-                          fontSize={13}
-                          fontWeight="semibold"
-                          color={scheme.onSurface}
-                          numberOfLines={1}
-                          layout={{ width: 118 }}
+                      <View key={place.id}>
+                        {index > 0 && <Divider />}
+                        <Pressable
+                          label={`${d.openHubOnMapA11y(title)}. ${causeText}. ${valueText}`}
+                          onPress={() => openMap({ lat: place.lat, lon: place.lon })}
+                          layout={{ gap: 6, paddingVertical: 11, minHeight: 48 }}
                         >
-                          {formatStopTitle(hub.name)}
-                        </Text>
-                        <View
-                          layout={{ flex: 1, flexDirection: 'row', height: 8, overflow: 'hidden' }}
-                          style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}
-                        >
-                          <View layout={{ flex: pct, height: 8 }} style={{ background: barColor, cornerRadius: shape.full }} />
-                          {pct < 100 && <View layout={{ flex: 100 - pct, height: 8 }} />}
-                        </View>
-                        <Text
-                          fontSize={13}
-                          fontWeight="bold"
-                          color={scheme.onSurface}
-                          textAlign="end"
-                          layout={{ minWidth: 48 }}
-                        >
-                          {formatDelayMin(hub.avgDelaySec, true)}
-                        </Text>
-                      </Pressable>
+                          <View layout={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                            <Text
+                              fontSize={13.5}
+                              lineHeight={18}
+                              fontWeight="semibold"
+                              color={scheme.onSurface}
+                              numberOfLines={2}
+                              layout={{ flex: 1, minWidth: 0 }}
+                            >
+                              {title}
+                            </Text>
+                            <Text
+                              fontSize={13.5}
+                              lineHeight={18}
+                              fontWeight="bold"
+                              color={barColor}
+                              textAlign="end"
+                              layout={{ flexShrink: 0 }}
+                            >
+                              {valueText}
+                            </Text>
+                          </View>
+                          <Text
+                            fontSize={12}
+                            lineHeight={16}
+                            color={scheme.onSurfaceVariant}
+                            numberOfLines={2}
+                          >
+                            {causeText}
+                          </Text>
+                          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                            {place.lines.length > 0 && (
+                              <View layout={{ flexDirection: 'row', flexWrap: 'wrap', gap: 4, flexShrink: 1 }}>
+                                {place.lines.slice(0, 4).map((entry) => (
+                                  <RouteLineBadge
+                                    key={entry.line}
+                                    leg={{ mode: resolveBadgeMode(entry.line, entry.mode), line: entry.line }}
+                                    cityId={city}
+                                    compact
+                                  />
+                                ))}
+                              </View>
+                            )}
+                            <View
+                              layout={{ flex: 1, minWidth: 40, flexDirection: 'row', height: 5, overflow: 'hidden' }}
+                              style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}
+                            >
+                              <View layout={{ flex: pct, height: 5 }} style={{ background: barColor, cornerRadius: shape.full }} />
+                              {pct < 100 && <View layout={{ flex: 100 - pct, height: 5 }} />}
+                            </View>
+                          </View>
+                        </Pressable>
+                      </View>
                     );
                   })}
             </View>
@@ -747,6 +964,7 @@ export function DelaySummary() {
           flexDirection: 'row',
           alignItems: 'center',
           gap: 10,
+          flexShrink: 0,
           paddingTop: 10,
           paddingBottom: Math.max(insets.bottom, 12) + 4,
           paddingLeft: insets.left + 16,
