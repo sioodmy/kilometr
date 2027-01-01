@@ -1,8 +1,8 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
-import { Keyboard, ScrollView, ScrollViewContent, Text, TextInput, View, useRootContext, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
+import { Keyboard, ScrollView, ScrollViewContent, Text, TextInput, View, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
 import { type CityId } from '../../src/cities';
 import { defaultLocationForCity } from '../../src/config';
-import { secondsToTimeString } from '../../src/gtfs/geo';
+import { secondsToTimeString, warsawNow } from '../../src/gtfs/geo';
 import { useLegAlternatives, type LegSwapSlotState, type SwapDirection } from '../../src/hooks/useLegAlternatives';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { isLegNearUserForNav } from '../../src/services/bikeNavigation/eligibility';
@@ -79,12 +79,12 @@ import { RouteSheet } from './RouteSheet';
 import { TripTime } from './TripTime';
 import { RouteReliability } from './RouteReliability';
 import { ConnectionCard, ConnectionSkeletonList, ConnectionSummary, ConnectionVariants, LegCard, RouteControls, RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
-import { discardMapPreloads, preloadLiveMap, preloadRouteMap, RouteDetailsMapLayout } from './Maps';
+import { discardMapPreloads, HomeLiveMapSurface, preloadRouteMap, RouteDetailsMapLayout } from './Maps';
 import { ConnectionPeek } from './ConnectionPeek';
 import { ConnectionPagination } from './ConnectionPagination';
-import { HomePull } from './HomePull';
 import { AnimatedSegment, DisclosureIcon, haptic, Reveal } from './Motion';
-import { HOME_SAVED_PLACE_LIMIT, HomeDownloadStatus, HomePlanner, HomeTabs, HomeTopBar, HomeTrackedTrip, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
+import { HomeDeparturesList, HomeDownloadStatus, HomePlanner, HomeTabs, HomeTopBar, HomeTrackedTrip, RecentPlacesList, SavedPlacesStrip, type HomeTab } from './HomeVisuals';
+import { getStopDepartureBoard, loadLiveMapSchedule, type StopDepartureItem } from '../../src/services/liveMapBoard';
 import { SearchSheet } from './SearchSheet';
 import { CityTimetableDownload, searchCityScope, useSearchCityReady } from './CityTimetableDownload';
 import { scopedRouteCities } from '../../src/services/routing/query';
@@ -245,24 +245,29 @@ export function Planner() {
   const { params } = useKilometrRoute<'Planner'>();
   const s = useStrings();
   const navigation = useKilometrNavigation();
-  const root = useRootContext();
   const city = useActiveCityId();
   const [from, setFrom] = useState<Suggestion & { source: 'manual' | 'gps' }>();
   const [boarded, setBoarded] = useState<BoardedTripOrigin>();
   const [to, setTo] = useState<Suggestion>();
   const [places, setPlaces] = useState<SavedPlace[]>([]);
   const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
+  const tabTouchedRef = useRef(false);
+  const [selectedTab, setSelectedTab] = useState<HomeTab>('recent');
   const openImportedTicket = useCallback((ticket: AttachedRailTicket) => {
-    setSavedTab(true);
+    tabTouchedRef.current = true;
+    setSelectedTab('saved');
     navigation.push('TicketJourney', { ticket });
   }, [navigation]);
   const railTickets = useStandaloneTickets(openImportedTicket);
-  const [savedTab, setSavedTab] = useState(false);
   const [departureClockActive, setDepartureClockActive] = useState(false);
   const [smart, setSmart] = useState<SmartDestination[]>([]);
   const { trip, progress } = useTrackedTrip();
   const [gps, setGps] = useState<'idle' | 'locating' | 'failed'>('idle');
   const [sheet, setSheet] = useState<'from' | 'to' | null>(null);
+  const [searchLaunchY, setSearchLaunchY] = useState<number | undefined>();
+  const searchCtaRef = useRef<ViewRef>(null);
+  const [tripTime, setTripTime] = useState<{ mode: 'departure' | 'arrival'; seconds?: number } | undefined>();
+  const [choosingTime, setChoosingTime] = useState(false);
   const [query, setQuery] = useState('');
   const search = useSheetSearch('nitro-home-sheet', sheet, query, city, from?.lat, from?.lon);
   const [history, setHistory] = useState<Suggestion[]>([]);
@@ -287,6 +292,7 @@ export function Planner() {
     clearSearchHandoff();
     destinationDraft.current = undefined;
     setSheet(null);
+    setSearchLaunchY(undefined);
     setQuery('');
   }, [clearSearchHandoff]);
 
@@ -309,24 +315,6 @@ export function Planner() {
   }, [closeSearch]));
   useEffect(() => () => clearTimeout(searchHandoff.current), []);
 
-  useFocusEffect(useCallback(() => {
-    if (sheet) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const prepare = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (AppState.currentState === 'background') return;
-        const { width, height } = root.view.getFrame();
-        preloadLiveMap(city, width, height);
-      }, 700);
-    };
-    prepare();
-    const listener = AppState.addEventListener('change', (state) => {
-      if (state === 'active') prepare();
-      if (state === 'background') clearTimeout(timer);
-    });
-    return () => { clearTimeout(timer); listener.remove(); };
-  }, [city, root, sheet]));
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => {
       if (state === 'background') discardMapPreloads();
@@ -525,12 +513,12 @@ export function Planner() {
 
   const { settings } = useRoutingSettings();
   const planFrom = useCallback((origin: Suggestion, destination: Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>, gpsOrigin: boolean) => {
-    const query = routeQuery(origin, destination);
+    const query = routeQuery(origin, destination, tripTime);
     const anchor = gpsOrigin
       ? findAnchorForLocation(origin.lat, origin.lon, origin.title, places, settings.anchorRadiusM)
       : null;
     return anchor ? { ...query, anchorStopId: anchor.stopId, anchorStopLat: anchor.lat, anchorStopLon: anchor.lon } : query;
-  }, [places, settings.anchorRadiusM]);
+  }, [places, settings.anchorRadiusM, tripTime]);
 
   function openRoutes(origin: Suggestion, destination: Suggestion, gpsOrigin = false, fromSearch = false) {
     if (searchHandoff.current !== undefined) return;
@@ -560,6 +548,10 @@ export function Planner() {
   function openSheet(field: 'from' | 'to', draft?: string) {
     clearSearchHandoff();
     destinationDraft.current = draft;
+    if (sheet === null) {
+      const frame = searchCtaRef.current?.getFrameInWindow();
+      setSearchLaunchY(frame && frame.height > 0 ? frame.y : undefined);
+    }
     setTo(undefined);
     setQuery('');
     setSheet(field);
@@ -583,11 +575,51 @@ export function Planner() {
   }, [params, from, to]);
 
   const recent = useMemo(() => smart.filter((item) => !places.some((place) => place.placeId === item.id)), [places, smart]);
+  const activeTab: HomeTab = tabTouchedRef.current
+    ? selectedTab
+    : (recent.length === 0 && Boolean(from) && data.state === 'ready' ? 'departures' : 'recent');
+
+  const handleTabChange = useCallback((next: HomeTab) => {
+    tabTouchedRef.current = true;
+    setSelectedTab(next);
+  }, []);
+
+  const [homeSchedule, setHomeSchedule] = useState<Awaited<ReturnType<typeof loadLiveMapSchedule>>>(null);
+  const [departureNowSec, setDepartureNowSec] = useState(() => warsawNow().sec);
+  const [departureLiveTick, setDepartureLiveTick] = useState(0);
+  useEffect(() => {
+    if (activeTab !== 'departures' || !departureClockActive || sheet || !from || data.state !== 'ready') return;
+    let active = true;
+    const refreshSchedule = () => {
+      void loadLiveMapSchedule().then((value) => { if (active) setHomeSchedule(value); }).catch(() => undefined);
+    };
+    refreshSchedule();
+    const clock = setInterval(() => setDepartureNowSec(warsawNow().sec), 30_000);
+    const unsub = liveTracker.subscribe(() => setDepartureLiveTick((v) => v + 1));
+    return () => { active = false; clearInterval(clock); unsub(); };
+  }, [activeTab, city, data.state, departureClockActive, from, sheet]);
+
+  const nearbyBoard = useMemo<{ stopName?: string; items: StopDepartureItem[] }>(() => {
+    if (activeTab !== 'departures' || !homeSchedule || !from) return { items: [] };
+    let stopId = from.id.startsWith('stop-') ? from.id.slice(5) : undefined;
+    let stopName = stopId ? gtfsStore.stops.get(stopId)?.stop_name ?? from.title : undefined;
+    if (!stopId || !gtfsStore.stops.has(stopId)) {
+      const nearest = gtfsStore.findNearestStops(from.lat, from.lon, 500, 1)[0];
+      stopId = nearest?.stop.stop_id;
+      stopName = nearest?.stop.stop_name;
+    }
+    if (!stopId) return { items: [] };
+    const items = getStopDepartureBoard(
+      stopId, gtfsStore, homeSchedule.dayIndex, homeSchedule.offsets,
+      liveTracker.snapshot(), liveTracker.getTripDelays(), departureNowSec, city,
+    );
+    return { stopName, items };
+  }, [activeTab, city, departureLiveTick, departureNowSec, from, homeSchedule]);
+
   const [, updatePreviews] = useState(0);
   useEffect(() => {
-    if (!departureClockActive || sheet || boarded || !from || data.state !== 'ready') return;
-    const destinations = [...places.slice(0, HOME_SAVED_PLACE_LIMIT).map((place) => ({ ...place, title: place.name })),
-      ...(savedTab ? [] : recent.slice(0, 3))];
+    if (!departureClockActive || sheet || boarded || !from || data.state !== 'ready' || activeTab !== 'recent') return;
+    const destinations = recent.slice(0, 3);
     if (!destinations.length) return;
     let active = true;
     let running = false;
@@ -610,7 +642,7 @@ export function Planner() {
     const periodic = setInterval(() => { void refresh(); }, 180_000);
     const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') void refresh(); });
     return () => { active = false; clearTimeout(start); clearInterval(periodic); foreground.remove(); };
-  }, [boarded, city, data.state, departureClockActive, from, places, planFrom, recent, savedTab, settings, sheet]);
+  }, [activeTab, boarded, city, data.state, departureClockActive, from, planFrom, recent, settings, sheet]);
   const placeDepartures = {
     active: departureClockActive,
     previews: (item: Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>) =>
@@ -619,32 +651,79 @@ export function Planner() {
   const timetableBusy = data.state === 'downloading' || data.state === 'importing';
   const voice = useSyncExternalStore(subscribeWilgaState, getWilgaState);
   const cityTimetable = s.settings.dataTitle(s.city.operatorShort(city));
+  const timeLabel = tripTime?.seconds === undefined
+    ? s.common.now
+    : tripTime.mode === 'arrival'
+      ? s.routesBar.arrivalShort(secondsToTimeString(tripTime.seconds))
+      : secondsToTimeString(tripTime.seconds);
+
+  const handleBoardedFromMap = useCallback((origin: BoardedTripOrigin) => {
+    if (origin.currentLat == null || origin.currentLon == null) return;
+    customStart.current = true;
+    setGps('idle');
+    setBoarded(origin);
+    setFrom({
+      id: origin.tripId,
+      title: s.routes.boardedOriginLabel(origin.line, origin.direction ?? ''),
+      address: '',
+      kind: 'place',
+      source: 'manual',
+      lat: origin.currentLat,
+      lon: origin.currentLon,
+    });
+    clearSearchHandoff();
+    setTo(undefined);
+    setQuery('');
+    setSearchLaunchY(undefined);
+    setSheet('to');
+  }, [clearSearchHandoff, s.routes]);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <HomePull enabled={!sheet} extraBottom={trip ? 72 : 0} header={
-        <>
-          <HomeTopBar city={city} onCity={() => navigation.push('City', { onboarding: false })}
-            onMap={(sharedId) => navigation.push('LiveMap', { sharedId })}
-            onNews={(sharedId) => navigation.push('News', { sharedId })} hasUrgentNews={hasUrgentNews}
-            onSettings={() => navigation.push('Settings')} />
-          <HomePlanner origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
-            customOrigin={from?.source === 'manual'} originRequestStop={from?.requestStop}
-            needsOrigin={!from && gps !== 'locating'}
-            sharedHeaderId={sheet ? 'home-search-header' : sharedHeaderId}
-            onSearch={() => openSheet('to')} onOrigin={() => openSheet('from')}
-            onReset={() => { void setStartFromGps(); }} />
-          {timetableBusy && (
-            <HomeDownloadStatus icon="train" title={cityTimetable}
-              detail={data.state === 'importing' ? data.step : s.home.timetableDownloading}
-              progress={data.progress} />
-          )}
-          {voice.phase === 'downloading' && (
-            <HomeDownloadStatus icon="volume-up" title={s.bike.navVoiceOfflineTitle}
-              progress={voice.progress} />
-          )}
-        </>
-      }>
+      <HomeLiveMapSurface
+        userLocation={from ? { lat: from.lat, lon: from.lon } : undefined}
+        paused={Boolean(sheet) || choosingTime}
+        extraBottom={trip ? 84 : 0}
+        onSelectDestination={selectDestination}
+        onBoardedVehicle={handleBoardedFromMap}
+        header={
+          <HomeTopBar
+            city={city}
+            onCity={() => navigation.push('City', { onboarding: false })}
+            onNews={(sharedId) => navigation.push('News', { sharedId })}
+            hasUrgentNews={hasUrgentNews}
+            onSettings={() => navigation.push('Settings')}
+          />
+        }
+        bottomBar={trip ? (
+          <HomeTrackedTrip trip={trip} progress={progress}
+            onOpen={() => navigation.push('Connection', { connection: trip.connection })}
+            onProtection={trip.protectionEnabled ? () => navigation.push('TransferProtection') : undefined} />
+        ) : undefined}
+      >
+        <HomePlanner
+          origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
+          customOrigin={from?.source === 'manual'}
+          originRequestStop={from?.requestStop}
+          needsOrigin={!from && gps !== 'locating'}
+          timeLabel={timeLabel}
+          customTime={tripTime?.seconds !== undefined}
+          sharedHeaderId={sheet ? 'home-search-header' : sharedHeaderId}
+          ctaRef={searchCtaRef}
+          onSearch={() => openSheet('to')}
+          onOrigin={() => openSheet('from')}
+          onReset={() => { void setStartFromGps(); }}
+          onTime={() => setChoosingTime(true)}
+        />
+        {timetableBusy && (
+          <HomeDownloadStatus icon="train" title={cityTimetable}
+            detail={data.state === 'importing' ? data.step : s.home.timetableDownloading}
+            progress={data.progress} />
+        )}
+        {voice.phase === 'downloading' && (
+          <HomeDownloadStatus icon="volume-up" title={s.bike.navVoiceOfflineTitle}
+            progress={voice.progress} />
+        )}
         {data.state !== 'ready' && !timetableBusy && <TimetableStatus />}
         {onboardCandidates.length > 0 && !boarded && (
           <View layout={{ padding: 14, gap: 10, borderWidth: 0.5 }}
@@ -696,10 +775,10 @@ export function Planner() {
             </ScrollView>
           </View>
         )}
-        <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')} departures={placeDepartures}
+        <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')}
           onAdd={() => navigation.push('Place', {})} onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })} />
-        <HomeTabs saved={savedTab} count={savedRoutes.length + railTickets.tickets.length} onChange={setSavedTab} />
-        {savedTab ? (
+        <HomeTabs tab={activeTab} count={savedRoutes.length + railTickets.tickets.length} onChange={handleTabChange} />
+        {activeTab === 'saved' ? (
           <View layout={{ gap: 10 }}>
             <Reveal key="add-rail-ticket" y={8}>
               <AddRailTicketButton
@@ -728,6 +807,19 @@ export function Planner() {
               </Reveal>
             )}
           </View>
+        ) : activeTab === 'departures' ? (
+          nearbyBoard.items.length > 0 ? (
+            <HomeDeparturesList
+              items={nearbyBoard.items}
+              stopName={nearbyBoard.stopName ?? from?.title ?? ''}
+              nowSec={departureNowSec}
+              onSelect={(item) => navigation.push('Line', { routeId: item.routeId, line: item.line })}
+            />
+          ) : (
+            <Reveal key="departures-empty" y={10}>
+              <HomeEmpty icon="directions-bus" title={s.home.departuresEmptyTitle} body={s.home.departuresEmptyBody} />
+            </Reveal>
+          )
         ) : (
           recent.length ? <RecentPlacesList items={recent} history={history} departures={placeDepartures}
             onSelect={(item) => selectDestination({ ...item, kind: 'place' })} />
@@ -735,15 +827,21 @@ export function Planner() {
               <HomeEmpty icon="history" title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
             </Reveal>
         )}
-      </HomePull>
-      {trip && (
-        <HomeTrackedTrip trip={trip} progress={progress}
-          onOpen={() => navigation.push('Connection', { connection: trip.connection })}
-          onProtection={trip.protectionEnabled ? () => navigation.push('TransferProtection') : undefined} />
+      </HomeLiveMapSurface>
+      {choosingTime && (
+        <TripTime
+          selected={tripTime}
+          onConfirm={(value) => {
+            setTripTime(value.seconds === undefined ? undefined : value);
+            setChoosingTime(false);
+          }}
+          onCancel={() => setChoosingTime(false)}
+        />
       )}
       {sheet && (
         <SearchSheet key={sheet}
           sharedHeaderId={sharedHeaderId}
+          launchFromY={sheet === 'to' || destinationDraft.current === undefined ? searchLaunchY : undefined}
           query={query}
           {...search}
           recent={sheet === 'from'

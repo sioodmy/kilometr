@@ -52,7 +52,7 @@ import { gtfsStore } from '../../src/services/routing/store';
 import { useThemeSetting } from '../../src/theme/personalization';
 import { onSchemeChanged, scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
-import type { Connection, Suggestion, VehiclePosition } from '../../src/types/models';
+import type { BoardedTripOrigin, Connection, Suggestion, VehiclePosition } from '../../src/types/models';
 import { Action, IconButton, Pressable } from './layout';
 import { Icon } from './icons';
 import { Button } from './Controls';
@@ -179,7 +179,6 @@ export function preloadRouteMap(
   const route = buildMapRoute(connection);
   const key = routeBridgeKey(route);
   if (!route.legs.length || width <= 0 || height <= 0 || canReuseRouteMap(preloadedRouteMap, route, key, city, preview)) return;
-  discardLiveMapPreload();
   discardRouteMap(preloadedRouteMap);
   const entry: PreloadedRouteMap = {
     key, city, preview, fromTitle: route.fromTitle, toTitle: route.toTitle,
@@ -239,85 +238,12 @@ function liveMapDocument(center: { lat: number; lon: number }, head: string, bas
   });
 }
 
-type LiveMapPreload = {
-  city: CityId;
-  map?: TransitMap;
-  lease?: MapServerLease;
-  ready: boolean;
-  rendered: boolean;
-  tilesAvailable: boolean;
-  failed?: boolean;
-  viewport?: Viewport;
-  expiry?: ReturnType<typeof setTimeout>;
-};
-
-let liveMapPreload: LiveMapPreload | undefined;
-
-function discardLiveMapPreload() {
-  const entry = liveMapPreload;
-  if (!entry) return;
-  liveMapPreload = undefined;
-  clearTimeout(entry.expiry);
-  entry.map?.discardPreload();
-  entry.lease?.release();
-}
-
 export function discardMapPreloads() {
-  discardLiveMapPreload();
   discardRouteMap(preloadedRouteMap);
 }
 
 // Dokumenty WebView mapy wypalają kolory motywu w CSS/stylu, więc po zmianie palety unieważniamy cache.
 onSchemeChanged(discardMapPreloads);
-
-export function preloadLiveMap(city: CityId, width: number, height: number) {
-  if (width <= 0 || height <= 0 || liveMapPreload?.city === city) return;
-  discardMapPreloads();
-  const entry: LiveMapPreload = { city, ready: false, rendered: false, tilesAvailable: true };
-  liveMapPreload = entry;
-  entry.expiry = setTimeout(discardLiveMapPreload, 30_000);
-  void (async () => {
-    const head = await loadBundledMapLibreHead();
-    if (liveMapPreload !== entry) return;
-    const lease = await acquireMapServerForRoute(null);
-    if (liveMapPreload !== entry) {
-      lease.release();
-      return;
-    }
-    entry.lease = lease;
-    const map = new TransitMap();
-    entry.map = map;
-    map.onMessage = (raw) => {
-      let message: LiveMapOutMessage;
-      try {
-        message = JSON.parse(raw) as LiveMapOutMessage;
-      } catch {
-        return;
-      }
-      if (message.t === 'ready') entry.ready = true;
-      if (message.t === 'rendered') entry.rendered = true;
-      if (message.t === 'tiles') entry.tilesAvailable = message.ok;
-      if (message.t === 'viewport') entry.viewport = { bbox: message.bbox, zoom: message.zoom };
-      if (message.t === 'error') {
-        entry.failed = true;
-        if (liveMapPreload === entry) discardLiveMapPreload();
-      }
-    };
-    map.preload(liveMapDocument(getCity(city).center, head, lease.base), width, height, lease.base ?? undefined);
-  })().catch(() => { if (liveMapPreload === entry) discardLiveMapPreload(); });
-}
-
-function takeLiveMapPreload(city: CityId) {
-  const entry = liveMapPreload;
-  if (entry?.city !== city) return;
-  if (!entry.map) {
-    discardLiveMapPreload();
-    return;
-  }
-  liveMapPreload = undefined;
-  clearTimeout(entry.expiry);
-  return entry;
-}
 
 function useViewportPois(city: CityId, showPois: boolean, viewport?: Viewport) {
   const [pois, setPois] = useState<MapPoiItem[]>([]);
@@ -1520,20 +1446,17 @@ export function LiveMap() {
   const { params } = useKilometrRoute<'LiveMap'>();
   const s = useStrings();
   const theme = useThemeSetting();
-  const warmTheme = useRef<typeof theme | null>(theme);
-  if (warmTheme.current !== theme) warmTheme.current = null;
   const city = useActiveCityId();
   const notice = params?.notice;
   const focus = params?.focus;
   const center = notice ?? focus ?? getCity(city).center;
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
-  const [warm] = useState(() => notice || focus ? undefined : takeLiveMapPreload(city));
-  const [map] = useState(() => warm?.map ?? new TransitMap());
+  const [map] = useState(() => new TransitMap());
   const [revision, setRevision] = useState(0);
-  const [ready, setReady] = useState(warm?.ready ?? false);
-  const [rendered, setRendered] = useState(warm?.rendered ?? false);
-  const [tilesAvailable, setTilesAvailable] = useState(warm?.tilesAvailable ?? true);
+  const [ready, setReady] = useState(false);
+  const [rendered, setRendered] = useState(false);
+  const [tilesAvailable, setTilesAvailable] = useState(true);
   const [failure, setFailure] = useState(false);
   const [vehicleId, setVehicleId] = useState<string | null>(null);
   const [stopId, setStopId] = useState<string | null>(null);
@@ -1551,7 +1474,7 @@ export function LiveMap() {
     Record<string, { coords: [number, number][]; lat: number; lon: number }>
   >({});
   const [resolvedRouteGeom, setResolvedRouteGeom] = useState<{ key: string; coords: Coord[] }>();
-  const [viewport, setViewport] = useState<Viewport | undefined>(warm?.viewport);
+  const [viewport, setViewport] = useState<Viewport | undefined>();
   const pois = useViewportPois(city, showPois, viewport);
   const [news, setNews] = useState<MpkNewsItem[]>([]);
   const [schedule, setSchedule] = useState<Awaited<ReturnType<typeof loadLiveMapSchedule>>>(null);
@@ -1567,19 +1490,8 @@ export function LiveMap() {
     vehicleId: string;
     data: NonNullable<Awaited<ReturnType<typeof resolveNationalTrainVehicleRoute>>>;
   }>();
-  const { resources, failed } = useMapResources(null, revision,
-    warm?.city === city && revision === 0 && warmTheme.current !== null);
+  const { resources, failed } = useMapResources(null, revision, false);
   const focused = useRef(false);
-
-  useEffect(() => {
-    if (!warm) return;
-    if (warm.ready) setReady(true);
-    if (warm.rendered) setRendered(true);
-    if (!warm.tilesAvailable) setTilesAvailable(false);
-    if (warm.failed) setFailure(true);
-    if (warm.viewport) setViewport(warm.viewport);
-    return () => warm.lease?.release();
-  }, [warm]);
 
   useEffect(() => {
     function refresh() {
@@ -1591,7 +1503,6 @@ export function LiveMap() {
       if (focused.current) return;
       focused.current = true;
       liveTracker.acquire(true);
-      if (warm?.viewport) liveTracker.setMapViewport(warm.viewport.bbox);
       void liveTracker.ensureFresh();
       refresh();
     }
@@ -1606,7 +1517,7 @@ export function LiveMap() {
     const unblur = nav.addListener('blur', blur);
     const unsubscribe = liveTracker.subscribe(refresh);
     return () => { blur(); unfocus(); unblur(); unsubscribe(); };
-  }, [city, nav, warm]);
+  }, [city, nav]);
 
   useFocusEffect(useCallback(() => {
     if (!rendered) return;
@@ -2456,3 +2367,714 @@ export function Guide() {
     </View>
   );
 }
+
+/**
+ * Ekran główny połączony z jedną instancją mapy live (tryb peek i pełny ekran).
+ * Unika przeładowania WebView i ogranicza polling oraz warstwy w trybie podglądu.
+ */
+export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
+  userLocation,
+  paused = false,
+  header,
+  bottomBar,
+  extraBottom = 0,
+  onSelectDestination,
+  onBoardedVehicle,
+  children,
+}: {
+  userLocation?: { lat: number; lon: number };
+  paused?: boolean;
+  header: ReactNode;
+  bottomBar?: ReactNode;
+  extraBottom?: number;
+  onSelectDestination: (place: Suggestion) => void;
+  onBoardedVehicle: (origin: BoardedTripOrigin) => void;
+  children: ReactNode;
+}) {
+  const s = useStrings();
+  const theme = useThemeSetting();
+  const city = useActiveCityId();
+  const cityCenter = getCity(city).center;
+  const insets = useSafeAreaInsets();
+  const nav = useKilometrNavigation();
+  const root = useRootContext();
+  const subscribeSize = useCallback((update: () => void) => root.addOnSizeChangedListener(update).remove, [root]);
+  const windowHeight = useSyncExternalStore(subscribeSize, () => root.view.getFrame().height);
+  const effectiveHeight = windowHeight > 0 ? windowHeight : 820;
+  // ~38% widocznej mapy na górze (łącznie z paskiem statusu i pływającym top barem).
+  const peekMapHeight = Math.max(220, Math.round(effectiveHeight * 0.38));
+  const peekBottomPad = Math.max(260, effectiveHeight - peekMapHeight);
+  const collapseDistance = Math.max(420, peekBottomPad + 48);
+  const collapseDistanceRef = useRef(collapseDistance);
+  collapseDistanceRef.current = collapseDistance;
+
+  const [expanded, setExpanded] = useState(false);
+  const [topBarHidden, setTopBarHidden] = useState(false);
+  const topBarHiddenRef = useRef(false);
+  const expandedRef = useRef(false);
+  expandedRef.current = expanded;
+  const [map] = useState(() => new TransitMap());
+  const [revision, setRevision] = useState(0);
+  const [ready, setReady] = useState(false);
+  const [rendered, setRendered] = useState(false);
+  const [tilesAvailable, setTilesAvailable] = useState(true);
+  const [failure, setFailure] = useState(false);
+  const [vehicles, setVehicles] = useState<TrackedVehicle[]>(() => liveTracker.snapshot());
+  const [viewport, setViewport] = useState<Viewport>();
+  const [mode, setMode] = useState<LiveModeFilter>('all');
+  const [lineFilter, setLineFilter] = useState<string | null>(null);
+  const [showStops, setShowStops] = useState(true);
+  const [showPois, setShowPois] = useState(true);
+  const [vehicleId, setVehicleId] = useState<string | null>(null);
+  const [stopId, setStopId] = useState<string | null>(null);
+  const [routeStop, setRouteStop] = useState<LiveMapStopItem>();
+  const [follow, setFollow] = useState(false);
+  const [boardExpanded, setBoardExpanded] = useState(false);
+  const [schedule, setSchedule] = useState<Awaited<ReturnType<typeof loadLiveMapSchedule>>>(null);
+  const [now, setNow] = useState(() => warsawNow().sec);
+  const [liveWaitExpired, setLiveWaitExpired] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const { resources, failed } = useMapResources(null, revision, false);
+  const pois = useViewportPois(city, expanded && showPois, viewport);
+
+  useFocusEffect(useCallback(() => {
+    setFocused(true);
+    return () => setFocused(false);
+  }, []));
+
+  // Delikatny poll 5 s w peek, szybki poll 1.5 s dopiero po rozwinięciu mapy.
+  const activePoll = focused && !paused;
+  useEffect(() => {
+    if (!activePoll) return;
+    const fast = expanded;
+    liveTracker.acquire(fast);
+    if (fast) void liveTracker.ensureFresh();
+    const refresh = () => {
+      setVehicles(liveTracker.snapshot());
+      setNow(warsawNow().sec);
+    };
+    refresh();
+    const unsub = liveTracker.subscribe(refresh);
+    return () => {
+      unsub();
+      liveTracker.setMapViewport(null);
+      liveTracker.release(fast);
+    };
+  }, [activePoll, expanded]);
+
+  // Rozkład przystanków dla mapy ładujemy leniwie dopiero po otwarciu pełnego ekranu.
+  useEffect(() => {
+    if (!expanded || !rendered) return;
+    let active = true;
+    setLiveWaitExpired(false);
+    const refresh = () => {
+      void loadLiveMapSchedule().then((value) => { if (active) setSchedule(value); }).catch(() => undefined);
+    };
+    refresh();
+    const timer = setInterval(refresh, 120_000);
+    const clock = setInterval(() => setNow(warsawNow().sec), 15_000);
+    const wait = setTimeout(() => setLiveWaitExpired(true), 12_000);
+    return () => { active = false; clearInterval(timer); clearInterval(clock); clearTimeout(wait); };
+  }, [city, expanded, rendered]);
+
+  const loadedCenterRef = useRef<{ lat: number; lon: number } | null>(null);
+  const userLocationRef = useRef(userLocation);
+  userLocationRef.current = userLocation;
+  useEffect(() => {
+    if (!resources) return;
+    setReady(false);
+    setRendered(false);
+    setTilesAvailable(true);
+    setFailure(false);
+    const target = userLocationRef.current ?? cityCenter;
+    loadedCenterRef.current = target;
+    map.load(liveMapDocument(target, resources.head, resources.base), resources.base ?? undefined);
+  }, [city, cityCenter, map, resources, theme]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const lat = userLocation?.lat ?? null;
+    const lon = userLocation?.lon ?? null;
+    mailMap(map, { t: 'user', lat, lon });
+    if (!expanded && lat != null && lon != null) {
+      const prev = loadedCenterRef.current;
+      if (!prev || distanceMeters(prev.lat, prev.lon, lat, lon) > 120) {
+        loadedCenterRef.current = { lat, lon };
+        mailMap(map, { t: 'pad', bottom: peekBottomPad, top: insets.top + 48 });
+        mailMap(map, { t: 'center', lat, lon, zoom: 14.3, animate: prev != null });
+      }
+    }
+  }, [expanded, insets.top, map, peekBottomPad, ready, userLocation?.lat, userLocation?.lon]);
+
+  const mapVehicles = useMemo<LiveMapVehicleItem[]>(() => vehicles
+    .filter((vehicle) => matchesLiveMode(vehicle.type, mode) && (!lineFilter ||
+      [vehicle.line, ...(vehicle.aliases ?? [])].some((line) => normalizeMapSearch(line) === normalizeMapSearch(lineFilter))))
+    .map((vehicle) => ({
+      id: vehicle.vehicleId, line: vehicle.line, mode: vehicle.type, lat: vehicle.lat, lon: vehicle.lon,
+      delaySec: vehicle.delaySec, bearing: vehicle.bearing, updatedAt: vehicle.updatedAt,
+      ...getLineColors(vehicle.line, vehicle.type, city),
+    })), [city, lineFilter, mode, vehicles]);
+
+  const stops = useMemo(
+    () => (expanded && schedule ? buildLiveMapStops(gtfsStore, schedule.dayIndex, city) : []),
+    [city, expanded, schedule],
+  );
+  const selectedStop = stopId ? stops.find((stop) => stop.id === stopId) ?? routeStop : undefined;
+  const selected = vehicles.find((vehicle) => vehicle.vehicleId === vehicleId);
+  const localRoute = useMemo(
+    () => (expanded && selected && schedule ? buildSelectedVehicleRoute(selected, gtfsStore, schedule.dayIndex, city, selected.bearing) : null),
+    [city, expanded, schedule, selected],
+  );
+  const upcoming = useMemo(
+    () => (expanded && selected && schedule ? getVehicleUpcomingBoard(selected, gtfsStore, now) : []),
+    [expanded, now, schedule, selected],
+  );
+  const departures = useMemo(
+    () => (expanded && selectedStop && schedule ? getStopDepartureBoard(
+      selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles, liveTracker.getTripDelays(), now, city,
+    ) : []),
+    [city, expanded, now, schedule, selectedStop, vehicles],
+  );
+
+  const departureBoardOpen = expanded && Boolean(selected || selectedStop);
+  const rowCount = selected ? upcoming.length : selectedStop ? departures.length : 0;
+  const bodyHeight = rowCount ? liveBoardListHeight(rowCount, Boolean(selected), boardExpanded, effectiveHeight) + 8 : 48;
+  const boardHeight = departureBoardOpen ? 92 + bodyHeight + (selected ? 88 : 66) + Math.max(insets.bottom, 14) : 0;
+
+  useEffect(() => {
+    if (!ready) return;
+    if (expanded) {
+      mailMap(map, { t: 'pad', bottom: boardHeight || insets.bottom + 40, top: insets.top + 96 });
+      mailMap(map, { t: 'stopsVisible', visible: showStops });
+      mailMap(map, { t: 'pois', pois, selectedPoiId: null, visible: showPois });
+    } else {
+      mailMap(map, { t: 'pad', bottom: peekBottomPad, top: insets.top + 48 });
+      mailMap(map, { t: 'stopsVisible', visible: false });
+      mailMap(map, { t: 'pois', pois: [], selectedPoiId: null, visible: false });
+      mailMap(map, { t: 'selectedRoute', route: null });
+    }
+  }, [boardHeight, expanded, insets.bottom, insets.top, map, peekBottomPad, pois, ready, showPois, showStops]);
+
+  useEffect(() => {
+    if (ready && expanded) mailMap(map, { t: 'stops', stops, selectedStopId: stopId });
+  }, [expanded, map, ready, stopId, stops]);
+
+  useEffect(() => {
+    if (ready && rendered) mailMap(map, { t: 'vehicles', vehicles: mapVehicles, selectedId: expanded ? vehicleId : null });
+  }, [expanded, map, mapVehicles, ready, rendered, vehicleId]);
+
+  useEffect(() => {
+    if (!ready || !expanded || !localRoute) {
+      if (ready && expanded) mailMap(map, { t: 'selectedRoute', route: null });
+      return;
+    }
+    mailMap(map, {
+      t: 'selectedRoute',
+      route: {
+        color: localRoute.color,
+        coords: localRoute.coords,
+        approx: localRoute.mode !== 'cable',
+        stops: localRoute.stops.map(({ stopId: id, stopName: name, lat, lon, passed, isNext }) => ({
+          id, name, lat, lon, passed, isNext,
+        })),
+      },
+    });
+  }, [expanded, localRoute, map, ready]);
+
+  const sheetWrapRef = useRef<ViewRef>(null);
+  const topBarRef = useRef<ViewRef>(null);
+  const bottomBarRef = useRef<ViewRef>(null);
+  const fullTopRef = useRef<ViewRef>(null);
+  const fullControlsRef = useRef<ViewRef>(null);
+  const fullGrabberRef = useRef<ViewRef>(null);
+  const topScrimRef = useRef<ViewRef>(null);
+  const scrollYRef = useRef(0);
+  const atTopRef = useRef(true);
+  const draggingRef = useRef(false);
+  const activeAnimRef = useRef<ReturnType<ViewRef['animateSpring']> | undefined>(undefined);
+
+  const applyVisualState = useCallback((rawP: number, extraY = 0) => {
+    const p = Math.max(0, Math.min(1, rawP));
+    const distance = collapseDistanceRef.current;
+    const scrollY = scrollYRef.current;
+
+    const sheet = sheetWrapRef.current;
+    if (sheet) {
+      sheet.setTranslation(0, p * distance + extraY, 0);
+      sheet.opacity = Math.max(0, 1 - p * 1.4);
+    }
+
+    const bar = bottomBarRef.current;
+    if (bar) {
+      bar.setTranslation(0, Math.min(120, p * 120 + extraY * 0.4), 0);
+      bar.opacity = Math.max(0, 1 - p * 2.1);
+    }
+
+    const topBar = topBarRef.current;
+    const scrollFade = Math.max(0, Math.min(1, (scrollY - (peekMapHeight - insets.top - 96)) / 56));
+    if (topBar) {
+      const fade = Math.max(0, 1 - p * 2.5) * (1 - scrollFade);
+      topBar.opacity = fade;
+      topBar.setTranslation(0, -10 * p - 12 * scrollFade, 0);
+    }
+
+    const topScrim = topScrimRef.current;
+    if (topScrim) {
+      const scrollRatio = Math.max(0, Math.min(1, (scrollY - (peekMapHeight - insets.top - 28)) / 36));
+      topScrim.opacity = scrollRatio * 0.94 * Math.max(0, 1 - p * 3);
+    }
+
+    const fullTop = fullTopRef.current;
+    if (fullTop) {
+      const fp = Math.max(0, Math.min(1, (p - 0.24) / 0.62));
+      fullTop.opacity = fp;
+      fullTop.setTranslation(0, -14 * (1 - fp), 0);
+    }
+
+    const fullControls = fullControlsRef.current;
+    if (fullControls) {
+      const cp = Math.max(0, Math.min(1, (p - 0.36) / 0.64));
+      fullControls.opacity = cp;
+      const cs = 0.92 + 0.08 * cp;
+      fullControls.setScale(cs, cs, 1);
+    }
+
+    const grabber = fullGrabberRef.current;
+    if (grabber) {
+      const gp = Math.max(0, Math.min(1, (p - 0.42) / 0.58));
+      grabber.opacity = gp;
+      grabber.setTranslation(0, 22 * (1 - gp), 0);
+    }
+  }, [insets.top, peekMapHeight]);
+
+  useLayoutEffect(() => {
+    if (draggingRef.current) return;
+    applyVisualState(expandedRef.current ? 1 : 0);
+  }, [applyVisualState, expanded, peekMapHeight, ready, selected, selectedStop]);
+
+  useEffect(() => () => {
+    activeAnimRef.current?.stopAnimation(true);
+    activeAnimRef.current = undefined;
+  }, []);
+
+  const clearSelection = useCallback(() => {
+    setVehicleId(null);
+    setStopId(null);
+    setRouteStop(undefined);
+    setFollow(false);
+    setBoardExpanded(false);
+  }, []);
+
+  const animateTo = useCallback((nextExpanded: boolean, withHaptic: boolean) => {
+    activeAnimRef.current?.stopAnimation(true);
+    activeAnimRef.current = undefined;
+    if (withHaptic) haptic('soft');
+    const changed = nextExpanded !== expandedRef.current;
+    if (changed) {
+      expandedRef.current = nextExpanded;
+      setExpanded(nextExpanded);
+      if (!nextExpanded) {
+        clearSelection();
+        setLineFilter(null);
+        setMode('all');
+        const target = userLocationRef.current ?? cityCenter;
+        if (ready) {
+          mailMap(map, { t: 'pad', bottom: peekBottomPad, top: insets.top + 48 });
+          mailMap(map, { t: 'center', lat: target.lat, lon: target.lon, zoom: 14.3, animate: true });
+        }
+      }
+    }
+    const targetP = nextExpanded ? 1 : 0;
+    const driver = sheetWrapRef.current;
+    if (driver && SystemPreferences.motionEnabled()) {
+      const anim = driver.animateSpring(nextExpanded ? 0.4 : 0.36, nextExpanded ? 0.88 : 0.86, () => {
+        applyVisualState(targetP);
+      });
+      activeAnimRef.current = anim;
+      anim.startAnimation();
+    } else {
+      applyVisualState(targetP);
+    }
+  }, [applyVisualState, cityCenter, clearSelection, insets.top, map, peekBottomPad, ready]);
+
+  const collapseMap = useCallback(() => {
+    if (!expandedRef.current || draggingRef.current) return;
+    animateTo(false, true);
+  }, [animateTo]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const hasSelection = Boolean(vehicleId || stopId);
+    nav.setOptions({ onAndroidBackPress: hasSelection ? clearSelection : collapseMap });
+    return () => nav.setOptions({ onAndroidBackPress: undefined });
+  }, [clearSelection, collapseMap, expanded, nav, stopId, vehicleId]);
+
+  const handleSheetScroll = useCallback((event: ScrollEvent) => {
+    const y = Math.max(0, event.contentOffset.y);
+    scrollYRef.current = y;
+    atTopRef.current = y <= 1;
+    if (!draggingRef.current && !expandedRef.current) {
+      const scrollFade = Math.max(0, Math.min(1, (y - (peekMapHeight - insets.top - 96)) / 56));
+      if (topBarRef.current) {
+        topBarRef.current.opacity = 1 - scrollFade;
+        topBarRef.current.setTranslation(0, -12 * scrollFade, 0);
+      }
+      const nextHidden = scrollFade > 0.65;
+      if (nextHidden !== topBarHiddenRef.current) {
+        topBarHiddenRef.current = nextHidden;
+        setTopBarHidden(nextHidden);
+      }
+      if (topScrimRef.current) {
+        const ratio = Math.max(0, Math.min(1, (y - (peekMapHeight - insets.top - 28)) / 36));
+        topScrimRef.current.opacity = ratio * 0.94;
+      }
+    }
+  }, [insets.top, peekMapHeight]);
+
+  const pullDownPan = useMemo(() => {
+    const gesture = new PanGestureRecognizer();
+    let armed = false;
+    gesture.gestureRecognizerShouldBegin = (recognizer) => {
+      if (expandedRef.current || !atTopRef.current || paused) return false;
+      const { x, y } = recognizer.translation(root.view);
+      return y > 0 && y > Math.abs(x) * 1.15;
+    };
+    gesture.onPan = (recognizer) => {
+      const raw = Math.max(0, recognizer.translation(root.view).y);
+      const distance = collapseDistanceRef.current;
+      if (recognizer.state === GestureRecognizerState.Began) {
+        activeAnimRef.current?.stopAnimation(true);
+        activeAnimRef.current = undefined;
+        draggingRef.current = true;
+        armed = false;
+      }
+      if (recognizer.state === GestureRecognizerState.Changed) {
+        const p = Math.min(1, raw / distance);
+        const extra = raw > distance ? 28 * (1 - Math.exp(-(raw - distance) / 90)) : 0;
+        applyVisualState(p, extra);
+        const nextArmed = raw > EXPAND_DRAG_THRESHOLD;
+        if (nextArmed !== armed) {
+          armed = nextArmed;
+          haptic(armed ? 'threshold' : 'thresholdReset');
+        }
+      }
+      if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
+        draggingRef.current = false;
+        const vy = recognizer.velocity(root.view).y;
+        const commit = recognizer.state === GestureRecognizerState.Ended
+          && (raw > EXPAND_DRAG_THRESHOLD || vy > EXPAND_FLICK_VELOCITY);
+        armed = false;
+        animateTo(commit, commit);
+      }
+    };
+    return gesture;
+  }, [animateTo, applyVisualState, paused, root]);
+
+  const pullUpPan = useMemo(() => {
+    const gesture = new PanGestureRecognizer();
+    let armed = false;
+    gesture.gestureRecognizerShouldBegin = (recognizer) => {
+      if (!expandedRef.current || paused) return false;
+      const { x, y } = recognizer.translation(root.view);
+      return y < 0 && Math.abs(y) > Math.abs(x) * 1.15;
+    };
+    gesture.onPan = (recognizer) => {
+      const up = Math.max(0, -recognizer.translation(root.view).y);
+      const distance = collapseDistanceRef.current;
+      if (recognizer.state === GestureRecognizerState.Began) {
+        activeAnimRef.current?.stopAnimation(true);
+        activeAnimRef.current = undefined;
+        draggingRef.current = true;
+        armed = false;
+      }
+      if (recognizer.state === GestureRecognizerState.Changed) {
+        const p = Math.max(0, 1 - up / distance);
+        applyVisualState(p);
+        const nextArmed = up > EXPAND_DRAG_THRESHOLD;
+        if (nextArmed !== armed) {
+          armed = nextArmed;
+          haptic(armed ? 'threshold' : 'thresholdReset');
+        }
+      }
+      if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
+        draggingRef.current = false;
+        const vy = recognizer.velocity(root.view).y;
+        const commit = recognizer.state === GestureRecognizerState.Ended
+          && (up > EXPAND_DRAG_THRESHOLD || vy < -EXPAND_FLICK_VELOCITY);
+        armed = false;
+        animateTo(!commit, commit);
+      }
+    };
+    return gesture;
+  }, [animateTo, applyVisualState, paused, root]);
+
+  const mapTap = useMemo(() => {
+    const gesture = new TapGestureRecognizer();
+    gesture.onTap = () => {
+      if (!expandedRef.current && !draggingRef.current && !paused) animateTo(true, true);
+    };
+    return gesture;
+  }, [animateTo, paused]);
+
+  const grabberTap = useMemo(() => {
+    const gesture = new TapGestureRecognizer();
+    gesture.onTap = () => {
+      if (expandedRef.current && !draggingRef.current && !paused) animateTo(false, true);
+    };
+    return gesture;
+  }, [animateTo, paused]);
+
+  useEffect(() => () => {
+    pullDownPan.dispose();
+    pullUpPan.dispose();
+    mapTap.dispose();
+    grabberTap.dispose();
+  }, [grabberTap, mapTap, pullDownPan, pullUpPan]);
+
+  const sheetGestures = useMemo(() => [pullDownPan], [pullDownPan]);
+  const mapTapGestures = useMemo(() => [mapTap], [mapTap]);
+  const fullGrabberGestures = useMemo(() => [pullUpPan, grabberTap], [grabberTap, pullUpPan]);
+
+  const selectVehicle = useCallback((id: string) => {
+    const vehicle = vehicles.find((item) => item.vehicleId === id);
+    if (!vehicle) return;
+    clearSelection();
+    setVehicleId(id);
+    mailMap(map, { t: 'center', lat: vehicle.lat, lon: vehicle.lon, zoom: Math.max(viewport?.zoom ?? 14.5, 14.5) });
+  }, [clearSelection, map, vehicles, viewport?.zoom]);
+
+  const selectStop = useCallback((id: string) => {
+    const stop = stops.find((item) => item.id === id);
+    if (!stop) return;
+    clearSelection();
+    setStopId(id);
+    setRouteStop(stop);
+    mailMap(map, { t: 'center', lat: stop.lat, lon: stop.lon, zoom: Math.max(viewport?.zoom ?? 16, 16) });
+  }, [clearSelection, map, stops, viewport?.zoom]);
+
+  const filterLine = useCallback((line: string) => {
+    clearSelection();
+    setMode('all');
+    setLineFilter(line);
+    const key = normalizeMapSearch(line);
+    const vehicle = vehicles.find((item) => [item.line, ...(item.aliases ?? [])]
+      .some((name) => normalizeMapSearch(name) === key));
+    if (vehicle) mailMap(map, { t: 'center', lat: vehicle.lat, lon: vehicle.lon, zoom: 14.5 });
+  }, [clearSelection, map, vehicles]);
+
+  const receive = useCallback((raw: string) => {
+    try {
+      const data = JSON.parse(raw) as LiveMapOutMessage;
+      if (data.t === 'ready') setReady(true);
+      if (data.t === 'rendered') setRendered(true);
+      if (data.t === 'tiles') setTilesAvailable(data.ok);
+      if (data.t === 'error') setFailure(true);
+      if (!expandedRef.current) return;
+      if (data.t === 'userDrag') setFollow(false);
+      if (data.t === 'select') selectVehicle(data.vehicleId);
+      if (data.t === 'selectStop') selectStop(data.stopId);
+      if (data.t === 'clearSelect') clearSelection();
+      if (data.t === 'viewport' && Array.isArray(data.bbox) && data.bbox.length === 4 &&
+        data.bbox.every((value: unknown) => typeof value === 'number' && Number.isFinite(value))) {
+        if (focused) liveTracker.setMapViewport(data.bbox);
+        if (typeof data.zoom === 'number' && Number.isFinite(data.zoom)) {
+          setViewport({ bbox: data.bbox, zoom: data.zoom });
+        }
+      }
+    } catch { }
+  }, [clearSelection, focused, selectStop, selectVehicle]);
+
+  useEffect(() => {
+    if (ready && follow && selected) mailMap(map, { t: 'center', lat: selected.lat, lon: selected.lon });
+  }, [follow, map, ready, selected]);
+
+  const sheetMinHeight = Math.max(460, effectiveHeight - peekMapHeight + 24);
+  const boarded = useMemo(() => selected && schedule ? buildBoardedOriginFromVehicle(selected, gtfsStore) : null,
+    [schedule, selected]);
+  const matchedTrip = selected?.matchedTripId ? gtfsStore.trips.get(selected.matchedTripId) : undefined;
+  const selectedDirection = boarded?.direction ?? matchedTrip?.trip_headsign;
+  const standing = useMemo(
+    () => (expanded && selected ? classifyLiveVehicleStanding(selected, schedule ? gtfsStore : null, now, selectedDirection) : undefined),
+    [expanded, now, schedule, selected, selectedDirection],
+  );
+  const position = selected ? getCurrentLocationSnapshot().location : null;
+  const vehicleDistance = position && selected
+    ? Math.round(distanceMeters(position.lat, position.lon, selected.lat, selected.lon))
+    : undefined;
+  const boardSize = {
+    expanded: boardExpanded,
+    onToggle: () => setBoardExpanded((value) => !value),
+    windowHeight: effectiveHeight,
+    bottomInset: insets.bottom,
+  };
+
+  return (
+    <View layout={{ flex: 1, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
+      <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
+        <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} isUserInteractionEnabled={expanded && !paused} />
+      </View>
+
+      {ready && (
+        <MapButtons containerRef={fullControlsRef} interactive={expanded}
+          bottom={departureBoardOpen ? boardHeight + 14 : insets.bottom + 42}
+          send={(message) => mailMap(map, message)} onPan={() => setFollow(false)}>
+          {selected && <IconButton grouped icon="center-focus-strong" label={s.liveMap.followVehicleA11y}
+            selected={follow} onPress={() => setFollow(!follow)} />}
+        </MapButtons>
+      )}
+
+      <View ref={fullTopRef} isUserInteractionEnabled={expanded}
+        layout={{
+          position: 'absolute', top: insets.top + PLANNER_TOP,
+          left: insets.left + PLANNER_GUTTER, right: insets.right + PLANNER_GUTTER, gap: 8,
+        }}>
+        <LiveMapControls cityId={city} vehicles={vehicles} visibleCount={mapVehicles.length} stops={stops}
+          mode={mode} line={lineFilter} selectedVehicleId={vehicleId} now={now}
+          scheduleLoaded={Boolean(schedule)} windowHeight={effectiveHeight}
+          waiting={getCity(city).features.live && !liveWaitExpired && !vehicles.length}
+          offline={!tilesAvailable} onBack={collapseMap}
+          onMode={(value) => { clearSelection(); setMode(value); setLineFilter(null); }}
+          onLine={filterLine} onVehicle={selectVehicle} onStop={selectStop}
+          layers={[
+            { icon: 'directions-bus', title: s.liveMap.filterStops, active: showStops, toggle: () => setShowStops(!showStops) },
+            { icon: 'place', title: s.liveMap.filterPois, active: showPois, toggle: () => setShowPois(!showPois) },
+          ]} />
+        {(failed || failure) && (
+          <View layout={{ padding: 12, gap: 8, borderWidth: 0.5 }}
+            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.large }}>
+            <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>{s.map.mapLoadFail}</Text>
+            <Button variant="tonal" icon="refresh" title={s.map.retryMap} onPress={() => setRevision((value) => value + 1)} />
+          </View>
+        )}
+      </View>
+
+      {expanded && !selected && !selectedStop && (
+        <View ref={fullGrabberRef} gestureRecognizers={fullGrabberGestures}
+          layout={{
+            position: 'absolute',
+            left: insets.left + 84,
+            right: insets.right + 84,
+            bottom: Math.max(insets.bottom, 10),
+            height: 36,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}>
+          <View layout={{ width: 52, height: 18, alignItems: 'center', justifyContent: 'center' }}
+            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full, boxShadow: [FLOATING_SHADOW] }}>
+            <View layout={{ width: 26, height: 3.5 }}
+              style={{ background: scheme.onSurfaceVariant, cornerRadius: 2, opacity: 0.85 }} />
+          </View>
+        </View>
+      )}
+
+      {expanded && (selected || selectedStop) && (
+        <View layout={{ position: 'absolute', bottom: insets.bottom + 14, left: insets.left + 12, right: insets.right + 12 }}>
+          {selected && (
+            <LiveVehicleBoard
+              vehicle={selected}
+              direction={selectedDirection}
+              standing={standing}
+              nextStops={upcoming}
+              now={now}
+              size={boardSize}
+              distance={vehicleDistance}
+              cityId={city}
+              onClose={clearSelection}
+              onStop={selectStop}
+              onBoard={boarded ? () => {
+                onBoardedVehicle(boarded);
+                collapseMap();
+              } : undefined}
+              onTimetable={() => {
+                if (matchedTrip?.route_id) {
+                  nav.push('Line', {
+                    routeId: matchedTrip.route_id,
+                    line: selected.line,
+                    vehicle: { mode: selected.type, tripId: selected.matchedTripId, direction: selectedDirection },
+                  });
+                }
+              }}
+            />
+          )}
+          {selectedStop && !selected && (
+            <LiveStopBoard
+              stop={selectedStop}
+              departures={departures}
+              scheduleAvailable={Boolean(schedule)}
+              now={now}
+              size={boardSize}
+              cityId={city}
+              onVehicle={selectVehicle}
+              onClose={clearSelection}
+              onPlan={() => {
+                collapseMap();
+                onSelectDestination({
+                  id: selectedStop.id, title: selectedStop.name, address: '',
+                  kind: 'stop', lat: selectedStop.lat, lon: selectedStop.lon,
+                });
+              }}
+            />
+          )}
+        </View>
+      )}
+
+      <View isUserInteractionEnabled={!expanded && !paused} gestureRecognizers={sheetGestures}
+        layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
+        <View ref={sheetWrapRef} layout={{ flex: 1 }}>
+          <ScrollView onScroll={handleSheetScroll} layout={{ flex: 1 }}
+            showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
+            <ScrollViewContent layout={{ gap: 0 }}>
+              <View gestureRecognizers={mapTapGestures} layout={{ height: peekMapHeight, width: '100%' }} />
+              <View
+                layout={{
+                  minHeight: sheetMinHeight,
+                  paddingLeft: insets.left + PLANNER_GUTTER,
+                  paddingRight: insets.right + PLANNER_GUTTER,
+                  paddingBottom: Math.max(insets.bottom, 14) + 18 + extraBottom,
+                }}
+                style={{
+                  background: scheme.surface,
+                  cornerRadius: SHEET_CORNER_RADIUS,
+                  maskedCorners: ['topLeft', 'topRight'],
+                  cornerCurve: 'continuous',
+                  boxShadow: [SHEET_SHADOW],
+                }}>
+                <View isUserInteractionEnabled={false}
+                  layout={{ position: 'absolute', left: 0, right: 0, bottom: -420, height: 420 }}
+                  style={{ background: scheme.surface }} />
+                <View layout={{ height: 22, justifyContent: 'center', alignItems: 'center' }}>
+                  <View layout={{ width: 38, height: 4 }}
+                    style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.78 }} />
+                </View>
+                <View layout={{ gap: 10 }}>
+                  {children}
+                </View>
+              </View>
+            </ScrollViewContent>
+          </ScrollView>
+        </View>
+      </View>
+
+      {insets.top > 0 && (
+        <View ref={topScrimRef} isUserInteractionEnabled={false}
+          layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top }}
+          style={{ background: scheme.surface }} />
+      )}
+
+      <View ref={topBarRef} isUserInteractionEnabled={!expanded && !paused && !topBarHidden}
+        layout={{
+          position: 'absolute', top: insets.top + PLANNER_TOP,
+          left: insets.left + PLANNER_GUTTER, right: insets.right + PLANNER_GUTTER,
+        }}>
+        {header}
+      </View>
+
+      {bottomBar && (
+        <View ref={bottomBarRef} isUserInteractionEnabled={!expanded && !paused}
+          layout={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
+          {bottomBar}
+        </View>
+      )}
+    </View>
+  );
+});

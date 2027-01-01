@@ -131,6 +131,7 @@ export type LiveMapInMessage =
       lat: number;
       lon: number;
       zoom?: number;
+      animate?: boolean;
     }
   | {
       t: 'disruptions';
@@ -173,6 +174,7 @@ export type LiveMapInMessage =
   | {
       t: 'pad';
       bottom: number;
+      top?: number;
     };
 
 export type LiveMapOutMessage =
@@ -289,6 +291,7 @@ const runtime = [
   'var viewportTimer = null;',
   'var lastZoomMode = null;',
   'var bottomPadPx = 0;',
+  'var topPadPx = 0;',
   'var userPos = P.userPos || null;',
   'var spriteCache = Object.create(null);',
   'var badgeMeta = Object.create(null);',
@@ -323,8 +326,9 @@ const runtime = [
   '  var container = map && map.getContainer ? map.getContainer() : null;',
   '  return container ? container.querySelector(".maplibregl-ctrl-attrib") : null;',
   '}',
-  'function setBottomOffset(px) {',
+  'function setBottomOffset(px, topPx) {',
   '  bottomPadPx = Math.max(0, Number(px) || 0);',
+  '  if (typeof topPx === "number" && isFinite(topPx)) topPadPx = Math.max(0, topPx);',
   '  var el = attribNode();',
   '  if (el) el.style.setProperty("margin-bottom", Math.max(8, bottomPadPx + 8) + "px", "important");',
   '}',
@@ -1337,7 +1341,7 @@ const runtime = [
   '  for (var k = 0; k < pts.length; k++) b.extend(pts[k]);',
   '  map.fitBounds(b, {',
   '    bearing: map.getBearing(),',
-  '    padding: { top: 132, right: 64, bottom: Math.max(240, bottomPadPx + 40), left: 32 },',
+  '    padding: { top: Math.max(132, topPadPx + 24), right: 64, bottom: Math.max(240, bottomPadPx + 40), left: 32 },',
   '    maxZoom: 16,' ,
   '    duration: 420,',
   '  });',
@@ -1973,11 +1977,14 @@ const runtime = [
   '  }',
   '  if (msg.t === "center") {',
   '    if (map && isFinite(msg.lon) && isFinite(msg.lat)) {',
-  '      map.easeTo({',
+  '      var pad = { top: topPadPx, right: 0, bottom: bottomPadPx, left: 0 };',
+  '      var opts = {',
   '        center: [msg.lon, msg.lat],',
   '        zoom: typeof msg.zoom === "number" ? msg.zoom : Math.max(map.getZoom(), 14.5),',
-  '        duration: 380,',
-  '      });',
+  '        padding: pad,',
+  '      };',
+  '      if (msg.animate === false) map.jumpTo(opts);',
+  '      else map.easeTo({ center: opts.center, zoom: opts.zoom, padding: opts.padding, duration: 380 });',
   '    }',
   '    return;',
   '  }',
@@ -2011,7 +2018,7 @@ const runtime = [
   '    return;',
   '  }',
   '  if (msg.t === "pad") {',
-  '    setBottomOffset(msg.bottom || 0);',
+  '    setBottomOffset(msg.bottom || 0, msg.top);',
   '    return;',
   '  }',
   '}',
