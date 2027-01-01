@@ -13,6 +13,7 @@ import { routeTransitLocal, type TransitLocalMode } from './footRouter';
 import type { DelayHubSummary } from './kilometrApi';
 import { inferTransitMode } from './lineIdentity';
 import type { TrackedVehicle } from './liveTracker';
+import { isDepotLabel } from './liveVehicleStatus';
 import { projectRoutePoint } from './routeGeometry';
 import { classifyTransitMode } from './routing/raptor';
 import type { DayIndex, LocalGtfsStore } from './routing/store';
@@ -403,33 +404,6 @@ function mergeAdjacentEdges(edges: ClassifiedEdge[]): LiveMapDelayCorridor[] {
   }
 
   return corridors;
-}
-
-/** Wykrywa kursy zjazdowe do zajezdni i przejazdy techniczne po normalizacji polskich znakow. */
-function isDepotLabel(raw: string | undefined): boolean {
-  if (!raw) return false;
-  const norm = normalizePolish(raw).trim();
-  if (!norm) return false;
-  if (
-    norm.includes('zajezdni') ||
-    norm.includes('przejazd techniczny') ||
-    norm.includes('kurs techniczny') ||
-    norm.includes('kurs sluzbowy') ||
-    norm.includes('przejazd sluzbowy') ||
-    norm.includes('baza mpk') ||
-    norm.includes('baza ztm') ||
-    norm.includes('baza mzk') ||
-    norm.includes('baza pkm') ||
-    norm.includes('stacja postojowa') ||
-    norm.includes('tor postojowy') ||
-    norm.includes('stacja obslugi') ||
-    norm.includes('wyjazd z ') ||
-    norm.includes('wyjazd do ') ||
-    norm.includes('zjazd do ')
-  ) {
-    return true;
-  }
-  return /\b(zjazd|zjazdowy|zjazdowa|depot|betriebshof)\b/.test(norm);
 }
 
 /**
