@@ -2724,6 +2724,35 @@ export function getCachedTelemetryNewsSignals(
   }
 }
 
+/** Synchroniczny odczyt bieżącej pogody miasta z Warstwy B pod model UT-Nowcast. */
+export function getCachedCityWeather(
+  cityId: string,
+  nowMs: number = Date.now(),
+): {
+  tempC: number;
+  condition: 'dry' | 'rain' | 'snow' | 'freezing';
+  precipMm: number;
+  snowfallCm: number;
+} | null {
+  try {
+    const cleanCity = (cityId || '').trim();
+    if (!cleanCity) return null;
+    const candidate = cityLiveStates.get(cleanCity)?.data ?? null;
+    if (!candidate || !isLayerBFresh(candidate.updatedAtMs, candidate.ttlSec, nowMs)) return null;
+    const w = candidate.weather;
+    if (!w || !Number.isFinite(w.tempC)) return null;
+    return {
+      tempC: w.tempC,
+      condition: w.condition,
+      precipMm: typeof w.precipMm === 'number' && Number.isFinite(w.precipMm) ? w.precipMm : 0,
+      snowfallCm:
+        typeof w.snowfallCm === 'number' && Number.isFinite(w.snowfallCm) ? w.snowfallCm : 0,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** Twardy limit wieku zweryfikowanych objazdów (3h), żeby offline nie routował po starych zmianach. */
 const VERIFIED_DETOURS_MAX_AGE_MS = 3 * 60 * 60_000;
 const MIN_VERIFIED_DETOUR_CONFIRMATIONS = 3;
