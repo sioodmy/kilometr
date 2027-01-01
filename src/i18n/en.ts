@@ -2193,6 +2193,7 @@ export const en: Strings = {
     walkRoute: 'walking route',
     detourInline: (lines: string) => `Detour · ${lines}`,
     detourShortenedInline: (lines: string) => `Shortened route · ${lines}`,
+    temporaryLineInline: (lines: string) => `Replacement line · ${lines}`,
     riskyTransferA11y: (stop: string, min: number) =>
       min <= 0
         ? `Risky transfer at ${stop}, less than 1 minute margin`
@@ -2259,6 +2260,9 @@ export const en: Strings = {
     depTime: (time: string) => `dep. ${time}`,
     dwellMin: (min: number) => `${min} min stop`,
     detourEstimated: 'Detour route · estimated times',
+    detourGpsDetected: 'Detected detour (GPS) · estimated times',
+    temporaryLine: 'Replacement line',
+    temporaryLineHeadway: (min: number) => `Replacement line · every ~${min} min`,
     detourShortened: 'Shortened route (verified)',
     detourSkippedStops: 'Skips selected stops',
     detourStopMeta: 'detour stop',

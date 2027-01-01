@@ -406,22 +406,31 @@ function ConnectionCardBody({
   const detourInfo = useMemo(() => {
     const lines: string[] = [];
     let allShortened = true;
+    let allTemporary = true;
+    let hasAny = false;
     let firstEstimated = false;
     let lastEstimated = false;
     const transitLegs = item.legs.filter((l) => l.mode !== 'walk' && l.mode !== 'bike');
     for (let i = 0; i < transitLegs.length; i++) {
       const l = transitLegs[i];
       if (!l.detour) continue;
+      hasAny = true;
       if (l.line && !lines.includes(l.line)) lines.push(l.line);
       if (l.detour.change !== 'shortened') allShortened = false;
-      if (i === 0 && l.detour.boardsOnDetour) firstEstimated = true;
+      if (l.detour.change !== 'temporary_line') allTemporary = false;
+      if (i === 0 && (l.detour.boardsOnDetour || l.detour.change === 'temporary_line')) {
+        firstEstimated = true;
+      }
       if (i === transitLegs.length - 1 && l.detour.estimatedTimes) lastEstimated = true;
     }
-    if (lines.length === 0) return null;
+    if (!hasAny || lines.length === 0) return null;
+    const joined = lines.join(', ');
     return {
-      text: allShortened
-        ? s.connection.detourShortenedInline(lines.join(', '))
-        : s.connection.detourInline(lines.join(', ')),
+      text: allTemporary
+        ? s.connection.temporaryLineInline(joined)
+        : allShortened
+          ? s.connection.detourShortenedInline(joined)
+          : s.connection.detourInline(joined),
       firstEstimated,
       lastEstimated,
     };

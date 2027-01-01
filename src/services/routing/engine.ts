@@ -788,9 +788,30 @@ export function mapJourneysToConnections(
               )
             : undefined;
 
+      let legGeometry: [number, number][] | undefined;
+      if (
+        seg.type === 'transit' &&
+        seg.detourGeometry &&
+        seg.detourGeometry.length >= 2 &&
+        fromLat != null &&
+        fromLon != null &&
+        toLat != null &&
+        toLon != null
+      ) {
+        const first = seg.detourGeometry[0];
+        const last = seg.detourGeometry[seg.detourGeometry.length - 1];
+        if (
+          distanceMeters(first[0], first[1], fromLat, fromLon) <= 250 &&
+          distanceMeters(last[0], last[1], toLat, toLon) <= 250
+        ) {
+          legGeometry = seg.detourGeometry;
+        }
+      }
+
       const leg: Leg = {
         id: `c${idx + 1}l${lIdx + 1}`,
         cityId: store.cityId,
+        geometry: legGeometry,
         mode: seg.type === 'walk' ? 'walk' : seg.mode || 'bus',
         wheelchairPath: seg.type === 'walk' && options.wheelchairMode ? true : undefined,
         wheelchairAccessibility: seg.wheelchairAccessibility,

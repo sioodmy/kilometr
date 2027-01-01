@@ -2208,6 +2208,7 @@ export const de: Strings = {
     walkRoute: 'Fußweg',
     detourInline: (lines: string) => `Umleitung · ${lines}`,
     detourShortenedInline: (lines: string) => `Verkürzte Route · ${lines}`,
+    temporaryLineInline: (lines: string) => `Ersatzlinie · ${lines}`,
     riskyTransferA11y: (stop: string, min: number) =>
       min <= 0
         ? `Knapper Umstieg an ${stop}, weniger als 1 Minute Puffer`
@@ -2275,6 +2276,9 @@ export const de: Strings = {
     depTime: (time: string) => `ab ${time}`,
     dwellMin: (min: number) => `${min} Min. Halt`,
     detourEstimated: 'Umleitungsroute · geschätzte Zeiten',
+    detourGpsDetected: 'Erkannte Umleitung (GPS) · geschätzte Zeiten',
+    temporaryLine: 'Ersatzlinie',
+    temporaryLineHeadway: (min: number) => `Ersatzlinie · alle ~${min} Min.`,
     detourShortened: 'Verkürzte Route (bestätigt)',
     detourSkippedStops: 'Lässt ausgewählte Halte aus',
     detourStopMeta: 'Umleitungshalt',

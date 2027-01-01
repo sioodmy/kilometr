@@ -1254,7 +1254,10 @@ const TransitLegCard = memo(function TransitLegCard({
     Boolean(leg.tripId?.startsWith('pl:')) ||
     Boolean(leg.routeId?.startsWith('pl:')) ||
     Boolean(leg.fromStopId?.startsWith('pl:') || leg.fromStopId?.startsWith('stop-pl:'));
-  const canOpenLine = !isBike && Boolean(leg.routeId || leg.line || leg.tripId);
+  const canOpenLine =
+    !isBike &&
+    leg.detour?.change !== 'temporary_line' &&
+    Boolean(leg.routeId || leg.line || leg.tripId);
   const lineCardBaseA11y = directionLabel
     ? `${t.lineTimetable.open(leg.line ?? '')}, ${t.lineTimetable.direction}: ${directionLabel}`
     : t.lineTimetable.open(leg.line ?? '');
@@ -1601,11 +1604,19 @@ const TransitLegCard = memo(function TransitLegCard({
             <View style={s.detourBanner}>
               <AltRoute size={14} color={scheme.tertiary} />
               <Text style={s.detourBannerText}>
-                {leg.detour.change === 'shortened'
-                  ? t.leg.detourShortened
-                  : leg.detour.change === 'stops_skipped'
-                    ? t.leg.detourSkippedStops
-                    : t.leg.detourEstimated}
+                {leg.detour.change === 'temporary_line'
+                  ? leg.detour.headwaySec
+                    ? t.leg.temporaryLineHeadway(
+                        Math.max(1, Math.round(leg.detour.headwaySec / 60)),
+                      )
+                    : t.leg.temporaryLine
+                  : leg.detour.change === 'shortened'
+                    ? t.leg.detourShortened
+                    : leg.detour.change === 'stops_skipped'
+                      ? t.leg.detourSkippedStops
+                      : leg.detour.source === 'gps_detected'
+                        ? t.leg.detourGpsDetected
+                        : t.leg.detourEstimated}
               </Text>
             </View>
           ) : null}

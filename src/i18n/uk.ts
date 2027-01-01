@@ -2695,6 +2695,7 @@ export const uk: Strings = {
     walkRoute: 'піший маршрут',
     detourInline: (lines: string) => `Об'їзд · ${lines}`,
     detourShortenedInline: (lines: string) => `Скорочений маршрут · ${lines}`,
+    temporaryLineInline: (lines: string) => `Тимчасова лінія · ${lines}`,
     riskyTransferA11y: (stop: string, min: number) =>
       min <= 0
         ? `Ризикована пересадка на зупинці ${stop}, менше хвилини запасу`
@@ -2767,6 +2768,9 @@ export const uk: Strings = {
     depTime: (time: string) => `відпр. ${time}`,
     dwellMin: (min: number) => `зупинка ${min} хв`,
     detourEstimated: "Об'їзний маршрут · орієнтовний час",
+    detourGpsDetected: "Виявлений об'їзд (GPS) · орієнтовний час",
+    temporaryLine: 'Тимчасова лінія',
+    temporaryLineHeadway: (min: number) => `Тимчасова лінія · кожні ~${min} хв`,
     detourShortened: 'Скорочений маршрут (підтверджено)',
     detourSkippedStops: 'Пропускає окремі зупинки',
     detourStopMeta: "зупинка на об'їзді",

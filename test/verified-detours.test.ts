@@ -3,9 +3,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   getCachedVerifiedDetours,
+  getCachedVerifiedTemporaryLines,
+  getVerifiedDetoursSignature,
   resetDelayTelemetryForTests,
   setVerifiedDetoursForTests,
   type VerifiedDetour,
+  type VerifiedTemporaryLine,
 } from '../src/services/delayTelemetry';
 import { clearRaptorNetCache, getRaptorNet } from '../src/services/routing/network';
 import { runRaptor } from '../src/services/routing/raptor';
@@ -316,6 +319,171 @@ test('obsługa skrócenia trasy (shortened) i zawieszenia linii (cancelled)', ()
     cancelled.flatMap((j) => j.segments).filter((s) => s.type === 'transit').length,
     0,
   );
+
+  resetDelayTelemetryForTests();
+  clearRaptorNetCache();
+});
+
+test('delayTelemetry odrzuca objazdy z wysokim MAE lub niskim confidence oraz nieprawidłowe linie zastępcze', () => {
+  resetDelayTelemetryForTests();
+  const now = Date.now();
+  setVerifiedDetoursForTests(
+    'wroclaw',
+    [
+      sampleVerifiedDetour({ id: 'bad_mae', maeSec: 181, confidence: 0.9 }),
+      sampleVerifiedDetour({ id: 'bad_conf', maeSec: 45, confidence: 0.34 }),
+      sampleVerifiedDetour({ id: 'edge_ok', maeSec: 180, confidence: 0.35 }),
+      sampleVerifiedDetour({ id: 'no_metrics', maeSec: undefined, confidence: undefined }),
+    ],
+    now,
+  );
+  const active = getCachedVerifiedDetours('wroclaw', now);
+  assert.deepEqual(
+    active.map((d) => d.id),
+    ['edge_ok', 'no_metrics'],
+  );
+
+  const validTemp: VerifiedTemporaryLine = {
+    id: 'tl:701:ok',
+    alertId: 'a_701',
+    headline: 'Linia zastępcza 701 za tramwaj',
+    line: '701',
+    mode: 'bus',
+    direction: 'Plac Teatralny',
+    stops: [
+      { stopId: 'sB', name: 'Rynek', lat: 51.11, lon: 17.032, offsetSec: 0, isTemporary: true },
+      { stopId: 'sY', name: 'Plac Teatralny', lat: 51.1055, lon: 17.0345, offsetSec: 240, isTemporary: true },
+    ],
+    headwaySec: 600,
+    lastObservedDepartureSec: 12 * 3600 + 300,
+    confirmations: 4,
+    verifiedAtMs: now - 60_000,
+    lastConfirmedMs: now - 5_000,
+  };
+  setVerifiedDetoursForTests('wroclaw', [], now, [
+    { ...validTemp, id: 'tl:low_conf', confirmations: 2 },
+    { ...validTemp, id: 'tl:fast', headwaySec: 90 },
+    { ...validTemp, id: 'tl:slow', headwaySec: 8000 },
+    { ...validTemp, id: 'tl:one_stop', stops: [validTemp.stops[0]] },
+    validTemp,
+  ]);
+  const activeTemp = getCachedVerifiedTemporaryLines('wroclaw', now);
+  assert.deepEqual(
+    activeTemp.map((t) => t.id),
+    ['tl:701:ok'],
+  );
+  assert.ok(getVerifiedDetoursSignature('wroclaw', now).includes('tl:701:ok'));
+  assert.equal(getCachedVerifiedTemporaryLines('wroclaw', now + 4 * 3600_000).length, 0);
+
+  resetDelayTelemetryForTests();
+});
+
+test('linia zastępcza 701 spoza GTFS pozwala na przesiadkę z tramwaju 3 z kursami co 10 min', () => {
+  resetDelayTelemetryForTests();
+  clearRaptorNetCache();
+  const { store, index } = buildFixtureStore();
+  const now = Date.now();
+
+  const temp701: VerifiedTemporaryLine = {
+    id: 'tl:701:0',
+    alertId: 'a_701',
+    headline: 'Za tramwaj',
+    line: '701',
+    mode: 'bus',
+    direction: 'Plac Teatralny',
+    stops: [
+      { stopId: 'sB', name: 'Rynek', lat: 51.11, lon: 17.032, offsetSec: 0, isTemporary: true },
+      { stopId: 'sX', name: 'Krupnicza', lat: 51.106, lon: 17.0295, offsetSec: 180, isTemporary: true },
+      { stopId: 'sY', name: 'Plac Teatralny', lat: 51.1055, lon: 17.0345, offsetSec: 360, isTemporary: true },
+    ],
+    headwaySec: 600,
+    lastObservedDepartureSec: 12 * 3600 + 300,
+    confirmations: 5,
+    verifiedAtMs: now - 60_000,
+    lastConfirmedMs: now - 5_000,
+  };
+
+  setVerifiedDetoursForTests('wroclaw', [], now, [temp701]);
+
+  // Tramwaj 3: sA 12:00 -> sB 12:02. Min. przesiadka 120s -> gotowy o 12:04 -> łapie 701 o 12:05 -> sY 12:11.
+  const journeys = runRaptor(
+    store,
+    [{ stopId: 'sA', walkSec: 0, walkM: 0 }],
+    [{ stopId: 'sY', walkSec: 0, walkM: 0 }],
+    11 * 3600 + 55 * 60,
+    { dayIndex: index, windowSec: 1800, maxTransfers: 2 },
+  );
+  assert.ok(journeys.length >= 1, 'Powinna znaleźć przesiadkę 3 -> 701');
+  const transit = journeys[0].segments.filter((s) => s.type === 'transit');
+  assert.equal(transit.length, 2);
+  assert.equal(transit[0].line, '3');
+  assert.equal(transit[1].line, '701');
+  assert.equal(transit[1].mode, 'bus');
+  assert.equal(transit[1].detour?.change, 'temporary_line');
+  assert.equal(transit[1].detour?.headwaySec, 600);
+  assert.equal(transit[1].departSec, 12 * 3600 + 300);
+  assert.equal(transit[1].arriveSec, 12 * 3600 + 660);
+  assert.ok(transit[1].detourStops && transit[1].detourStops.length === 3);
+  assert.equal(transit[1].detourStops[0].stopId, 'sB');
+  assert.equal(transit[1].detourStops[2].stopId, 'sY');
+  assert.equal(transit[1].detourStops[1].isDetour, true);
+  assert.equal(transit[1].detourStops[1].isEstimatedTime, true);
+
+  const net = getRaptorNet(store, index);
+  const tempPat = net.patterns.find((p) => p.detour?.info.change === 'temporary_line');
+  assert.ok(tempPat && tempPat.nTrips >= 3);
+  assert.equal(tempPat.dep[tempPat.n] - tempPat.dep[0], 600);
+  assert.equal(tempPat.dep[2 * tempPat.n] - tempPat.dep[tempPat.n], 600);
+
+  resetDelayTelemetryForTests();
+  clearRaptorNetCache();
+});
+
+test('objazd GPS (source: gps_detected) przekazuje source i przyciętą geometrię na segment', () => {
+  resetDelayTelemetryForTests();
+  clearRaptorNetCache();
+  const { store, index } = buildFixtureStore();
+  const now = Date.now();
+
+  const fullGeom: [number, number][] = [
+    [51.109, 17.028], // sA
+    [51.1075, 17.0288],
+    [51.106, 17.0295], // sX
+    [51.1057, 17.032],
+    [51.1055, 17.0345], // sY
+    [51.107, 17.037],
+    [51.1085, 17.039], // sD
+  ];
+
+  setVerifiedDetoursForTests(
+    'wroclaw',
+    [
+      sampleVerifiedDetour({
+        id: 'detour:gps:3',
+        source: 'gps_detected',
+        maeSec: 52,
+        confidence: 0.86,
+        geometry: fullGeom,
+      }),
+    ],
+    now,
+  );
+
+  const journeys = runRaptor(
+    store,
+    [{ stopId: 'sA', walkSec: 0, walkM: 0 }],
+    [{ stopId: 'sY', walkSec: 0, walkM: 0 }],
+    11 * 3600 + 55 * 60,
+    { dayIndex: index, windowSec: 1800 },
+  );
+  assert.ok(journeys.length >= 1);
+  const seg = journeys[0].segments.find((s) => s.type === 'transit');
+  assert.ok(seg);
+  assert.equal(seg.detour?.source, 'gps_detected');
+  assert.equal(seg.detour?.maeSec, 52);
+  assert.equal(seg.detour?.confidence, 0.86);
+  // Geometria przycięta dokładnie do odcinka sA..sY (pierwsze 5 punktów).
+  assert.deepEqual(seg.detourGeometry, fullGeom.slice(0, 5));
 
   resetDelayTelemetryForTests();
   clearRaptorNetCache();

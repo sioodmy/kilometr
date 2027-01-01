@@ -2686,6 +2686,7 @@ export const pl = {
     walkRoute: 'trasa piesza',
     detourInline: (lines: string) => `Objazd · ${lines}`,
     detourShortenedInline: (lines: string) => `Skrócona trasa · ${lines}`,
+    temporaryLineInline: (lines: string) => `Linia zastępcza · ${lines}`,
     riskyTransferA11y: (stop: string, min: number) =>
       min <= 0
         ? `Ryzykowna przesiadka na przystanku ${stop}, mniej niż minuta zapasu`
@@ -2754,6 +2755,9 @@ export const pl = {
     depTime: (time: string) => `odj. ${time}`,
     dwellMin: (min: number) => `postój ${min} min`,
     detourEstimated: 'Trasa objazdowa · czasy szacowane',
+    detourGpsDetected: 'Wykryty objazd (GPS) · czasy szacowane',
+    temporaryLine: 'Linia zastępcza',
+    temporaryLineHeadway: (min: number) => `Linia zastępcza · co ~${min} min`,
     detourShortened: 'Trasa skrócona (zweryfikowana)',
     detourSkippedStops: 'Pomija wybrane przystanki',
     detourStopMeta: 'przystanek na objeździe',

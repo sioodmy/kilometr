@@ -176,11 +176,16 @@ export interface LegDetourInfo {
   id: string;
   alertId: string;
   headline?: string;
-  change: 'detour' | 'shortened' | 'stops_skipped' | 'cancelled';
+  change: 'detour' | 'shortened' | 'stops_skipped' | 'cancelled' | 'temporary_line';
+  source?: 'disruption' | 'gps_detected';
   /** Różnica czasu przejazdu względem stałego rozkładu w sekundach (+ dłużej, - krócej). */
   deltaSec: number;
   /** Liczba niezależnych przejazdów GPS, które potwierdziły objazd na serwerze. */
   confirmations: number;
+  maeSec?: number;
+  confidence?: number;
+  headwaySec?: number;
+  geometry?: [number, number][];
   /** Czy godziny na odcinku są szacowane na podstawie przejazdów live po objeździe. */
   estimatedTimes: boolean;
   /** Czy przystanek wsiadania leży na trasie objazdowej (spoza stałej trasy). */
