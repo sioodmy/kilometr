@@ -98,26 +98,26 @@ Skrypt: `nix develop .#ci -c node scripts/datasets/fetch-easy-gtfsrt.mjs --out=d
 
 ## 4. Komunikaty pasazerskie
 
-Pobrane skryptem `scripts/datasets/fetch-announcements.mjs` (Node 22, bez zaleznosci; archiwa HTML/RSS/JSON/WP REST). Razem 55 017 rekordow w 18 miastach, 12,4 MB gzip + `manifest.json` (liczniki, zakresy dat, bledy, zrodla).
+Pobrane skryptem `scripts/datasets/fetch-announcements.mjs` (Node 22, bez zaleznosci; archiwa HTML/RSS/JSON/WP REST). Razem 55 297 rekordow w 18 miastach, 13,2 MB gzip + `manifest.json` (liczniki, zakresy dat, bledy, zrodla).
 
 Rekordy w `raw/announcements/<city>.ndjson.gz`, schema: `city, source, source_type, url, published_at, title, body, lines, fetched_at, raw_id`.
 
 | Miasto | Rekordy | Zakres dat | Uwagi |
 |---|---:|---|---|
 | Warszawa | 36366 | 2009-06-18..2027-01-01 | WP REST `impediment` + `change` + `posts`, pelna tresc |
-| Wroclaw | 5924 | 2013-06-18..2027-01-01 | 489 stron archiwum miejskiego + RSS + MPK |
+| Wroclaw | 5924 | 2013-06-18..2027-01-01 | 489 stron archiwum miejskiego + RSS + MPK, 26 bez daty |
 | Torun | 2918 | 2014-08-18..2026-12-30 | HTML `?start` |
 | Lublin | 2291 | 2010-10-25..2026-12-30 | 230 stron HTML |
 | Szczecin | 2104 | 2016-09-07..2026-12-28 | 211 stron HTML |
-| Krakow | 1645 | 2018-03-23..2026-12-30 | roczniki 2021-2026, 80 najnowszych z pelna trescia, 203 bez daty |
+| Krakow | 1645 | 2018-03-23..2026-12-30 | roczniki 2021-2026, 80 najnowszych z pelna trescia |
 | Bydgoszcz | 1159 | 2013-11-27..2026-12-30 | HTML `?start` |
 | Radom | 575 | 2022-01-06..2027-01-04 | offsety archiwum |
 | Czestochowa | 532 | 2009-07-11..2026-12-29 | miasto + MPK |
 | Opole | 424 | 2022-01-03..2026-12-31 | WP REST kategoria `aktualnosci` |
 | Olsztyn | 306 | 2023-07-21..2026-12-30 | RSS `?paged` |
-| Poznan | 268 | 2024-05-31..2027-01-04 | archiwum + sitemap |
+| Poznan | 548 | 2024-05-31..2027-01-04 | archiwum + sitemap (548 wpisow) |
 | Rzeszow | 161 | 2025-01-13..2026-12-31 | RSS `?paged` |
-| Trojmiasto | 131 | 2026-01-11..2027-01-01 | biezace znt/bsk/RSS, brak glebokiego archiwum |
+| Trojmiasto | 131 | 2026-01-11..2027-01-06 | biezace znt/bsk/RSS, 4 bez daty, brak glebokiego archiwum |
 | Kielce | 120 | 2014-05-05..2026-12-31 | paginacja `?start` |
 | Lodz | 43 | 2026-10-16..2026-12-14 | plytkie archiwum, 41 rekordow bez daty |
 | GZM | 30 | 2024-09-30..2027-01-07 | tylko biezaca lista HTML |

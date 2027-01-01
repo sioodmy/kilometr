@@ -504,8 +504,21 @@ function resolveUrl(href, base) {
   }
 }
 
+function parseSitemapEntries(xml) {
+  const blocks = String(xml ?? '').match(/<url>[\s\S]*?<\/url>/gi) || [];
+  const out = [];
+  for (const block of blocks) {
+    const loc = xmlInner(block, 'loc');
+    if (!loc) continue;
+    const lastmod = xmlInner(block, 'lastmod');
+    out.push({ loc: cleanInline(loc), lastmod: cleanInline(lastmod) || null });
+  }
+  return out;
+}
+
 function httpToHttpsLodz(url) {
   return String(url ?? '')
+    .replace(/^https:\/\/mpk\.lodz\.pl:443/i, 'https://mpk.lodz.pl')
     .replace(/^http:\/\/www\.mpk\.lodz\.pl/i, 'https://mpk.lodz.pl')
     .replace(/^http:\/\/mpk\.lodz\.pl/i, 'https://mpk.lodz.pl');
 }
@@ -546,9 +559,6 @@ class Collector {
       : [];
     const autoLines = extractLines(`${title}\n${body}`);
     const lines = dedupeList([...explicit, ...autoLines]).slice(0, 40);
-
-    this.sources.add(source);
-    this.sourceTypes[sourceType] = (this.sourceTypes[sourceType] ?? 0) + 1;
 
     const existing = this.map.get(key);
     if (!existing) {
@@ -608,6 +618,11 @@ class Collector {
       .map((r) => r.published_at)
       .filter(Boolean)
       .sort((a, b) => Date.parse(a) - Date.parse(b));
+    const sources = dedupeList(records.map((r) => r.source)).sort();
+    const sourceTypes = {};
+    for (const r of records) {
+      sourceTypes[r.source_type] = (sourceTypes[r.source_type] ?? 0) + 1;
+    }
     const stats = {
       records: records.length,
       dated_records: dates.length,
@@ -616,8 +631,8 @@ class Collector {
       published_max: dates[dates.length - 1] ?? null,
       date_min: dates[0] ? dates[0].slice(0, 10) : null,
       date_max: dates[dates.length - 1] ? dates[dates.length - 1].slice(0, 10) : null,
-      sources: [...this.sources].sort(),
-      source_types: { ...this.sourceTypes },
+      sources,
+      source_types: sourceTypes,
       bytes_gzip: gz.length,
       file: `datasets/raw/announcements/${this.city}.ndjson.gz`,
       errors: this.errors,
@@ -891,8 +906,8 @@ function parseKrakowArchive(html, source) {
     const linesBlock = card.match(/<div class="lines">([\s\S]*?)<\/div>/i)?.[1] ?? '';
     const lines = parseExplicitLines(linesBlock);
     const dateBlock = cleanInline(htmlToText(card.match(/<div class="date">([\s\S]*?)<\/div>/i)?.[1] ?? ''));
-    const startM = dateBlock.match(/od\s+(\d{1,2}\.\d{1,2}\.\d{4}(?:\s+\d{1,2}:\d{2})?)/i);
-    const published = startM ? normalizeDate(startM[1]) : null;
+    const dateM = dateBlock.match(/(\d{1,2}\.\d{1,2}\.\d{4}(?:\s+\d{1,2}:\d{2})?)/);
+    const published = dateM ? normalizeDate(dateM[1]) : null;
     items.push({
       source,
       source_type: 'html',
@@ -1356,6 +1371,46 @@ async function collectPoznan(coll) {
       }
     }),
   );
+
+  // Sitemap zawiera starsze komunikaty spoza 17 stron archiwum.
+  const sitemapSource = 'https://www.ztm.poznan.pl/komunikaty-sitemap.xml';
+  let sitemapEntries = [];
+  try {
+    const xml = await getText(sitemapSource, { timeout: 30000 });
+    sitemapEntries = parseSitemapEntries(xml);
+  } catch (err) {
+    coll.error(sitemapSource, err);
+  }
+  const knownUrls = new Set(listItems.map((item) => item.url));
+  const missing = sitemapEntries
+    .map((entry) => ({
+      url: resolveUrl(entry.loc, 'https://www.ztm.poznan.pl'),
+      lastmod: entry.lastmod,
+    }))
+    .filter((entry) => entry.url && /\/aktualnosci\/komunikaty\//.test(entry.url) && !knownUrls.has(entry.url));
+  await Promise.all(
+    missing.map(async (entry) => {
+      try {
+        const html = await getText(entry.url, { timeout: 30000, retries: 1 });
+        const title = cleanInline(htmlToText(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1] ?? ''));
+        const body = extractPoznanArticleBody(html);
+        if (!title && !body) return;
+        const bodyDate = body.match(/(?:Obowiązuje\s+od|od\s+dnia)\s+(\d{1,2}\.\d{1,2}\.\d{4})/i)?.[1];
+        const published = bodyDate ? normalizeDate(bodyDate) : normalizeDate(entry.lastmod);
+        coll.add({
+          city: 'poznan',
+          source,
+          source_type: 'html',
+          url: entry.url,
+          published_at: published,
+          title,
+          body,
+        });
+      } catch (err) {
+        coll.error(entry.url, err);
+      }
+    }),
+  );
 }
 
 async function collectOlsztyn(coll) {
@@ -1778,7 +1833,9 @@ function parseGdyniaHtml(html) {
     if (!linkM) continue;
     const title = cleanInline(htmlToText(row.match(/<div class="cn-row-text">([\s\S]*?)<\/div>/i)?.[1] ?? ''));
     if (!title) continue;
-    const dateRaw = cleanInline(htmlToText(row.match(/<div class="cml-box-message-top">([\s\S]*?)<\/div>/i)?.[1] ?? ''));
+    const dateRaw = cleanInline(
+      htmlToText(row.match(/<div\s+class\s*=\s*"cml-box-message-top"[^>]*>([\s\S]*?)<\/div>/i)?.[1] ?? ''),
+    );
     const dateM = dateRaw.match(/\d{1,2}\.\d{1,2}\.\d{4}/);
     const lines = [...row.matchAll(/class\s*=\s*"cn-box-line[^"]*">([\s\S]*?)<\/div>/gi)]
       .map((m) => normalizeLineToken(cleanInline(m[1])))
