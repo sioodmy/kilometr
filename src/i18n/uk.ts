@@ -2372,6 +2372,9 @@ export const uk: Strings = {
       isOne(n) ? '1 повідомлення' : isFew(n) ? `${n} повідомлення` : `${n} повідомлень`,
     lineAlertsLoading: 'Перевіряємо порушення руху…',
     lineAlertsError: 'Не вдалося перевірити порушення руху.',
+    previousConnectionA11y: 'Раніше сполучення',
+    nextConnectionA11y: 'Пізніше сполучення',
+    connectionPagerA11y: (index: number, total: number) => `Сполучення ${index} з ${total}`,
   },
   search: {
     vehicleDirectionTo: (dir: string) => `напрямок ${dir}`,

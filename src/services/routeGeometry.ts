@@ -689,19 +689,22 @@ async function fetchLegGeometry(
   signal?: AbortSignal,
 ): Promise<{ coords: Coord[]; fromCache: boolean; usedRemoteOsrm?: boolean } | null> {
   if (isApproxOnlyLeg(leg)) return null;
+  const points = legWaypoints(leg).filter(
+    (p, i, arr) => i === 0 || p[0] !== arr[i - 1][0] || p[1] !== arr[i - 1][1],
+  );
+  if (points.length < 2) return null;
+  const profile = legProfile(leg);
+  const key = `${profile}:${waypointKey(points)}`;
   // Pociągi ogólnopolskie i regionalne mają najpierw kształt PLK z bazy polska.db.
   // Gdy brakuje shape'u (albo nie pasuje do stacji pośrednich), spadamy na lokalny
   // router kolejowy po torach w kafelkach MVT.
   if (leg.mode === 'train' && !leg.detour) {
     const coords = await nationalRailShape(leg, signal);
-    if (coords && coords.length > 1) return { coords, fromCache: true };
+    if (coords && coords.length > 1) {
+      rememberMemGeometry(key, coords);
+      return { coords, fromCache: true };
+    }
   }
-  const points = legWaypoints(leg).filter(
-    (p, i, arr) => i === 0 || p[0] !== arr[i - 1][0] || p[1] !== arr[i - 1][1],
-  );
-  if (points.length < 2) return null;
-
-  const profile = legProfile(leg);
   if (profile === 'wheelchair') {
     const { coords } = await routeWheelchairLocal(points, leg.cityId, signal);
     return coords ? { coords, fromCache: false } : null;
@@ -715,7 +718,6 @@ async function fetchLegGeometry(
   }
   // Profil wchodzi do klucza: te same przystanki tramwajem, autobusem i pieszo
   // mają osobne przebiegi, więc nie mogą się wzajemnie nadpisywać w cache.
-  const key = `${profile}:${waypointKey(points)}`;
   const memHit = liveRouteMemCache.get(key);
   if (memHit && memHit.length >= 2) return { coords: memHit, fromCache: true };
   const cache = await readCache();
@@ -1050,6 +1052,38 @@ export async function loadTrainTrackShape(leg: Leg, signal?: AbortSignal): Promi
   const mapLeg = legToMapLeg(leg);
   if (mapLeg.stops.length < 2) return null;
   return nationalRailShape(mapLeg, signal);
+}
+
+function getCachedLegGeometry(leg: MapLeg): Coord[] | null {
+  if (leg.geometry && leg.geometry.length >= 2) return leg.geometry;
+  if (isApproxOnlyLeg(leg)) return null;
+  const profile = legProfile(leg);
+  if (profile === 'wheelchair' || leg.detour?.geometry) return null;
+  const points = legWaypoints(leg).filter(
+    (p, i, arr) => i === 0 || p[0] !== arr[i - 1][0] || p[1] !== arr[i - 1][1],
+  );
+  if (points.length < 2) return null;
+  const key = `${profile}:${waypointKey(points)}`;
+  const hit = liveRouteMemCache.get(key);
+  return hit && hit.length >= 2 ? hit : null;
+}
+
+/** Dokleja z pamięci gotowe polilinie, by sąsiednia trasa nie mignęła prostą kreską. */
+export function attachCachedGeometry(route: MapRoute): MapRoute {
+  let changed = false;
+  const legs = route.legs.map((leg) => {
+    if (leg.geometry && leg.geometry.length >= 2) return leg;
+    const cached = getCachedLegGeometry(leg);
+    if (!cached) return leg;
+    changed = true;
+    return { ...leg, geometry: cached, approx: false };
+  });
+  return changed ? { ...route, legs, geometry: legs.some((l) => l.approx) ? 'approx' : 'osrm' } : route;
+}
+
+/** Rozgrzewa geometrię trasy w tle do cache pamięciowego i dyskowego. */
+export async function preloadRouteGeometry(route: MapRoute, signal?: AbortSignal): Promise<void> {
+  await resolveGeometry(route, () => undefined, signal);
 }
 
 /**

@@ -46,7 +46,7 @@ import { reverseNominatimDirect } from '../../src/services/nominatimDirect';
 import { placeIconTone } from '../../src/services/placeIcons';
 import { queryPoisInViewport, type MapPoiItem } from '../../src/services/poiDatabase';
 import { ensureCityPoiDb } from '../../src/services/poiSync';
-import { buildMapRoute, getCachedLiveVehicleRouteGeometry, resolveGeometry, resolveLiveVehicleRouteGeometry, splitPolylineAtPoint, type Coord } from '../../src/services/routeGeometry';
+import { attachCachedGeometry, buildMapRoute, getCachedLiveVehicleRouteGeometry, resolveGeometry, resolveLiveVehicleRouteGeometry, splitPolylineAtPoint, type Coord } from '../../src/services/routeGeometry';
 import { buildMapStages, resolveStageSelection, useEnrichedConnection, type MapStage } from '../../src/map/stages';
 import { RouteLineBadge } from './ConnectionVisuals';
 import { boardingDepartureSec } from '../../src/services/routing/connectionTimes';
@@ -78,10 +78,18 @@ import { formatStopTitle } from './textFormat';
 import { PLANNER_GUTTER, PLANNER_TOP } from './plannerLayout';
 import { haptic, useEntrance } from './Motion';
 
-function useMapResources(route: MapRoute | null, revision: number, preloaded = false) {
+function useMapResources(
+  route: MapRoute | null,
+  revision: number,
+  preloaded = false,
+  resourceKey?: string,
+) {
   const [resources, setResources] = useState<{ head: string; base: string | null }>();
   const [failed, setFailed] = useState(false);
   const city = useActiveCityId();
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  const effectiveKey = resourceKey ?? route;
   useEffect(() => {
     let active = true;
     let lease: MapServerLease | undefined;
@@ -90,7 +98,7 @@ function useMapResources(route: MapRoute | null, revision: number, preloaded = f
     if (preloaded) return;
     void (async () => {
       const head = await loadBundledMapLibreHead();
-      lease = await acquireMapServerForRoute(route);
+      lease = await acquireMapServerForRoute(routeRef.current);
       if (!active) {
         lease.release();
         return;
@@ -101,7 +109,7 @@ function useMapResources(route: MapRoute | null, revision: number, preloaded = f
       active = false;
       lease?.release();
     };
-  }, [route, city, revision, preloaded]);
+  }, [effectiveKey, city, revision, preloaded]);
   return { resources, failed };
 }
 
@@ -412,6 +420,8 @@ type RouteDetailsSheetProps = {
   bottomInset: number;
   bottomBar?: ReactNode;
   summaryCard: ReactNode;
+  summaryFooter?: ReactNode;
+  summaryFullBleed?: boolean;
   morphSummaryCard?: ReactNode;
   children: ReactNode;
 };
@@ -790,7 +800,7 @@ function RouteMapSurface({
   const [expanded, setExpanded] = useState(!isSheetMode);
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
-  const current = useMemo(() => buildMapRoute(connection), [connection]);
+  const current = useMemo(() => attachCachedGeometry(buildMapRoute(connection)), [connection]);
   const key = routeBridgeKey(current);
   const stable = useRef({ key, route: current });
   if (stable.current.key !== key) stable.current = { key, route: current };
@@ -836,8 +846,20 @@ function RouteMapSurface({
   const places = useViewportPois(city, expanded && focused && pois, viewport);
   const [place, setPlace] = useState<MapPoiItem>();
   const [failed, setFailed] = useState(false);
-  const reuseWarmMap = revision === 0 && warmTheme.current !== null && canReuseRouteMap(warm, route, key, city, isSheetMode);
-  const { resources, failed: resourceError } = useMapResources(route, revision, reuseWarmMap);
+  const fitsOffline = useMemo(() => routeFitsOfflinePack(route, city), [route, city]);
+  const docKey = `${city}|${theme}|${revision}|${fitsOffline ? 'off' : 'cdn'}`;
+  const warmFitsOfflineRef = useRef<boolean>(warm?.fitsOfflinePack ?? fitsOffline);
+  const warmDocKey = warm && warmTheme.current !== null
+    ? `${warm.city}|${warmTheme.current}|0|${warmFitsOfflineRef.current ? 'off' : 'cdn'}`
+    : null;
+  const reuseWarmMap = isSheetMode
+    ? Boolean(warmDocKey !== null && warmDocKey === docKey && !warm?.failed)
+    : revision === 0 && warmTheme.current !== null && canReuseRouteMap(warm, route, key, city, isSheetMode);
+  const resourceKey = isSheetMode ? docKey : `${docKey}|${key}`;
+  const { resources, failed: resourceError } = useMapResources(route, revision, reuseWarmMap, resourceKey);
+  const loadedDocKeyRef = useRef<string | null>(reuseWarmMap ? docKey : null);
+  const lastSentRouteKeyRef = useRef<string | undefined>(undefined);
+  const hasShownInitialRouteRef = useRef(false);
   const collapsedPadding = useMemo(
     () => routeMapPadding(true, insets.top, effectiveHeight),
     [insets.top, effectiveHeight],
@@ -1226,7 +1248,11 @@ function RouteMapSurface({
 
   useEffect(() => {
     if (!resources) return;
+    if (isSheetMode && loadedDocKeyRef.current === docKey) return;
     lastStageId.current = undefined;
+    lastSentRouteKeyRef.current = key;
+    hasShownInitialRouteRef.current = false;
+    loadedDocKeyRef.current = docKey;
     setReady(false);
     setFailed(false);
     const startPreview = isSheetMode && !expandedRef.current;
@@ -1237,23 +1263,39 @@ function RouteMapSurface({
       ),
       resources.base ?? undefined,
     );
-  }, [map, resources, route, city, isSheetMode, initialCamera, theme]);
+  }, [map, resources, route, key, docKey, city, isSheetMode, initialCamera, theme]);
 
+  const warmExpandSyncedRef = useRef(false);
   useLayoutEffect(() => {
     if (!isSheetMode || !ready) return;
-    if (reuseWarmMap) {
+    const routeChanged = lastSentRouteKeyRef.current !== key;
+    if (routeChanged) {
+      const animateSwap = hasShownInitialRouteRef.current && SystemPreferences.motionEnabled();
+      if (hasShownInitialRouteRef.current) {
+        setFollow(false);
+        setUserPanned(false);
+        setSelected(undefined);
+        setPlace(undefined);
+        setPicked(null);
+      }
       mailMap(map, {
         t: 'route',
         route,
         fit: true,
         pad: expandedRef.current ? expandedPaddingRef.current : collapsedPaddingRef.current,
+        animate: animateSwap,
       });
+      lastSentRouteKeyRef.current = key;
+      hasShownInitialRouteRef.current = true;
+    } else if (!hasShownInitialRouteRef.current) {
+      hasShownInitialRouteRef.current = true;
     }
-    if (expandedRef.current) {
+    if (expandedRef.current && (routeChanged || (reuseWarmMap && !warmExpandSyncedRef.current))) {
+      warmExpandSyncedRef.current = true;
       mailMap(map, { t: 'mode', expanded: true, pad: expandedPaddingRef.current, animate: false });
       mailMap(map, { t: 'poi', visible: poisRef.current });
     }
-  }, [map, isSheetMode, ready, reuseWarmMap, route]);
+  }, [map, isSheetMode, ready, reuseWarmMap, route, key]);
 
   useEffect(() => {
     if (!ready) return;
@@ -1430,8 +1472,6 @@ function RouteMapSurface({
                 <View
                   layout={{
                     minHeight: sheetMinHeight,
-                    paddingLeft: insets.left + 14,
-                    paddingRight: insets.right + 14,
                     paddingBottom: detailsSheet.bottomInset,
                   }}
                   style={{
@@ -1450,10 +1490,17 @@ function RouteMapSurface({
                       style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.78 }} />
                   </View>
                   <View layout={{ paddingTop: 4, gap: 12 }}>
-                    <View ref={summarySlotRef}>
-                      {detailsSheet.summaryCard}
+                    <View layout={detailsSheet.summaryFullBleed
+                      ? { gap: 4 }
+                      : { paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 4 }}>
+                      <View ref={summarySlotRef}>
+                        {detailsSheet.summaryCard}
+                      </View>
+                      {detailsSheet.summaryFooter}
                     </View>
-                    {detailsSheet.children}
+                    <View layout={{ paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 12 }}>
+                      {detailsSheet.children}
+                    </View>
                   </View>
                 </View>
               </ScrollViewContent>
@@ -1573,14 +1620,14 @@ function RouteMapSurface({
 }
 
 export const RouteDetailsMapLayout = memo(function RouteDetailsMapLayout({
-  connection, onBack, centerChip, onScroll, bottomInset, bottomBar, summaryCard, morphSummaryCard, children,
+  connection, onBack, centerChip, onScroll, bottomInset, bottomBar, summaryCard, summaryFooter, summaryFullBleed, morphSummaryCard, children,
 }: {
   connection: Connection;
 } & RouteDetailsSheetProps) {
   return (
     <RouteMapSurface
       connection={connection}
-      detailsSheet={{ onBack, centerChip, onScroll, bottomInset, bottomBar, summaryCard, morphSummaryCard, children }}
+      detailsSheet={{ onBack, centerChip, onScroll, bottomInset, bottomBar, summaryCard, summaryFooter, summaryFullBleed, morphSummaryCard, children }}
     />
   );
 });

@@ -1895,6 +1895,9 @@ export const de: Strings = {
     lineAlertsCount: (n: number) => (n === 1 ? '1 Meldung' : `${n} Meldungen`),
     lineAlertsLoading: 'Störungen werden geprüft…',
     lineAlertsError: 'Störungen konnten nicht geprüft werden.',
+    previousConnectionA11y: 'Frühere Verbindung',
+    nextConnectionA11y: 'Spätere Verbindung',
+    connectionPagerA11y: (index: number, total: number) => `Verbindung ${index} von ${total}`,
   },
   search: {
     vehicleDirectionTo: (dir: string) => `Richtung ${dir}`,

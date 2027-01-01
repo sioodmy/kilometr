@@ -1883,6 +1883,9 @@ export const en: Strings = {
     lineAlertsCount: (n: number) => (n === 1 ? '1 update' : `${n} updates`),
     lineAlertsLoading: 'Checking for disruptions…',
     lineAlertsError: 'Could not check for disruptions.',
+    previousConnectionA11y: 'Earlier connection',
+    nextConnectionA11y: 'Later connection',
+    connectionPagerA11y: (index: number, total: number) => `Connection ${index} of ${total}`,
   },
   search: {
     vehicleDirectionTo: (dir: string) => `towards ${dir}`,
