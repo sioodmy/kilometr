@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { SharedElement } from 'nitro-ui-navigation';
 import { List, ListDataSource, ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets, type ListRenderers } from 'nitro-ui-renderer';
 import { Linking } from 'nitro-links';
 import type { CityId } from '../../src/cities';
@@ -235,12 +234,11 @@ function NewsState({ icon, title, body, action }: {
 
 export function News() {
   useThemeSetting();
-  const { params } = useKilometrRoute<'News'>();
   const s = useStrings();
   const city = useActiveCityId();
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
-  const feedEntrance = useEntrance(0, 0, 1, 0.34, Boolean(params?.sharedId), true);
+  const feedEntrance = useEntrance(0, 10, 1, 0, true, true);
   const [feed] = useState(() => new ListDataSource<Feed>());
   const [items, setItems] = useState(() => getCachedNews() ?? []);
   const [lines, setLines] = useState<string[] | null>(null);
@@ -355,35 +353,31 @@ export function News() {
   const search = () => nav.popTo('Planner', { openSearch: Date.now() });
   const waiting = (loading && !items.length) || (scope === 'mine' && lines === null);
 
-  const headerBar = (
-    <View
-      layout={{
-        flexDirection: 'row',
-        alignItems: 'baseline',
-        justifyContent: 'space-between',
-        gap: 12,
-        paddingTop: (params?.sharedId ? 0 : insets.top) + 10,
-        paddingBottom: 10,
-        paddingLeft: insets.left + 18,
-        paddingRight: insets.right + 18,
-      }}
-    >
-      <Text fontSize={28} lineHeight={33} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>
-        {s.news.title}
-      </Text>
-      <Text fontSize={13.5} fontWeight="medium" color={scheme.onSurfaceVariant} numberOfLines={1}>
-        {s.city.name(city)}
-      </Text>
-    </View>
-  );
-
+  // Stały kontener bez SharedElement eliminuje skok i ucinanie nagłówka ponad krawędzią ekranu.
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <View layout={params?.sharedId ? { paddingTop: insets.top } : undefined} style={{ background: scheme.surface }}>
-        {params?.sharedId
-          ? <SharedElement id={params.sharedId} layout={{ minHeight: 54, flexShrink: 0 }}>{headerBar}</SharedElement>
-          : headerBar}
-        {loading && !visible.length && <KineticRail active height={2.5} />}
+      <View layout={{ flexShrink: 0 }} style={{ background: scheme.surface }}>
+        <View
+          layout={{
+            flexDirection: 'row',
+            alignItems: 'baseline',
+            justifyContent: 'space-between',
+            gap: 12,
+            paddingTop: insets.top + 10,
+            paddingBottom: 10,
+            paddingLeft: insets.left + 18,
+            paddingRight: insets.right + 18,
+            minHeight: insets.top + 54,
+          }}
+        >
+          <Text fontSize={28} lineHeight={33} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>
+            {s.news.title}
+          </Text>
+          <Text fontSize={13.5} fontWeight="medium" color={scheme.onSurfaceVariant} numberOfLines={1}>
+            {s.city.name(city)}
+          </Text>
+        </View>
+        <KineticRail active={loading && !visible.length} height={2.5} />
       </View>
 
       <View
@@ -445,6 +439,7 @@ export function News() {
       {/* Dolny dock pod kciuk: opcjonalny pasek linii + Wróć / Wszystkie|Moje / Filtr */}
       <View
         layout={{
+          flexShrink: 0,
           gap: 8,
           paddingTop: 8,
           paddingBottom: Math.max(insets.bottom, 10) + 6,
