@@ -373,6 +373,55 @@ function stageMinutes(stage: MapStage): number {
   return 4;
 }
 
+// nitro-ui-renderer nie ma borderStyle: 'dashed' ani SVG stroke-dasharray na Androidzie,
+// więc nacięcia w kolorze tła karty tworzą gładki przerywany obrys wokół pilla o dowolnej szerokości.
+function DashedPillBorder({ active, dashCount = 2, children }: {
+  active: boolean;
+  dashCount?: 2 | 3;
+  children: ReactNode;
+}) {
+  const maskColor = scheme.surfaceContainer;
+  const edgeGaps = dashCount === 3 ? [0, 1, 2] : [0, 1];
+  return (
+    <View layout={{ position: 'relative', padding: 3, borderWidth: 2.5 }}
+      style={{ borderColor: active ? scheme.primary : scheme.outline, cornerRadius: shape.full }}>
+      {children}
+      <View isUserInteractionEnabled={false}
+        layout={{ position: 'absolute', top: -0.5, left: 16, right: 16, height: 4, flexDirection: 'row', justifyContent: 'space-evenly', alignItems: 'center' }}>
+        {edgeGaps.map((idx) => (
+          <View key={idx} layout={{ width: 5, height: 4 }} style={{ background: maskColor }} />
+        ))}
+      </View>
+      <View isUserInteractionEnabled={false}
+        layout={{ position: 'absolute', bottom: -0.5, left: 16, right: 16, height: 4, flexDirection: 'row', justifyContent: 'space-evenly', alignItems: 'center' }}>
+        {edgeGaps.map((idx) => (
+          <View key={idx} layout={{ width: 5, height: 4 }} style={{ background: maskColor }} />
+        ))}
+      </View>
+      <View isUserInteractionEnabled={false}
+        layout={{ position: 'absolute', left: -0.5, top: 0, bottom: 0, width: 4, justifyContent: 'center', alignItems: 'center' }}>
+        <View layout={{ width: 4, height: 5 }} style={{ background: maskColor }} />
+      </View>
+      <View isUserInteractionEnabled={false}
+        layout={{ position: 'absolute', right: -0.5, top: 0, bottom: 0, width: 4, justifyContent: 'center', alignItems: 'center' }}>
+        <View layout={{ width: 4, height: 5 }} style={{ background: maskColor }} />
+      </View>
+      <View isUserInteractionEnabled={false}
+        layout={{ position: 'absolute', left: 4, top: 3.8, width: 4.5, height: 5 }}
+        style={{ background: maskColor, rotate: 45 }} />
+      <View isUserInteractionEnabled={false}
+        layout={{ position: 'absolute', left: 4, bottom: 3.8, width: 4.5, height: 5 }}
+        style={{ background: maskColor, rotate: -45 }} />
+      <View isUserInteractionEnabled={false}
+        layout={{ position: 'absolute', right: 4, top: 3.8, width: 4.5, height: 5 }}
+        style={{ background: maskColor, rotate: -45 }} />
+      <View isUserInteractionEnabled={false}
+        layout={{ position: 'absolute', right: 4, bottom: 3.8, width: 4.5, height: 5 }}
+        style={{ background: maskColor, rotate: 45 }} />
+    </View>
+  );
+}
+
 function MapRouteCard({
   connection,
   stages,
@@ -638,18 +687,14 @@ function MapRouteCard({
                 else onSelectStage(st.id);
               };
               if (isTransit) {
+                const lineLen = (st.leg.line ?? '').trim().length;
                 return (
                   <Pressable key={st.id} label={a11y} selected={active} haptic="selection" onPress={toggle}
                     layout={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center' }}
                     style={{ opacity: dimmed ? 0.42 : 1 }}>
-                    <View layout={{
-                      paddingHorizontal: active ? 2 : 0,
-                      paddingVertical: active ? 2 : 0,
-                      borderWidth: active ? 1.5 : 0,
-                    }}
-                      style={{ borderColor: scheme.primary, cornerRadius: shape.full }}>
+                    <DashedPillBorder active={active} dashCount={lineLen >= 3 ? 3 : 2}>
                       <RouteLineBadge leg={st.leg} compact cityId={st.leg.cityId ?? city} />
-                    </View>
+                    </DashedPillBorder>
                   </Pressable>
                 );
               }
@@ -657,27 +702,29 @@ function MapRouteCard({
                 <Pressable key={st.id} label={a11y} selected={active} haptic="selection" onPress={toggle}
                   layout={{ minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center' }}
                   style={{ opacity: dimmed ? 0.42 : 1 }}>
-                  <View layout={{
-                    height: 30,
-                    paddingHorizontal: 9,
-                    flexDirection: 'row',
-                    alignItems: 'center',
-                    gap: 4,
-                  }}
-                    style={{
-                      background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh,
-                      cornerRadius: shape.full,
-                    }}>
-                    <Icon
-                      name={st.leg.mode === 'bike' ? 'directions-bike' : 'directions-walk'}
-                      size={14}
-                      color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}
-                    />
-                    <Text fontSize={12} fontWeight="semibold"
-                      color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
-                      {`${minutes}'`}
-                    </Text>
-                  </View>
+                  <DashedPillBorder active={active} dashCount={2}>
+                    <View layout={{
+                      height: 26,
+                      paddingHorizontal: 9,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                      style={{
+                        background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh,
+                        cornerRadius: shape.full,
+                      }}>
+                      <Icon
+                        name={st.leg.mode === 'bike' ? 'directions-bike' : 'directions-walk'}
+                        size={14}
+                        color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}
+                      />
+                      <Text fontSize={12} fontWeight="semibold"
+                        color={active ? scheme.onPrimaryContainer : scheme.onSurfaceVariant}>
+                        {`${minutes}'`}
+                      </Text>
+                    </View>
+                  </DashedPillBorder>
                 </Pressable>
               );
             })}
