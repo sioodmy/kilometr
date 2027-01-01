@@ -678,13 +678,22 @@ export function Planner() {
     setSheet('to');
   }, [clearSearchHandoff, s.routes]);
 
+  const handleOriginFromMap = useCallback((place: Suggestion) => {
+    customStart.current = true;
+    setBoarded(undefined);
+    setFrom({ ...place, source: 'manual' });
+    setGps('idle');
+  }, []);
+
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
       <HomeLiveMapSurface
         userLocation={from ? { lat: from.lat, lon: from.lon } : undefined}
+        savedPlaces={places}
         paused={Boolean(sheet) || choosingTime}
         extraBottom={trip ? 84 : 0}
         onSelectDestination={selectDestination}
+        onSelectOrigin={handleOriginFromMap}
         onBoardedVehicle={handleBoardedFromMap}
         header={
           <HomeTopBar
