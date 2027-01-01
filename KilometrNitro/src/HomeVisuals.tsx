@@ -1,11 +1,12 @@
-import { useLayoutEffect, useRef, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { SystemPreferences } from 'app-systempreferences';
-import { AnimationCurve, ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets, type SharedViewProps, type ViewRef } from 'nitro-ui-renderer';
+import { AnimationCurve, GestureRecognizerState, LongPressGestureRecognizer, ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets, type SharedViewProps, type ViewRef } from 'nitro-ui-renderer';
 import { SharedElement } from 'nitro-ui-navigation';
 import { describeRequestStop } from '../../src/gtfs/requestStop';
 import { getCity, type CityId } from '../../src/cities';
 import { normalizePolish, secondsToTimeString } from '../../src/gtfs/geo';
-import type { StopDepartureItem } from '../../src/services/liveMapBoard';
+import type { DepartureBoardRow, DepartureHub } from '../../src/services/liveMapBoard';
+import { formatDistance } from '../../src/services/settings';
 import type { TrackedTrip, TripProgress } from '../../src/services/notifications/types';
 import { placeIconTone, suggestPlaceIcon } from '../../src/services/placeIcons';
 import { scheme } from '../../src/theme/scheme';
@@ -15,7 +16,7 @@ import { CityIcon } from './CityIcon';
 import { Icon, modeIcons, placeIcon, suggestionIconMeta, type IconName } from './icons';
 import { IconButton, Pressable } from './layout';
 import { useStrings } from './locale';
-import { AnimatedSegment, Reveal } from './Motion';
+import { AnimatedSegment, haptic, Reveal } from './Motion';
 import { DepartureCountdownPill, RouteLineBadge, useNextDeparture } from './ConnectionVisuals';
 import type { DeparturePreview } from './departurePreview';
 import { formatStopTitle } from './textFormat';
@@ -301,11 +302,82 @@ export function HomePlanner({
   );
 }
 
-const HOME_SAVED_PLACE_LIMIT = 3;
+function SavedPlacePill({
+  place,
+  onOpen,
+  onEdit,
+  fill,
+}: {
+  place: SavedPlace;
+  onOpen: (place: SavedPlace) => void;
+  onEdit?: (place: SavedPlace) => void;
+  fill?: boolean;
+}) {
+  const s = useStrings();
+  const tone = placeIconTone(place.icon);
+  const suppressPressRef = useRef(false);
+  const clearTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const onEditRef = useRef(onEdit);
+  onEditRef.current = onEdit;
+  const placeRef = useRef(place);
+  placeRef.current = place;
 
-export function SavedPlacesStrip({ places, onOpen, onAdd, onManage }: {
+  const longPress = useMemo(() => {
+    const gesture = new LongPressGestureRecognizer();
+    gesture.minimumPressDuration = 0.45;
+    gesture.allowableMovement = 12;
+    gesture.onLongPress = (recognizer) => {
+      if (recognizer.state !== GestureRecognizerState.Began) return;
+      if (!onEditRef.current) return;
+      suppressPressRef.current = true;
+      clearTimeout(clearTimerRef.current);
+      clearTimerRef.current = setTimeout(() => { suppressPressRef.current = false; }, 650);
+      haptic('medium');
+      onEditRef.current(placeRef.current);
+    };
+    return gesture;
+  }, []);
+
+  useEffect(() => () => {
+    clearTimeout(clearTimerRef.current);
+    longPress.dispose();
+  }, [longPress]);
+
+  return (
+    <View gestureRecognizers={onEdit ? [longPress] : undefined}
+      layout={fill ? { flex: 1, minWidth: 0 } : { flexShrink: 0 }}>
+      <Pressable
+        label={onEdit ? `${s.home.searchToA11y(place.name)}, ${s.home.editSavedPlaceA11y(place.name)}` : s.home.searchToA11y(place.name)}
+        onPress={() => {
+          if (suppressPressRef.current) {
+            suppressPressRef.current = false;
+            return;
+          }
+          onOpen(place);
+        }}
+        layout={{
+          height: 44,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: fill ? 'center' : 'flex-start',
+          gap: 6,
+          paddingHorizontal: fill ? 10 : 12,
+          ...(fill ? {} : { minWidth: 92, maxWidth: 164 }),
+        }}
+        style={{ background: scheme.surfaceContainer, cornerRadius: 15, cornerCurve: 'continuous' }}>
+        <Icon name={placeIcon(place.icon)} size={16} color={scheme[tone.fg]} />
+        <Text fontSize={13} fontWeight="semibold" numberOfLines={1} color={scheme.onSurface}>
+          {place.name}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
+export function SavedPlacesStrip({ places, onOpen, onEdit, onAdd, onManage }: {
   places: SavedPlace[];
   onOpen: (place: SavedPlace) => void;
+  onEdit?: (place: SavedPlace) => void;
   onAdd: () => void;
   onManage: () => void;
 }) {
@@ -338,31 +410,12 @@ export function SavedPlacesStrip({ places, onOpen, onAdd, onManage }: {
   if (places.length <= 2) {
     return (
       <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-        {places.map((place) => {
-          const tone = placeIconTone(place.icon);
-          return (
-            <Pressable key={place.id} label={s.home.searchToA11y(place.name)} onPress={() => onOpen(place)}
-              layout={{
-                flex: 1,
-                minWidth: 0,
-                height: 44,
-                flexDirection: 'row',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                paddingHorizontal: 10,
-              }}
-              style={{ background: scheme.surfaceContainer, cornerRadius: 15, cornerCurve: 'continuous' }}>
-              <Icon name={placeIcon(place.icon)} size={16} color={scheme[tone.fg]} />
-              <Text fontSize={13} fontWeight="semibold" numberOfLines={1} color={scheme.onSurface}>
-                {place.name}
-              </Text>
-            </Pressable>
-          );
-        })}
+        {places.map((place) => (
+          <SavedPlacePill key={place.id} place={place} onOpen={onOpen} onEdit={onEdit} fill />
+        ))}
         <Pressable label={s.places.addNew} onPress={onAdd}
           layout={{
-            flex: 1,
+            flex: places.length === 1 ? 2 : 1,
             minWidth: 0,
             height: 44,
             flexDirection: 'row',
@@ -380,35 +433,20 @@ export function SavedPlacesStrip({ places, onOpen, onAdd, onManage }: {
           }}>
           <Icon name="add" size={16} color={scheme.onSurfaceVariant} />
           <Text fontSize={13} fontWeight="semibold" numberOfLines={1} color={scheme.onSurfaceVariant}>
-            {s.home.addPlaceShort}
+            {places.length === 1 ? s.places.addNew : s.home.addPlaceShort}
           </Text>
         </Pressable>
       </View>
     );
   }
   return (
-    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-      <ScrollView layout={{ flex: 1, minWidth: 0, height: 44, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
-        <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-          {places.slice(0, HOME_SAVED_PLACE_LIMIT + 3).map((place) => {
-            const tone = placeIconTone(place.icon);
-            return (
-              <Pressable key={place.id} label={s.home.searchToA11y(place.name)} onPress={() => onOpen(place)}
-                layout={{
-                  height: 44,
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 6,
-                  paddingHorizontal: 12,
-                }}
-                style={{ background: scheme.surfaceContainer, cornerRadius: 15, cornerCurve: 'continuous' }}>
-                <Icon name={placeIcon(place.icon)} size={16} color={scheme[tone.fg]} />
-                <Text fontSize={13} fontWeight="semibold" numberOfLines={1} color={scheme.onSurface}>
-                  {place.name}
-                </Text>
-              </Pressable>
-            );
-          })}
+    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 7, height: 44 }}>
+      {/* Brak flexGrow: 0 pozwala poziomej liście zająć całą pozostałą szerokość wiersza. */}
+      <ScrollView layout={{ flex: 1, minWidth: 0, height: 44 }} showsHorizontalScrollIndicator={false}>
+        <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 7, paddingRight: 2 }}>
+          {places.map((place) => (
+            <SavedPlacePill key={place.id} place={place} onOpen={onOpen} onEdit={onEdit} />
+          ))}
         </ScrollViewContent>
       </ScrollView>
       <Pressable label={s.home.editSavedA11y} onPress={onManage}
@@ -545,68 +583,245 @@ export function HomeTabs({ tab, count, onChange }: { tab: HomeTab; count: number
   );
 }
 
-export function HomeDeparturesList({ items, stopName, nowSec, onSelect }: {
-  items: StopDepartureItem[];
-  stopName: string;
+export function HomeDeparturesBoard({
+  hubs,
+  activeHubId,
+  activeDirectionId,
+  nowSec,
+  onSelectHub,
+  onSelectDirection,
+  onSelectDeparture,
+}: {
+  hubs: DepartureHub[];
+  activeHubId: string;
+  activeDirectionId: string;
   nowSec: number;
-  onSelect: (item: StopDepartureItem) => void;
+  onSelectHub: (hubId: string) => void;
+  onSelectDirection: (directionId: string) => void;
+  onSelectDeparture: (item: DepartureBoardRow) => void;
 }) {
   const s = useStrings();
-  const visible = items.slice(0, 6);
-  const labelStop = formatStopTitle(stopName);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const activeHub = hubs.find((hub) => hub.id === activeHubId) ?? hubs[0];
+  if (!activeHub) return null;
+
+  const activeDir = activeDirectionId === 'all'
+    ? undefined
+    : activeHub.directions.find((dir) => dir.id === activeDirectionId);
+  const items = (activeDir ? activeDir.items : activeHub.allItems).slice(0, 6);
+  const otherCount = Math.max(0, hubs.length - 1);
+  const showDirectionTabs = activeHub.directions.length > 1;
+  const showDirTag = !activeDir && showDirectionTabs;
+
   return (
     <Reveal y={7}>
-      <View layout={{ gap: 3 }}>
-        {visible.map((item, index) => {
-          const minutes = Math.max(0, Math.round((item.expectedSec - nowSec) / 60));
-          const urgent = minutes <= 5;
-          const timeStr = minutes <= 0 ? s.common.departNow : s.common.departIn(minutes);
-          const clock = secondsToTimeString(item.expectedSec);
-          const delayMin = item.delayMin != null && item.delayMin > 0 ? Math.round(item.delayMin) : null;
-          const meta = [labelStop, clock, delayMin != null ? `+${delayMin}'` : undefined].filter(Boolean).join(' · ');
-          const status = item.live
-            ? delayMin != null
-              ? s.liveMap.delayLate(delayMin)
-              : item.delayMin != null && item.delayMin < 0
-                ? s.liveMap.delayEarly(-Math.round(item.delayMin))
-                : s.liveMap.delayOnTime
-            : s.liveMap.scheduledOnly;
-          const statusColor = !item.live
-            ? scheme.onSurfaceVariant
-            : delayMin != null
-              ? scheme.warning
-              : item.delayMin != null && item.delayMin < 0
-                ? scheme.primary
-                : scheme.success;
-          return (
+      <View
+        layout={{ borderWidth: 0.75, overflow: 'hidden' }}
+        style={{
+          background: scheme.surfaceContainer,
+          borderColor: scheme.outlineVariant,
+          cornerRadius: 20,
+          cornerCurve: 'continuous',
+        }}
+      >
+        <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+          paddingHorizontal: 14, paddingTop: 12, paddingBottom: 10, gap: 10 }}>
+          <Pressable
+            disabled={otherCount === 0}
+            label={otherCount > 0 ? s.home.departuresPickHubA11y : formatStopTitle(activeHub.name)}
+            haptic="selection"
+            onPress={() => setPickerOpen((value) => !value)}
+            layout={{ flex: 1, minWidth: 0, gap: 2, minHeight: 40, justifyContent: 'center' }}
+          >
+            <View layout={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
+              <Text fontSize={15.5} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}
+                layout={{ flexShrink: 1, minWidth: 0 }}>
+                {formatStopTitle(activeHub.name)}
+              </Text>
+              <Text fontSize={12} fontWeight="semibold" color={scheme.onSurfaceVariant} layout={{ flexShrink: 0 }}>
+                {formatDistance(activeHub.distanceM)}
+              </Text>
+            </View>
+            <Text fontSize={11.5} color={scheme.onSurfaceVariant} numberOfLines={1}>
+              {s.home.departuresDirectionsCount(activeHub.directions.length)}
+            </Text>
+          </Pressable>
+          {otherCount > 0 && (
             <Pressable
-              key={`${item.tripId}-${item.expectedSec}`}
-              label={`${item.line} ${formatStopTitle(item.headsign)}, ${timeStr}, ${meta}`}
-              onPress={() => onSelect(item)}
-              layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 62, paddingHorizontal: 13, paddingVertical: 10, gap: 11 }}
-              style={segmentStyle(index === 0, index === visible.length - 1)}
+              label={s.home.departuresPickHubA11y}
+              haptic="selection"
+              onPress={() => setPickerOpen((value) => !value)}
+              layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 36, paddingHorizontal: 11, borderWidth: 0.75 }}
+              style={{
+                background: pickerOpen ? scheme.secondaryContainer : scheme.surfaceContainerHigh,
+                borderColor: pickerOpen ? scheme.primary : scheme.outlineVariant,
+                cornerRadius: shape.full,
+              }}
             >
-              <RouteLineBadge leg={{ mode: item.mode, line: item.line }} compact />
-              <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
-                <Text fontSize={14.5} lineHeight={19} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>
-                  {formatStopTitle(item.headsign)}
-                </Text>
-                <Text fontSize={12} lineHeight={16} numberOfLines={1}
-                  color={delayMin != null ? scheme.warning : scheme.onSurfaceVariant}>
-                  {meta}
-                </Text>
-              </View>
-              <View layout={{ alignItems: 'flex-end', gap: 2, flexShrink: 0 }}>
-                <Text fontSize={14} fontWeight="bold" color={urgent ? scheme.primary : scheme.onSurface}>
-                  {timeStr}
-                </Text>
-                <Text fontSize={11.5} color={statusColor}>
-                  {status}
-                </Text>
-              </View>
+              <Text fontSize={11.5} fontWeight="semibold"
+                color={pickerOpen ? scheme.onSecondaryContainer : scheme.onSurface}>
+                {s.home.departuresSwitch(otherCount)}
+              </Text>
+              <Icon name={pickerOpen ? 'expand-less' : 'expand-more'} size={16}
+                color={pickerOpen ? scheme.onSecondaryContainer : scheme.onSurfaceVariant} />
             </Pressable>
-          );
-        })}
+          )}
+        </View>
+
+        {pickerOpen && otherCount > 0 && (
+          <View>
+            <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant, opacity: 0.65 }} />
+            <View layout={{ padding: 6, gap: 3 }} style={{ background: scheme.surfaceContainerLowest }}>
+            {hubs.map((hub) => {
+              const selected = hub.id === activeHub.id;
+              return (
+                <Pressable
+                  key={hub.id}
+                  label={`${formatStopTitle(hub.name)}, ${formatDistance(hub.distanceM)}`}
+                  haptic="selection"
+                  onPress={() => {
+                    setPickerOpen(false);
+                    onSelectHub(hub.id);
+                  }}
+                  layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+                    minHeight: 46, paddingHorizontal: 10, paddingVertical: 8, gap: 8 }}
+                  style={{
+                    background: selected ? scheme.secondaryContainer : undefined,
+                    cornerRadius: 12,
+                    cornerCurve: 'continuous',
+                  }}
+                >
+                  <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1, minWidth: 0 }}>
+                    <View
+                      layout={{ width: 14, height: 14, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+                      style={{ borderColor: selected ? scheme.primary : scheme.outline, cornerRadius: 7 }}
+                    >
+                      {selected && (
+                        <View layout={{ width: 6, height: 6 }} style={{ background: scheme.primary, cornerRadius: 3 }} />
+                      )}
+                    </View>
+                    <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
+                      <Text fontSize={13} fontWeight="bold" numberOfLines={1}
+                        color={selected ? scheme.onSecondaryContainer : scheme.onSurface}>
+                        {formatStopTitle(hub.name)}
+                      </Text>
+                      <Text fontSize={11} color={selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>
+                        {s.home.departuresDirectionsCount(hub.directions.length)}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text fontSize={12} fontWeight="semibold"
+                    color={selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>
+                    {formatDistance(hub.distanceM)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+            </View>
+          </View>
+        )}
+
+        {showDirectionTabs && (
+          <View>
+            <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant, opacity: 0.65 }} />
+            <ScrollView layout={{ height: 42, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
+              <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'stretch', gap: 16, paddingHorizontal: 14 }}>
+                {[{ id: 'all', label: s.home.departuresAll }, ...activeHub.directions].map((entry) => {
+                  const active = (activeDir ? activeDir.id : 'all') === entry.id;
+                  const fg = active ? scheme.primary : scheme.onSurfaceVariant;
+                  return (
+                    <Pressable
+                      key={entry.id}
+                      label={entry.label}
+                      selected={active}
+                      haptic="selection"
+                      onPress={() => onSelectDirection(entry.id)}
+                      layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 42, paddingHorizontal: 2 }}
+                    >
+                      {entry.id !== 'all' && <Icon name="arrow-forward" size={12} color={fg} />}
+                      <Text fontSize={12} fontWeight="semibold" color={fg} numberOfLines={1}>
+                        {entry.id === 'all' ? entry.label : formatStopTitle(entry.label)}
+                      </Text>
+                      {active && (
+                        <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 2 }}
+                          style={{ background: scheme.primary, cornerRadius: 1 }} />
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </ScrollViewContent>
+            </ScrollView>
+            <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant, opacity: 0.65 }} />
+          </View>
+        )}
+
+        <View layout={{ gap: 0 }}>
+          {items.map((item, index) => {
+            const minutes = Math.max(0, Math.round((item.expectedSec - nowSec) / 60));
+            const urgent = minutes <= 4;
+            const timeStr = minutes <= 0 ? s.common.departNow : s.common.departIn(minutes);
+            const clock = secondsToTimeString(item.expectedSec);
+            const delayMin = item.delayMin != null && item.delayMin > 0 ? Math.round(item.delayMin) : null;
+            const status = item.live
+              ? delayMin != null
+                ? s.liveMap.delayLate(delayMin)
+                : item.delayMin != null && item.delayMin < 0
+                  ? s.liveMap.delayEarly(-Math.round(item.delayMin))
+                  : s.liveMap.delayOnTime
+              : s.liveMap.scheduledOnly;
+            const statusColor = !item.live
+              ? scheme.onSurfaceVariant
+              : delayMin != null
+                ? scheme.warning
+                : item.delayMin != null && item.delayMin < 0
+                  ? scheme.primary
+                  : scheme.success;
+            return (
+              <View key={`${item.tripId}-${item.expectedSec}`}>
+                {index > 0 && (
+                  <View layout={{ height: 0.5, marginHorizontal: 14 }}
+                    style={{ background: scheme.outlineVariant, opacity: 0.55 }} />
+                )}
+                <Pressable
+                  label={`${item.line} ${formatStopTitle(item.headsign)}, ${timeStr}, ${clock}`}
+                  onPress={() => onSelectDeparture(item)}
+                  layout={{ flexDirection: 'row', alignItems: 'center', minHeight: 58,
+                    paddingHorizontal: 14, paddingVertical: 10, gap: 11 }}
+                >
+                  <RouteLineBadge leg={{ mode: item.mode, line: item.line }} compact />
+                  <View layout={{ flex: 1, minWidth: 0, gap: 2 }}>
+                    <Text fontSize={13.5} lineHeight={18} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>
+                      {formatStopTitle(item.headsign)}
+                    </Text>
+                    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                      <Text fontSize={11.5} fontWeight="semibold" color={scheme.onSurfaceVariant}>
+                        {clock}
+                      </Text>
+                      {showDirTag && (
+                        <>
+                          <Text fontSize={11.5} color={scheme.outline}>·</Text>
+                          <Icon name="arrow-forward" size={11} color={scheme.onSurfaceVariant} />
+                          <Text fontSize={11.5} color={scheme.onSurfaceVariant} numberOfLines={1}
+                            layout={{ flexShrink: 1, minWidth: 0 }}>
+                            {formatStopTitle(item.directionLabel)}
+                          </Text>
+                        </>
+                      )}
+                    </View>
+                  </View>
+                  <View layout={{ alignItems: 'flex-end', gap: 2, flexShrink: 0 }}>
+                    <Text fontSize={13.5} fontWeight="bold" color={urgent ? scheme.primary : scheme.onSurface}>
+                      {timeStr}
+                    </Text>
+                    <Text fontSize={11} color={statusColor}>
+                      {status}
+                    </Text>
+                  </View>
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
       </View>
     </Reveal>
   );

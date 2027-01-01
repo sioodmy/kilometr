@@ -523,10 +523,7 @@ export function SearchSheet({
             layout={{ flex: 1 }}>{s.city.name(targetCity ?? cityId)}</Text>
         </View>
       </View>
-      <View ref={headerWrap} layout={{ marginLeft: insets.left + PLANNER_GUTTER, marginRight: insets.right + PLANNER_GUTTER, flexShrink: 0 }}>
-        {sharedHeaderId ? <SharedElement id={sharedHeaderId} layout={headerLayout}>{header}</SharedElement> : header}
-      </View>
-      <View layout={{ flex: 1, minHeight: 0, overflow: 'hidden',
+      <View layout={{ flex: 1, minHeight: 0, overflow: 'hidden', marginTop: headerLayout.height,
         marginLeft: insets.left + PLANNER_GUTTER, marginRight: insets.right + PLANNER_GUTTER }}>
         <View ref={mask} layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
           <View ref={panel} layout={{ flex: 1, minHeight: 0, overflow: 'hidden', paddingTop: 6 }}>
@@ -666,6 +663,21 @@ export function SearchSheet({
             </ScrollView>
           </View>
         </View>
+      </View>
+      {/* Karta wyszukiwania renderowana na końcu, aby wyniki nigdy nie przebijały przez nią w locie ani przy scrollu. */}
+      <View ref={headerWrap}
+        layout={{
+          position: 'absolute',
+          top: insets.top + PLANNER_CARD_TOP,
+          left: insets.left + PLANNER_GUTTER,
+          right: insets.right + PLANNER_GUTTER,
+        }}
+        style={{
+          ...plannerCardShape,
+          background: scheme.surfaceContainer,
+          boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 18, color: '#00000044' }],
+        }}>
+        {sharedHeaderId ? <SharedElement id={sharedHeaderId} layout={headerLayout}>{header}</SharedElement> : header}
       </View>
     </View>
   );
