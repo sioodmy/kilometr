@@ -114,3 +114,50 @@ test('mergeTelemetryIntoNews dodaje zbiorczy alert kolejowy i utrudnienia major/
   assert.equal(out[1].id, 'gps:rail-carrier:IC');
   assert.match(out[1].title, /IC.*\+13 min/);
 });
+
+test('mergeTelemetryIntoNews odrzuca zajezdnie, pojedyncze outliery i chwilowe skoki', () => {
+  const anomalies: BackendTrafficAnomaly[] = [
+    makeAnomaly({
+      id: 'depot-1',
+      severity: 'blocking',
+      locationName: 'Zaj. Woronicza',
+      avgDelaySec: 900,
+      maxDelaySec: 1200,
+      affectedVehicles: 3,
+      stalledVehicles: 2,
+    }),
+    makeAnomaly({
+      id: 'outlier-1',
+      severity: 'blocking',
+      locationName: 'Nowowiejska',
+      avgDelaySec: 1380,
+      maxDelaySec: 2630,
+      affectedVehicles: 2,
+      stalledVehicles: 1,
+    }),
+    makeAnomaly({
+      id: 'blip-1',
+      severity: 'blocking',
+      locationName: 'Stępińska',
+      avgDelaySec: 620,
+      maxDelaySec: 680,
+      affectedVehicles: 2,
+      stalledVehicles: 0,
+      durationSec: 60,
+    }),
+    makeAnomaly({
+      id: 'real-jam',
+      severity: 'blocking',
+      locationName: 'Rondo Reagana',
+      avgDelaySec: 540,
+      maxDelaySec: 600,
+      affectedVehicles: 2,
+      stalledVehicles: 2,
+      durationSec: 420,
+    }),
+  ];
+
+  const out = mergeTelemetryIntoNews([], anomalies);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].id, 'gps:real-jam');
+});

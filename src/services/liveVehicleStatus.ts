@@ -102,6 +102,13 @@ export function isDepotLabel(raw: string | undefined): boolean {
     norm.includes('baza ztm') ||
     norm.includes('baza mzk') ||
     norm.includes('baza pkm') ||
+    norm.includes('baza autobusowa') ||
+    norm.includes('baza tramwajowa') ||
+    norm.includes('poza trasa') ||
+    norm.includes('brak pasazerow') ||
+    norm.includes('bez pasazerow') ||
+    norm.includes('out of service') ||
+    norm.includes('not in service') ||
     norm.includes('stacja postojowa') ||
     norm.includes('tor postojowy') ||
     norm.includes('stacja obslugi') ||
@@ -111,7 +118,9 @@ export function isDepotLabel(raw: string | undefined): boolean {
   ) {
     return true;
   }
-  return /\b(zjazd|zjazdowy|zjazdowa|depot|betriebshof)\b/.test(norm);
+  return /\b(zaj|zajezd|zjazd|zjazdowy|zjazdowa|zjazdowe|wyjazd|wyjazdowy|wyjazdowa|depot|betriebshof|betriebsfahrt|dienstfahrt)\b/.test(
+    norm,
+  );
 }
 
 /** Wykrywa jednoznaczne określenia kursu technicznego lub zjazdowego bez nazwy przystanku. */
@@ -128,6 +137,13 @@ function isDepotServiceText(raw: string | undefined): boolean {
     norm.includes('baza ztm') ||
     norm.includes('baza mzk') ||
     norm.includes('baza pkm') ||
+    norm.includes('baza autobusowa') ||
+    norm.includes('baza tramwajowa') ||
+    norm.includes('poza trasa') ||
+    norm.includes('brak pasazerow') ||
+    norm.includes('bez pasazerow') ||
+    norm.includes('out of service') ||
+    norm.includes('not in service') ||
     norm.includes('stacja postojowa') ||
     norm.includes('tor postojowy') ||
     norm.includes('stacja obslugi') ||
@@ -137,7 +153,9 @@ function isDepotServiceText(raw: string | undefined): boolean {
   ) {
     return true;
   }
-  return /\b(zjazd|zjazdowy|zjazdowa|depot|betriebshof)\b/.test(norm);
+  return /\b(zaj|zajezd|zjazd|zjazdowy|zjazdowa|zjazdowe|wyjazd|wyjazdowy|wyjazdowa|depot|betriebshof|betriebsfahrt|dienstfahrt)\b/.test(
+    norm,
+  );
 }
 
 /** Rozdziela zapytanie typu "tramwaj 11" lub "autobus 145" na filtr typu i numer/frazę. */
