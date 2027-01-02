@@ -23,8 +23,10 @@ const JAKDOJADE_ICON_DATA_URI =
 const ICON_PATH = {
   bus: 'M4 16c0 .88.39 1.67 1 2.22V20c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h8v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1.78c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17m9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5m1.5-6H6V6h12z',
   tram: 'M19 16.94V8.5c0-2.79-2.61-3.4-6.01-3.49l.76-1.51H17V2H7v1.5h4.75l-.76 1.52C7.86 5.11 5 5.73 5 8.5v8.44c0 1.45 1.19 2.66 2.59 2.97L6 21.5v.5h2.23l2-2H14l2 2h2v-.5L16.5 20h-.08c1.69 0 2.58-1.37 2.58-3.06m-7 1.56c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5m5-4.5H7V9h10z',
-  podcasts:
-    'M11 22v-8.275q-.45-.275-.725-.712T10 12q0-.825.588-1.412T12 10t1.413.588T14 12q0 .575-.275 1.025t-.725.7V22zm-5.9-2.75q-1.425-1.375-2.262-3.238T2 12q0-2.075.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12q0 2.15-.837 4.025T18.9 19.25l-1.4-1.4q1.15-1.1 1.825-2.613T20 12q0-3.35-2.325-5.675T12 4T6.325 6.325T4 12q0 1.725.675 3.225t1.85 2.6zm2.825-2.825q-.875-.825-1.4-1.963T6 12q0-2.5 1.75-4.25T12 6t4.25 1.75T18 12q0 1.325-.525 2.475t-1.4 1.95L14.65 15q.625-.575.988-1.35T16 12q0-1.65-1.175-2.825T12 8T9.175 9.175T8 12q0 .9.363 1.663T9.35 15z',
+  rssFeed:
+    'M3.588 20.413Q3 19.825 3 19t.588-1.412T5 17t1.413.588T7 19t-.587 1.413T5 21t-1.412-.587M17 21q0-2.925-1.1-5.462t-3-4.438t-4.437-3T3 7V4q3.55 0 6.625 1.325t5.4 3.65t3.65 5.4T20 21zm-6 0q0-1.675-.625-3.113T8.65 15.35t-2.537-1.725T3 13v-3q2.3 0 4.288.863t3.487 2.362t2.363 3.488T14 21z',
+  schedule:
+    'm15.3 16.7l1.4-1.4l-3.7-3.7V7h-2v5.4zM12 22q-2.075 0-3.9-.788t-3.175-2.137T2.788 15.9T2 12t.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12t-.788 3.9t-2.137 3.175t-3.175 2.138T12 22',
   signalDisconnected:
     'm17.1 14.275l-1.225-1.225q.55-.65.838-1.425T17 10q0-1-.4-1.9t-1.1-1.6l1.2-1.2q.95.95 1.475 2.15T18.7 10q0 1.2-.425 2.288T17.1 14.275M14.125 11.3L10.7 7.875q.3-.175.625-.275T12 7.5q1.05 0 1.775.725T14.5 10q0 .35-.1.675t-.275.625m5.375 5.35l-1.2-1.2q1-1.125 1.5-2.537T20.3 10q0-1.65-.612-3.187T17.9 4.1l1.2-1.2q1.375 1.45 2.138 3.275T22 10q0 1.85-.638 3.563T19.5 16.65m.275 5.95L13 15.825V21h-2v-7.175L7 9.85V10q0 1 .4 1.9t1.1 1.6l-1.2 1.2q-.95-.95-1.475-2.15T5.3 10q0-.425.05-.825t.175-.825L4.25 7.075q-.275.725-.413 1.45T3.7 10q0 1.65.612 3.188T6.1 15.9l-1.2 1.2q-1.375-1.45-2.137-3.275T2 10q0-1.1.238-2.162t.712-2.063L1.4 4.225L2.8 2.8l18.4 18.4z',
   rain: 'M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z',
@@ -313,12 +315,11 @@ function buildMyslowiceMapSvg() {
   `;
 }
 
-// 5 prawdziwych sąsiednich autobusów z GPS (z ikonką Google Material podcasts po prawej).
+// 4 prawdziwe sąsiednie autobusy z GPS (z ikonką Google Material rss_feed po prawej).
 const realNeighbors = [
   { line: '150', mode: 'bus', bg: '#DAB9FF', delay: '+29 min', lat: 50.24687, lon: 19.13251, dx: -198, dy: -16 },
   { line: '149', mode: 'bus', bg: '#CECC50', delay: '+10 min', lat: 50.24293, lon: 19.13421, dx: -202, dy: -18 },
   { line: 'M13', mode: 'bus', bg: '#FFB1C5', delay: '+12 min', lat: 50.23761, lon: 19.13175, dx: -206, dy: -18 },
-  { line: '931', mode: 'bus', bg: '#87CFFA', delay: '+6 min',  lat: 50.23708, lon: 19.14126, dx: 20,   dy: -18 },
   { line: '35',  mode: 'bus', bg: '#FFB95A', delay: '+8 min',  lat: 50.24775, lon: 19.15331, dx: 18,   dy: -14 },
 ];
 
@@ -326,53 +327,82 @@ let signalLinesSvg = '';
 let neighborPinsSvg = '';
 for (const n of realNeighbors) {
   const [px, py] = latLonToScreen(n.lat, n.lon);
-  signalLinesSvg += `<line x1="${r1(px)}" y1="${r1(py)}" x2="${r1(t160X)}" y2="${r1(t160Y)}" stroke="#7fdbb1" stroke-width="1.5" stroke-dasharray="4 5" opacity="0.46"/>`;
+  signalLinesSvg += `<line x1="${r1(px)}" y1="${r1(py)}" x2="${r1(t160X)}" y2="${r1(t160Y)}" stroke="#7fdbb1" stroke-width="1.4" stroke-dasharray="4 5" opacity="0.44"/>`;
 
   const bx = px + n.dx;
   const by = py + n.dy;
   const badge = renderLineBadge({ x: bx + 6, y: by + 6, line: n.line, mode: n.mode, bg: n.bg, size: 'xs' });
   const delayW = measureTextPx(n.delay, 13.5);
-  const iconSize = 15;
+  const iconSize = 14.5;
   const tagW = badge.width + 13 + delayW + 8 + iconSize + 10;
   const tagH = badge.height + 12;
 
   const anchorX = n.dx < 0 ? bx + tagW : bx;
   const anchorY = by + tagH / 2;
-  const podcastX = bx + badge.width + 13 + delayW + 7;
-  const podcastY = by + (tagH - iconSize) / 2;
+  const rssX = bx + badge.width + 13 + delayW + 7;
+  const rssY = by + (tagH - iconSize) / 2;
 
   neighborPinsSvg += `
     <g>
-      <line x1="${r1(px)}" y1="${r1(py)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="#7fdbb1" stroke-width="1.2" opacity="0.6"/>
+      <line x1="${r1(px)}" y1="${r1(py)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="#7fdbb1" stroke-width="1.2" opacity="0.58"/>
       <circle cx="${r1(px)}" cy="${r1(py)}" r="6" fill="#0b110d" opacity="0.85"/>
       <circle cx="${r1(px)}" cy="${r1(py)}" r="4" fill="#eef4ee" stroke="#00a884" stroke-width="1.5"/>
       <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="11" fill="#0d1511" fill-opacity="0.93" stroke="#2c4335" stroke-width="1.2"/>
       ${badge.svg}
       <text x="${r1(bx + badge.width + 13)}" y="${r1(by + tagH / 2 + 5)}" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">${esc(n.delay)}</text>
-      <g transform="translate(${r1(podcastX)}, ${r1(podcastY)}) scale(${(iconSize / 24).toFixed(4)})">
-        <path d="${ICON_PATH.podcasts}" fill="#7fdbb1"/>
+      <g transform="translate(${r1(rssX)}, ${r1(rssY)}) scale(${(iconSize / 24).toFixed(4)})">
+        <path d="${ICON_PATH.rssFeed}" fill="#7fdbb1"/>
       </g>
     </g>
   `;
 }
 
-// 2 minimalistyczne węzły kontekstowe po prawej stronie mapy (pogoda + słowa kluczowe z 2 kółkami web + favicon GZM).
+// 3 minimalistyczne węzły kontekstowe po prawej stronie mapy: czas + pogoda + komunikaty (jasne web nad ciemniejszym GZM).
+const timeNode = {
+  accent: '#b9c6e8',
+  stroke: '#3c4663',
+  text: '15:03, dzień roboczy',
+  rightX: 892,
+  y: 288,
+};
 const weatherNode = {
   accent: '#8cc8e8',
   stroke: '#355c70',
   text: '5°C · deszcz',
   rightX: 892,
-  y: 314,
+  y: 342,
 };
 const keywordNode = {
   accent: '#e8be78',
   stroke: '#5e4d2e',
   text: '„objazd” · „prace”',
   rightX: 892,
-  y: 378,
+  y: 396,
 };
 
 let contextNodesSvg = '';
+{
+  // Węzeł czasu (zegar + realna godzina i typ dnia 22.12.2026: wtorek, dzień roboczy)
+  const tagH = 38;
+  const textW = measureTextPx(timeNode.text, 13.5);
+  const tagW = 12 + 17 + 9 + textW + 14;
+  const bx = timeNode.rightX - tagW;
+  const by = timeNode.y;
+  const anchorX = bx;
+  const anchorY = by + tagH / 2;
+  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${timeNode.accent}" stroke-width="1.6" stroke-dasharray="5 5" opacity="0.72"/>`;
+  contextNodesSvg += `
+    <g>
+      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="11" fill="#0d1511" fill-opacity="0.94" stroke="${timeNode.stroke}" stroke-width="1.3"/>
+      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="3.8" fill="#0d1511" stroke="${timeNode.accent}" stroke-width="1.6"/>
+      <g transform="translate(${r1(bx + 11)}, ${r1(by + 10.5)}) scale(0.71)">
+        <path d="${ICON_PATH.schedule}" fill="${timeNode.accent}"/>
+      </g>
+      <text x="${r1(bx + 36)}" y="${r1(by + tagH / 2 + 5)}" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">${esc(timeNode.text)}</text>
+    </g>
+  `;
+}
+
 {
   // Węzeł pogody
   const tagH = 38;
@@ -382,11 +412,11 @@ let contextNodesSvg = '';
   const by = weatherNode.y;
   const anchorX = bx;
   const anchorY = by + tagH / 2;
-  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${weatherNode.accent}" stroke-width="1.8" stroke-dasharray="5 5" opacity="0.78"/>`;
+  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${weatherNode.accent}" stroke-width="1.6" stroke-dasharray="5 5" opacity="0.72"/>`;
   contextNodesSvg += `
     <g>
       <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="11" fill="#0d1511" fill-opacity="0.94" stroke="${weatherNode.stroke}" stroke-width="1.3"/>
-      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="4" fill="#0d1511" stroke="${weatherNode.accent}" stroke-width="1.6"/>
+      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="3.8" fill="#0d1511" stroke="${weatherNode.accent}" stroke-width="1.6"/>
       <g transform="translate(${r1(bx + 11)}, ${r1(by + 7)}) scale(0.75)">
         <path d="${ICON_PATH.rain}" fill="${weatherNode.accent}"/>
         <line x1="7" y1="22" x2="5.5" y2="25.5" stroke="${weatherNode.accent}" stroke-width="2.1" stroke-linecap="round"/>
@@ -399,62 +429,104 @@ let contextNodesSvg = '';
 }
 
 {
-  // Węzeł słów kluczowych z dwiema nakładającymi się okrągłymi ikonami: web + favicon GZM.
+  // Węzeł słów kluczowych: ciemniejszy favicon GZM POD spodem, a jasna wyraźna ikona web NA WIERZCHU.
   const tagH = 38;
   const textW = measureTextPx(keywordNode.text, 13.5);
-  const iconsBlockW = 41; // 2 nakładające się kółka po 22px przesunięte o 15.5px
+  const iconsBlockW = 41;
   const tagW = 10 + iconsBlockW + 10 + textW + 14;
   const bx = keywordNode.rightX - tagW;
   const by = keywordNode.y;
   const anchorX = bx;
   const anchorY = by + tagH / 2;
   const cy = by + tagH / 2;
-  const c1x = bx + 20;   // kółko 1: web (dobrze widoczne)
-  const c2x = bx + 35.5; // kółko 2: favicon GZM (lekko nałożone na web)
+  const cWebX = bx + 20;   // kółko na wierzchu: jasna ikona web
+  const cGzmX = bx + 35.5; // kółko pod spodem: lekko przyciemniony favicon GZM
 
-  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${keywordNode.accent}" stroke-width="1.8" stroke-dasharray="5 5" opacity="0.78"/>`;
+  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${keywordNode.accent}" stroke-width="1.6" stroke-dasharray="5 5" opacity="0.72"/>`;
   contextNodesSvg += `
     <g>
       <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="11" fill="#0d1511" fill-opacity="0.94" stroke="${keywordNode.stroke}" stroke-width="1.3"/>
-      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="4" fill="#0d1511" stroke="${keywordNode.accent}" stroke-width="1.6"/>
-      <!-- Kółko 1: wyraźna ikona web (Material language) -->
-      <circle cx="${r1(c1x)}" cy="${r1(cy)}" r="11" fill="#2c5368" stroke="#0d1511" stroke-width="1.8"/>
-      <g transform="translate(${r1(c1x - 7.5)}, ${r1(cy - 7.5)}) scale(0.625)">
-        <path d="${ICON_PATH.web}" fill="#ffffff"/>
+      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="3.8" fill="#0d1511" stroke="${keywordNode.accent}" stroke-width="1.6"/>
+      <!-- Kółko pod spodem: przyciemniony favicon Metropolii GZM -->
+      <circle cx="${r1(cGzmX)}" cy="${r1(cy)}" r="10.8" fill="#b8bfc2" stroke="#0d1511" stroke-width="1.8"/>
+      <g transform="translate(${r1(cGzmX - 6.4)}, ${r1(cy - 6.4)}) scale(0.533)">
+        <path d="M12 10.6 L7.8 6.4 L10.0 4.2 L12 6.2 L14.0 4.2 L16.2 6.4 Z" fill="#9a0054"/>
+        <path d="M3 20.5 V6.2 L12 14.5 L21 6.2 V20.5 H16.8 V13.8 L12 18.2 L7.2 13.8 V20.5 Z" fill="#9a0054"/>
       </g>
-      <!-- Kółko 2: favicon Metropolii GZM nałożony lekko na ikonę web -->
-      <circle cx="${r1(c2x)}" cy="${r1(cy)}" r="11" fill="#ffffff" stroke="#0d1511" stroke-width="2.0"/>
-      <g transform="translate(${r1(c2x - 6.8)}, ${r1(cy - 6.8)}) scale(0.5667)">
-        <path d="M12 10.6 L7.8 6.4 L10.0 4.2 L12 6.2 L14.0 4.2 L16.2 6.4 Z" fill="#cc0070"/>
-        <path d="M3 20.5 V6.2 L12 14.5 L21 6.2 V20.5 H16.8 V13.8 L12 18.2 L7.2 13.8 V20.5 Z" fill="#cc0070"/>
+      <!-- Kółko na wierzchu: jasna, wyraźna ikona web -->
+      <circle cx="${r1(cWebX)}" cy="${r1(cy)}" r="11" fill="#e6f1f6" stroke="#0d1511" stroke-width="2.0"/>
+      <g transform="translate(${r1(cWebX - 7.8)}, ${r1(cy - 7.8)}) scale(0.65)">
+        <path d="${ICON_PATH.web}" fill="#143242"/>
       </g>
       <text x="${r1(bx + 10 + iconsBlockW + 8)}" y="${r1(by + tagH / 2 + 5)}" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">${esc(keywordNode.text)}</text>
     </g>
   `;
 }
 
-// Punkt docelowy 160: stonowany styl offline + ikonka Google Material signal_disconnected.
-const badge160Probe = renderLineBadge({ x: 0, y: 0, line: '160', mode: 'bus', bg: '#ABCAE5', size: 'small' });
-const calloutPadX = 8;
-const calloutPadY = 7;
-const sigIconSize = 16;
-const offlineLabel = 'BRAK GPS';
-const offlineTextW = measureTextPx(offlineLabel, 12);
-const calloutW = calloutPadX + badge160Probe.width + 10 + sigIconSize + 6 + offlineTextW + calloutPadX + 3;
-const calloutH = badge160Probe.height + calloutPadY * 2;
-const calloutX = Math.round(t160X - calloutW / 2);
-const calloutY = Math.round(t160Y - calloutH - 22);
-const badge160 = renderLineBadge({
-  x: calloutX + calloutPadX,
-  y: calloutY + calloutPadY,
+// Wyszarzały, nisko-nasycony "ghost" autobusu 160 bez GPS na trasie przejazdu (punkt z trasy route160).
+const ghostDotX = 413.0;
+const ghostDotY = 398.1;
+const ghostBadgeProbe = renderLineBadge({ x: 0, y: 0, line: '160', mode: 'bus', bg: '#798285', fg: '#151b1a', size: 'xs' });
+const ghostSigSize = 14;
+const ghostW = 6 + ghostBadgeProbe.width + 7 + ghostSigSize + 8;
+const ghostH = ghostBadgeProbe.height + 10;
+const ghostX = Math.round(ghostDotX - ghostW - 14);
+const ghostY = Math.round(ghostDotY - ghostH / 2);
+const ghostBadge = renderLineBadge({
+  x: ghostX + 6,
+  y: ghostY + 5,
   line: '160',
   mode: 'bus',
-  bg: '#ABCAE5',
-  size: 'small',
-  opacity: 0.9,
+  bg: '#7d8689',
+  fg: '#141a19',
+  size: 'xs',
 });
-const sigIconX = calloutX + calloutPadX + badge160.width + 10;
-const sigIconY = calloutY + (calloutH - sigIconSize) / 2;
+const ghostSvg = `
+  <g opacity="0.72">
+    <line x1="${r1(ghostDotX)}" y1="${r1(ghostDotY)}" x2="${r1(ghostX + ghostW)}" y2="${r1(ghostY + ghostH / 2)}" stroke="#6e7875" stroke-width="1.2" stroke-dasharray="3 3"/>
+    <circle cx="${r1(ghostDotX)}" cy="${r1(ghostDotY)}" r="5" fill="#0b110d"/>
+    <circle cx="${r1(ghostDotX)}" cy="${r1(ghostDotY)}" r="3.4" fill="#828c89"/>
+    <rect x="${ghostX}" y="${ghostY}" width="${ghostW}" height="${ghostH}" rx="10" fill="#121716" fill-opacity="0.90" stroke="#47514e" stroke-width="1.2" stroke-dasharray="4 3"/>
+    ${ghostBadge.svg}
+    <g transform="translate(${r1(ghostX + 6 + ghostBadge.width + 7)}, ${r1(ghostY + (ghostH - ghostSigSize) / 2)}) scale(${(ghostSigSize / 24).toFixed(4)})">
+      <path d="${ICON_PATH.signalDisconnected}" fill="#97a19e"/>
+    </g>
+  </g>
+`;
+
+// Centralny, bardzo wyszczególniony chip "Duga 0.1" jako wizualne rozwiązanie problemu.
+const dugaChipIcon = 24;
+const dugaChipText = 'Duga 0.1';
+const dugaChipTextW = measureTextPx(dugaChipText, 19);
+const dugaChipW = 12 + dugaChipIcon + 10 + dugaChipTextW + 16;
+const dugaChipH = 44;
+const dugaChipX = Math.round(t160X - dugaChipW / 2);
+const dugaChipY = Math.round(t160Y - dugaChipH - 22);
+const dugaChipScale = (dugaChipIcon / 54) * 0.043;
+const dugaChipIconCx = dugaChipX + 12 + dugaChipIcon / 2;
+const dugaChipIconCy = dugaChipY + dugaChipH / 2;
+
+// Symboliczna złota kropeczka rzeczywistej pozycji tuż obok punktu Dugi (1 s różnicy).
+const realDotX = t160X + 11;
+const realDotY = t160Y + 4;
+
+/**
+ * Renderuje czytelny, stonowany koralowo-czerwony pill opóźnienia (Material 3 dark errorContainer).
+ */
+function renderDelayPill({ x, y, text, large = false }) {
+  const fontSize = large ? 15 : 13;
+  const h = large ? 28 : 23;
+  const rx = large ? 8 : 7;
+  const padX = large ? 10 : 8;
+  const w = measureTextPx(text, fontSize) + padX * 2;
+  const textY = y + h * 0.5 + fontSize * 0.35;
+  return `
+    <g>
+      <rect x="${r1(x)}" y="${r1(y)}" width="${w}" height="${h}" rx="${rx}" fill="#3c1f22" stroke="#74393f" stroke-width="1.2"/>
+      <text x="${r1(x + w / 2)}" y="${r1(textY)}" text-anchor="middle" fill="#ffb4ab" font-family="Inter, DejaVu Sans, sans-serif" font-size="${fontSize}" font-weight="800">${esc(text)}</text>
+    </g>
+  `;
+}
 
 // 2 zwarte wiersze porównawcze pod mapą (prawdziwe kursy z grudnia + realne kolory LineBadge).
 const SEP_X = 508;
@@ -470,7 +542,7 @@ const compactRows = [
     dugaTime: '16:20',
     dugaDelta: '+15 min 06 s',
     realTime: '16:20',
-    realDelta: '+15 min 04 s',
+    delayBadge: '+15 min',
     err: '2 s',
   },
   {
@@ -484,7 +556,7 @@ const compactRows = [
     dugaTime: '08:05',
     dugaDelta: '+5 min 21 s',
     realTime: '08:05',
-    realDelta: '+5 min 18 s',
+    delayBadge: '+5 min',
     err: '3 s',
   },
 ];
@@ -499,10 +571,13 @@ for (let idx = 0; idx < compactRows.length; idx++) {
     <text x="${88 + b.width + 14}" y="${r.y + 44}" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="20" font-weight="700">${esc(r.city)}</text>
     <text x="${88 + b.width + 14}" y="${r.y + 66}" fill="#93a897" font-family="Inter, DejaVu Sans, sans-serif" font-size="14">${esc(r.ctx)}</text>
 
-    <!-- Rzeczywisty odjazd po lewej stronie od separatora -->
-    <text x="336" y="${r.y + 31}" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
-    <text x="336" y="${r.y + 62}" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="25" font-weight="700">${esc(r.realTime)}</text>
-    <text x="336" y="${r.y + 81}" fill="#93a897" font-family="Inter, DejaVu Sans, sans-serif" font-size="13">${esc(r.realDelta)}</text>
+    <!-- Rzeczywisty odjazd po lewej: godzina + koralowy pill opóźnienia + przekreślony planowy odjazd -->
+    <text x="332" y="${r.y + 29}" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
+    <text x="332" y="${r.y + 60}" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="25" font-weight="800">${esc(r.realTime)}</text>
+    ${renderDelayPill({ x: 412, y: r.y + 39, text: r.delayBadge, large: false })}
+    <text x="332" y="${r.y + 81}" font-family="Inter, DejaVu Sans, sans-serif" font-size="13">
+      <tspan fill="#7e9183">planowo</tspan><tspan dx="6" fill="#8fa394" text-decoration="line-through">${esc(r.sched)}</tspan>
+    </text>
 
     <!-- Pionowy separator oddzielający benchmarki po prawej -->
     <line x1="${SEP_X}" y1="${r.y + 16}" x2="${SEP_X}" y2="${r.y + 80}" stroke="#2b3f32" stroke-width="1.4"/>
@@ -603,34 +678,53 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
     <!-- Prawdziwe warstwy wektorowe OSM/OpenFreeMap Mysłowic + trasa linii 160 -->
     ${mapVectorSvg}
 
-    <!-- Punktowy glow oraz delikatne kręgi zasięgu wyśrodkowane w pozycji 160 -->
-    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="72" fill="url(#pinHalo)"/>
-    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="104" fill="none" stroke="#7fdbb1" stroke-width="1.1" opacity="0.22"/>
-    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="184" fill="none" stroke="#7fdbb1" stroke-width="1" opacity="0.12"/>
+    <!-- Punktowy glow w pozycji wyznaczonej przez Duga 0.1 (bez kółek radaru) -->
+    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="70" fill="url(#pinHalo)"/>
 
-    <!-- Linie sygnału od sąsiednich pojazdów GPS, pogody i słów kluczowych do punktu 160 -->
+    <!-- Linie sygnału od sąsiednich pojazdów GPS, czasu, pogody i słów kluczowych do Duga 0.1 -->
     ${signalLinesSvg}
 
     <!-- Górny i dolny gradient winietujący mapę -->
     <rect x="${MAP_X}" y="${MAP_Y}" width="${MAP_W}" height="64" fill="url(#mapTopFade)"/>
     <rect x="${MAP_X}" y="${MAP_Y + MAP_H - 36}" width="${MAP_W}" height="36" fill="url(#mapBottomFade)"/>
 
-    <!-- Prawdziwi sąsiedzi z GPS (z ikonką podcasts) + kontekst (pogoda, web+GZM słowa kluczowe) -->
+    <!-- Wyszarzały ghost linii 160 bez GPS na trasie przejazdu -->
+    ${ghostSvg}
+
+    <!-- Prawdziwi sąsiedzi z GPS (rss_feed) + kontekst (czas, pogoda, web+GZM komunikaty) -->
     ${neighborPinsSvg}
     ${contextNodesSvg}
 
-    <!-- Punkt na trasie (zielony punktowy glow) + minimalistyczny chip offline 160 z ikonką signal_disconnected -->
+    <!-- Punkt Duga 0.1 na trasie + symboliczna złota kropeczka rzeczywistej pozycji -->
     <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="15" fill="#7fdbb1" opacity="0.28"/>
-    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="8" fill="#0b110d" stroke="#7fdbb1" stroke-width="2.4"/>
-    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="3.5" fill="#a2f5ce"/>
+    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="7.5" fill="#0b110d" stroke="#7fdbb1" stroke-width="2.4"/>
+    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="3.4" fill="#a2f5ce"/>
 
-    <line x1="${r1(t160X)}" y1="${r1(t160Y - 9)}" x2="${r1(t160X)}" y2="${calloutY + calloutH}" stroke="#6c7a74" stroke-width="1.6"/>
-    <rect x="${calloutX}" y="${calloutY}" width="${calloutW}" height="${calloutH}" rx="12" fill="#111614" fill-opacity="0.95" stroke="#4a5752" stroke-width="1.5"/>
-    ${badge160.svg}
-    <g transform="translate(${r1(sigIconX)}, ${r1(sigIconY)}) scale(${(sigIconSize / 24).toFixed(4)})">
-      <path d="${ICON_PATH.signalDisconnected}" fill="#de7b7b"/>
+    <!-- Złota kropeczka + dyskretny label "rzeczywista pozycja" w czystej przestrzeni poniżej -->
+    <circle cx="${r1(realDotX)}" cy="${r1(realDotY)}" r="8.5" fill="#f2c45a" opacity="0.24"/>
+    <circle cx="${r1(realDotX)}" cy="${r1(realDotY)}" r="4.2" fill="#f2c45a" stroke="#0b110d" stroke-width="1.6"/>
+    <line x1="${r1(realDotX)}" y1="${r1(realDotY + 5)}" x2="${r1(realDotX)}" y2="${r1(realDotY + 23)}" stroke="#d8c07a" stroke-width="1" opacity="0.55"/>
+    <text x="${r1(realDotX)}" y="${r1(realDotY + 35)}" text-anchor="middle" fill="#d8c07a" stroke="#0b110d" stroke-width="3.2" paint-order="stroke" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" opacity="0.92">rzeczywista pozycja</text>
+
+    <!-- Wyszczególniony centralny chip Duga 0.1 (rozwiązanie problemu) -->
+    <line x1="${r1(t160X)}" y1="${r1(t160Y - 9)}" x2="${r1(t160X)}" y2="${dugaChipY + dugaChipH}" stroke="#7fdbb1" stroke-width="2"/>
+    <rect x="${dugaChipX - 3}" y="${dugaChipY - 3}" width="${dugaChipW + 6}" height="${dugaChipH + 6}" rx="16" fill="#00a884" opacity="0.18"/>
+    <rect x="${dugaChipX}" y="${dugaChipY}" width="${dugaChipW}" height="${dugaChipH}" rx="13" fill="#091912" fill-opacity="0.97" stroke="#7fdbb1" stroke-width="2"/>
+    <rect x="${dugaChipX + 12}" y="${r1(dugaChipY + (dugaChipH - dugaChipIcon) / 2)}" width="${dugaChipIcon}" height="${dugaChipIcon}" rx="6.5" fill="#00a884"/>
+    <g transform="translate(${r1(dugaChipIconCx)}, ${r1(dugaChipIconCy)}) scale(${dugaChipScale.toFixed(5)}) translate(-512, -512)">
+      <g fill="none" stroke="#04362c" stroke-width="84" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="352" y1="180" x2="352" y2="794"/>
+        <path d="M 352 512 C 390 380, 480 300, 600 220"/>
+        <path d="M 352 512 C 400 664, 510 754, 672 754"/>
+      </g>
+      <g transform="translate(605, 215) rotate(-35)">
+        <path d="M -18 -68 L 96 0 L -18 68 L 8 0 Z" fill="#04362c" stroke="#04362c" stroke-width="42" stroke-linejoin="round" stroke-linecap="round"/>
+      </g>
+      <circle cx="352" cy="512" r="104" fill="#04362c"/>
+      <circle cx="352" cy="512" r="50" fill="#00a884"/>
+      <circle cx="672" cy="754" r="34" fill="#04362c"/>
     </g>
-    <text x="${r1(sigIconX + sigIconSize + 6)}" y="${calloutY + calloutH / 2 + 4.5}" fill="#b8c4be" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" font-weight="700" letter-spacing="0.7">${offlineLabel}</text>
+    <text x="${dugaChipX + 12 + dugaChipIcon + 10}" y="${dugaChipY + dugaChipH / 2 + 6.5}" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="19" font-weight="800" letter-spacing="-0.2">Duga <tspan fill="#7fdbb1">0.1</tspan></text>
 
     <!-- Minimalistyczny nagłówek mapy -->
     <text x="92" y="213" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="19" font-weight="700">GZM · Mysłowice, 22 grudnia</text>
@@ -642,9 +736,12 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
   <!-- Dolny pasek wyniku mapy: Rzeczywisty odjazd (lewa) | Jakdojade -> Duga 0.1 + błąd (prawa) -->
   <line x1="64" y1="492" x2="920" y2="492" stroke="#26392d" stroke-width="1.3"/>
 
-  <text x="92" y="520" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
-  <text x="92" y="558" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="32" font-weight="700">15:15</text>
-  <text x="188" y="557" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="17" font-weight="500">+12 min 13 s</text>
+  <text x="92" y="518" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
+  <text x="92" y="554" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="32" font-weight="800">15:15</text>
+  ${renderDelayPill({ x: 192, y: 528, text: '+12 min', large: true })}
+  <text x="92" y="577" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5">
+    <tspan fill="#7e9183">planowo</tspan><tspan dx="6" fill="#8fa394" text-decoration="line-through">15:03</tspan>
+  </text>
 
   <!-- Pionowy separator wyrównany idealnie z dolnymi wierszami -->
   <line x1="${SEP_X}" y1="508" x2="${SEP_X}" y2="576" stroke="#2b3f32" stroke-width="1.4"/>

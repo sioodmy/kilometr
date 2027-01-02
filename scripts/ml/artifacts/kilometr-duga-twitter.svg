@@ -96,25 +96,45 @@
     
   
 
-    <!-- Punktowy glow oraz delikatne kręgi zasięgu wyśrodkowane w pozycji 160 -->
-    <circle cx="516.6" cy="321.3" r="72" fill="url(#pinHalo)"/>
-    <circle cx="516.6" cy="321.3" r="104" fill="none" stroke="#7fdbb1" stroke-width="1.1" opacity="0.22"/>
-    <circle cx="516.6" cy="321.3" r="184" fill="none" stroke="#7fdbb1" stroke-width="1" opacity="0.12"/>
+    <!-- Punktowy glow w pozycji wyznaczonej przez Duga 0.1 (bez kółek radaru) -->
+    <circle cx="516.6" cy="321.3" r="70" fill="url(#pinHalo)"/>
 
-    <!-- Linie sygnału od sąsiednich pojazdów GPS, pogody i słów kluczowych do punktu 160 -->
-    <line x1="366.7" y1="247.7" x2="516.6" y2="321.3" stroke="#7fdbb1" stroke-width="1.5" stroke-dasharray="4 5" opacity="0.46"/><line x1="388.7" y1="327.3" x2="516.6" y2="321.3" stroke="#7fdbb1" stroke-width="1.5" stroke-dasharray="4 5" opacity="0.46"/><line x1="356.9" y1="434.9" x2="516.6" y2="321.3" stroke="#7fdbb1" stroke-width="1.5" stroke-dasharray="4 5" opacity="0.46"/><line x1="479.8" y1="445.6" x2="516.6" y2="321.3" stroke="#7fdbb1" stroke-width="1.5" stroke-dasharray="4 5" opacity="0.46"/><line x1="635.6" y1="229.9" x2="516.6" y2="321.3" stroke="#7fdbb1" stroke-width="1.5" stroke-dasharray="4 5" opacity="0.46"/><line x1="516.6" y1="321.3" x2="753" y2="333" stroke="#8cc8e8" stroke-width="1.8" stroke-dasharray="5 5" opacity="0.78"/><line x1="516.6" y1="321.3" x2="695" y2="397" stroke="#e8be78" stroke-width="1.8" stroke-dasharray="5 5" opacity="0.78"/>
+    <!-- Linie sygnału od sąsiednich pojazdów GPS, czasu, pogody i słów kluczowych do Duga 0.1 -->
+    <line x1="366.7" y1="247.7" x2="516.6" y2="321.3" stroke="#7fdbb1" stroke-width="1.4" stroke-dasharray="4 5" opacity="0.44"/><line x1="388.7" y1="327.3" x2="516.6" y2="321.3" stroke="#7fdbb1" stroke-width="1.4" stroke-dasharray="4 5" opacity="0.44"/><line x1="356.9" y1="434.9" x2="516.6" y2="321.3" stroke="#7fdbb1" stroke-width="1.4" stroke-dasharray="4 5" opacity="0.44"/><line x1="635.6" y1="229.9" x2="516.6" y2="321.3" stroke="#7fdbb1" stroke-width="1.4" stroke-dasharray="4 5" opacity="0.44"/><line x1="516.6" y1="321.3" x2="696" y2="307" stroke="#b9c6e8" stroke-width="1.6" stroke-dasharray="5 5" opacity="0.72"/><line x1="516.6" y1="321.3" x2="753" y2="361" stroke="#8cc8e8" stroke-width="1.6" stroke-dasharray="5 5" opacity="0.72"/><line x1="516.6" y1="321.3" x2="695" y2="415" stroke="#e8be78" stroke-width="1.6" stroke-dasharray="5 5" opacity="0.72"/>
 
     <!-- Górny i dolny gradient winietujący mapę -->
     <rect x="64" y="176" width="856" height="64" fill="url(#mapTopFade)"/>
     <rect x="64" y="456" width="856" height="36" fill="url(#mapBottomFade)"/>
 
-    <!-- Prawdziwi sąsiedzi z GPS (z ikonką podcasts) + kontekst (pogoda, web+GZM słowa kluczowe) -->
+    <!-- Wyszarzały ghost linii 160 bez GPS na trasie przejazdu -->
+    
+  <g opacity="0.72">
+    <line x1="413" y1="398.1" x2="399" y2="398" stroke="#6e7875" stroke-width="1.2" stroke-dasharray="3 3"/>
+    <circle cx="413" cy="398.1" r="5" fill="#0b110d"/>
+    <circle cx="413" cy="398.1" r="3.4" fill="#828c89"/>
+    <rect x="307" y="380" width="92" height="36" rx="10" fill="#121716" fill-opacity="0.90" stroke="#47514e" stroke-width="1.2" stroke-dasharray="4 3"/>
     
     <g>
-      <line x1="366.7" y1="247.7" x2="324.7" y2="250.7" stroke="#7fdbb1" stroke-width="1.2" opacity="0.6"/>
+      <rect x="313" y="385" width="57" height="26" rx="7" fill="#7d8689"/>
+      <g transform="translate(320, 391.3) scale(0.5625)">
+        <path d="M4 16c0 .88.39 1.67 1 2.22V20c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h8v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1.78c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17m9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5m1.5-6H6V6h12z" fill="#141a19"/>
+      </g>
+      <text x="337.5" y="402.9" fill="#141a19" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="800" letter-spacing="-0.2">160</text>
+    </g>
+  
+    <g transform="translate(377, 391) scale(0.5833)">
+      <path d="m17.1 14.275l-1.225-1.225q.55-.65.838-1.425T17 10q0-1-.4-1.9t-1.1-1.6l1.2-1.2q.95.95 1.475 2.15T18.7 10q0 1.2-.425 2.288T17.1 14.275M14.125 11.3L10.7 7.875q.3-.175.625-.275T12 7.5q1.05 0 1.775.725T14.5 10q0 .35-.1.675t-.275.625m5.375 5.35l-1.2-1.2q1-1.125 1.5-2.537T20.3 10q0-1.65-.612-3.187T17.9 4.1l1.2-1.2q1.375 1.45 2.138 3.275T22 10q0 1.85-.638 3.563T19.5 16.65m.275 5.95L13 15.825V21h-2v-7.175L7 9.85V10q0 1 .4 1.9t1.1 1.6l-1.2 1.2q-.95-.95-1.475-2.15T5.3 10q0-.425.05-.825t.175-.825L4.25 7.075q-.275.725-.413 1.45T3.7 10q0 1.65.612 3.188T6.1 15.9l-1.2 1.2q-1.375-1.45-2.137-3.275T2 10q0-1.1.238-2.162t.712-2.063L1.4 4.225L2.8 2.8l18.4 18.4z" fill="#97a19e"/>
+    </g>
+  </g>
+
+
+    <!-- Prawdziwi sąsiedzi z GPS (rss_feed) + kontekst (czas, pogoda, web+GZM komunikaty) -->
+    
+    <g>
+      <line x1="366.7" y1="247.7" x2="324.2" y2="250.7" stroke="#7fdbb1" stroke-width="1.2" opacity="0.58"/>
       <circle cx="366.7" cy="247.7" r="6" fill="#0b110d" opacity="0.85"/>
       <circle cx="366.7" cy="247.7" r="4" fill="#eef4ee" stroke="#00a884" stroke-width="1.5"/>
-      <rect x="168.7" y="231.7" width="156" height="38" rx="11" fill="#0d1511" fill-opacity="0.93" stroke="#2c4335" stroke-width="1.2"/>
+      <rect x="168.7" y="231.7" width="155.5" height="38" rx="11" fill="#0d1511" fill-opacity="0.93" stroke="#2c4335" stroke-width="1.2"/>
       
     <g>
       <rect x="174.7" y="237.7" width="57" height="26" rx="7" fill="#DAB9FF"/>
@@ -125,16 +145,16 @@
     </g>
   
       <text x="238.7" y="255.7" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">+29 min</text>
-      <g transform="translate(298.7, 243.2) scale(0.6250)">
-        <path d="M11 22v-8.275q-.45-.275-.725-.712T10 12q0-.825.588-1.412T12 10t1.413.588T14 12q0 .575-.275 1.025t-.725.7V22zm-5.9-2.75q-1.425-1.375-2.262-3.238T2 12q0-2.075.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12q0 2.15-.837 4.025T18.9 19.25l-1.4-1.4q1.15-1.1 1.825-2.613T20 12q0-3.35-2.325-5.675T12 4T6.325 6.325T4 12q0 1.725.675 3.225t1.85 2.6zm2.825-2.825q-.875-.825-1.4-1.963T6 12q0-2.5 1.75-4.25T12 6t4.25 1.75T18 12q0 1.325-.525 2.475t-1.4 1.95L14.65 15q.625-.575.988-1.35T16 12q0-1.65-1.175-2.825T12 8T9.175 9.175T8 12q0 .9.363 1.663T9.35 15z" fill="#7fdbb1"/>
+      <g transform="translate(298.7, 243.4) scale(0.6042)">
+        <path d="M3.588 20.413Q3 19.825 3 19t.588-1.412T5 17t1.413.588T7 19t-.587 1.413T5 21t-1.412-.587M17 21q0-2.925-1.1-5.462t-3-4.438t-4.437-3T3 7V4q3.55 0 6.625 1.325t5.4 3.65t3.65 5.4T20 21zm-6 0q0-1.675-.625-3.113T8.65 15.35t-2.537-1.725T3 13v-3q2.3 0 4.288.863t3.487 2.362t2.363 3.488T14 21z" fill="#7fdbb1"/>
       </g>
     </g>
   
     <g>
-      <line x1="388.7" y1="327.3" x2="342.7" y2="328.3" stroke="#7fdbb1" stroke-width="1.2" opacity="0.6"/>
+      <line x1="388.7" y1="327.3" x2="342.2" y2="328.3" stroke="#7fdbb1" stroke-width="1.2" opacity="0.58"/>
       <circle cx="388.7" cy="327.3" r="6" fill="#0b110d" opacity="0.85"/>
       <circle cx="388.7" cy="327.3" r="4" fill="#eef4ee" stroke="#00a884" stroke-width="1.5"/>
-      <rect x="186.7" y="309.3" width="156" height="38" rx="11" fill="#0d1511" fill-opacity="0.93" stroke="#2c4335" stroke-width="1.2"/>
+      <rect x="186.7" y="309.3" width="155.5" height="38" rx="11" fill="#0d1511" fill-opacity="0.93" stroke="#2c4335" stroke-width="1.2"/>
       
     <g>
       <rect x="192.7" y="315.3" width="57" height="26" rx="7" fill="#CECC50"/>
@@ -145,16 +165,16 @@
     </g>
   
       <text x="256.7" y="333.3" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">+10 min</text>
-      <g transform="translate(316.7, 320.8) scale(0.6250)">
-        <path d="M11 22v-8.275q-.45-.275-.725-.712T10 12q0-.825.588-1.412T12 10t1.413.588T14 12q0 .575-.275 1.025t-.725.7V22zm-5.9-2.75q-1.425-1.375-2.262-3.238T2 12q0-2.075.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12q0 2.15-.837 4.025T18.9 19.25l-1.4-1.4q1.15-1.1 1.825-2.613T20 12q0-3.35-2.325-5.675T12 4T6.325 6.325T4 12q0 1.725.675 3.225t1.85 2.6zm2.825-2.825q-.875-.825-1.4-1.963T6 12q0-2.5 1.75-4.25T12 6t4.25 1.75T18 12q0 1.325-.525 2.475t-1.4 1.95L14.65 15q.625-.575.988-1.35T16 12q0-1.65-1.175-2.825T12 8T9.175 9.175T8 12q0 .9.363 1.663T9.35 15z" fill="#7fdbb1"/>
+      <g transform="translate(316.7, 321.1) scale(0.6042)">
+        <path d="M3.588 20.413Q3 19.825 3 19t.588-1.412T5 17t1.413.588T7 19t-.587 1.413T5 21t-1.412-.587M17 21q0-2.925-1.1-5.462t-3-4.438t-4.437-3T3 7V4q3.55 0 6.625 1.325t5.4 3.65t3.65 5.4T20 21zm-6 0q0-1.675-.625-3.113T8.65 15.35t-2.537-1.725T3 13v-3q2.3 0 4.288.863t3.487 2.362t2.363 3.488T14 21z" fill="#7fdbb1"/>
       </g>
     </g>
   
     <g>
-      <line x1="356.9" y1="434.9" x2="306.9" y2="435.9" stroke="#7fdbb1" stroke-width="1.2" opacity="0.6"/>
+      <line x1="356.9" y1="434.9" x2="306.4" y2="435.9" stroke="#7fdbb1" stroke-width="1.2" opacity="0.58"/>
       <circle cx="356.9" cy="434.9" r="6" fill="#0b110d" opacity="0.85"/>
       <circle cx="356.9" cy="434.9" r="4" fill="#eef4ee" stroke="#00a884" stroke-width="1.5"/>
-      <rect x="150.9" y="416.9" width="156" height="38" rx="11" fill="#0d1511" fill-opacity="0.93" stroke="#2c4335" stroke-width="1.2"/>
+      <rect x="150.9" y="416.9" width="155.5" height="38" rx="11" fill="#0d1511" fill-opacity="0.93" stroke="#2c4335" stroke-width="1.2"/>
       
     <g>
       <rect x="156.9" y="422.9" width="57" height="26" rx="7" fill="#FFB1C5"/>
@@ -165,36 +185,16 @@
     </g>
   
       <text x="220.9" y="440.9" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">+12 min</text>
-      <g transform="translate(280.9, 428.4) scale(0.6250)">
-        <path d="M11 22v-8.275q-.45-.275-.725-.712T10 12q0-.825.588-1.412T12 10t1.413.588T14 12q0 .575-.275 1.025t-.725.7V22zm-5.9-2.75q-1.425-1.375-2.262-3.238T2 12q0-2.075.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12q0 2.15-.837 4.025T18.9 19.25l-1.4-1.4q1.15-1.1 1.825-2.613T20 12q0-3.35-2.325-5.675T12 4T6.325 6.325T4 12q0 1.725.675 3.225t1.85 2.6zm2.825-2.825q-.875-.825-1.4-1.963T6 12q0-2.5 1.75-4.25T12 6t4.25 1.75T18 12q0 1.325-.525 2.475t-1.4 1.95L14.65 15q.625-.575.988-1.35T16 12q0-1.65-1.175-2.825T12 8T9.175 9.175T8 12q0 .9.363 1.663T9.35 15z" fill="#7fdbb1"/>
+      <g transform="translate(280.9, 428.6) scale(0.6042)">
+        <path d="M3.588 20.413Q3 19.825 3 19t.588-1.412T5 17t1.413.588T7 19t-.587 1.413T5 21t-1.412-.587M17 21q0-2.925-1.1-5.462t-3-4.438t-4.437-3T3 7V4q3.55 0 6.625 1.325t5.4 3.65t3.65 5.4T20 21zm-6 0q0-1.675-.625-3.113T8.65 15.35t-2.537-1.725T3 13v-3q2.3 0 4.288.863t3.487 2.362t2.363 3.488T14 21z" fill="#7fdbb1"/>
       </g>
     </g>
   
     <g>
-      <line x1="479.8" y1="445.6" x2="499.8" y2="446.6" stroke="#7fdbb1" stroke-width="1.2" opacity="0.6"/>
-      <circle cx="479.8" cy="445.6" r="6" fill="#0b110d" opacity="0.85"/>
-      <circle cx="479.8" cy="445.6" r="4" fill="#eef4ee" stroke="#00a884" stroke-width="1.5"/>
-      <rect x="499.8" y="427.6" width="148" height="38" rx="11" fill="#0d1511" fill-opacity="0.93" stroke="#2c4335" stroke-width="1.2"/>
-      
-    <g>
-      <rect x="505.8" y="433.6" width="57" height="26" rx="7" fill="#87CFFA"/>
-      <g transform="translate(512.8, 439.8) scale(0.5625)">
-        <path d="M4 16c0 .88.39 1.67 1 2.22V20c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h8v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1.78c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17m9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5m1.5-6H6V6h12z" fill="#000000"/>
-      </g>
-      <text x="530.3" y="451.4" fill="#000000" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="800" letter-spacing="-0.2">931</text>
-    </g>
-  
-      <text x="569.8" y="451.6" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">+6 min</text>
-      <g transform="translate(621.8, 439.1) scale(0.6250)">
-        <path d="M11 22v-8.275q-.45-.275-.725-.712T10 12q0-.825.588-1.412T12 10t1.413.588T14 12q0 .575-.275 1.025t-.725.7V22zm-5.9-2.75q-1.425-1.375-2.262-3.238T2 12q0-2.075.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12q0 2.15-.837 4.025T18.9 19.25l-1.4-1.4q1.15-1.1 1.825-2.613T20 12q0-3.35-2.325-5.675T12 4T6.325 6.325T4 12q0 1.725.675 3.225t1.85 2.6zm2.825-2.825q-.875-.825-1.4-1.963T6 12q0-2.5 1.75-4.25T12 6t4.25 1.75T18 12q0 1.325-.525 2.475t-1.4 1.95L14.65 15q.625-.575.988-1.35T16 12q0-1.65-1.175-2.825T12 8T9.175 9.175T8 12q0 .9.363 1.663T9.35 15z" fill="#7fdbb1"/>
-      </g>
-    </g>
-  
-    <g>
-      <line x1="635.6" y1="229.9" x2="653.6" y2="234.9" stroke="#7fdbb1" stroke-width="1.2" opacity="0.6"/>
+      <line x1="635.6" y1="229.9" x2="653.6" y2="234.9" stroke="#7fdbb1" stroke-width="1.2" opacity="0.58"/>
       <circle cx="635.6" cy="229.9" r="6" fill="#0b110d" opacity="0.85"/>
       <circle cx="635.6" cy="229.9" r="4" fill="#eef4ee" stroke="#00a884" stroke-width="1.5"/>
-      <rect x="653.6" y="215.9" width="139" height="38" rx="11" fill="#0d1511" fill-opacity="0.93" stroke="#2c4335" stroke-width="1.2"/>
+      <rect x="653.6" y="215.9" width="138.5" height="38" rx="11" fill="#0d1511" fill-opacity="0.93" stroke="#2c4335" stroke-width="1.2"/>
       
     <g>
       <rect x="659.6" y="221.9" width="48" height="26" rx="7" fill="#FFB95A"/>
@@ -205,62 +205,81 @@
     </g>
   
       <text x="714.6" y="239.9" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">+8 min</text>
-      <g transform="translate(766.6, 227.4) scale(0.6250)">
-        <path d="M11 22v-8.275q-.45-.275-.725-.712T10 12q0-.825.588-1.412T12 10t1.413.588T14 12q0 .575-.275 1.025t-.725.7V22zm-5.9-2.75q-1.425-1.375-2.262-3.238T2 12q0-2.075.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12q0 2.15-.837 4.025T18.9 19.25l-1.4-1.4q1.15-1.1 1.825-2.613T20 12q0-3.35-2.325-5.675T12 4T6.325 6.325T4 12q0 1.725.675 3.225t1.85 2.6zm2.825-2.825q-.875-.825-1.4-1.963T6 12q0-2.5 1.75-4.25T12 6t4.25 1.75T18 12q0 1.325-.525 2.475t-1.4 1.95L14.65 15q.625-.575.988-1.35T16 12q0-1.65-1.175-2.825T12 8T9.175 9.175T8 12q0 .9.363 1.663T9.35 15z" fill="#7fdbb1"/>
+      <g transform="translate(766.6, 227.6) scale(0.6042)">
+        <path d="M3.588 20.413Q3 19.825 3 19t.588-1.412T5 17t1.413.588T7 19t-.587 1.413T5 21t-1.412-.587M17 21q0-2.925-1.1-5.462t-3-4.438t-4.437-3T3 7V4q3.55 0 6.625 1.325t5.4 3.65t3.65 5.4T20 21zm-6 0q0-1.675-.625-3.113T8.65 15.35t-2.537-1.725T3 13v-3q2.3 0 4.288.863t3.487 2.362t2.363 3.488T14 21z" fill="#7fdbb1"/>
       </g>
     </g>
   
     
     <g>
-      <rect x="753" y="314" width="139" height="38" rx="11" fill="#0d1511" fill-opacity="0.94" stroke="#355c70" stroke-width="1.3"/>
-      <circle cx="753" cy="333" r="4" fill="#0d1511" stroke="#8cc8e8" stroke-width="1.6"/>
-      <g transform="translate(764, 321) scale(0.75)">
+      <rect x="696" y="288" width="196" height="38" rx="11" fill="#0d1511" fill-opacity="0.94" stroke="#3c4663" stroke-width="1.3"/>
+      <circle cx="696" cy="307" r="3.8" fill="#0d1511" stroke="#b9c6e8" stroke-width="1.6"/>
+      <g transform="translate(707, 298.5) scale(0.71)">
+        <path d="m15.3 16.7l1.4-1.4l-3.7-3.7V7h-2v5.4zM12 22q-2.075 0-3.9-.788t-3.175-2.137T2.788 15.9T2 12t.788-3.9t2.137-3.175T8.1 2.788T12 2t3.9.788t3.175 2.137T21.213 8.1T22 12t-.788 3.9t-2.137 3.175t-3.175 2.138T12 22" fill="#b9c6e8"/>
+      </g>
+      <text x="732" y="312" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">15:03, dzień roboczy</text>
+    </g>
+  
+    <g>
+      <rect x="753" y="342" width="139" height="38" rx="11" fill="#0d1511" fill-opacity="0.94" stroke="#355c70" stroke-width="1.3"/>
+      <circle cx="753" cy="361" r="3.8" fill="#0d1511" stroke="#8cc8e8" stroke-width="1.6"/>
+      <g transform="translate(764, 349) scale(0.75)">
         <path d="M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z" fill="#8cc8e8"/>
         <line x1="7" y1="22" x2="5.5" y2="25.5" stroke="#8cc8e8" stroke-width="2.1" stroke-linecap="round"/>
         <line x1="12.5" y1="22" x2="11" y2="25.5" stroke="#8cc8e8" stroke-width="2.1" stroke-linecap="round"/>
         <line x1="18" y1="22" x2="16.5" y2="25.5" stroke="#8cc8e8" stroke-width="2.1" stroke-linecap="round"/>
       </g>
-      <text x="789" y="338" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">5°C · deszcz</text>
+      <text x="789" y="366" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">5°C · deszcz</text>
     </g>
   
     <g>
-      <rect x="695" y="378" width="197" height="38" rx="11" fill="#0d1511" fill-opacity="0.94" stroke="#5e4d2e" stroke-width="1.3"/>
-      <circle cx="695" cy="397" r="4" fill="#0d1511" stroke="#e8be78" stroke-width="1.6"/>
-      <!-- Kółko 1: wyraźna ikona web (Material language) -->
-      <circle cx="715" cy="397" r="11" fill="#2c5368" stroke="#0d1511" stroke-width="1.8"/>
-      <g transform="translate(707.5, 389.5) scale(0.625)">
-        <path d="M8.125 21.213q-1.825-.788-3.187-2.15t-2.15-3.188T2 11.988t.788-3.875t2.15-3.175t3.187-2.15T12.013 2t3.875.788t3.175 2.15t2.15 3.175t.787 3.875t-.787 3.887t-2.15 3.188t-3.175 2.15t-3.875.787t-3.888-.787M12 19.95q.65-.9 1.125-1.875T13.9 16h-3.8q.3 1.1.775 2.075T12 19.95m-2.6-.4q-.45-.825-.787-1.713T8.05 16H5.1q.725 1.25 1.813 2.175T9.4 19.55m5.2 0q1.4-.45 2.488-1.375T18.9 16h-2.95q-.225.95-.562 1.838T14.6 19.55M4.25 14h3.4q-.075-.5-.112-.987T7.5 12t.038-1.012T7.65 10h-3.4q-.125.5-.187.988T4 12t.063 1.013t.187.987m5.4 0h4.7q.075-.5.113-.987T14.5 12t-.038-1.012T14.35 10h-4.7q-.075.5-.112.988T9.5 12t.038 1.013t.112.987m6.7 0h3.4q.125-.5.188-.987T20 12t-.062-1.012T19.75 10h-3.4q.075.5.113.988T16.5 12t-.038 1.013t-.112.987m-.4-6h2.95q-.725-1.25-1.812-2.175T14.6 4.45q.45.825.788 1.713T15.95 8M10.1 8h3.8q-.3-1.1-.775-2.075T12 4.05q-.65.9-1.125 1.875T10.1 8m-5 0h2.95q.225-.95.563-1.838T9.4 4.45Q8 4.9 6.912 5.825T5.1 8" fill="#ffffff"/>
+      <rect x="695" y="396" width="197" height="38" rx="11" fill="#0d1511" fill-opacity="0.94" stroke="#5e4d2e" stroke-width="1.3"/>
+      <circle cx="695" cy="415" r="3.8" fill="#0d1511" stroke="#e8be78" stroke-width="1.6"/>
+      <!-- Kółko pod spodem: przyciemniony favicon Metropolii GZM -->
+      <circle cx="730.5" cy="415" r="10.8" fill="#b8bfc2" stroke="#0d1511" stroke-width="1.8"/>
+      <g transform="translate(724.1, 408.6) scale(0.533)">
+        <path d="M12 10.6 L7.8 6.4 L10.0 4.2 L12 6.2 L14.0 4.2 L16.2 6.4 Z" fill="#9a0054"/>
+        <path d="M3 20.5 V6.2 L12 14.5 L21 6.2 V20.5 H16.8 V13.8 L12 18.2 L7.2 13.8 V20.5 Z" fill="#9a0054"/>
       </g>
-      <!-- Kółko 2: favicon Metropolii GZM nałożony lekko na ikonę web -->
-      <circle cx="730.5" cy="397" r="11" fill="#ffffff" stroke="#0d1511" stroke-width="2.0"/>
-      <g transform="translate(723.7, 390.2) scale(0.5667)">
-        <path d="M12 10.6 L7.8 6.4 L10.0 4.2 L12 6.2 L14.0 4.2 L16.2 6.4 Z" fill="#cc0070"/>
-        <path d="M3 20.5 V6.2 L12 14.5 L21 6.2 V20.5 H16.8 V13.8 L12 18.2 L7.2 13.8 V20.5 Z" fill="#cc0070"/>
+      <!-- Kółko na wierzchu: jasna, wyraźna ikona web -->
+      <circle cx="715" cy="415" r="11" fill="#e6f1f6" stroke="#0d1511" stroke-width="2.0"/>
+      <g transform="translate(707.2, 407.2) scale(0.65)">
+        <path d="M8.125 21.213q-1.825-.788-3.187-2.15t-2.15-3.188T2 11.988t.788-3.875t2.15-3.175t3.187-2.15T12.013 2t3.875.788t3.175 2.15t2.15 3.175t.787 3.875t-.787 3.887t-2.15 3.188t-3.175 2.15t-3.875.787t-3.888-.787M12 19.95q.65-.9 1.125-1.875T13.9 16h-3.8q.3 1.1.775 2.075T12 19.95m-2.6-.4q-.45-.825-.787-1.713T8.05 16H5.1q.725 1.25 1.813 2.175T9.4 19.55m5.2 0q1.4-.45 2.488-1.375T18.9 16h-2.95q-.225.95-.562 1.838T14.6 19.55M4.25 14h3.4q-.075-.5-.112-.987T7.5 12t.038-1.012T7.65 10h-3.4q-.125.5-.187.988T4 12t.063 1.013t.187.987m5.4 0h4.7q.075-.5.113-.987T14.5 12t-.038-1.012T14.35 10h-4.7q-.075.5-.112.988T9.5 12t.038 1.013t.112.987m6.7 0h3.4q.125-.5.188-.987T20 12t-.062-1.012T19.75 10h-3.4q.075.5.113.988T16.5 12t-.038 1.013t-.112.987m-.4-6h2.95q-.725-1.25-1.812-2.175T14.6 4.45q.45.825.788 1.713T15.95 8M10.1 8h3.8q-.3-1.1-.775-2.075T12 4.05q-.65.9-1.125 1.875T10.1 8m-5 0h2.95q.225-.95.563-1.838T9.4 4.45Q8 4.9 6.912 5.825T5.1 8" fill="#143242"/>
       </g>
-      <text x="754" y="402" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">„objazd” · „prace”</text>
+      <text x="754" y="420" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">„objazd” · „prace”</text>
     </g>
   
 
-    <!-- Punkt na trasie (zielony punktowy glow) + minimalistyczny chip offline 160 z ikonką signal_disconnected -->
+    <!-- Punkt Duga 0.1 na trasie + symboliczna złota kropeczka rzeczywistej pozycji -->
     <circle cx="516.6" cy="321.3" r="15" fill="#7fdbb1" opacity="0.28"/>
-    <circle cx="516.6" cy="321.3" r="8" fill="#0b110d" stroke="#7fdbb1" stroke-width="2.4"/>
-    <circle cx="516.6" cy="321.3" r="3.5" fill="#a2f5ce"/>
+    <circle cx="516.6" cy="321.3" r="7.5" fill="#0b110d" stroke="#7fdbb1" stroke-width="2.4"/>
+    <circle cx="516.6" cy="321.3" r="3.4" fill="#a2f5ce"/>
 
-    <line x1="516.6" y1="312.3" x2="516.6" y2="299" stroke="#6c7a74" stroke-width="1.6"/>
-    <rect x="434" y="257" width="165" height="42" rx="12" fill="#111614" fill-opacity="0.95" stroke="#4a5752" stroke-width="1.5"/>
-    
-    <g opacity="0.9">
-      <rect x="442" y="264" width="60" height="28" rx="8" fill="#ABCAE5"/>
-      <g transform="translate(449.5, 270.8) scale(0.6042)">
-        <path d="M4 16c0 .88.39 1.67 1 2.22V20c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h8v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1.78c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17m9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5m1.5-6H6V6h12z" fill="#000000"/>
+    <!-- Złota kropeczka + dyskretny label "rzeczywista pozycja" w czystej przestrzeni poniżej -->
+    <circle cx="527.6" cy="325.3" r="8.5" fill="#f2c45a" opacity="0.24"/>
+    <circle cx="527.6" cy="325.3" r="4.2" fill="#f2c45a" stroke="#0b110d" stroke-width="1.6"/>
+    <line x1="527.6" y1="330.3" x2="527.6" y2="348.3" stroke="#d8c07a" stroke-width="1" opacity="0.55"/>
+    <text x="527.6" y="360.3" text-anchor="middle" fill="#d8c07a" stroke="#0b110d" stroke-width="3.2" paint-order="stroke" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" opacity="0.92">rzeczywista pozycja</text>
+
+    <!-- Wyszczególniony centralny chip Duga 0.1 (rozwiązanie problemu) -->
+    <line x1="516.6" y1="312.3" x2="516.6" y2="299" stroke="#7fdbb1" stroke-width="2"/>
+    <rect x="442" y="252" width="149" height="50" rx="16" fill="#00a884" opacity="0.18"/>
+    <rect x="445" y="255" width="143" height="44" rx="13" fill="#091912" fill-opacity="0.97" stroke="#7fdbb1" stroke-width="2"/>
+    <rect x="457" y="265" width="24" height="24" rx="6.5" fill="#00a884"/>
+    <g transform="translate(469, 277) scale(0.01911) translate(-512, -512)">
+      <g fill="none" stroke="#04362c" stroke-width="84" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="352" y1="180" x2="352" y2="794"/>
+        <path d="M 352 512 C 390 380, 480 300, 600 220"/>
+        <path d="M 352 512 C 400 664, 510 754, 672 754"/>
       </g>
-      <text x="468.5" y="283" fill="#000000" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" font-weight="800" letter-spacing="-0.2">160</text>
+      <g transform="translate(605, 215) rotate(-35)">
+        <path d="M -18 -68 L 96 0 L -18 68 L 8 0 Z" fill="#04362c" stroke="#04362c" stroke-width="42" stroke-linejoin="round" stroke-linecap="round"/>
+      </g>
+      <circle cx="352" cy="512" r="104" fill="#04362c"/>
+      <circle cx="352" cy="512" r="50" fill="#00a884"/>
+      <circle cx="672" cy="754" r="34" fill="#04362c"/>
     </g>
-  
-    <g transform="translate(512, 270) scale(0.6667)">
-      <path d="m17.1 14.275l-1.225-1.225q.55-.65.838-1.425T17 10q0-1-.4-1.9t-1.1-1.6l1.2-1.2q.95.95 1.475 2.15T18.7 10q0 1.2-.425 2.288T17.1 14.275M14.125 11.3L10.7 7.875q.3-.175.625-.275T12 7.5q1.05 0 1.775.725T14.5 10q0 .35-.1.675t-.275.625m5.375 5.35l-1.2-1.2q1-1.125 1.5-2.537T20.3 10q0-1.65-.612-3.187T17.9 4.1l1.2-1.2q1.375 1.45 2.138 3.275T22 10q0 1.85-.638 3.563T19.5 16.65m.275 5.95L13 15.825V21h-2v-7.175L7 9.85V10q0 1 .4 1.9t1.1 1.6l-1.2 1.2q-.95-.95-1.475-2.15T5.3 10q0-.425.05-.825t.175-.825L4.25 7.075q-.275.725-.413 1.45T3.7 10q0 1.65.612 3.188T6.1 15.9l-1.2 1.2q-1.375-1.45-2.137-3.275T2 10q0-1.1.238-2.162t.712-2.063L1.4 4.225L2.8 2.8l18.4 18.4z" fill="#de7b7b"/>
-    </g>
-    <text x="534" y="282.5" fill="#b8c4be" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" font-weight="700" letter-spacing="0.7">BRAK GPS</text>
+    <text x="491" y="283.5" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="19" font-weight="800" letter-spacing="-0.2">Duga <tspan fill="#7fdbb1">0.1</tspan></text>
 
     <!-- Minimalistyczny nagłówek mapy -->
     <text x="92" y="213" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="19" font-weight="700">GZM · Mysłowice, 22 grudnia</text>
@@ -272,9 +291,17 @@
   <!-- Dolny pasek wyniku mapy: Rzeczywisty odjazd (lewa) | Jakdojade -> Duga 0.1 + błąd (prawa) -->
   <line x1="64" y1="492" x2="920" y2="492" stroke="#26392d" stroke-width="1.3"/>
 
-  <text x="92" y="520" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
-  <text x="92" y="558" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="32" font-weight="700">15:15</text>
-  <text x="188" y="557" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="17" font-weight="500">+12 min 13 s</text>
+  <text x="92" y="518" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
+  <text x="92" y="554" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="32" font-weight="800">15:15</text>
+  
+    <g>
+      <rect x="192" y="528" width="79" height="28" rx="8" fill="#3c1f22" stroke="#74393f" stroke-width="1.2"/>
+      <text x="231.5" y="547.3" text-anchor="middle" fill="#ffb4ab" font-family="Inter, DejaVu Sans, sans-serif" font-size="15" font-weight="800">+12 min</text>
+    </g>
+  
+  <text x="92" y="577" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5">
+    <tspan fill="#7e9183">planowo</tspan><tspan dx="6" fill="#8fa394" text-decoration="line-through">15:03</tspan>
+  </text>
 
   <!-- Pionowy separator wyrównany idealnie z dolnymi wierszami -->
   <line x1="508" y1="508" x2="508" y2="576" stroke="#2b3f32" stroke-width="1.4"/>
@@ -334,10 +361,18 @@
     <text x="178" y="652" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="20" font-weight="700">Gdańsk</text>
     <text x="178" y="674" fill="#93a897" font-family="Inter, DejaVu Sans, sans-serif" font-size="14">17 gru · deszcz</text>
 
-    <!-- Rzeczywisty odjazd po lewej stronie od separatora -->
-    <text x="336" y="639" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
-    <text x="336" y="670" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="25" font-weight="700">16:20</text>
-    <text x="336" y="689" fill="#93a897" font-family="Inter, DejaVu Sans, sans-serif" font-size="13">+15 min 04 s</text>
+    <!-- Rzeczywisty odjazd po lewej: godzina + koralowy pill opóźnienia + przekreślony planowy odjazd -->
+    <text x="332" y="637" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
+    <text x="332" y="668" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="25" font-weight="800">16:20</text>
+    
+    <g>
+      <rect x="412" y="647" width="67" height="23" rx="7" fill="#3c1f22" stroke="#74393f" stroke-width="1.2"/>
+      <text x="445.5" y="663.1" text-anchor="middle" fill="#ffb4ab" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" font-weight="800">+15 min</text>
+    </g>
+  
+    <text x="332" y="689" font-family="Inter, DejaVu Sans, sans-serif" font-size="13">
+      <tspan fill="#7e9183">planowo</tspan><tspan dx="6" fill="#8fa394" text-decoration="line-through">16:05</tspan>
+    </text>
 
     <!-- Pionowy separator oddzielający benchmarki po prawej -->
     <line x1="508" y1="624" x2="508" y2="688" stroke="#2b3f32" stroke-width="1.4"/>
@@ -395,10 +430,18 @@
     <text x="156" y="760" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="20" font-weight="700">Warszawa</text>
     <text x="156" y="782" fill="#93a897" font-family="Inter, DejaVu Sans, sans-serif" font-size="14">14 gru · gołoledź -3°C</text>
 
-    <!-- Rzeczywisty odjazd po lewej stronie od separatora -->
-    <text x="336" y="747" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
-    <text x="336" y="778" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="25" font-weight="700">08:05</text>
-    <text x="336" y="797" fill="#93a897" font-family="Inter, DejaVu Sans, sans-serif" font-size="13">+5 min 18 s</text>
+    <!-- Rzeczywisty odjazd po lewej: godzina + koralowy pill opóźnienia + przekreślony planowy odjazd -->
+    <text x="332" y="745" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
+    <text x="332" y="776" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="25" font-weight="800">08:05</text>
+    
+    <g>
+      <rect x="412" y="755" width="59" height="23" rx="7" fill="#3c1f22" stroke="#74393f" stroke-width="1.2"/>
+      <text x="441.5" y="771.1" text-anchor="middle" fill="#ffb4ab" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" font-weight="800">+5 min</text>
+    </g>
+  
+    <text x="332" y="797" font-family="Inter, DejaVu Sans, sans-serif" font-size="13">
+      <tspan fill="#7e9183">planowo</tspan><tspan dx="6" fill="#8fa394" text-decoration="line-through">08:00</tspan>
+    </text>
 
     <!-- Pionowy separator oddzielający benchmarki po prawej -->
     <line x1="508" y1="732" x2="508" y2="796" stroke="#2b3f32" stroke-width="1.4"/>
