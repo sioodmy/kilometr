@@ -758,8 +758,8 @@ function MapRouteCard({
       {topContent}
       {stages.length > 0 && (
         <View layout={{ gap: 8 }}>
-          <ScrollView layout={{ height: 48, flexGrow: 0, marginHorizontal: -16 }} showsHorizontalScrollIndicator={false}>
-            <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16 }}>
+          <ScrollView layout={{ height: 48, flexGrow: 0, flexShrink: 0, marginHorizontal: -16 }} showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}>
+            <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', flexShrink: 0, gap: 8, paddingHorizontal: 16 }}>
               {stages.map((st) => {
                 const active = stage?.id === st.id;
                 const dimmed = Boolean(stage && !active);
@@ -1318,7 +1318,7 @@ function RouteMapSurface({
     gesture.gestureRecognizerShouldBegin = (recognizer) => {
       if (!expandedRef.current) return false;
       const { x, y } = recognizer.translation(root.view);
-      return y < 0 && Math.abs(y) > Math.abs(x) * 0.85;
+      return y < 0 && Math.abs(y) > Math.abs(x) * 1.25;
     };
     gesture.onPan = (recognizer) => {
       const up = Math.max(0, -recognizer.translation(root.view).y);
