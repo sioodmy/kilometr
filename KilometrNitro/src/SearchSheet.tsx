@@ -174,8 +174,6 @@ export function SearchSheet({
     const card = headerWrap.current;
     if (card) {
       card.setTranslation(0, delta * (1 - p) + extraY, 0);
-      const scale = 0.985 + 0.015 * p;
-      card.setScale(scale, scale, 1);
     }
     if (backdrop.current) backdrop.current.opacity = Math.min(1, p * 1.25);
     if (topNav.current) {
@@ -261,11 +259,11 @@ export function SearchSheet({
         if (delta > 0 && headerWrap.current) {
           animation.current = headerWrap.current.animateSpring(0.19, 0.92, () => setLaunchProgress(1));
           animation.current.startAnimation();
-          // Opóźnienie fokusu IME pozwala karcie dolecieć bez zacięcia od relayoutu klawiatury.
+          // Fokus IME po lądowaniu karty eliminuje relayout klawiatury w trakcie lotu.
           focusTimer.current = setTimeout(() => {
             focusTimer.current = undefined;
             if (!closing.current) input.current?.focus();
-          }, 90);
+          }, 190);
           return;
         } else if (mask.current) {
           const height = mask.current.getFrame().height;
@@ -677,16 +675,17 @@ export function SearchSheet({
       </View>
       {/* Karta wyszukiwania renderowana na końcu, aby wyniki nigdy nie przebijały przez nią w locie ani przy scrollu. */}
       <View ref={headerWrap}
+        style={{
+          ...plannerCardShape,
+          background: scheme.surfaceContainer,
+          borderColor: scheme.outlineVariant,
+        }}
         layout={{
           position: 'absolute',
           top: insets.top + PLANNER_CARD_TOP,
           left: insets.left + PLANNER_GUTTER,
           right: insets.right + PLANNER_GUTTER,
-        }}
-        style={{
-          ...plannerCardShape,
-          background: scheme.surfaceContainer,
-          boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 18, color: '#00000044' }],
+          borderWidth: 0.5,
         }}>
         {sharedHeaderId ? <SharedElement id={sharedHeaderId} layout={headerLayout}>{header}</SharedElement> : header}
       </View>

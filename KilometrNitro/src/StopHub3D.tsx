@@ -74,6 +74,7 @@ export function StopHub3D() {
   );
 
   const [map] = useState(() => new TransitMap());
+  useEffect(() => () => { map.discardPreload(); }, [map]);
   const [webReady, setWebReady] = useState(false);
   const injectedKeyRef = useRef<string | null>(null);
   const [loadState, setLoadState] = useState<LoadState>('loading');
