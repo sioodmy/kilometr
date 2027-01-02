@@ -1,4 +1,4 @@
-// Wygenerowane automatycznie z scripts/ml/train_mobile_champion.py (Kilometr Duga v1).
+// Wygenerowane automatycznie z scripts/ml/train_mobile_champion.py (Kilometr Duga 0.1).
 // Płaskie binarne tablice drzew LightGBM (Fair c=85 + kwantyle q10/q90 + kalibracja CQR).
 // Zero identyfikatorów miast i linii, w 100% uniwersalne dla wszystkich 132 miast Kilometra.
 
@@ -36,7 +36,7 @@ export interface UtNowcastWeightsArtifact {
 
 export const UT_NOWCAST_WEIGHTS: UtNowcastWeightsArtifact = {
   schemaVersion: 2,
-  modelName: "kilometr-duga-v1",
+  modelName: "kilometr-duga-0.1",
   architecture: "lgbm-l1-cqr-flat-binary",
   calibration: {"cqr_delta_all":0.86,"cqr_delta_A":0.49,"cqr_delta_B":1.18,"conf_logit_intercept":3.08035,"conf_logit_width_per_100s":-0.58507,"conf_logit_has_same_line":0.03872,"test_ece_within_120s":0.0341,"test_cqr_cov80":0.8072},
   heads: {
