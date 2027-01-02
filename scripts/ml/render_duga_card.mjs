@@ -76,12 +76,13 @@ function renderLineBadge({ x, y, line, mode, bg, fg = '#000000', size = 'medium'
   const isLarge = size === 'large';
   const isSmall = size === 'small';
   const isXs = size === 'xs';
-  const h = isLarge ? 44 : isXs ? 26 : isSmall ? 28 : 36;
-  const rx = isLarge ? 12 : isXs ? 7 : isSmall ? 8 : 10;
-  const iconPx = isLarge ? 22 : isXs ? 13.5 : isSmall ? 14.5 : 18;
-  const fontSize = isLarge ? 22 : isXs ? 13.5 : isSmall ? 14 : 17.5;
-  const padX = isLarge ? 13 : isXs ? 7 : isSmall ? 7.5 : 10;
-  const gap = isLarge ? 7 : isXs ? 4 : isSmall ? 4.5 : 5.5;
+  const isXxs = size === 'xxs';
+  const h = isLarge ? 44 : isXxs ? 20 : isXs ? 26 : isSmall ? 28 : 36;
+  const rx = isLarge ? 12 : isXxs ? 5.5 : isXs ? 7 : isSmall ? 8 : 10;
+  const iconPx = isLarge ? 22 : isXxs ? 11 : isXs ? 13.5 : isSmall ? 14.5 : 18;
+  const fontSize = isLarge ? 22 : isXxs ? 11 : isXs ? 13.5 : isSmall ? 14 : 17.5;
+  const padX = isLarge ? 13 : isXxs ? 5.5 : isXs ? 7 : isSmall ? 7.5 : 10;
+  const gap = isLarge ? 7 : isXxs ? 3 : isXs ? 4 : isSmall ? 4.5 : 5.5;
   const charW = fontSize * 0.62;
   const textW = Math.max(charW, line.length * charW);
   const w = Math.round(padX * 2 + iconPx + gap + textW);
@@ -315,182 +316,215 @@ function buildMyslowiceMapSvg() {
   `;
 }
 
-// 4 prawdziwe sąsiednie autobusy z GPS (z ikonką Google Material rss_feed po prawej).
+// 4 prawdziwe sąsiednie autobusy z GPS: mniejsze od centralnego Duga 0.1 dla wyraźnej hierarchii wizualnej.
 const realNeighbors = [
-  { line: '150', mode: 'bus', bg: '#DAB9FF', delay: '+29 min', lat: 50.24687, lon: 19.13251, dx: -198, dy: -16 },
-  { line: '149', mode: 'bus', bg: '#CECC50', delay: '+10 min', lat: 50.24293, lon: 19.13421, dx: -202, dy: -18 },
-  { line: 'M13', mode: 'bus', bg: '#FFB1C5', delay: '+12 min', lat: 50.23761, lon: 19.13175, dx: -206, dy: -18 },
-  { line: '35',  mode: 'bus', bg: '#FFB95A', delay: '+8 min',  lat: 50.24775, lon: 19.15331, dx: 18,   dy: -14 },
+  { line: '150', mode: 'bus', bg: '#DAB9FF', delay: '+29 min', lat: 50.24687, lon: 19.13251, dx: -162, dy: -14 },
+  { line: '149', mode: 'bus', bg: '#CECC50', delay: '+10 min', lat: 50.24293, lon: 19.13421, dx: -166, dy: -15 },
+  { line: 'M13', mode: 'bus', bg: '#FFB1C5', delay: '+12 min', lat: 50.23761, lon: 19.13175, dx: -170, dy: -15 },
+  { line: '35',  mode: 'bus', bg: '#FFB95A', delay: '+8 min',  lat: 50.24775, lon: 19.15331, dx: 18,   dy: -13 },
 ];
 
 let signalLinesSvg = '';
 let neighborPinsSvg = '';
 for (const n of realNeighbors) {
   const [px, py] = latLonToScreen(n.lat, n.lon);
-  signalLinesSvg += `<line x1="${r1(px)}" y1="${r1(py)}" x2="${r1(t160X)}" y2="${r1(t160Y)}" stroke="#7fdbb1" stroke-width="1.4" stroke-dasharray="4 5" opacity="0.44"/>`;
+  signalLinesSvg += `<line x1="${r1(px)}" y1="${r1(py)}" x2="${r1(t160X)}" y2="${r1(t160Y)}" stroke="#7fdbb1" stroke-width="1.3" stroke-dasharray="4 5" opacity="0.40"/>`;
 
   const bx = px + n.dx;
   const by = py + n.dy;
-  const badge = renderLineBadge({ x: bx + 6, y: by + 6, line: n.line, mode: n.mode, bg: n.bg, size: 'xs' });
-  const delayW = measureTextPx(n.delay, 13.5);
-  const iconSize = 14.5;
-  const tagW = badge.width + 13 + delayW + 8 + iconSize + 10;
-  const tagH = badge.height + 12;
+  const badge = renderLineBadge({ x: bx + 5, y: by + 4.5, line: n.line, mode: n.mode, bg: n.bg, size: 'xxs' });
+  const delayW = measureTextPx(n.delay, 11.5);
+  const iconSize = 12;
+  const tagW = badge.width + 10 + delayW + 6 + iconSize + 9;
+  const tagH = badge.height + 9;
 
   const anchorX = n.dx < 0 ? bx + tagW : bx;
   const anchorY = by + tagH / 2;
-  const rssX = bx + badge.width + 13 + delayW + 7;
+  const rssX = bx + badge.width + 10 + delayW + 6;
   const rssY = by + (tagH - iconSize) / 2;
 
   neighborPinsSvg += `
     <g>
-      <line x1="${r1(px)}" y1="${r1(py)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="#7fdbb1" stroke-width="1.2" opacity="0.58"/>
-      <circle cx="${r1(px)}" cy="${r1(py)}" r="6" fill="#0b110d" opacity="0.85"/>
-      <circle cx="${r1(px)}" cy="${r1(py)}" r="4" fill="#eef4ee" stroke="#00a884" stroke-width="1.5"/>
-      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="11" fill="#0d1511" fill-opacity="0.93" stroke="#2c4335" stroke-width="1.2"/>
+      <line x1="${r1(px)}" y1="${r1(py)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="#7fdbb1" stroke-width="1.1" opacity="0.52"/>
+      <circle cx="${r1(px)}" cy="${r1(py)}" r="5.2" fill="#0b110d" opacity="0.85"/>
+      <circle cx="${r1(px)}" cy="${r1(py)}" r="3.4" fill="#eef4ee" stroke="#00a884" stroke-width="1.4"/>
+      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="9" fill="#0d1511" fill-opacity="0.92" stroke="#25382c" stroke-width="1.1"/>
       ${badge.svg}
-      <text x="${r1(bx + badge.width + 13)}" y="${r1(by + tagH / 2 + 5)}" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">${esc(n.delay)}</text>
+      <text x="${r1(bx + badge.width + 10)}" y="${r1(by + tagH / 2 + 4)}" fill="#d8e4db" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="700">${esc(n.delay)}</text>
       <g transform="translate(${r1(rssX)}, ${r1(rssY)}) scale(${(iconSize / 24).toFixed(4)})">
-        <path d="${ICON_PATH.rssFeed}" fill="#7fdbb1"/>
+        <path d="${ICON_PATH.rssFeed}" fill="#7fdbb1" opacity="0.9"/>
       </g>
     </g>
   `;
 }
 
-// 3 minimalistyczne węzły kontekstowe po prawej stronie mapy: czas + pogoda + komunikaty (jasne web nad ciemniejszym GZM).
+// 3 kompaktowe węzły kontekstowe po prawej stronie mapy: czas + pogoda + komunikaty (jasne web nad ciemniejszym GZM).
 const timeNode = {
   accent: '#b9c6e8',
-  stroke: '#3c4663',
+  stroke: '#39425c',
   text: '15:03, dzień roboczy',
   rightX: 892,
-  y: 288,
+  y: 294,
 };
 const weatherNode = {
   accent: '#8cc8e8',
-  stroke: '#355c70',
+  stroke: '#325466',
   text: '5°C · deszcz',
   rightX: 892,
   y: 342,
 };
 const keywordNode = {
   accent: '#e8be78',
-  stroke: '#5e4d2e',
+  stroke: '#54452a',
   text: '„objazd” · „prace”',
   rightX: 892,
-  y: 396,
+  y: 390,
 };
 
 let contextNodesSvg = '';
 {
-  // Węzeł czasu (zegar + realna godzina i typ dnia 22.12.2026: wtorek, dzień roboczy)
-  const tagH = 38;
-  const textW = measureTextPx(timeNode.text, 13.5);
-  const tagW = 12 + 17 + 9 + textW + 14;
+  const tagH = 33;
+  const textW = measureTextPx(timeNode.text, 12.2);
+  const tagW = 10 + 15 + 8 + textW + 12;
   const bx = timeNode.rightX - tagW;
   const by = timeNode.y;
   const anchorX = bx;
   const anchorY = by + tagH / 2;
-  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${timeNode.accent}" stroke-width="1.6" stroke-dasharray="5 5" opacity="0.72"/>`;
+  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${timeNode.accent}" stroke-width="1.4" stroke-dasharray="5 5" opacity="0.68"/>`;
   contextNodesSvg += `
     <g>
-      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="11" fill="#0d1511" fill-opacity="0.94" stroke="${timeNode.stroke}" stroke-width="1.3"/>
-      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="3.8" fill="#0d1511" stroke="${timeNode.accent}" stroke-width="1.6"/>
-      <g transform="translate(${r1(bx + 11)}, ${r1(by + 10.5)}) scale(0.71)">
+      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="9.5" fill="#0d1511" fill-opacity="0.93" stroke="${timeNode.stroke}" stroke-width="1.2"/>
+      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="3.4" fill="#0d1511" stroke="${timeNode.accent}" stroke-width="1.5"/>
+      <g transform="translate(${r1(bx + 10)}, ${r1(by + 9)}) scale(0.625)">
         <path d="${ICON_PATH.schedule}" fill="${timeNode.accent}"/>
       </g>
-      <text x="${r1(bx + 36)}" y="${r1(by + tagH / 2 + 5)}" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">${esc(timeNode.text)}</text>
+      <text x="${r1(bx + 32)}" y="${r1(by + tagH / 2 + 4.3)}" fill="#dde7df" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.2" font-weight="700">${esc(timeNode.text)}</text>
     </g>
   `;
 }
 
 {
-  // Węzeł pogody
-  const tagH = 38;
-  const textW = measureTextPx(weatherNode.text, 13.5);
-  const tagW = 12 + 18 + 9 + textW + 14;
+  const tagH = 33;
+  const textW = measureTextPx(weatherNode.text, 12.2);
+  const tagW = 10 + 16 + 8 + textW + 12;
   const bx = weatherNode.rightX - tagW;
   const by = weatherNode.y;
   const anchorX = bx;
   const anchorY = by + tagH / 2;
-  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${weatherNode.accent}" stroke-width="1.6" stroke-dasharray="5 5" opacity="0.72"/>`;
+  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${weatherNode.accent}" stroke-width="1.4" stroke-dasharray="5 5" opacity="0.68"/>`;
   contextNodesSvg += `
     <g>
-      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="11" fill="#0d1511" fill-opacity="0.94" stroke="${weatherNode.stroke}" stroke-width="1.3"/>
-      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="3.8" fill="#0d1511" stroke="${weatherNode.accent}" stroke-width="1.6"/>
-      <g transform="translate(${r1(bx + 11)}, ${r1(by + 7)}) scale(0.75)">
+      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="9.5" fill="#0d1511" fill-opacity="0.93" stroke="${weatherNode.stroke}" stroke-width="1.2"/>
+      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="3.4" fill="#0d1511" stroke="${weatherNode.accent}" stroke-width="1.5"/>
+      <g transform="translate(${r1(bx + 10)}, ${r1(by + 6)}) scale(0.66)">
         <path d="${ICON_PATH.rain}" fill="${weatherNode.accent}"/>
         <line x1="7" y1="22" x2="5.5" y2="25.5" stroke="${weatherNode.accent}" stroke-width="2.1" stroke-linecap="round"/>
         <line x1="12.5" y1="22" x2="11" y2="25.5" stroke="${weatherNode.accent}" stroke-width="2.1" stroke-linecap="round"/>
         <line x1="18" y1="22" x2="16.5" y2="25.5" stroke="${weatherNode.accent}" stroke-width="2.1" stroke-linecap="round"/>
       </g>
-      <text x="${r1(bx + 36)}" y="${r1(by + tagH / 2 + 5)}" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">${esc(weatherNode.text)}</text>
+      <text x="${r1(bx + 32)}" y="${r1(by + tagH / 2 + 4.3)}" fill="#dde7df" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.2" font-weight="700">${esc(weatherNode.text)}</text>
     </g>
   `;
 }
 
 {
   // Węzeł słów kluczowych: ciemniejszy favicon GZM POD spodem, a jasna wyraźna ikona web NA WIERZCHU.
-  const tagH = 38;
-  const textW = measureTextPx(keywordNode.text, 13.5);
-  const iconsBlockW = 41;
-  const tagW = 10 + iconsBlockW + 10 + textW + 14;
+  const tagH = 33;
+  const textW = measureTextPx(keywordNode.text, 12.2);
+  const iconsBlockW = 36;
+  const tagW = 9 + iconsBlockW + 8 + textW + 12;
   const bx = keywordNode.rightX - tagW;
   const by = keywordNode.y;
   const anchorX = bx;
   const anchorY = by + tagH / 2;
   const cy = by + tagH / 2;
-  const cWebX = bx + 20;   // kółko na wierzchu: jasna ikona web
-  const cGzmX = bx + 35.5; // kółko pod spodem: lekko przyciemniony favicon GZM
+  const cWebX = bx + 18.5;
+  const cGzmX = bx + 32;
 
-  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${keywordNode.accent}" stroke-width="1.6" stroke-dasharray="5 5" opacity="0.72"/>`;
+  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${keywordNode.accent}" stroke-width="1.4" stroke-dasharray="5 5" opacity="0.68"/>`;
   contextNodesSvg += `
     <g>
-      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="11" fill="#0d1511" fill-opacity="0.94" stroke="${keywordNode.stroke}" stroke-width="1.3"/>
-      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="3.8" fill="#0d1511" stroke="${keywordNode.accent}" stroke-width="1.6"/>
+      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="9.5" fill="#0d1511" fill-opacity="0.93" stroke="${keywordNode.stroke}" stroke-width="1.2"/>
+      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="3.4" fill="#0d1511" stroke="${keywordNode.accent}" stroke-width="1.5"/>
       <!-- Kółko pod spodem: przyciemniony favicon Metropolii GZM -->
-      <circle cx="${r1(cGzmX)}" cy="${r1(cy)}" r="10.8" fill="#b8bfc2" stroke="#0d1511" stroke-width="1.8"/>
-      <g transform="translate(${r1(cGzmX - 6.4)}, ${r1(cy - 6.4)}) scale(0.533)">
-        <path d="M12 10.6 L7.8 6.4 L10.0 4.2 L12 6.2 L14.0 4.2 L16.2 6.4 Z" fill="#9a0054"/>
-        <path d="M3 20.5 V6.2 L12 14.5 L21 6.2 V20.5 H16.8 V13.8 L12 18.2 L7.2 13.8 V20.5 Z" fill="#9a0054"/>
+      <circle cx="${r1(cGzmX)}" cy="${r1(cy)}" r="9.5" fill="#b4bcbf" stroke="#0d1511" stroke-width="1.7"/>
+      <g transform="translate(${r1(cGzmX - 5.6)}, ${r1(cy - 5.6)}) scale(0.467)">
+        <path d="M12 10.6 L7.8 6.4 L10.0 4.2 L12 6.2 L14.0 4.2 L16.2 6.4 Z" fill="#940050"/>
+        <path d="M3 20.5 V6.2 L12 14.5 L21 6.2 V20.5 H16.8 V13.8 L12 18.2 L7.2 13.8 V20.5 Z" fill="#940050"/>
       </g>
       <!-- Kółko na wierzchu: jasna, wyraźna ikona web -->
-      <circle cx="${r1(cWebX)}" cy="${r1(cy)}" r="11" fill="#e6f1f6" stroke="#0d1511" stroke-width="2.0"/>
-      <g transform="translate(${r1(cWebX - 7.8)}, ${r1(cy - 7.8)}) scale(0.65)">
+      <circle cx="${r1(cWebX)}" cy="${r1(cy)}" r="9.8" fill="#ebf4f8" stroke="#0d1511" stroke-width="1.8"/>
+      <g transform="translate(${r1(cWebX - 6.9)}, ${r1(cy - 6.9)}) scale(0.575)">
         <path d="${ICON_PATH.web}" fill="#143242"/>
       </g>
-      <text x="${r1(bx + 10 + iconsBlockW + 8)}" y="${r1(by + tagH / 2 + 5)}" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">${esc(keywordNode.text)}</text>
+      <text x="${r1(bx + 9 + iconsBlockW + 7)}" y="${r1(by + tagH / 2 + 4.3)}" fill="#dde7df" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.2" font-weight="700">${esc(keywordNode.text)}</text>
     </g>
   `;
 }
 
-// Wyszarzały, nisko-nasycony "ghost" autobusu 160 bez GPS na trasie przejazdu (punkt z trasy route160).
+// Kompaktowy, wyszarzały "ghost" autobusu 160 bez GPS na trasie przejazdu
+// z grubszym zielonym przerywanym obrysem i czystą strzałką łukową do predykcji Duga 0.1.
 const ghostDotX = 413.0;
 const ghostDotY = 398.1;
-const ghostBadgeProbe = renderLineBadge({ x: 0, y: 0, line: '160', mode: 'bus', bg: '#798285', fg: '#151b1a', size: 'xs' });
-const ghostSigSize = 14;
-const ghostW = 6 + ghostBadgeProbe.width + 7 + ghostSigSize + 8;
-const ghostH = ghostBadgeProbe.height + 10;
+const ghostBadgeProbe = renderLineBadge({ x: 0, y: 0, line: '160', mode: 'bus', bg: '#798285', fg: '#151b1a', size: 'xxs' });
+const ghostSigSize = 11.5;
+const ghostW = 5 + ghostBadgeProbe.width + 6 + ghostSigSize + 7;
+const ghostH = ghostBadgeProbe.height + 8;
 const ghostX = Math.round(ghostDotX - ghostW - 14);
 const ghostY = Math.round(ghostDotY - ghostH / 2);
 const ghostBadge = renderLineBadge({
-  x: ghostX + 6,
-  y: ghostY + 5,
+  x: ghostX + 5,
+  y: ghostY + 4,
   line: '160',
   mode: 'bus',
   bg: '#7d8689',
   fg: '#141a19',
-  size: 'xs',
+  size: 'xxs',
 });
+
+// Gładka, wyraźna krzywa ze strzałką biegnąca nad ciemnym tłem mapy od ghosta 160 w stronę punktu predykcji Duga 0.1.
+const arrX0 = ghostX + ghostW - 10;
+const arrY0 = ghostY - 5;
+const arrCx = 426;
+const arrCy = 314;
+const arrX1 = t160X - 18;
+const arrY1 = t160Y - 10;
+const tanDx = arrX1 - arrCx;
+const tanDy = arrY1 - arrCy;
+const tanLen = Math.hypot(tanDx, tanDy);
+const ux = tanDx / tanLen;
+const uy = tanDy / tanLen;
+const headLen = 10;
+const headWing = 5.4;
+const h1x = arrX1 - ux * headLen - uy * headWing;
+const h1y = arrY1 - uy * headLen + ux * headWing;
+const h2x = arrX1 - ux * headLen + uy * headWing;
+const h2y = arrY1 - uy * headLen - ux * headWing;
+
 const ghostSvg = `
-  <g opacity="0.72">
-    <line x1="${r1(ghostDotX)}" y1="${r1(ghostDotY)}" x2="${r1(ghostX + ghostW)}" y2="${r1(ghostY + ghostH / 2)}" stroke="#6e7875" stroke-width="1.2" stroke-dasharray="3 3"/>
-    <circle cx="${r1(ghostDotX)}" cy="${r1(ghostDotY)}" r="5" fill="#0b110d"/>
-    <circle cx="${r1(ghostDotX)}" cy="${r1(ghostDotY)}" r="3.4" fill="#828c89"/>
-    <rect x="${ghostX}" y="${ghostY}" width="${ghostW}" height="${ghostH}" rx="10" fill="#121716" fill-opacity="0.90" stroke="#47514e" stroke-width="1.2" stroke-dasharray="4 3"/>
-    ${ghostBadge.svg}
-    <g transform="translate(${r1(ghostX + 6 + ghostBadge.width + 7)}, ${r1(ghostY + (ghostH - ghostSigSize) / 2)}) scale(${(ghostSigSize / 24).toFixed(4)})">
-      <path d="${ICON_PATH.signalDisconnected}" fill="#97a19e"/>
+  <g>
+    <!-- Czysta strzałka łukowa (z ciemnym halo pod spodem, wyraźnie ponad linią trasy 160) -->
+    <path d="M ${r1(arrX0)} ${r1(arrY0)} Q ${arrCx} ${arrCy} ${r1(arrX1)} ${r1(arrY1)}" fill="none" stroke="#09110d" stroke-width="6.2" stroke-linecap="round" opacity="0.82"/>
+    <path d="M ${r1(arrX0)} ${r1(arrY0)} Q ${arrCx} ${arrCy} ${r1(arrX1)} ${r1(arrY1)}" fill="none" stroke="url(#ghostArrowGrad)" stroke-width="2.5" stroke-linecap="round"/>
+    <path d="M ${r1(h1x)} ${r1(h1y)} L ${r1(arrX1)} ${r1(arrY1)} L ${r1(h2x)} ${r1(h2y)}" fill="none" stroke="#09110d" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.82"/>
+    <path d="M ${r1(h1x)} ${r1(h1y)} L ${r1(arrX1)} ${r1(arrY1)} L ${r1(h2x)} ${r1(h2y)}" fill="none" stroke="#9cf5cb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Punkt ghosta na trasie -->
+    <g opacity="0.72">
+      <line x1="${r1(ghostDotX)}" y1="${r1(ghostDotY)}" x2="${r1(ghostX + ghostW)}" y2="${r1(ghostY + ghostH / 2)}" stroke="#6e7875" stroke-width="1.1" stroke-dasharray="3 3"/>
+      <circle cx="${r1(ghostDotX)}" cy="${r1(ghostDotY)}" r="4.5" fill="#0b110d"/>
+      <circle cx="${r1(ghostDotX)}" cy="${r1(ghostDotY)}" r="3.0" fill="#828c89"/>
     </g>
+
+    <!-- Mały chip ghosta: wyszarzałe wnętrze + wyraźny zielony przerywany obrys z długimi przerwami -->
+    <rect x="${ghostX}" y="${ghostY}" width="${ghostW}" height="${ghostH}" rx="8.5" fill="#121716" fill-opacity="0.90"/>
+    <g opacity="0.72">
+      ${ghostBadge.svg}
+      <g transform="translate(${r1(ghostX + 5 + ghostBadge.width + 6)}, ${r1(ghostY + (ghostH - ghostSigSize) / 2)}) scale(${(ghostSigSize / 24).toFixed(4)})">
+        <path d="${ICON_PATH.signalDisconnected}" fill="#97a19e"/>
+      </g>
+    </g>
+    <rect x="${ghostX}" y="${ghostY}" width="${ghostW}" height="${ghostH}" rx="8.5" fill="none" stroke="#7fdbb1" stroke-width="2.1" stroke-dasharray="10 8" stroke-linecap="round"/>
   </g>
 `;
 
@@ -641,6 +675,12 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
       <stop offset="38%" stop-color="#00a884" stop-opacity="0.24"/>
       <stop offset="100%" stop-color="#00a884" stop-opacity="0"/>
     </radialGradient>
+
+    <!-- Gradient strzałki z ghosta 160 do punktu predykcji Duga 0.1 -->
+    <linearGradient id="ghostArrowGrad" gradientUnits="userSpaceOnUse" x1="${r1(arrX0)}" y1="${r1(arrY0)}" x2="${r1(arrX1)}" y2="${r1(arrY1)}">
+      <stop offset="0%" stop-color="#7fdbb1" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#9cf5cb" stop-opacity="1"/>
+    </linearGradient>
 
     <clipPath id="mapCardClip">
       <path d="M 88 176 H 896 Q 920 176 920 200 V 492 H 64 V 200 Q 64 176 88 176 Z"/>
