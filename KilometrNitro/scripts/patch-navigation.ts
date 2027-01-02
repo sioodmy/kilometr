@@ -14,6 +14,10 @@ const stackPath = join(
   navigationRoot,
   'android/src/main/java/com/margelo/nitro/navigation/HybridNavigationStack.kt',
 );
+const sharedBoundsPath = join(
+  navigationRoot,
+  'android/src/main/java/com/margelo/nitro/navigation/SharedElementChangeBounds.kt',
+);
 const screenViewPath = join(
   navigationRoot,
   'android/src/main/java/com/margelo/nitro/navigation/NavigationStackScreenView.kt',
@@ -65,28 +69,28 @@ const animations: Record<string, string> = {
   kilometr_push_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
     android:shareInterpolator="false">
     <translate
-        android:duration="270"
+        android:duration="200"
         android:interpolator="@interpolator/kilometr_emphasized_decelerate"
         android:fromXDelta="10%p"
         android:toXDelta="0" />
     <alpha
-        android:duration="135"
+        android:duration="105"
         android:interpolator="@android:interpolator/fast_out_slow_in"
         android:fromAlpha="0.0"
         android:toAlpha="1.0" />
 </set>
 `,
-  kilometr_push_exit: hold(270),
-  kilometr_pop_enter: hold(210),
+  kilometr_push_exit: hold(200),
+  kilometr_pop_enter: hold(155),
   kilometr_pop_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
     android:shareInterpolator="false">
     <translate
-        android:duration="210"
+        android:duration="155"
         android:interpolator="@interpolator/kilometr_emphasized_accelerate"
         android:fromXDelta="0"
         android:toXDelta="10%p" />
     <alpha
-        android:duration="155"
+        android:duration="115"
         android:interpolator="@android:interpolator/fast_out_linear_in"
         android:fromAlpha="1.0"
         android:toAlpha="0.0" />
@@ -96,19 +100,19 @@ const animations: Record<string, string> = {
   kilometr_shared_enter: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
     android:shareInterpolator="false">
     <alpha
-        android:startOffset="35"
-        android:duration="210"
+        android:startOffset="15"
+        android:duration="155"
         android:interpolator="@interpolator/kilometr_emphasized_decelerate"
         android:fromAlpha="0.0"
         android:toAlpha="1.0" />
 </set>
 `,
-  kilometr_shared_exit: hold(245),
-  kilometr_shared_pop_enter: hold(165),
+  kilometr_shared_exit: hold(170),
+  kilometr_shared_pop_enter: hold(135),
   kilometr_shared_pop_exit: `${header}<set xmlns:android="http://schemas.android.com/apk/res/android"
     android:shareInterpolator="false">
     <alpha
-        android:duration="165"
+        android:duration="130"
         android:interpolator="@interpolator/kilometr_emphasized_accelerate"
         android:fromAlpha="1.0"
         android:toAlpha="0.0" />
@@ -205,12 +209,19 @@ const previousSharedTransitionBlock = `    transaction.addSharedElement(source, 
     transition.duration = if (popping) 270L else 340L
     transition.interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
     val bounds = SharedElementChangeBounds()`;
-const newSharedTransitionBlock = `    if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return null
+const previousSharedTransitionBlockV2 = `    if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return null
     transaction.addSharedElement(source, destinationName)
     val transition = TransitionSet()
     val popping = previous !in screens
     transition.duration = if (popping) 270L else 340L
     transition.interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+    val bounds = SharedElementChangeBounds()`;
+const newSharedTransitionBlock = `    if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return null
+    transaction.addSharedElement(source, destinationName)
+    val transition = TransitionSet()
+    val popping = previous !in screens
+    transition.duration = if (popping) 175L else 230L
+    transition.interpolator = android.view.animation.PathInterpolator(0.05f, 0.7f, 0.1f, 1f)
     val bounds = SharedElementChangeBounds()`;
 const oldConstructor = `    override fun constructor(): HybridNavigationStack {
       val content = FragmentContainerView(AndroidHost.context)
@@ -249,7 +260,9 @@ if (!stack.includes('val resettingRoot =')) {
   }
 }
 if (!stack.includes(newSharedTransitionBlock)) {
-  if (stack.includes(previousSharedTransitionBlock)) {
+  if (stack.includes(previousSharedTransitionBlockV2)) {
+    stack = stack.replace(previousSharedTransitionBlockV2, newSharedTransitionBlock);
+  } else if (stack.includes(previousSharedTransitionBlock)) {
     stack = stack.replace(previousSharedTransitionBlock, newSharedTransitionBlock);
   } else if (stack.includes(oldSharedTransitionBlock)) {
     stack = stack.replace(oldSharedTransitionBlock, newSharedTransitionBlock);
@@ -440,6 +453,69 @@ ${sharedCallAnchor}`;
   stack = stack.replace(transformAnchor, transformPatched);
 }
 writeFileSync(stackPath, stack);
+
+let sharedBounds = readFileSync(sharedBoundsPath, 'utf8');
+const oldCaptureChildren = `  private fun captureChildren(values: TransitionValues, capture: (TransitionValues) -> Unit) {
+    val parent = values.view as? NitroViewGroup ?: return
+    if (parent.childCount == 0) return
+    values.values[CHILDREN] = List(parent.childCount) { index ->
+      val child = parent.getChildAt(index)
+      if (child.visibility != View.VISIBLE) {
+        null
+      } else {
+        TransitionValues(child).also {
+          capture(it)
+          captureChildren(it, capture)
+        }
+      }
+    }
+  }`;
+// Ograniczenie rekurencji do obrysu karty eliminuje dziesiątki animatorów ChangeBounds dla ikon i etykiet.
+const newCaptureChildren = `  private fun captureChildren(values: TransitionValues, capture: (TransitionValues) -> Unit) =
+    captureChildren(values, 0, capture)
+
+  private fun captureChildren(values: TransitionValues, depth: Int, capture: (TransitionValues) -> Unit) {
+    if (depth >= 1) return
+    val parent = values.view as? NitroViewGroup ?: return
+    if (parent.childCount == 0) return
+    values.values[CHILDREN] = List(parent.childCount) { index ->
+      val child = parent.getChildAt(index)
+      if (child.visibility != View.VISIBLE) {
+        null
+      } else {
+        TransitionValues(child).also {
+          capture(it)
+          captureChildren(it, depth + 1, capture)
+        }
+      }
+    }
+  }`;
+const brokenCaptureChildren = `  private fun captureChildren(values: TransitionValues, capture: (TransitionValues) -> Unit, depth: Int = 0) {
+    if (depth >= 1) return
+    val parent = values.view as? NitroViewGroup ?: return
+    if (parent.childCount == 0) return
+    values.values[CHILDREN] = List(parent.childCount) { index ->
+      val child = parent.getChildAt(index)
+      if (child.visibility != View.VISIBLE) {
+        null
+      } else {
+        TransitionValues(child).also {
+          capture(it)
+          captureChildren(it, capture, depth + 1)
+        }
+      }
+    }
+  }`;
+if (!sharedBounds.includes('captureChildren(values, 0, capture)')) {
+  if (sharedBounds.includes(brokenCaptureChildren)) {
+    sharedBounds = sharedBounds.replace(brokenCaptureChildren, newCaptureChildren);
+  } else if (sharedBounds.includes(oldCaptureChildren)) {
+    sharedBounds = sharedBounds.replace(oldCaptureChildren, newCaptureChildren);
+  } else {
+    throw new Error('NitroUI SharedElementChangeBounds changed; update scripts/patch-navigation.ts.');
+  }
+  writeFileSync(sharedBoundsPath, sharedBounds);
+}
 
 let screenView = readFileSync(screenViewPath, 'utf8');
 screenView = screenView.replace(

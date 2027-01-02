@@ -193,6 +193,8 @@ const ROUTE_MAP_HERO_HEIGHT = 246;
 const SHEET_CORNER_RADIUS = 28;
 const EXPAND_DRAG_THRESHOLD = 74;
 const EXPAND_FLICK_VELOCITY = 520;
+const COLLAPSE_DRAG_THRESHOLD = 44;
+const COLLAPSE_FLICK_VELOCITY = 300;
 
 function routeMapPadding(
   preview: boolean,
@@ -745,19 +747,19 @@ function MapRouteCard({
   );
 
   return (
-    <View layout={{ paddingHorizontal: 16, paddingBottom: 14, paddingTop: showHandle ? 2 : 14, gap: 10 }}>
+    <View layout={{ paddingHorizontal: 16, paddingBottom: 14, paddingTop: showHandle ? 0 : 14, gap: 8 }}>
       {showHandle && (
         <View gestureRecognizers={handleGestures}
-          layout={{ height: 18, justifyContent: 'center', alignItems: 'center', marginHorizontal: -16 }}>
-          <View layout={{ width: 34, height: 3.5 }}
-            style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.72 }} />
+          layout={{ height: 38, justifyContent: 'center', alignItems: 'center', marginHorizontal: -16 }}>
+          <View layout={{ width: 46, height: 4.5 }}
+            style={{ background: scheme.outlineVariant, cornerRadius: 3, opacity: 0.88 }} />
         </View>
       )}
       {topContent}
       {stages.length > 0 && (
         <View layout={{ gap: 8 }}>
-          <ScrollView layout={{ height: 48, flexGrow: 0, marginHorizontal: -16 }} showsHorizontalScrollIndicator={false}>
-            <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16 }}>
+          <ScrollView layout={{ height: 48, flexGrow: 0, flexShrink: 0, marginHorizontal: -16 }} showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}>
+            <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', flexShrink: 0, gap: 8, paddingHorizontal: 16 }}>
               {stages.map((st) => {
                 const active = stage?.id === st.id;
                 const dimmed = Boolean(stage && !active);
@@ -895,6 +897,7 @@ function RouteMapSurface({
 
   const [warm] = useState(() => takeRouteMap(route, key, city, isSheetMode));
   const [map] = useState(() => warm?.map ?? new TransitMap());
+  useEffect(() => () => { map.discardPreload(); }, [map]);
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<MapStop>();
   const [ready, setReady] = useState(() => warm?.ready ?? false);
@@ -1143,13 +1146,13 @@ function RouteMapSurface({
     const target = nextExpanded ? 1 : 0;
     const driver = morphHostRef.current ?? sheetWrapRef.current;
     if (driver && SystemPreferences.motionEnabled()) {
-      const anim = driver.animateSpring(nextExpanded ? 0.42 : 0.38, nextExpanded ? 0.88 : 0.86, () => {
+      const anim = driver.animateSpring(nextExpanded ? 0.24 : 0.21, nextExpanded ? 0.92 : 0.90, () => {
         applyVisualState(target);
       });
       activeAnimRef.current = anim;
       anim.startAnimation();
       if (!nextExpanded) {
-        handoffTimerRef.current = setTimeout(finishCollapseHandoff, 410);
+        handoffTimerRef.current = setTimeout(finishCollapseHandoff, 240);
       }
     } else {
       applyVisualState(target);
@@ -1189,7 +1192,7 @@ function RouteMapSurface({
       chip.setTranslation(0, toTop ? -24 : 0, 0);
     }
     if (sheetWrap && SystemPreferences.motionEnabled()) {
-      sheetWrap.animateSpring(0.32, 0.86, () => {
+      sheetWrap.animateSpring(0.20, 0.90, () => {
         sheetWrap.setTranslation(0, targetY, 0);
       }).startAnimation();
     } else if (sheetWrap) {
@@ -1249,7 +1252,7 @@ function RouteMapSurface({
           } else {
             const sheetWrap = sheetWrapRef.current;
             if (sheetWrap && SystemPreferences.motionEnabled()) {
-              sheetWrap.animateSpring(0.28, 0.86, () => sheetWrap.setTranslation(0, 52, 0)).startAnimation();
+              sheetWrap.animateSpring(0.19, 0.90, () => sheetWrap.setTranslation(0, 52, 0)).startAnimation();
             } else if (sheetWrap) {
               sheetWrap.setTranslation(0, 52, 0);
             }
@@ -1315,7 +1318,7 @@ function RouteMapSurface({
     gesture.gestureRecognizerShouldBegin = (recognizer) => {
       if (!expandedRef.current) return false;
       const { x, y } = recognizer.translation(root.view);
-      return y < 0 && Math.abs(y) > Math.abs(x) * 1.15;
+      return y < 0 && Math.abs(y) > Math.abs(x) * 1.25;
     };
     gesture.onPan = (recognizer) => {
       const up = Math.max(0, -recognizer.translation(root.view).y);
@@ -1333,7 +1336,7 @@ function RouteMapSurface({
       if (recognizer.state === GestureRecognizerState.Changed) {
         const p = Math.max(0, 1 - up / distance);
         applyVisualState(p);
-        const nextArmed = up > EXPAND_DRAG_THRESHOLD;
+        const nextArmed = up > COLLAPSE_DRAG_THRESHOLD;
         if (nextArmed !== armed) {
           armed = nextArmed;
           haptic(armed ? 'threshold' : 'thresholdReset');
@@ -1343,7 +1346,7 @@ function RouteMapSurface({
         draggingRef.current = false;
         const vy = recognizer.velocity(root.view).y;
         const commit = recognizer.state === GestureRecognizerState.Ended
-          && (up > EXPAND_DRAG_THRESHOLD || vy < -EXPAND_FLICK_VELOCITY);
+          && (up > COLLAPSE_DRAG_THRESHOLD || vy < -COLLAPSE_FLICK_VELOCITY);
         armed = false;
         animateTo(!commit, commit);
       }
@@ -1607,26 +1610,27 @@ function RouteMapSurface({
           <View isUserInteractionEnabled={false}
             layout={{ position: 'absolute', left: 0, right: 0, bottom: -420, height: 420 }}
             style={{ background: scheme.surface }} />
-          <View gestureRecognizers={sheetGestures}
-            layout={{ height: 28, justifyContent: 'center', alignItems: 'center', flexShrink: 0 }}>
-            <View layout={{ width: 38, height: 4 }}
-              style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.78 }} />
+          {/* Uchwyt i górna karta podsumowania pełnią rolę stałego anchora podczas scrollowania listy odcinków. */}
+          <View gestureRecognizers={sheetGestures} layout={{ flexShrink: 0, paddingBottom: 10 }}>
+            <View layout={{ height: 28, justifyContent: 'center', alignItems: 'center' }}>
+              <View layout={{ width: 42, height: 4 }}
+                style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.85 }} />
+            </View>
+            <View layout={detailsSheet.summaryFullBleed
+              ? { gap: 4 }
+              : { paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 4 }}>
+              <View ref={summarySlotRef}>
+                {detailsSheet.summaryCard}
+              </View>
+              {detailsSheet.summaryFooter}
+            </View>
           </View>
+          <View layout={{ height: 0.5, flexShrink: 0 }} style={{ background: scheme.outlineVariant, opacity: 0.5 }} />
           <View gestureRecognizers={sheetGestures} layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
             <ScrollView onScroll={handleSheetScroll} layout={{ flex: 1 }}
               showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
-              <ScrollViewContent layout={{ minHeight: sheetMinHeight, paddingTop: 4, paddingBottom: detailsSheet.bottomInset + heroRestY, gap: 12 }}>
-                <View layout={detailsSheet.summaryFullBleed
-                  ? { gap: 4 }
-                  : { paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 4 }}>
-                  <View ref={summarySlotRef}>
-                    {detailsSheet.summaryCard}
-                  </View>
-                  {detailsSheet.summaryFooter}
-                </View>
-                <View layout={{ paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 12 }}>
-                  {detailsSheet.children}
-                </View>
+              <ScrollViewContent layout={{ minHeight: sheetMinHeight, paddingTop: 12, paddingBottom: detailsSheet.bottomInset + 52, gap: 12, paddingLeft: insets.left + 14, paddingRight: insets.right + 14 }}>
+                {detailsSheet.children}
               </ScrollViewContent>
             </ScrollView>
           </View>
@@ -1767,6 +1771,7 @@ export function LiveMap() {
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
   const [map] = useState(() => new TransitMap());
+  useEffect(() => () => { map.discardPreload(); }, [map]);
   const [revision, setRevision] = useState(0);
   const [ready, setReady] = useState(false);
   const [rendered, setRendered] = useState(false);
@@ -2640,6 +2645,7 @@ export function Guide() {
   const tracked = trip?.id === params.connection.id ? trip : null;
   const connection = tracked?.connection ?? params.connection;
   const [map] = useState(() => new TransitMap());
+  useEffect(() => () => { map.discardPreload(); }, [map]);
   const [revision, setRevision] = useState(0);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -2911,8 +2917,9 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
 
   useFocusEffect(useCallback(() => {
     setFocused(true);
+    if (ready) map.evaluate('if (window.__mapRepaint) window.__mapRepaint(); window.dispatchEvent(new Event("resize")); true;');
     return () => setFocused(false);
-  }, []));
+  }, [map, ready]));
 
   // Delikatny poll 5 s w peek, szybki poll 1.5 s dopiero po rozwinięciu mapy.
   const activePoll = focused && !paused;
@@ -3252,7 +3259,7 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
     const targetY = detentToY(next);
     const driver = sheetWrapRef.current;
     if (driver && SystemPreferences.motionEnabled()) {
-      const anim = driver.animateSpring(isFull ? 0.38 : 0.34, isFull ? 0.88 : 0.86, () => {
+      const anim = driver.animateSpring(isFull ? 0.23 : 0.20, isFull ? 0.92 : 0.90, () => {
         applySheetY(targetY);
       });
       activeAnimRef.current = anim;
@@ -3268,15 +3275,16 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   }, [animateTo]);
 
   useEffect(() => {
-    if (!focused || paused || detent === 'peek') return;
-    const hasSelection = expanded && Boolean(vehicleId || stopId || poiId !== null || savedPlaceId || droppedPin);
+    if (!focused || paused) return;
+    const hasSelection = Boolean(vehicleId || stopId || poiId !== null || savedPlaceId || droppedPin);
+    if (detent === 'peek' && !hasSelection) return;
     nav.setOptions({
       onAndroidBackPress: hasSelection
         ? clearSelection
         : () => animateTo('peek', true),
     });
     return () => nav.setOptions({ onAndroidBackPress: undefined });
-  }, [animateTo, clearSelection, detent, droppedPin, expanded, focused, nav, paused, poiId, savedPlaceId, stopId, vehicleId]);
+  }, [animateTo, clearSelection, detent, droppedPin, focused, nav, paused, poiId, savedPlaceId, stopId, vehicleId]);
 
   const handleSheetScroll = useCallback((event: ScrollEvent) => {
     const y = Math.max(0, event.contentOffset.y);

@@ -532,7 +532,7 @@ export function Planner() {
     const query = planFrom(origin, destination, gpsOrigin);
     if (fromSearch) {
       // Nagłówek pozostaje dostępny do końca natywnego przejścia między ekranami.
-      searchHandoff.current = setTimeout(closeSearch, 420);
+      searchHandoff.current = setTimeout(closeSearch, 260);
       void Keyboard.dismiss().catch(() => undefined);
     }
     navigation.push('Connections', {
@@ -1332,10 +1332,11 @@ export function Connections() {
   }, [city, insets.top]);
   useEffect(() => {
     if (!focused || !nextPreviewId) return;
+    // Odroczenie preloading WebView chroni animację powrotu ze szczegółów przed zacięciem.
     const timer = setTimeout(() => {
       const first = nextPreviewRef.current;
       if (first) warmPreview(first);
-    }, 120);
+    }, 360);
     return () => clearTimeout(timer);
   }, [focused, nextPreviewId, warmPreview]);
 

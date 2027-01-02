@@ -2879,9 +2879,9 @@ export const de: Strings = {
     dayWeekday: 'werktags',
     daySaturday: 'samstags',
     daySunday: 'sonntags',
-    basisLine: (line: string, day: string, n: number) =>
-      `Linie ${line} · ${day} (${n} Messungen)`,
-    basisGeneric: (day: string, n: number) => `Basierend auf ${n} Messungen (${day})`,
+    basisLine: (line: string, day: string, _n?: number) =>
+      `Linie ${line} · ${day}`,
+    basisGeneric: (day: string, _n?: number) => `Verlaufsdaten (${day})`,
     historicalEstimateNote:
       'Geschätzt aus historischen Daten. Die tatsächliche Verspätung ist unbekannt und kann abweichen.',
     upToMin: (min: number) => `p90 +${min}m`,
