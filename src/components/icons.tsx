@@ -168,6 +168,7 @@ export const Pizza = icon('local-pizza');
 export const Plane = icon('flight');
 export const Plus = icon('add');
 export const Power = icon('power');
+export const Radar = icon('radar');
 export const RefreshCw = icon('refresh');
 export const RouteOff = icon('wrong-location');
 export const Sandwich = icon('lunch-dining');

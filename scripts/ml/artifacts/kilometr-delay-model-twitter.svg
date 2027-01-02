@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#101713"/>
+      <stop offset="100%" stop-color="#0d1410"/>
+    </linearGradient>
+    <radialGradient id="glowTL" cx="0.18" cy="0.12" r="0.55">
+      <stop offset="0%" stop-color="#00a884" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#00a884" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBR" cx="0.88" cy="0.88" r="0.45">
+      <stop offset="0%" stop-color="#7fdbb1" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#7fdbb1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mintGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#00a884"/>
+      <stop offset="100%" stop-color="#7fdbb1"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Tło i delikatna siatka korytarzy komunikacyjnych -->
+  <rect width="1600" height="900" fill="url(#bgGrad)"/>
+  <rect width="1600" height="900" fill="url(#glowTL)"/>
+  <rect width="1600" height="900" fill="url(#glowBR)"/>
+  <g stroke="#1b2920" stroke-width="1.5" fill="none" opacity="0.7">
+    <path d="M 0 190 L 420 190 Q 480 190 520 150 L 660 0"/>
+    <path d="M 1180 0 L 1360 180 Q 1400 220 1460 220 L 1600 220"/>
+    <path d="M 0 845 L 1600 845"/>
+    <circle cx="480" cy="180" r="6" fill="#101713" stroke="#2c4434" stroke-width="2.5"/>
+    <circle cx="1380" cy="200" r="6" fill="#101713" stroke="#2c4434" stroke-width="2.5"/>
+  </g>
+
+  <!-- Górny pasek: oficjalne logo Kilometr + metryki działania na telefonie -->
+  <g transform="translate(64, 42)">
+    <rect width="46" height="46" rx="12" fill="#00a884"/>
+    <g transform="translate(23, 23) scale(0.037) translate(-512, -512)">
+      <g fill="none" stroke="#04362c" stroke-width="80" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="352" y1="180" x2="352" y2="794"/>
+        <path d="M 352 512 C 390 380, 480 300, 600 220"/>
+        <path d="M 352 512 C 400 664, 510 754, 672 754"/>
+      </g>
+      <g transform="translate(605, 215) rotate(-35)">
+        <path d="M -18 -68 L 96 0 L -18 68 L 8 0 Z" fill="#04362c" stroke="#04362c" stroke-width="40" stroke-linejoin="round" stroke-linecap="round"/>
+      </g>
+      <circle cx="352" cy="512" r="102" fill="#04362c"/>
+      <circle cx="352" cy="512" r="50" fill="#00a884"/>
+      <circle cx="672" cy="754" r="32" fill="#04362c"/>
+    </g>
+    <text x="60" y="32" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="700" letter-spacing="-0.3">Kilometr</text>
+  </g>
+
+  <!-- Prawy gorny pasek: konkretne parametry na telefonie -->
+  <rect x="856" y="45" width="680" height="40" rx="20" fill="#19231c" stroke="#2c3d31" stroke-width="1.2"/>
+  <circle cx="882" cy="65" r="5" fill="#7fdbb1"/>
+  <text x="898" y="71" fill="#d7e4d9" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5" font-weight="600">Lokalnie na telefonie · 200 KB · 48 µs / kurs · 2,2× lepsze wykrywanie korków</text>
+
+  <!-- Główny tytuł -->
+  <text x="64" y="152" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="48" font-weight="800" letter-spacing="-0.8">Tramwaj lub autobus nie ma GPS?</text>
+  <text x="64" y="206" fill="#7fdbb1" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="48" font-weight="800" letter-spacing="-0.8">Kilometr i tak zna jego opóźnienie.</text>
+  <text x="64" y="242" fill="#b1bfb2" font-family="Inter, DejaVu Sans, sans-serif" font-size="19.5" font-weight="400">Model ocenia opóźnienie na bieżąco z ruchu na korytarzu, pogody, świąt i awarii. Działa też w nowych miastach bez douczania.</text>
+
+  <!-- LEWA KARTA: Porównanie błędu na realnych danych -->
+  <rect x="64" y="264" width="972" height="552" rx="24" fill="#19231c" stroke="#2c3d31" stroke-width="1.5"/>
+  <text x="92" y="300" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="22" font-weight="700">Kraków (niezależny feed ZTP, 3,4 mln przejazdów)</text><text x="92" y="324" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="14.5" font-weight="500">Nawet gdy cała linia nie ma GPS: 1 min 15 s · Tramwaje: 57 s (90% w ±2 min)</text>
+      <text x="92" y="361" fill="#b1bfb2" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5" font-weight="500">Rozkład jazdy</text>
+      <rect x="278" y="345" width="590" height="22" rx="11" fill="#121a15"/>
+      <rect x="278" y="345" width="535" height="22" rx="11" fill="#2d3d33"/>
+      <text x="825" y="361" fill="#b1bfb2" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="500">2 min 12 s</text>
+    
+      <text x="92" y="394" fill="#b1bfb2" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5" font-weight="500">Wcześniej w apce</text>
+      <rect x="278" y="378" width="590" height="22" rx="11" fill="#121a15"/>
+      <rect x="278" y="378" width="501" height="22" rx="11" fill="#42594a"/>
+      <text x="791" y="394" fill="#b1bfb2" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="500">2 min 03 s</text>
+    
+      <text x="92" y="427" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5" font-weight="700">Nowy model</text>
+      <rect x="278" y="411" width="590" height="22" rx="11" fill="#121a15"/>
+      <rect x="278" y="411" width="302" height="22" rx="11" fill="url(#mintGrad)"/>
+      <text x="592" y="427" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="700">1 min 14 s  (-40%)</text>
+    
+  <line x1="92" y1="444" x2="1008" y2="444" stroke="#26362b" stroke-width="1"/>
+  <text x="92" y="475" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="22" font-weight="700">Gdańsk (surowe migawki GPS ZTM, grudzień)</text><text x="92" y="499" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="14.5" font-weight="500">Autobusy bez GPS: błąd spadł z 2 min 34 s do 1 min 54 s</text>
+      <text x="92" y="536" fill="#b1bfb2" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5" font-weight="500">Rozkład jazdy</text>
+      <rect x="278" y="520" width="590" height="22" rx="11" fill="#121a15"/>
+      <rect x="278" y="520" width="524" height="22" rx="11" fill="#2d3d33"/>
+      <text x="814" y="536" fill="#b1bfb2" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="500">2 min 09 s</text>
+    
+      <text x="92" y="569" fill="#b1bfb2" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5" font-weight="500">Wcześniej w apce</text>
+      <rect x="278" y="553" width="590" height="22" rx="11" fill="#121a15"/>
+      <rect x="278" y="553" width="508" height="22" rx="11" fill="#42594a"/>
+      <text x="798" y="569" fill="#b1bfb2" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="500">2 min 05 s</text>
+    
+      <text x="92" y="602" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5" font-weight="700">Nowy model</text>
+      <rect x="278" y="586" width="590" height="22" rx="11" fill="#121a15"/>
+      <rect x="278" y="586" width="397" height="22" rx="11" fill="url(#mintGrad)"/>
+      <text x="687" y="602" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="700">1 min 38 s  (-22%)</text>
+    
+  <line x1="92" y1="619" x2="1008" y2="619" stroke="#26362b" stroke-width="1"/>
+  <text x="92" y="650" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="22" font-weight="700">11 polskich miast razem (234 tys. testów w grudniu)</text><text x="92" y="674" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="14.5" font-weight="500">Połowa prognoz trafia w ±51 s · Z progiem pewności: 89% trafnych alertów (błąd -51%)</text>
+      <text x="92" y="711" fill="#b1bfb2" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5" font-weight="500">Rozkład jazdy</text>
+      <rect x="278" y="695" width="590" height="22" rx="11" fill="#121a15"/>
+      <rect x="278" y="695" width="469" height="22" rx="11" fill="#2d3d33"/>
+      <text x="759" y="711" fill="#b1bfb2" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="500">1 min 55 s</text>
+    
+      <text x="92" y="744" fill="#b1bfb2" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5" font-weight="500">Wcześniej w apce</text>
+      <rect x="278" y="728" width="590" height="22" rx="11" fill="#121a15"/>
+      <rect x="278" y="728" width="452" height="22" rx="11" fill="#42594a"/>
+      <text x="742" y="744" fill="#b1bfb2" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="500">1 min 51 s</text>
+    
+      <text x="92" y="777" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5" font-weight="700">Nowy model</text>
+      <rect x="278" y="761" width="590" height="22" rx="11" fill="#121a15"/>
+      <rect x="278" y="761" width="332" height="22" rx="11" fill="url(#mintGrad)"/>
+      <text x="622" y="777" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="700">1 min 22 s  (-27%)</text>
+    
+
+  <!-- PRAWA GÓRA: Test w miastach niewidzianych podczas treningu -->
+  <rect x="1060" y="264" width="476" height="296" rx="24" fill="#19231c" stroke="#2c3d31" stroke-width="1.5"/>
+  <text x="1084" y="294" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="20" font-weight="700">Działa od razu w nieznanym mieście</text>
+  <text x="1084" y="316" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5">Test na miastach wyciętych z treningu (zmiana tras nic nie psuje)</text>
+  <g transform="translate(0, 26)">
+    
+    <rect x="1084" y="302" width="424" height="44" rx="12" fill="#141e17" stroke="#26362b" stroke-width="1"/>
+    <text x="1102" y="329" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="600">Kraków</text>
+    <text x="1225" y="329" fill="#8fa393" font-family="Inter, DejaVu Sans, sans-serif" font-size="15">1 min 49 s →</text>
+    <text x="1340" y="329" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="16.5" font-weight="700">1 min 08 s</text>
+    <rect x="1444" y="312" width="54" height="24" rx="12" fill="#1f3b2c"/>
+    <text x="1471" y="329" text-anchor="middle" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">-38%</text>
+  
+    <rect x="1084" y="356" width="424" height="44" rx="12" fill="#141e17" stroke="#26362b" stroke-width="1"/>
+    <text x="1102" y="383" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="600">Szczecin</text>
+    <text x="1225" y="383" fill="#8fa393" font-family="Inter, DejaVu Sans, sans-serif" font-size="15">1 min 25 s →</text>
+    <text x="1340" y="383" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="16.5" font-weight="700">1 min 07 s</text>
+    <rect x="1444" y="366" width="54" height="24" rx="12" fill="#1f3b2c"/>
+    <text x="1471" y="383" text-anchor="middle" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">-21%</text>
+  
+    <rect x="1084" y="410" width="424" height="44" rx="12" fill="#141e17" stroke="#26362b" stroke-width="1"/>
+    <text x="1102" y="437" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="600">Poznań</text>
+    <text x="1225" y="437" fill="#8fa393" font-family="Inter, DejaVu Sans, sans-serif" font-size="15">1 min 40 s →</text>
+    <text x="1340" y="437" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="16.5" font-weight="700">1 min 20 s</text>
+    <rect x="1444" y="420" width="54" height="24" rx="12" fill="#1f3b2c"/>
+    <text x="1471" y="437" text-anchor="middle" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">-21%</text>
+  
+    <rect x="1084" y="464" width="424" height="44" rx="12" fill="#141e17" stroke="#26362b" stroke-width="1"/>
+    <text x="1102" y="491" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="600">Warszawa</text>
+    <text x="1225" y="491" fill="#8fa393" font-family="Inter, DejaVu Sans, sans-serif" font-size="15">1 min 52 s →</text>
+    <text x="1340" y="491" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="16.5" font-weight="700">1 min 28 s</text>
+    <rect x="1444" y="474" width="54" height="24" rx="12" fill="#1f3b2c"/>
+    <text x="1471" y="491" text-anchor="middle" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">-21%</text>
+  
+  </g>
+
+  <!-- PRAWA DÓŁ: Co model bierze pod uwagę -->
+  <rect x="1060" y="580" width="476" height="236" rx="24" fill="#19231c" stroke="#2c3d31" stroke-width="1.5"/>
+  <text x="1084" y="612" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="20" font-weight="700">Z czego wylicza opóźnienie na żywo?</text>
+  
+    <rect x="1084" y="626" width="208" height="48" rx="12" fill="#141e17" stroke="#26362b" stroke-width="1"/>
+    <circle cx="1100" cy="650" r="4" fill="#7fdbb1"/>
+    <text x="1112" y="647" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">Ruch na korytarzu</text>
+    <text x="1112" y="664" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="11">Inne pojazdy na tej samej trasie</text>
+  
+    <rect x="1300" y="626" width="208" height="48" rx="12" fill="#141e17" stroke="#26362b" stroke-width="1"/>
+    <circle cx="1316" cy="650" r="4" fill="#7fdbb1"/>
+    <text x="1328" y="647" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">Sąsiednie kursy</text>
+    <text x="1328" y="664" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="11">Pojazdy jadące przed i za Tobą</text>
+  
+    <rect x="1084" y="684" width="208" height="48" rx="12" fill="#141e17" stroke="#26362b" stroke-width="1"/>
+    <circle cx="1100" cy="708" r="4" fill="#7fdbb1"/>
+    <text x="1112" y="705" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">Pogoda i gołoledź</text>
+    <text x="1112" y="722" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="11">Śnieg, mróz i opady na żywo</text>
+  
+    <rect x="1300" y="684" width="208" height="48" rx="12" fill="#141e17" stroke="#26362b" stroke-width="1"/>
+    <circle cx="1316" cy="708" r="4" fill="#7fdbb1"/>
+    <text x="1328" y="705" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">Polskie święta</text>
+    <text x="1328" y="722" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="11">Dni wolne, ferie i długie weekendy</text>
+  
+    <rect x="1084" y="742" width="208" height="48" rx="12" fill="#141e17" stroke="#26362b" stroke-width="1"/>
+    <circle cx="1100" cy="766" r="4" fill="#7fdbb1"/>
+    <text x="1112" y="763" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">Awarie i objazdy</text>
+    <text x="1112" y="780" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="11">Słowa kluczowe z komunikatów</text>
+  
+    <rect x="1300" y="742" width="208" height="48" rx="12" fill="#141e17" stroke="#26362b" stroke-width="1"/>
+    <circle cx="1316" cy="766" r="4" fill="#7fdbb1"/>
+    <text x="1328" y="763" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">Próg pewności</text>
+    <text x="1328" y="780" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="11">89% trafnych alertów opóźnień</text>
+  
+
+  <!-- Stopka: rzetelna metodologia, bez marketingu -->
+  <text x="64" y="874" fill="#8fa393" font-family="Inter, DejaVu Sans, sans-serif" font-size="14.5">Trening: 775 tys. próbek z 11 polskich miast (lipiec do listopada 2026) · Test: nieznany grudzień oraz niezależne feedy ZTP Kraków i ZTM Gdańsk · Zapas przesiadek trafia w 81% kursów</text>
+  <text x="1536" y="874" text-anchor="end" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="15" font-weight="700">kilometr.app</text>
+</svg>

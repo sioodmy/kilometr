@@ -66,7 +66,8 @@ import {
   fusedDelay,
 } from './liveQuality';
 import { buildRoutingSnapshot, type RoutingSnapshot } from './routing/reliability';
-import { ensureDelayTelemetry } from './delayTelemetry';
+import { ensureDelayTelemetry, getCachedCityWeather } from './delayTelemetry';
+import { getCachedNews } from './mpkNews';
 import {
   fetchBackendLineDelays,
   fetchBackendVehicles,
@@ -700,6 +701,10 @@ class LiveTracker {
       offsets,
       backendIntel,
       filterRouteIds,
+      {
+        weather: getCachedCityWeather(cityId, now),
+        announcements: getCachedNews(),
+      },
     );
     if (!filterRouteIds) {
       this.routingSnapshotCache = {

@@ -53,6 +53,9 @@ modules/*/rust/target/
 # lub hooki predev/prestart w server/) - nigdy nie commitować
 server/data/
 
+# surowe datasety do trenowania modelu opoznien (skrypty w scripts/datasets/)
+datasets/raw/
+
 # lokalne sekrety i artefakty pipeline'u rozkładów (klucz PDP API tylko
 # w sekretach: `wrangler secret put` + GitHub Actions Secrets)
 cloudflare/dist/
