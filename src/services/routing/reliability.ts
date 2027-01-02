@@ -12,6 +12,11 @@ import type { BackendDelayIntel, BackendLineDelayProfile } from '../kilometrApi'
 import type { TrackedVehicle } from '../liveTracker';
 import { MAX_SAMPLE_AGE_MS } from '../liveQuality';
 import type { DayIndex } from './store';
+import {
+  buildLiveTrafficField,
+  predictUntrackedTrip,
+  type NowcastContext,
+} from './utNowcast';
 
 export interface RoutingSnapshot {
   delays: Map<string, number>;
@@ -29,8 +34,11 @@ export interface ReliabilityStore {
     { route_type: number; route_short_name?: string; route_long_name?: string }
   >;
   stopTimes: ReadonlyMap<string, { stop_id: string; departure_sec: number; arrival_sec: number }[]>;
-  stops?: ReadonlyMap<string, { stop_name: string }>;
-  trips?: ReadonlyMap<string, { trip_id: string; trip_headsign?: string; brigade_id?: string }>;
+  stops?: ReadonlyMap<string, { stop_name: string; stop_lat?: number; stop_lon?: number }>;
+  trips?: ReadonlyMap<
+    string,
+    { trip_id: string; trip_headsign?: string; direction_id?: number; brigade_id?: string }
+  >;
 }
 
 export function emptyRoutingSnapshot(): RoutingSnapshot {
@@ -47,9 +55,12 @@ export function emptyRoutingSnapshot(): RoutingSnapshot {
 
 /**
  * Estymuje opóźnienia kursów bez nadajnika GPS:
- * 1. Z dwóch świeżych pojazdów lokalnych na tym samym kierunku lub odcinku.
- * 2. Awaryjnie ze statystyk Data Science backendu (linie, węzły, profil historyczny),
- *    w tym dla tramwajów i kolei oraz dynamicznego bufora przesiadki z p90.
+ * 1. Lokalnym modelem UT-Nowcast na urządzeniu (tramwaje i autobusy: pole ruchu live,
+ *    wspólny korytarz, topologia GTFS, pogoda, polskie święta i komunikaty + CQR p90).
+ * 2. Dla bardzo małych sieci (< 4 pojazdy / brak współrzędnych) awaryjnie z dwóch
+ *    świeżych pojazdów lokalnych na tym samym kierunku lub odcinku.
+ * 3. Awaryjnie ze statystyk Data Science backendu (linie, węzły, profil historyczny),
+ *    w tym dla kolei oraz dynamicznego bufora przesiadki z p90.
  */
 export function buildRoutingSnapshot(
   index: DayIndex | null,
@@ -60,6 +71,7 @@ export function buildRoutingSnapshot(
   offsets = new Map<string, number>(),
   backendIntel?: BackendDelayIntel | null,
   filterRouteIds?: ReadonlySet<string>,
+  nowcastCtx?: NowcastContext,
 ): RoutingSnapshot {
   const result = emptyRoutingSnapshot();
   if (!index) return result;
@@ -75,16 +87,13 @@ export function buildRoutingSnapshot(
   if (feedFresh) {
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];
-      if (
-        now - v.updatedAt <= MAX_SAMPLE_AGE_MS &&
-        v.updatedAt <= now &&
-        v.matchedTripId &&
-        v.delaySec != null
-      ) {
-        fresh.set(v.matchedTripId, v);
-        result.delays.set(v.matchedTripId, v.delaySec);
-        result.confidence.set(v.matchedTripId, 'live');
+      if (now - v.updatedAt <= MAX_SAMPLE_AGE_MS && v.updatedAt <= now && v.delaySec != null) {
         if (!hasUrbanLive && !v.vehicleId.includes(':')) hasUrbanLive = true;
+        if (v.matchedTripId) {
+          fresh.set(v.matchedTripId, v);
+          result.delays.set(v.matchedTripId, v.delaySec);
+          result.confidence.set(v.matchedTripId, 'live');
+        }
       }
     }
   }
@@ -93,7 +102,13 @@ export function buildRoutingSnapshot(
   // możemy pominąć zbieranie próbek, jeśli żadna z tych linii nie ma ani live, ani backendu.
   if (filterRouteIds && filterRouteIds.size === 0) return result;
 
-  if (hasUrbanLive) {
+  // Model UT-Nowcast aktywuje się dla pełnego pola miejskiego (>= 4 pojazdy live + współrzędne),
+  // dzięki czemu obsługuje zarówno tramwaje jak i autobusy (także linie w 100% bez GPS).
+  const trafficField = hasUrbanLive
+    ? buildLiveTrafficField(index, store, vehicles, now, sec, nowcastCtx)
+    : null;
+
+  if (hasUrbanLive && !trafficField) {
     for (const [pid, raw] of index.patterns) {
       if (offsets.get(pid)) continue;
       const pattern: { routeId: string; stopSequence: string[]; trips: { trip_id: string }[] } = raw;
@@ -135,8 +150,9 @@ export function buildRoutingSnapshot(
     const lineKey = route?.route_short_name?.trim().toUpperCase();
     const backendLine = lineKey && backendIntel ? backendIntel.byLine.get(lineKey) : undefined;
     const hasLocalSamples = samples.has(pid);
+    const hasMlPattern = Boolean(trafficField && trafficField.topology.patterns.has(pid));
 
-    if (!hasLocalSamples && !backendLine) continue;
+    if (!hasMlPattern && !hasLocalSamples && !backendLine) continue;
 
     const edges = hasLocalSamples
       ? new Set(
@@ -150,7 +166,10 @@ export function buildRoutingSnapshot(
         result.typicalDelays.set(tripId, Math.round(line.typicalDelaySec));
       }
       if (Number.isFinite(line.p90DelaySec) && line.p90DelaySec >= 180) {
-        result.p90Delays.set(tripId, Math.round(line.p90DelaySec));
+        const prevP90 = result.p90Delays.get(tripId) ?? 0;
+        if (line.p90DelaySec > prevP90) {
+          result.p90Delays.set(tripId, Math.round(line.p90DelaySec));
+        }
       }
     };
 
@@ -171,6 +190,33 @@ export function buildRoutingSnapshot(
       const start = times[0].departure_sec;
       const end = times[times.length - 1].arrival_sec;
       if (start > sec + 2700 || end < sec - 5400) continue;
+
+      // 1. Lokalny model UT-Nowcast (tramwaje i autobusy, także bez GPS na tej samej linii).
+      if (hasMlPattern && trafficField) {
+        const pred = predictUntrackedTrip(trafficField, pid, trip.trip_id, times);
+        if (pred) {
+          const estDelay = Math.round(pred.delaySec);
+          const q90 = Math.max(0, Math.round(pred.q90Sec));
+          if (q90 >= 180) {
+            result.p90Delays.set(trip.trip_id, q90);
+          }
+          const cqrBuffer = computeTransferBufferSec(q90, Math.max(0, estDelay));
+          if (cqrBuffer >= 180) {
+            bumpBuffer(result.transferBuffers, trip.trip_id, cqrBuffer);
+          }
+          if (pred.shouldEmitDelay) {
+            result.delays.set(trip.trip_id, estDelay);
+            result.confidence.set(trip.trip_id, 'estimated');
+            bumpBuffer(
+              result.transferBuffers,
+              trip.trip_id,
+              Math.max(180, cqrBuffer, backendLine?.recommendedTransferBufferSec ?? 0),
+            );
+            attachLineStats(trip.trip_id, backendLine);
+            continue;
+          }
+        }
+      }
 
       if (hasLocalSamples) {
         const nearby = (s: { start: number }) => Math.abs(s.start - start) <= 2700;
@@ -232,9 +278,10 @@ export function buildRoutingSnapshot(
         }
       }
 
-      if (hasLocalSamples && start <= sec - 300 && end >= sec - 5400) {
+      if ((hasLocalSamples || hasMlPattern) && start <= sec - 300 && end >= sec - 5400) {
         result.confidence.set(trip.trip_id, 'untracked');
-        result.transferBuffers.set(
+        bumpBuffer(
+          result.transferBuffers,
           trip.trip_id,
           Math.max(180, backendLine?.recommendedTransferBufferSec ?? 0),
         );

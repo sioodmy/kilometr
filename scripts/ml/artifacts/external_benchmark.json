@@ -1,0 +1,98 @@
+{
+  "gdansk_raw_gps": {
+    "source": "ZTM Gdansk raw instantaneous live GPS snapshots (gps_2026-12-*.parquet)",
+    "all": {
+      "n": 14080,
+      "zero_mae": 128.9,
+      "kilometr_old_mae": 124.92,
+      "mobile_mae": 97.57,
+      "mobile_r2": 0.3762,
+      "within_120s": 0.7814,
+      "cov80": 0.784
+    },
+    "regime_A": {
+      "n": 7040,
+      "zero_mae": 128.9,
+      "kilometr_old_mae": 123.46,
+      "mobile_mae": 95.98,
+      "mobile_r2": 0.4117,
+      "within_120s": 0.7824,
+      "cov80": 0.7854
+    },
+    "regime_B": {
+      "n": 7040,
+      "zero_mae": 128.9,
+      "kilometr_old_mae": 126.39,
+      "mobile_mae": 99.17,
+      "mobile_r2": 0.3407,
+      "within_120s": 0.7804,
+      "cov80": 0.7827
+    },
+    "tram": {
+      "n": 5322,
+      "zero_mae": 76.58,
+      "kilometr_old_mae": 76.58,
+      "mobile_mae": 70.46,
+      "mobile_r2": 0.1301,
+      "within_120s": 0.8702,
+      "cov80": 0.7811
+    },
+    "bus": {
+      "n": 8758,
+      "zero_mae": 160.69,
+      "kilometr_old_mae": 154.3,
+      "mobile_mae": 114.05,
+      "mobile_r2": 0.3742,
+      "within_120s": 0.7274,
+      "cov80": 0.7858
+    }
+  },
+  "krakow_ztp_2026": {
+    "source": "ZTP Krakow direct bus+tram feed (extra/krakow_2026/dataset.parquet, 3.44M rows)",
+    "all": {
+      "n": 10800,
+      "zero_mae": 131.5,
+      "kilometr_old_mae": 123.01,
+      "mobile_mae": 74.27,
+      "mobile_r2": 0.4533,
+      "within_120s": 0.8351,
+      "cov80": 0.8809
+    },
+    "regime_A": {
+      "n": 5400,
+      "zero_mae": 131.5,
+      "kilometr_old_mae": 123.47,
+      "mobile_mae": 73.28,
+      "mobile_r2": 0.4907,
+      "within_120s": 0.8374,
+      "cov80": 0.8794
+    },
+    "regime_B": {
+      "n": 5400,
+      "zero_mae": 131.5,
+      "kilometr_old_mae": 122.56,
+      "mobile_mae": 75.27,
+      "mobile_r2": 0.416,
+      "within_120s": 0.8328,
+      "cov80": 0.8824
+    },
+    "tram": {
+      "n": 4154,
+      "zero_mae": 90.52,
+      "kilometr_old_mae": 90.52,
+      "mobile_mae": 56.93,
+      "mobile_r2": 0.2007,
+      "within_120s": 0.8955,
+      "cov80": 0.8914
+    },
+    "bus": {
+      "n": 6646,
+      "zero_mae": 157.12,
+      "kilometr_old_mae": 143.32,
+      "mobile_mae": 85.11,
+      "mobile_r2": 0.4605,
+      "within_120s": 0.7973,
+      "cov80": 0.8744
+    }
+  }
+}

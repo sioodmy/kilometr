@@ -17,7 +17,7 @@ import Animated, {
   withSpring,
   type AnimatedStyle,
 } from 'react-native-reanimated';
-import { AltRoute, ChevronRight, Footprints, M3SolidArrowDown, M3SolidArrowRight, TriangleAlert } from './icons';
+import { AltRoute, ChevronRight, Footprints, M3SolidArrowDown, M3SolidArrowRight, Radar, TriangleAlert } from './icons';
 import { hapticTap } from '../services/haptics';
 import { motion } from '../theme/motion';
 import { elev, scheme, shape, type } from '../theme/tokens';
@@ -244,9 +244,15 @@ function useConnectionCardModel(item: Connection, dimmed: boolean, tick: number)
   const notice = reliabilityNoticeDetail(boarding, s);
   const firstVehicleHasDelay =
     firstVehicle?.delaySec != null && Number.isFinite(firstVehicle.delaySec);
+  const isEstimatedDelay =
+    !item.boarded &&
+    !firstVehicle?.live &&
+    firstVehicle?.delayConfidence === 'estimated' &&
+    firstVehicleHasDelay &&
+    item.delayMin !== 0;
   const scheduledDeparture =
     !item.boarded &&
-    firstVehicle?.live &&
+    (firstVehicle?.live || isEstimatedDelay) &&
     firstVehicleHasDelay &&
     Math.round((firstVehicle.delaySec ?? 0) / 60) === item.delayMin
       ? scheduledLegTimes(firstVehicle, boardingDepartureSec(item)).departure
@@ -287,7 +293,12 @@ function useConnectionCardModel(item: Connection, dimmed: boolean, tick: number)
     !dimmed &&
     !walkOnly;
   const showDelayPill =
-    !notice && item.live && item.delayMin !== 0 && !item.boarded && !dimmed && !walkOnly;
+    !notice &&
+    (item.live || isEstimatedDelay) &&
+    item.delayMin !== 0 &&
+    !item.boarded &&
+    !dimmed &&
+    !walkOnly;
 
   const departureColor =
     dimmed || historical
@@ -361,6 +372,7 @@ function useConnectionCardModel(item: Connection, dimmed: boolean, tick: number)
     departureText,
     showLiveOnTime,
     showDelayPill,
+    isEstimatedDelay,
     departureColor,
     contextRightText,
     accessibilityDesc,
@@ -399,6 +411,7 @@ function ConnectionCardBody({
     departureText,
     showLiveOnTime,
     showDelayPill,
+    isEstimatedDelay,
     departureColor,
     contextRightText,
   } = model;
@@ -459,19 +472,34 @@ function ConnectionCardBody({
             <View
               style={[
                 styles.delayPill,
-                item.delayMin > 0 ? styles.delayPillLate : styles.delayPillEarly,
+                isEstimatedDelay
+                  ? styles.delayPillEstimated
+                  : item.delayMin > 0
+                    ? styles.delayPillLate
+                    : styles.delayPillEarly,
               ]}
             >
+              {isEstimatedDelay && (
+                <Radar size={13} color={scheme.onWarningContainer} />
+              )}
               <Text
                 style={[
                   styles.delayPillText,
                   {
                     color:
-                      item.delayMin > 0 ? scheme.onErrorContainer : scheme.onWarningContainer,
+                      !isEstimatedDelay && item.delayMin > 0
+                        ? scheme.onErrorContainer
+                        : scheme.onWarningContainer,
                   },
                 ]}
               >
-                {item.delayMin > 0 ? `+${item.delayMin} min` : `${item.delayMin} min`}
+                {isEstimatedDelay
+                  ? item.delayMin > 0
+                    ? s.routeDetails.estimatedLate(item.delayMin)
+                    : s.routeDetails.estimatedEarly(-item.delayMin)
+                  : item.delayMin > 0
+                    ? `+${item.delayMin} min`
+                    : `${item.delayMin} min`}
               </Text>
             </View>
           )}
@@ -490,7 +518,7 @@ function ConnectionCardBody({
       <View style={[styles.timeRow, fontScale > 1.3 && styles.timeRowStacked]}>
         <View style={[styles.timeRange, verticalTimes && styles.timeRangeStacked]}>
           <Text style={[styles.departClock, dimmed && styles.textDimmed]}>
-            {detourInfo?.firstEstimated ? `~${departAt}` : departAt}
+            {detourInfo?.firstEstimated || isEstimatedDelay ? `~${departAt}` : departAt}
           </Text>
           {verticalTimes ? (
             <M3SolidArrowDown
@@ -507,7 +535,7 @@ function ConnectionCardBody({
           <Text style={[styles.arriveClock, dimmed && styles.textDimmed]}>
             {detourInfo?.lastEstimated ? `~${item.arriveAt}` : item.arriveAt}
           </Text>
-          {scheduledDeparture != null && item.live && item.delayMin !== 0 && (
+          {scheduledDeparture != null && (item.live || isEstimatedDelay) && item.delayMin !== 0 && (
             <Text style={styles.plannedInline}>
               {s.connection.plannedShort(secondsToTimeString(scheduledDeparture))}
             </Text>
@@ -1092,6 +1120,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   delayPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: shape.full,
@@ -1101,6 +1132,11 @@ const styles = StyleSheet.create({
   },
   delayPillEarly: {
     backgroundColor: scheme.warningContainer,
+  },
+  delayPillEstimated: {
+    backgroundColor: scheme.warningContainer,
+    borderWidth: 1,
+    borderColor: scheme.warning,
   },
   delayPillText: {
     ...type.labelMedium,

@@ -294,7 +294,8 @@ assert.equal(refreshed.legs[0].delayConfidence, 'estimated');
 assert.equal(refreshed.legs[0].delaySec, 840);
 assert.equal(refreshed.legs[0].arrivalDelaySec, 840);
 assert.equal(refreshed.legs[0].departAt, '10:34');
-assert.equal(reliabilityNotice(refreshed.legs, pl), pl.routeDetails.estimatedDelay(14));
+assert.equal(reliabilityNotice(refreshed.legs, pl), undefined);
+assert.equal(pl.routeDetails.estimatedLate(14), '~+14 min');
 assert.strictEqual(
   refreshConnectionTimes(refreshed, snapshot.delays, now, snapshot.confidence),
   refreshed,
