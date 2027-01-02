@@ -2252,6 +2252,7 @@ const runtime = [
   '  map.moveLayer("live-pin-symbol");',
   '}',
   '',
+  'window.__mapRepaint = function () { if (map) { try { map.resize(); map.triggerRepaint(); } catch (e) {} } };',
   'function handle(msg) {',
   '  if (!msg || !msg.t) return;',
   '  if (msg.t === "repaint") {',

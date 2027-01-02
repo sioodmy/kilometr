@@ -2916,7 +2916,7 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
 
   useFocusEffect(useCallback(() => {
     setFocused(true);
-    if (ready) mailMap(map, { t: 'repaint' });
+    if (ready) map.evaluate('if (window.__mapRepaint) window.__mapRepaint(); window.dispatchEvent(new Event("resize")); true;');
     return () => setFocused(false);
   }, [map, ready]));
 
