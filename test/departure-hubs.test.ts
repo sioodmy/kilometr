@@ -172,7 +172,9 @@ test('buildNearbyDepartureHubs scala dwa słupki autobusowe jadące w tym samym 
   const eastDir = hubs[0].directions.find((d) => d.stopIds.includes('b_e1'));
   assert.ok(eastDir);
   assert.deepEqual(eastDir.stopIds.sort(), ['b_e1', 'b_e2']);
-  assert.equal(eastDir.label, 'Księże Wielkie');
+  assert.equal(eastDir.label, 'Next e1');
+  assert.equal(eastDir.items[0].headsign, 'Księże Wielkie');
+  assert.equal(eastDir.items[0].directionLabel, 'Next e1');
 });
 
 test('buildNearbyDepartureHubs zachowuje 4 kierunki na skrzyżowaniu czterowlotowym', () => {

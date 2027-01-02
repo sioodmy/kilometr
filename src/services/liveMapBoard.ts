@@ -23,6 +23,8 @@ export interface StopDepartureItem {
   bg: string;
   fg: string;
   headsign: string;
+  /** Nazwa kolejnego przystanku za bieżącym słupkiem, używana jako czytelny kierunek na tablicy odjazdów. */
+  nextStopName?: string;
   scheduledSec: number;
   expectedSec: number;
   delayMin: number | null;
@@ -331,6 +333,12 @@ export function getStopDepartureBoard(
         if (expectedSec < minSec || expectedSec > maxSec) continue;
 
         seenTrips.add(trip.trip_id);
+        const currentStopName = store.stops.get(stopId)?.stop_name?.trim() || "";
+        const rawNextStopName = store.stops.get(pattern.stopSequence[sIdx + 1])?.stop_name?.trim() || "";
+        const nextStopName =
+          rawNextStopName && normalizePolish(rawNextStopName) !== normalizePolish(currentStopName)
+            ? rawNextStopName
+            : undefined;
         const lastStopId = pattern.stopSequence[pattern.stopSequence.length - 1];
         const headsign =
           trip.trip_headsign?.trim() ||
@@ -345,6 +353,7 @@ export function getStopDepartureBoard(
           bg,
           fg,
           headsign,
+          ...(nextStopName ? { nextStopName } : {}),
           scheduledSec,
           expectedSec,
           delayMin: delaySec != null ? Math.round(delaySec / 60) : null,
@@ -548,11 +557,11 @@ function clusterPolesByDistance(poles: readonly ResolvedHubPole[], maxDistM: num
   return clusters;
 }
 
-function dominantHeadsign(items: readonly StopDepartureItem[]): string | null {
+function dominantLabel(items: readonly StopDepartureItem[], pick: (item: StopDepartureItem) => string | undefined): string | null {
   if (!items.length) return null;
   const counts = new Map<string, { label: string; count: number; firstSec: number }>();
   for (const item of items) {
-    const raw = item.headsign.trim();
+    const raw = pick(item)?.trim() ?? "";
     if (!raw) continue;
     const key = normalizePolish(raw);
     const prev = counts.get(key);
@@ -566,6 +575,14 @@ function dominantHeadsign(items: readonly StopDepartureItem[]): string | null {
     }
   }
   return best?.label ?? null;
+}
+
+function dominantHeadsign(items: readonly StopDepartureItem[]): string | null {
+  return dominantLabel(items, (item) => item.headsign);
+}
+
+function dominantNextStop(items: readonly StopDepartureItem[]): string | null {
+  return dominantLabel(items, (item) => item.nextStopName);
 }
 
 /**
@@ -725,7 +742,7 @@ export function buildNearbyDepartureHubs(
 
       const directions = dirGroups
         .map((dir) => {
-          const finalLabel = dominantHeadsign(dir.items) ?? dir.label;
+          const finalLabel = dominantNextStop(dir.items) ?? dominantHeadsign(dir.items) ?? dir.label;
           const seen = new Set<string>();
           const deduped: DepartureBoardRow[] = dir.items
             .sort((a, b) => a.expectedSec - b.expectedSec)
