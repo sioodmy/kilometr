@@ -245,7 +245,7 @@ export function HomePlanner({
             stop.onRequest && s.suggestion.requestStop,
           ].filter(Boolean).join(' ')}
           onPress={onOrigin}
-          layout={{ flex: 1, minWidth: 0, minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 4 }}
+          layout={{ flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 4 }}
         >
           {/* Pusty okrąg odpowiada znacznikowi startu w SearchSheet. */}
           <View
@@ -260,7 +260,7 @@ export function HomePlanner({
         </Pressable>
         {customOrigin && (
           <Pressable label={s.home.resetStartA11y} onPress={onReset}
-            layout={{ width: 44, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+            layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
             <View layout={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}
               style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
               <Icon name="close" size={16} color={scheme.onSurfaceVariant} />
@@ -283,7 +283,7 @@ export function HomePlanner({
               </Text>
             </Pressable>
             <Pressable label={s.timeSheet.title} haptic="selection" onPress={onTime}
-              layout={{ height: 40, paddingLeft: 11, paddingRight: 8, flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0 }}
+              layout={{ height: 44, paddingLeft: 11, paddingRight: 8, flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0 }}
               style={{
                 background: customTime ? scheme.primary : scheme.onPrimary,
                 cornerRadius: 13,
@@ -864,7 +864,7 @@ export function HomeDeparturesBoard({
                       {timeStr}
                     </Text>
                     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
-                      {isEstimated && <Icon name="radar" size={11} color={statusColor} />}
+                      {isEstimated && <Icon name="schedule" size={11} color={statusColor} />}
                       <Text fontSize={11} fontWeight={isEstimated ? 'semibold' : 'regular'} color={statusColor}>
                         {status}
                       </Text>

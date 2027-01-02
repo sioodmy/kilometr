@@ -115,10 +115,15 @@ test('parseLiveSearchQuery handles mode prefixes and line numbers', () => {
 
 test('isDepotLabel recognizes Polish and German depot labels', () => {
   assert.equal(isDepotLabel('Zajezdnia Borek'), true);
+  assert.equal(isDepotLabel('Zaj. Woronicza'), true);
   assert.equal(isDepotLabel('Zjazd do zajezdni'), true);
+  assert.equal(isDepotLabel('Wyjazd z zajezdni'), true);
   assert.equal(isDepotLabel('Przejazd techniczny'), true);
+  assert.equal(isDepotLabel('Poza trasą'), true);
   assert.equal(isDepotLabel('Betriebshof'), true);
   assert.equal(isDepotLabel('Pl. Grunwaldzki'), false);
+  assert.equal(isDepotLabel('Zajęcza'), false);
+  assert.equal(isDepotLabel('Zajazd pod Dębem'), false);
 });
 
 test('classifyLiveVehicleStanding distinguishes terminus waiting, depot and moving trams', () => {

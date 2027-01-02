@@ -55,6 +55,7 @@
 //   treść w div.content).
 // Nowe miasto = wpis w FEEDS + ewentualny parser; UI (news.tsx) bez zmian.
 import { normalizePolish } from '../gtfs/geo';
+import { isDepotLabel } from './liveVehicleStatus';
 import { withTimeout } from './net';
 import { TIMETABLE } from './gtfsConfig';
 import {
@@ -2938,7 +2939,21 @@ function severityRank(severity: BackendTrafficAnomaly['severity']): number {
 }
 
 function isSignificantAnomaly(a: BackendTrafficAnomaly): boolean {
-  if (a.severity === 'blocking') return true;
+  if (isDepotLabel(a.locationName)) return false;
+  // Stary zrzut R2 potrafi uśrednić 1 martwy pojazd z zajezdni (np. +44 min) z 1 normalnym (+2 min).
+  if (
+    a.affectedVehicles === 2 &&
+    a.stalledVehicles <= 1 &&
+    typeof a.maxDelaySec === 'number' &&
+    a.maxDelaySec >= 1800
+  ) {
+    const otherDelaySec = a.avgDelaySec * 2 - a.maxDelaySec;
+    if (otherDelaySec < 300) return false;
+  }
+  if (a.severity === 'blocking') {
+    if (a.affectedVehicles <= 2 && a.stalledVehicles === 0 && a.durationSec < 300) return false;
+    return true;
+  }
   if (a.severity === 'major' && a.durationSec >= 300 && a.avgDelaySec >= 300) return true;
   if (typeof a.deltaVsNormalSec === 'number' && a.deltaVsNormalSec >= 300) {
     if (a.avgDelaySec >= 300) return true;
