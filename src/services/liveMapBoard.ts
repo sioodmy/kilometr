@@ -11,6 +11,7 @@ import type { TrackedVehicle } from './liveTracker';
 import { projectRoutePoint } from './routeGeometry';
 import { classifyTransitMode, mergeDayIndexes } from './routing/raptor';
 import { gtfsStore, type DayIndex, type LocalGtfsStore } from './routing/store';
+import type { RoutingSnapshot } from './routing/reliability';
 import type { LiveMapStopItem } from '../map/liveVehiclesMapDocument';
 import type { LegMode } from '../types/models';
 
@@ -27,6 +28,8 @@ export interface StopDepartureItem {
   delayMin: number | null;
   /** Historyczne typowe opóźnienie (min) dla kursów bez GPS, bez zmiany rozkładowego odjazdu. */
   typicalDelayMin?: number;
+  /** true gdy opóźnienie pochodzi z szacunku modelu (Duga 0.1), bez własnego GPS. */
+  estimated?: boolean;
   live: boolean;
   vehicleId?: string;
 }
@@ -246,6 +249,7 @@ export function getStopDepartureBoard(
   nowSec: number,
   cityId: string,
   limit = 20,
+  routingSnapshot?: Pick<RoutingSnapshot, 'delays' | 'confidence'>,
 ): StopDepartureItem[] {
   if (!dayIndex || !stopId) return [];
   const patternIds = dayIndex.stopRoutes.get(stopId);
@@ -308,8 +312,21 @@ export function getStopDepartureBoard(
 
         const scheduledSec = deps[k] + offset;
         const veh = vehicleByTrip.get(trip.trip_id);
+        const isLive = Boolean(veh || (tripDelays && tripDelays.has(trip.trip_id)));
+        const estDelaySec =
+          !isLive &&
+          routingSnapshot?.confidence.get(trip.trip_id) === 'estimated' &&
+          routingSnapshot.delays.has(trip.trip_id)
+            ? routingSnapshot.delays.get(trip.trip_id)!
+            : null;
+        const isEstimated = !isLive && estDelaySec != null && Math.round(estDelaySec / 60) !== 0;
         const delaySec =
-          veh?.delaySec ?? (tripDelays?.has(trip.trip_id) ? tripDelays.get(trip.trip_id)! : null);
+          veh?.delaySec ??
+          (tripDelays?.has(trip.trip_id)
+            ? tripDelays.get(trip.trip_id)!
+            : isEstimated
+              ? estDelaySec
+              : null);
         const expectedSec = scheduledSec + (delaySec ?? 0);
         if (expectedSec < minSec || expectedSec > maxSec) continue;
 
@@ -319,7 +336,6 @@ export function getStopDepartureBoard(
           trip.trip_headsign?.trim() ||
           store.stops.get(lastStopId)?.stop_name?.trim() ||
           line;
-        const isLive = Boolean(veh || (tripDelays && tripDelays.has(trip.trip_id)));
 
         items.push({
           tripId: trip.trip_id,
@@ -332,9 +348,10 @@ export function getStopDepartureBoard(
           scheduledSec,
           expectedSec,
           delayMin: delaySec != null ? Math.round(delaySec / 60) : null,
-          ...(!isLive && typicalSec !== undefined
+          ...(!isLive && !isEstimated && typicalSec !== undefined
             ? { typicalDelayMin: Math.round(typicalSec / 60) }
             : {}),
+          ...(isEstimated ? { estimated: true } : {}),
           live: isLive,
           vehicleId: veh?.vehicleId,
         });
@@ -406,6 +423,7 @@ export function buildNearbyDepartureHubs(
   cityId: string,
   maxHubs = 4,
   radiusM = 500,
+  routingSnapshot?: Pick<RoutingSnapshot, 'delays' | 'confidence'>,
 ): DepartureHub[] {
   if (!dayIndex || !Number.isFinite(lat) || !Number.isFinite(lon)) return [];
   const nearest = store.findNearestStops(lat, lon, radiusM, 28);
@@ -454,7 +472,7 @@ export function buildNearbyDepartureHubs(
 
     for (const pole of rawHub.poles) {
       const board = getStopDepartureBoard(
-        pole.stopId, store, dayIndex, offsets, vehicles, tripDelays, nowSec, cityId, 10,
+        pole.stopId, store, dayIndex, offsets, vehicles, tripDelays, nowSec, cityId, 10, routingSnapshot,
       );
       if (!board.length) continue;
       stopIds.push(pole.stopId);

@@ -78,9 +78,9 @@ import { availableTransitModes, filterConnections, type ModeFilter, type Transfe
 import { RouteSheet } from './RouteSheet';
 import { TripTime } from './TripTime';
 import { RouteReliability } from './RouteReliability';
-import { ConnectionCard, ConnectionSkeletonList, ConnectionSummary, ConnectionVariants, LegCard, primaryLineAmbientColor, RouteControls, RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
+import { ConnectionCard, ConnectionSkeletonList, ConnectionSummary, ConnectionVariants, LegCard, RouteControls, RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
 import { createConnectionDeck, findDeckItemIndex, getConnectionDeck, loadDeckEdge, type ConnectionDeckState } from './connectionDeck';
-import { applyDetailsMotion, ConnectionDeckPager, ConnectionSwipeDeck, type DeckMotionPhase, type DeckStepCommand } from './ConnectionSwipeDeck';
+import { applyDetailsMotion, ConnectionSwipeDeck, type DeckMotionPhase } from './ConnectionSwipeDeck';
 import { buildMapRoute, preloadRouteGeometry } from '../../src/services/routeGeometry';
 import { discardMapPreloads, HomeLiveMapSurface, preloadRouteMap, RouteDetailsMapLayout } from './Maps';
 import { ConnectionPeek } from './ConnectionPeek';
@@ -611,6 +611,7 @@ export function Planner() {
     return buildNearbyDepartureHubs(
       from.lat, from.lon, gtfsStore, homeSchedule.dayIndex, homeSchedule.offsets,
       liveTracker.snapshot(), liveTracker.getTripDelays(), departureNowSec, city,
+      4, 500, liveTracker.getRoutingSnapshot(homeSchedule.dayIndex, homeSchedule.offsets),
     );
   }, [city, departureLiveTick, departureNowSec, from, homeSchedule]);
 
@@ -1646,8 +1647,6 @@ export function ConnectionDetails() {
   const closeTicket = useCallback(() => setTicketConnection(undefined), []);
   const [selected, setSelected] = useState(params.connection);
   const [deck, setDeck] = useState<ConnectionDeckState | undefined>(() => getConnectionDeck(params.deckId));
-  const [deckLoadingEdge, setDeckLoadingEdge] = useState<'earlier' | 'later' | null>(null);
-  const [deckStepCommand, setDeckStepCommand] = useState<DeckStepCommand>();
   const deckAliveRef = useRef(true);
   const detailsMotionRef = useRef<ViewRef>(null);
   const detailsAnimsRef = useRef<{ stopAnimation: (immediately?: boolean) => void }[]>([]);
@@ -1681,14 +1680,10 @@ export function ConnectionDetails() {
     if (!deck) return;
     if (edge === 'earlier' && (!deck.canLoadEarlier || deck.query.arriveBySec !== undefined)) return;
     if (edge === 'later' && !deck.canLoadLater) return;
-    setDeckLoadingEdge((prev) => prev ?? edge);
     void loadDeckEdge(deck.id, edge, () => !deckAliveRef.current)
       .then((updated) => {
         if (!deckAliveRef.current) return;
         if (updated) setDeck(updated);
-      })
-      .finally(() => {
-        if (deckAliveRef.current) setDeckLoadingEdge((prev) => (prev === edge ? null : prev));
       });
   }, [deck]);
   const selectDeckConnection = useCallback((targetConnection: Connection) => {
@@ -1702,9 +1697,6 @@ export function ConnectionDetails() {
   }, [selected.id]);
   const handleDeckMotion = useCallback((dx: number, progress: number, phase: DeckMotionPhase) => {
     applyDetailsMotion(detailsMotionRef, detailsAnimsRef, dx, progress, phase);
-  }, []);
-  const triggerDeckStep = useCallback((direction: -1 | 1) => {
-    setDeckStepCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, direction }));
   }, []);
   useEffect(() => {
     if (!focused || !settled || !deck || activeDeckIndex < 0) return;
@@ -1872,7 +1864,6 @@ export function ConnectionDetails() {
   const matchesInitialConnection = normalizeConnectionId(selected.id) === normalizeConnectionId(params.connection.id);
   const activeSharedId = matchesInitialConnection ? params.sharedId : undefined;
   const hasShared = Boolean(activeSharedId);
-  const ambientColor = useMemo(() => primaryLineAmbientColor(connection, city), [connection, city]);
   const sectionDelay = hasShared ? 0.055 : 0.015;
   const hasTransit = connection.legs.some((leg) => leg.mode !== 'walk');
   const hasStops = connection.legs.some((leg) => (leg.intermediateStops?.length ?? 0) > 0 || leg.fromLat != null);
@@ -1915,28 +1906,16 @@ export function ConnectionDetails() {
       activeConnection={connection}
       sharedId={activeSharedId}
       now={departureNow}
-      cityId={city}
       canLoadEarlier={deck.canLoadEarlier && deck.query.arriveBySec === undefined}
       canLoadLater={deck.canLoadLater}
-      stepCommand={deckStepCommand}
       onSelectConnection={selectDeckConnection}
       onRequestLoadEdge={requestLoadDeckEdge}
       onMotion={handleDeckMotion}
     />
   ) : hasShared
-    ? <ConnectionSummary connection={connection} sharedId={activeSharedId} now={departureNow} ambientColor={ambientColor} />
-    : <Reveal key={selected.id} y={8}><ConnectionSummary connection={connection} now={departureNow} ambientColor={ambientColor} /></Reveal>;
-  const summaryFooter = deckSwipeEnabled && deck && activeDeckIndex >= 0 ? (
-    <ConnectionDeckPager
-      activeIndex={activeDeckIndex}
-      total={deck.items.length}
-      canLoadEarlier={deck.canLoadEarlier && deck.query.arriveBySec === undefined}
-      canLoadLater={deck.canLoadLater}
-      loadingEdge={deckLoadingEdge}
-      onStep={triggerDeckStep}
-    />
-  ) : undefined;
-  const morphSummaryCard = <ConnectionSummary connection={connection} now={departureNow} ambientColor={ambientColor} suppressPop />;
+    ? <ConnectionSummary connection={connection} sharedId={activeSharedId} now={departureNow} />
+    : <Reveal key={selected.id} y={8}><ConnectionSummary connection={connection} now={departureNow} /></Reveal>;
+  const morphSummaryCard = <ConnectionSummary connection={connection} now={departureNow} suppressPop />;
 
   const detailsBody = (
     <View ref={detailsMotionRef} layout={{ gap: 12 }}>
@@ -2170,7 +2149,6 @@ export function ConnectionDetails() {
           bottomInset={88 + insets.bottom}
           bottomBar={actionBar}
           summaryCard={summaryCard}
-          summaryFooter={summaryFooter}
           summaryFullBleed={deckSwipeEnabled}
           morphSummaryCard={morphSummaryCard}
         >
@@ -2184,7 +2162,6 @@ export function ConnectionDetails() {
             <View layout={{ paddingTop: 12, gap: 12 }}>
               <View layout={deckSwipeEnabled ? { gap: 4 } : { paddingHorizontal: 14, gap: 4 }}>
                 {summaryCard}
-                {summaryFooter}
               </View>
               <View layout={{ paddingHorizontal: 14, gap: 12 }}>
                 {detailsBody}
