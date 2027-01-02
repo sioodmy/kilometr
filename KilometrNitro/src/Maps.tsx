@@ -193,6 +193,8 @@ const ROUTE_MAP_HERO_HEIGHT = 246;
 const SHEET_CORNER_RADIUS = 28;
 const EXPAND_DRAG_THRESHOLD = 74;
 const EXPAND_FLICK_VELOCITY = 520;
+const COLLAPSE_DRAG_THRESHOLD = 44;
+const COLLAPSE_FLICK_VELOCITY = 300;
 
 function routeMapPadding(
   preview: boolean,
@@ -745,12 +747,12 @@ function MapRouteCard({
   );
 
   return (
-    <View layout={{ paddingHorizontal: 16, paddingBottom: 14, paddingTop: showHandle ? 2 : 14, gap: 10 }}>
+    <View layout={{ paddingHorizontal: 16, paddingBottom: 14, paddingTop: showHandle ? 0 : 14, gap: 8 }}>
       {showHandle && (
         <View gestureRecognizers={handleGestures}
-          layout={{ height: 18, justifyContent: 'center', alignItems: 'center', marginHorizontal: -16 }}>
-          <View layout={{ width: 34, height: 3.5 }}
-            style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.72 }} />
+          layout={{ height: 38, justifyContent: 'center', alignItems: 'center', marginHorizontal: -16 }}>
+          <View layout={{ width: 46, height: 4.5 }}
+            style={{ background: scheme.outlineVariant, cornerRadius: 3, opacity: 0.88 }} />
         </View>
       )}
       {topContent}
@@ -1315,7 +1317,7 @@ function RouteMapSurface({
     gesture.gestureRecognizerShouldBegin = (recognizer) => {
       if (!expandedRef.current) return false;
       const { x, y } = recognizer.translation(root.view);
-      return y < 0 && Math.abs(y) > Math.abs(x) * 1.15;
+      return y < 0 && Math.abs(y) > Math.abs(x) * 0.85;
     };
     gesture.onPan = (recognizer) => {
       const up = Math.max(0, -recognizer.translation(root.view).y);
@@ -1333,7 +1335,7 @@ function RouteMapSurface({
       if (recognizer.state === GestureRecognizerState.Changed) {
         const p = Math.max(0, 1 - up / distance);
         applyVisualState(p);
-        const nextArmed = up > EXPAND_DRAG_THRESHOLD;
+        const nextArmed = up > COLLAPSE_DRAG_THRESHOLD;
         if (nextArmed !== armed) {
           armed = nextArmed;
           haptic(armed ? 'threshold' : 'thresholdReset');
@@ -1343,7 +1345,7 @@ function RouteMapSurface({
         draggingRef.current = false;
         const vy = recognizer.velocity(root.view).y;
         const commit = recognizer.state === GestureRecognizerState.Ended
-          && (up > EXPAND_DRAG_THRESHOLD || vy < -EXPAND_FLICK_VELOCITY);
+          && (up > COLLAPSE_DRAG_THRESHOLD || vy < -COLLAPSE_FLICK_VELOCITY);
         armed = false;
         animateTo(!commit, commit);
       }
@@ -3268,15 +3270,16 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   }, [animateTo]);
 
   useEffect(() => {
-    if (!focused || paused || detent === 'peek') return;
-    const hasSelection = expanded && Boolean(vehicleId || stopId || poiId !== null || savedPlaceId || droppedPin);
+    if (!focused || paused) return;
+    const hasSelection = Boolean(vehicleId || stopId || poiId !== null || savedPlaceId || droppedPin);
+    if (detent === 'peek' && !hasSelection) return;
     nav.setOptions({
       onAndroidBackPress: hasSelection
         ? clearSelection
         : () => animateTo('peek', true),
     });
     return () => nav.setOptions({ onAndroidBackPress: undefined });
-  }, [animateTo, clearSelection, detent, droppedPin, expanded, focused, nav, paused, poiId, savedPlaceId, stopId, vehicleId]);
+  }, [animateTo, clearSelection, detent, droppedPin, focused, nav, paused, poiId, savedPlaceId, stopId, vehicleId]);
 
   const handleSheetScroll = useCallback((event: ScrollEvent) => {
     const y = Math.max(0, event.contentOffset.y);

@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.fragment.app.FragmentManager
 import com.margelo.nitro.app.journeylinks.JourneyLinksInitializer
 import com.margelo.nitroui.runtime.NitroActivity
 
@@ -16,6 +17,10 @@ class MainActivity : NitroActivity() {
   private val doubleBackToExit =
     object : OnBackPressedCallback(true) {
       override fun handleOnBackPressed() {
+        // Podwójne cofnięcie chroni wyłącznie główny ekran; na podstronach nigdy nie pokazujemy Toasta wyjścia.
+        if (hasStackedScreens(supportFragmentManager)) {
+          return
+        }
         val now = SystemClock.elapsedRealtime()
         if (now - lastBackPressAtMs <= EXIT_CONFIRM_WINDOW_MS) {
           lastBackPressAtMs = 0L
@@ -54,6 +59,12 @@ class MainActivity : NitroActivity() {
     exitToast?.cancel()
     exitToast = null
     super.onDestroy()
+  }
+
+  private fun hasStackedScreens(fm: FragmentManager): Boolean {
+    val added = fm.fragments.filter { it.isAdded }
+    if (added.size > 1) return true
+    return added.any { hasStackedScreens(it.childFragmentManager) }
   }
 
   companion object {
