@@ -1973,7 +1973,9 @@ export function LiveMap() {
     [selected, schedule, now]);
   const upcoming = localUpcoming.length > 0 ? localUpcoming : national?.upcoming ?? [];
   const departures = useMemo(() => selectedStop && schedule ? getStopDepartureBoard(
-    selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles, liveTracker.getTripDelays(), now, city,
+    selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles,
+    liveTracker.getTripDelays(), now, city, 20,
+    liveTracker.getRoutingSnapshot(schedule.dayIndex, schedule.offsets),
   ) : [], [city, now, schedule, selectedStop, vehicles]);
   const stopDisruptions = useMemo(() => selectedStop && news.length
     ? matchDisruptionsToStop(news, {
@@ -2901,7 +2903,9 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   );
   const departures = useMemo(
     () => (expanded && selectedStop && schedule ? getStopDepartureBoard(
-      selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles, liveTracker.getTripDelays(), now, city,
+      selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles,
+      liveTracker.getTripDelays(), now, city, 20,
+      liveTracker.getRoutingSnapshot(schedule.dayIndex, schedule.offsets),
     ) : []),
     [city, expanded, now, schedule, selectedStop, vehicles],
   );

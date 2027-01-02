@@ -760,7 +760,9 @@ export function HomeDeparturesBoard({
             const minutes = Math.max(0, Math.round((item.expectedSec - nowSec) / 60));
             const urgent = minutes <= 4;
             const timeStr = minutes <= 0 ? s.common.departNow : s.common.departIn(minutes);
-            const clock = secondsToTimeString(item.expectedSec);
+            const isEstimated = Boolean(item.estimated && !item.live && item.delayMin);
+            const rawClock = secondsToTimeString(item.expectedSec);
+            const clock = isEstimated ? `~${rawClock}` : rawClock;
             const delayMin = item.delayMin != null && item.delayMin > 0 ? Math.round(item.delayMin) : null;
             const status = item.live
               ? delayMin != null
@@ -768,14 +770,20 @@ export function HomeDeparturesBoard({
                 : item.delayMin != null && item.delayMin < 0
                   ? s.liveMap.delayEarly(-Math.round(item.delayMin))
                   : s.liveMap.delayOnTime
-              : s.liveMap.scheduledOnly;
-            const statusColor = !item.live
-              ? scheme.onSurfaceVariant
-              : delayMin != null
-                ? scheme.warning
-                : item.delayMin != null && item.delayMin < 0
-                  ? scheme.primary
-                  : scheme.success;
+              : isEstimated && item.delayMin != null
+                ? item.delayMin > 0
+                  ? s.routeDetails.estimatedLate(item.delayMin)
+                  : s.routeDetails.estimatedEarly(-item.delayMin)
+                : s.liveMap.scheduledOnly;
+            const statusColor = isEstimated
+              ? scheme.warning
+              : !item.live
+                ? scheme.onSurfaceVariant
+                : delayMin != null
+                  ? scheme.warning
+                  : item.delayMin != null && item.delayMin < 0
+                    ? scheme.primary
+                    : scheme.success;
             return (
               <View key={`${item.tripId}-${item.expectedSec}`}>
                 {index > 0 && (
@@ -813,9 +821,12 @@ export function HomeDeparturesBoard({
                     <Text fontSize={13.5} fontWeight="bold" color={urgent ? scheme.primary : scheme.onSurface}>
                       {timeStr}
                     </Text>
-                    <Text fontSize={11} color={statusColor}>
-                      {status}
-                    </Text>
+                    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                      {isEstimated && <Icon name="radar" size={11} color={statusColor} />}
+                      <Text fontSize={11} fontWeight={isEstimated ? 'semibold' : 'regular'} color={statusColor}>
+                        {status}
+                      </Text>
+                    </View>
                   </View>
                 </Pressable>
               </View>

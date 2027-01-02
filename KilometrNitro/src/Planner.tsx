@@ -611,6 +611,7 @@ export function Planner() {
     return buildNearbyDepartureHubs(
       from.lat, from.lon, gtfsStore, homeSchedule.dayIndex, homeSchedule.offsets,
       liveTracker.snapshot(), liveTracker.getTripDelays(), departureNowSec, city,
+      4, 500, liveTracker.getRoutingSnapshot(homeSchedule.dayIndex, homeSchedule.offsets),
     );
   }, [city, departureLiveTick, departureNowSec, from, homeSchedule]);
 
