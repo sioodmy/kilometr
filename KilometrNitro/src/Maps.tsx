@@ -897,6 +897,7 @@ function RouteMapSurface({
 
   const [warm] = useState(() => takeRouteMap(route, key, city, isSheetMode));
   const [map] = useState(() => warm?.map ?? new TransitMap());
+  useEffect(() => () => { map.discardPreload(); }, [map]);
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<MapStop>();
   const [ready, setReady] = useState(() => warm?.ready ?? false);
@@ -1769,6 +1770,7 @@ export function LiveMap() {
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
   const [map] = useState(() => new TransitMap());
+  useEffect(() => () => { map.discardPreload(); }, [map]);
   const [revision, setRevision] = useState(0);
   const [ready, setReady] = useState(false);
   const [rendered, setRendered] = useState(false);
@@ -2642,6 +2644,7 @@ export function Guide() {
   const tracked = trip?.id === params.connection.id ? trip : null;
   const connection = tracked?.connection ?? params.connection;
   const [map] = useState(() => new TransitMap());
+  useEffect(() => () => { map.discardPreload(); }, [map]);
   const [revision, setRevision] = useState(0);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -2913,8 +2916,9 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
 
   useFocusEffect(useCallback(() => {
     setFocused(true);
+    if (ready) mailMap(map, { t: 'repaint' });
     return () => setFocused(false);
-  }, []));
+  }, [map, ready]));
 
   // Delikatny poll 5 s w peek, szybki poll 1.5 s dopiero po rozwinięciu mapy.
   const activePoll = focused && !paused;

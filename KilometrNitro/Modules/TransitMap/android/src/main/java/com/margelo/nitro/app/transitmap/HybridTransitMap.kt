@@ -13,6 +13,7 @@ import android.webkit.ConsoleMessage
 import android.util.Log
 import android.net.Uri
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -72,8 +73,11 @@ class HybridTransitMap private constructor(
   override var onMessage: Callback<(String) -> Unit>? = null
   private var pending: Pair<String, String?>? = null
   private var version = 0
+  @Volatile
+  private var destroyed = false
 
   private fun loadWhenMeasured(preload: Boolean = false) {
+    if (destroyed) return
     val (html, origin) = pending ?: return
     if ((!preload && !webView.isAttachedToWindow) || webView.width == 0 || webView.height == 0) return
     pending = null
@@ -84,7 +88,16 @@ class HybridTransitMap private constructor(
     nativeState.bind(this)
     webView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> loadWhenMeasured() }
     webView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-      override fun onViewAttachedToWindow(view: View) { loadWhenMeasured() }
+      override fun onViewAttachedToWindow(view: View) {
+        if (destroyed) return
+        webView.onResume()
+        loadWhenMeasured()
+        webView.post {
+          if (!destroyed && webView.isAttachedToWindow) {
+            webView.evaluateJavascript("window.dispatchEvent(new Event('resize'));true", null)
+          }
+        }
+      }
       override fun onViewDetachedFromWindow(view: View) = Unit
     })
     webView.webChromeClient = object : WebChromeClient() {
@@ -99,6 +112,11 @@ class HybridTransitMap private constructor(
       }
     }
     webView.webViewClient = object : WebViewClient() {
+      override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        Log.w("KilometrMap", "WebView renderer terminated (didCrash=${detail.didCrash()})")
+        return true
+      }
+
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.isForMainFrame
 
       override fun onPageFinished(view: WebView, url: String?) {
@@ -150,9 +168,17 @@ class HybridTransitMap private constructor(
   override fun discardPreload() {
     onMessage = null
     pending = null
-    webView.stopLoading()
-    (webView.parent as? FrameLayout)?.removeView(webView)
-    webView.destroy()
+    webView.post {
+      if (destroyed) return@post
+      destroyed = true
+      try {
+        webView.stopLoading()
+        (webView.parent as? FrameLayout)?.removeView(webView)
+        webView.destroy()
+      } catch (t: Throwable) {
+        Log.w("KilometrMap", "Nie udało się zwolnić WebView: ${t.message}")
+      }
+    }
   }
 
   override fun evaluate(source: String) {
