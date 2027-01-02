@@ -544,7 +544,7 @@ const dugaChipIconCy = dugaChipY + dugaChipH / 2;
 // z wyraźną, elegancką złotą etykietą poniżej.
 const realDotX = t160X + 11;
 const realDotY = t160Y + 4;
-const realTagText = 'rzeczywista pozycja';
+const realTagText = 'Rzeczywista pozycja';
 const realTagW = measureTextPx(realTagText, 11.8) + 18;
 const realTagH = 24;
 const realTagX = Math.round(realDotX - realTagW / 2);
@@ -746,7 +746,7 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
     <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="7.5" fill="#0b110d" stroke="#7fdbb1" stroke-width="2.4"/>
     <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="3.4" fill="#a2f5ce"/>
 
-    <!-- Złota kropeczka + wyszczególniona złota etykieta "rzeczywista pozycja" -->
+    <!-- Złota kropeczka + wyszczególniona złota etykieta "Rzeczywista pozycja" -->
     <circle cx="${r1(realDotX)}" cy="${r1(realDotY)}" r="11" fill="#ffd166" opacity="0.28"/>
     <circle cx="${r1(realDotX)}" cy="${r1(realDotY)}" r="5.0" fill="#ffd166" stroke="#0b110d" stroke-width="1.8"/>
     <line x1="${r1(realDotX)}" y1="${r1(realDotY + 6)}" x2="${r1(realDotX)}" y2="${realTagY}" stroke="#d8b256" stroke-width="1.4" opacity="0.88"/>
