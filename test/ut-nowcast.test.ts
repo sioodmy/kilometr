@@ -235,7 +235,7 @@ test('selective prediction: niepewne strzaly wstrzymuja przesuniecie, a pewne ko
     if (pred.shouldEmitDelay) {
       assert.ok(Math.round(pred.delaySec) >= 120);
       assert.ok(pred.q10Sec >= 0);
-      assert.ok(pred.signalToNoise >= 0.45);
+      assert.ok(pred.signalToNoise >= 0.5);
     }
   }
 

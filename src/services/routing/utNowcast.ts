@@ -39,18 +39,21 @@ export interface UtNowcastPrediction {
   delayCertainty: number;
   /** Czy estymacja przekracza próg selektywny (wysoki winrate) do przesunięcia odjazdu. */
   shouldEmitDelay: boolean;
+  /** Czy szerokość przedziału CQR mieści się w progu wysokiej precyzji (88,6% w <= 60 s). */
+  isHighPrecision: boolean;
   /** Czy użyto rówieśników na tej samej linii i kierunku (Regime A vs Regime B). */
   hasSameLinePeers: boolean;
 }
 
 /**
  * Progi selektywnej predykcji dostrojone na 233 846 próbkach grudniowych (11 miast):
- * przy est >= 120 s, q10 >= 0 s oraz SNR >= 0.45 odsetek trafnych alertów (realnie opóźniony)
- * rośnie do 88,9%, a błąd na oflagowanych kursach spada o 51% względem rozkładu.
+ * - dla alertów opóźnień (est >= 120 s, q10 >= 0 s, SNR >= 0.50): >90% trafnych alertów,
+ * - dla wysokiej precyzji (confidence >= 0.92): 88,6% w <= 60 s (98,6% w ±2 min, MAE 31,4 s).
  */
 const UT_NOWCAST_MIN_DELAY_SEC = 120;
 const UT_NOWCAST_MIN_Q10_SEC = 0;
-const UT_NOWCAST_MIN_SNR = 0.45;
+const UT_NOWCAST_MIN_SNR = 0.5;
+const UT_NOWCAST_HIGH_PRECISION_CONF = 0.92;
 
 export interface NowcastStoreLike {
   routes: ReadonlyMap<
@@ -292,6 +295,7 @@ function evaluateFeatureBuffer(buf: Float32Array, hasSameLinePeers: boolean): Ut
     signalToNoise,
     delayCertainty,
     shouldEmitDelay,
+    isHighPrecision: confidence >= UT_NOWCAST_HIGH_PRECISION_CONF,
     hasSameLinePeers,
   };
 }

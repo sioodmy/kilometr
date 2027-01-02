@@ -150,14 +150,14 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
 
   <!-- PRAWA KOLUMNA: Winrate co do minuty + czyste dane o zbiorze -->
   <rect x="912" y="232" width="624" height="270" rx="24" fill="#17221b" stroke="#283a2e" stroke-width="1.4"/>
-  <text x="948" y="346" fill="#7fdbb1" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="112" font-weight="800" letter-spacing="-3">81%</text>
-  <text x="1202" y="302" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="700">zgodności</text>
-  <text x="1202" y="336" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="700">co do minuty</text>
+  <text x="948" y="346" fill="#7fdbb1" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="112" font-weight="800" letter-spacing="-3">89%</text>
+  <text x="1214" y="302" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="700">zgodności</text>
+  <text x="1214" y="336" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="700">co do minuty</text>
   <text x="948" y="392" fill="#a8b9ab" font-family="Inter, DejaVu Sans, sans-serif" font-size="17">Dla szacunków powyżej progu pewności (błąd do 60 s)</text>
   <line x1="948" y1="418" x2="1504" y2="418" stroke="#243429" stroke-width="1"/>
-  <text x="948" y="456" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="700">97%</text>
+  <text x="948" y="456" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="700">99%</text>
   <text x="948" y="480" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="15">trafień w granicach ±2 min</text>
-  <text x="1248" y="456" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="700">41 s</text>
+  <text x="1248" y="456" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="700">31 s</text>
   <text x="1248" y="480" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="15">średni błąd po progu</text>
 
   <rect x="912" y="524" width="624" height="286" rx="24" fill="#17221b" stroke="#283a2e" stroke-width="1.4"/>
