@@ -15,8 +15,10 @@ use crate::analytics::{warsaw_hour, AnalyticsEngine};
 use crate::cities::CityRegistry;
 use crate::collectors::SourceHealthRegistry;
 use crate::config::AppConfig;
+use crate::corridor_intel::{CorridorGraphView, CorridorIntelEngine};
 use crate::detours::DetourEngine;
 use crate::models::R2StatusSummary;
+use crate::quality_canary::QualityCanaryEngine;
 use crate::storage::StorageHandle;
 
 type HmacSha256 = Hmac<Sha256>;
@@ -307,6 +309,8 @@ pub fn spawn_r2_publisher(
     cities: Arc<CityRegistry>,
     engine: Arc<AnalyticsEngine>,
     detours: Arc<DetourEngine>,
+    corridors: Arc<CorridorIntelEngine>,
+    quality: Arc<QualityCanaryEngine>,
     storage: Arc<StorageHandle>,
     health: Arc<SourceHealthRegistry>,
     r2_status: Arc<R2PublisherStatus>,
@@ -386,6 +390,7 @@ pub fn spawn_r2_publisher(
                             &target_cities,
                             &engine,
                             &detours,
+                            &corridors,
                             &r2_status,
                             &mut last_live_empty,
                             live_interval_secs,
@@ -426,6 +431,8 @@ pub fn spawn_r2_publisher(
                             &creds,
                             &config,
                             &engine,
+                            &corridors,
+                            &quality,
                             &storage,
                             &health,
                             &r2_status,
@@ -460,6 +467,7 @@ async fn publish_live_cycle(
     target_cities: &[String],
     engine: &AnalyticsEngine,
     detours: &DetourEngine,
+    corridors: &CorridorIntelEngine,
     status: &R2PublisherStatus,
     last_live_empty: &mut HashMap<String, bool>,
     ttl_sec: u64,
@@ -471,7 +479,17 @@ async fn publish_live_cycle(
         let now_ms = jiff::Timestamp::now().as_millisecond();
         let mut payload = engine.export_city_live_delays(city, now_ms, ttl_sec);
         payload.verified_detours = detours.export_verified(city, now_ms);
-        let is_empty = payload.active_vehicles == 0 && payload.verified_detours.is_empty();
+        payload.verified_temporary_lines = detours.export_verified_temporary_lines(city, now_ms);
+        let city_vehicles = engine.city_vehicles_snapshot(city, now_ms);
+        payload.corridor_forecasts = detours
+            .with_city_graph(city, |g| {
+                let view = CorridorGraphView::from_gtfs(g);
+                corridors.top_live_forecasts(city, &city_vehicles, Some(&view), now_ms)
+            })
+            .unwrap_or_default();
+        let is_empty = payload.active_vehicles == 0
+            && payload.verified_detours.is_empty()
+            && payload.verified_temporary_lines.is_empty();
         if is_empty && last_live_empty.get(city).copied() == Some(true) {
             status.record_skipped();
             continue;
@@ -684,6 +702,8 @@ async fn publish_health_snapshot(
     creds: &R2Credentials,
     config: &AppConfig,
     engine: &AnalyticsEngine,
+    corridors: &CorridorIntelEngine,
+    quality: &QualityCanaryEngine,
     storage: &StorageHandle,
     health: &SourceHealthRegistry,
     status: &R2PublisherStatus,
@@ -779,6 +799,66 @@ async fn publish_health_snapshot(
             Err(err) => {
                 status.record_err(format!("{key}: {err}"));
                 warn!("R2 PUT blad {key}: {err}");
+            }
+        }
+    }
+
+    // Raport jakosci danych GTFS vs GPS oraz canary zasobow Pi.
+    let degraded_sources: Vec<String> = health
+        .snapshot(now_ms)
+        .into_iter()
+        .filter(|s| s.circuit_open || s.consecutive_failures >= 3)
+        .map(|s| s.source)
+        .collect();
+    let quality_report = quality.export_report(degraded_sources, &config.db_path, uptime_secs, now_ms);
+    if let Ok(body) = serde_json::to_vec(&quality_report) {
+        let key = "telemetry/quality-report.json";
+        match put_object_with_retry(
+            client,
+            creds,
+            &config.r2_bucket,
+            key,
+            body,
+            "application/json; charset=utf-8",
+            "public, max-age=180",
+        )
+        .await
+        {
+            Ok(()) => {
+                status.record_ok(now_ms);
+                debug!("R2 PUT OK: {key}");
+            }
+            Err(err) => {
+                status.record_err(format!("{key}: {err}"));
+                warn!("R2 PUT blad {key}: {err}");
+            }
+        }
+    }
+
+    // Hotspoty stacji kolejowych PKP PLK (publikujemy gdy zebrano progi probek).
+    let rail_hotspots = corridors.export_rail_hotspots(now_ms);
+    if !rail_hotspots.hotspots.is_empty() {
+        if let Ok(body) = serde_json::to_vec(&rail_hotspots) {
+            let key = "polska/rail-hotspots.json";
+            match put_object_with_retry(
+                client,
+                creds,
+                &config.r2_bucket,
+                key,
+                body,
+                "application/json; charset=utf-8",
+                "public, max-age=300",
+            )
+            .await
+            {
+                Ok(()) => {
+                    status.record_ok(now_ms);
+                    debug!("R2 PUT OK: {key} (hotspots={})", rail_hotspots.hotspots.len());
+                }
+                Err(err) => {
+                    status.record_err(format!("{key}: {err}"));
+                    warn!("R2 PUT blad {key}: {err}");
+                }
             }
         }
     }

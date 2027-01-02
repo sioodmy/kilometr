@@ -6,10 +6,12 @@ import { isFareBoundary } from '../../gtfs/fareBoundary';
 import { BUS_ONLY_NO_TRAM } from '../lineIdentity';
 import {
   getCachedVerifiedDetours,
+  getCachedVerifiedTemporaryLines,
   getVerifiedDetoursSignature,
 } from '../delayTelemetry';
 import {
   applyVerifiedDetoursToPattern,
+  buildTemporaryLinePatterns,
   resolveVerifiedDetoursForStore,
   type PatternDetourMeta,
 } from './verifiedDetours';
@@ -122,6 +124,9 @@ interface CompiledPattern {
   offset: number;
   /** Metadane zweryfikowanego objazdu (gdy wzorzec został zmodyfikowany na żywo). */
   detour?: PatternDetourMeta;
+  /** Dane linii dla syntetycznych wzorców linii zastępczych spoza GTFS. */
+  syntheticLine?: string;
+  syntheticDirection?: string;
 }
 
 export interface RaptorNet {
@@ -450,6 +455,26 @@ function* compileSteps(
       }
     }
     if ((patternIdx++ & 31) === 31) yield;
+  }
+
+  // Syntetyczne linie zastępcze wstrzykujemy tylko w bieżącym dniu serwisowym,
+  // żeby nie pojawiały się jako widma w planowaniu na kolejne dni.
+  if (defaultOffset === 0) {
+    const activeTempLines = getCachedVerifiedTemporaryLines(store.cityId ?? getActiveCityIdSync());
+    if (activeTempLines.length > 0) {
+      const now = new Date();
+      const nowSecOfDay = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+      const tempPatterns = buildTemporaryLinePatterns(
+        activeTempLines,
+        store,
+        base,
+        nextRouteKey,
+        nowSecOfDay,
+      );
+      for (const tp of tempPatterns) {
+        patterns.push(tp);
+      }
+    }
   }
 
   const spCount = base.stopIds.length;

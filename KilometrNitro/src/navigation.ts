@@ -17,7 +17,12 @@ export type Routes = {
   OnboardingPermissions: undefined;
   Planner: { selection?: PlannerSelection; openSearch?: number } | undefined;
   Connections: RouteQuery & { sharedHeaderId?: string };
-  Connection: { connection: Connection; options?: ConnectionGroupOption[]; sharedId?: string };
+  Connection: {
+    connection: Connection;
+    options?: ConnectionGroupOption[];
+    sharedId?: string;
+    deckId?: string;
+  };
   DepartureAlarm: { connection: Connection };
   RailTicket: { connection: Connection };
   TicketJourney: { ticket: AttachedRailTicket };

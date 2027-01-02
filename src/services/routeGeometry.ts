@@ -597,31 +597,127 @@ async function fetchOsrmBusChunk(
  * Autobusy idą najpierw lokalnym routerem po kafelkach (drogi + buspasy),
  * a OSRM stanowi wyłącznie awaryjny fallback poza zasięgiem kafelków.
  */
+const DETOUR_GEOM_MATCH_M = 250;
+
+function findClosestIndex(coords: Coord[], target: Coord): { idx: number; dist: number } {
+  let idx = 0;
+  let dist = Infinity;
+  for (let i = 0; i < coords.length; i++) {
+    const d = distanceM(coords[i], target);
+    if (d < dist) {
+      dist = d;
+      idx = i;
+    }
+  }
+  return { idx, dist };
+}
+
+function appendCoords(target: Coord[], part: Coord[]): void {
+  for (const pt of part) {
+    if (target.length === 0 || distanceM(target[target.length - 1], pt) > 1) {
+      target.push(pt);
+    }
+  }
+}
+
+async function routeLocalSegment(
+  pts: Coord[],
+  profile: RouteProfile,
+  signal?: AbortSignal,
+): Promise<Coord[] | null> {
+  if (pts.length < 2) return null;
+  if (profile === 'rail' || profile === 'tram' || profile === 'subway') {
+    return routeTransitLocal(pts, profile, signal);
+  }
+  if (profile === 'foot') return routeFootLocal(pts, signal);
+  if (profile === 'bike') return routeBikeLocal(pts, signal);
+  return routeTransitLocal(pts, 'bus', signal);
+}
+
+/**
+ * Składa geometrię odcinka objętego zweryfikowanym objazdem GPS bez zapisu do
+ * stałego cache'u i bez zgadywania fragmentu objazdowego przez OSRM.
+ */
+async function resolveDetourLegGeometry(
+  points: Coord[],
+  rawDetourGeom: Coord[],
+  profile: RouteProfile,
+  signal?: AbortSignal,
+): Promise<Coord[] | null> {
+  if (points.length < 2 || rawDetourGeom.length < 2) return null;
+
+  // 1. Polilinia objazdu obejmuje cały odcinek (lub jest od niego dłuższa).
+  const gStart = findClosestIndex(rawDetourGeom, points[0]);
+  const gEnd = findClosestIndex(rawDetourGeom, points[points.length - 1]);
+  if (gStart.dist <= DETOUR_GEOM_MATCH_M && gEnd.dist <= DETOUR_GEOM_MATCH_M && gStart.idx !== gEnd.idx) {
+    const sliced =
+      gStart.idx < gEnd.idx
+        ? rawDetourGeom.slice(gStart.idx, gEnd.idx + 1)
+        : rawDetourGeom.slice(gEnd.idx, gStart.idx + 1).reverse();
+    return sliced.length >= 2 ? sliced : null;
+  }
+
+  // 2. Polilinia objazdu stanowi środkowy fragment odcinka: sklejamy lokalny MVT przed/po + GPS.
+  const wStart = findClosestIndex(points, rawDetourGeom[0]);
+  const wEnd = findClosestIndex(points, rawDetourGeom[rawDetourGeom.length - 1]);
+  if (wStart.dist > DETOUR_GEOM_MATCH_M || wEnd.dist > DETOUR_GEOM_MATCH_M || wStart.idx === wEnd.idx) {
+    return null;
+  }
+
+  const orderedMiddle =
+    wStart.idx < wEnd.idx ? rawDetourGeom : [...rawDetourGeom].reverse();
+  const startIdx = Math.min(wStart.idx, wEnd.idx);
+  const endIdx = Math.max(wStart.idx, wEnd.idx);
+
+  const stitched: Coord[] = [];
+  if (startIdx >= 1) {
+    const prefixPts = points.slice(0, startIdx + 1);
+    const prefix = (await routeLocalSegment(prefixPts, profile, signal)) ?? prefixPts;
+    appendCoords(stitched, prefix);
+  }
+  appendCoords(stitched, orderedMiddle);
+  if (endIdx < points.length - 1) {
+    const suffixPts = points.slice(endIdx);
+    const suffix = (await routeLocalSegment(suffixPts, profile, signal)) ?? suffixPts;
+    appendCoords(stitched, suffix);
+  }
+  return stitched.length >= 2 ? stitched : null;
+}
+
 async function fetchLegGeometry(
   leg: MapLeg,
   signal?: AbortSignal,
 ): Promise<{ coords: Coord[]; fromCache: boolean; usedRemoteOsrm?: boolean } | null> {
   if (isApproxOnlyLeg(leg)) return null;
+  const points = legWaypoints(leg).filter(
+    (p, i, arr) => i === 0 || p[0] !== arr[i - 1][0] || p[1] !== arr[i - 1][1],
+  );
+  if (points.length < 2) return null;
+  const profile = legProfile(leg);
+  const key = `${profile}:${waypointKey(points)}`;
   // Pociągi ogólnopolskie i regionalne mają najpierw kształt PLK z bazy polska.db.
   // Gdy brakuje shape'u (albo nie pasuje do stacji pośrednich), spadamy na lokalny
   // router kolejowy po torach w kafelkach MVT.
   if (leg.mode === 'train' && !leg.detour) {
     const coords = await nationalRailShape(leg, signal);
-    if (coords && coords.length > 1) return { coords, fromCache: true };
+    if (coords && coords.length > 1) {
+      rememberMemGeometry(key, coords);
+      return { coords, fromCache: true };
+    }
   }
-  const points = legWaypoints(leg).filter(
-    (p, i, arr) => i === 0 || p[0] !== arr[i - 1][0] || p[1] !== arr[i - 1][1],
-  );
-  if (points.length < 2) return null;
-
-  const profile = legProfile(leg);
   if (profile === 'wheelchair') {
     const { coords } = await routeWheelchairLocal(points, leg.cityId, signal);
     return coords ? { coords, fromCache: false } : null;
   }
+
+  if (leg.detour?.geometry && leg.detour.geometry.length >= 2) {
+    const stitched = await resolveDetourLegGeometry(points, leg.detour.geometry, profile, signal);
+    if (stitched && stitched.length >= 2) {
+      return { coords: stitched, fromCache: false };
+    }
+  }
   // Profil wchodzi do klucza: te same przystanki tramwajem, autobusem i pieszo
   // mają osobne przebiegi, więc nie mogą się wzajemnie nadpisywać w cache.
-  const key = `${profile}:${waypointKey(points)}`;
   const memHit = liveRouteMemCache.get(key);
   if (memHit && memHit.length >= 2) return { coords: memHit, fromCache: true };
   const cache = await readCache();
@@ -956,6 +1052,38 @@ export async function loadTrainTrackShape(leg: Leg, signal?: AbortSignal): Promi
   const mapLeg = legToMapLeg(leg);
   if (mapLeg.stops.length < 2) return null;
   return nationalRailShape(mapLeg, signal);
+}
+
+function getCachedLegGeometry(leg: MapLeg): Coord[] | null {
+  if (leg.geometry && leg.geometry.length >= 2) return leg.geometry;
+  if (isApproxOnlyLeg(leg)) return null;
+  const profile = legProfile(leg);
+  if (profile === 'wheelchair' || leg.detour?.geometry) return null;
+  const points = legWaypoints(leg).filter(
+    (p, i, arr) => i === 0 || p[0] !== arr[i - 1][0] || p[1] !== arr[i - 1][1],
+  );
+  if (points.length < 2) return null;
+  const key = `${profile}:${waypointKey(points)}`;
+  const hit = liveRouteMemCache.get(key);
+  return hit && hit.length >= 2 ? hit : null;
+}
+
+/** Dokleja z pamięci gotowe polilinie, by sąsiednia trasa nie mignęła prostą kreską. */
+export function attachCachedGeometry(route: MapRoute): MapRoute {
+  let changed = false;
+  const legs = route.legs.map((leg) => {
+    if (leg.geometry && leg.geometry.length >= 2) return leg;
+    const cached = getCachedLegGeometry(leg);
+    if (!cached) return leg;
+    changed = true;
+    return { ...leg, geometry: cached, approx: false };
+  });
+  return changed ? { ...route, legs, geometry: legs.some((l) => l.approx) ? 'approx' : 'osrm' } : route;
+}
+
+/** Rozgrzewa geometrię trasy w tle do cache pamięciowego i dyskowego. */
+export async function preloadRouteGeometry(route: MapRoute, signal?: AbortSignal): Promise<void> {
+  await resolveGeometry(route, () => undefined, signal);
 }
 
 /**

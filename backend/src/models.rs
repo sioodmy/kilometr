@@ -660,6 +660,42 @@ pub struct NetworkSummaryWeather {
     pub buffer_multiplier: f64,
 }
 
+/// Linia tracaca czas na danym waskim gardle (camelCase).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityLiveBottleneckLineExport {
+    pub line: String,
+    pub mode: String,
+    pub avg_gain_sec: i32,
+}
+
+/// Odcinek, ulica lub wezel, w ktorym pojazdy realnie lapia opoznienie (camelCase).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityLiveBottleneckExport {
+    pub id: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_stop: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to_stop: Option<String>,
+    pub lat: f64,
+    pub lon: f64,
+    pub avg_gain_sec: i32,
+    pub avg_delay_sec: i32,
+    pub affected_vehicles: u32,
+    pub stalled_vehicles: u32,
+    /// "tram", "bus" lub "mixed".
+    pub mode: String,
+    /// "tram_stall", "bus_congestion", "mixed_congestion" lub "slow_segment".
+    pub cause: String,
+    pub top_lines: Vec<CityLiveBottleneckLineExport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub typical_delay_sec: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delta_vs_typical_sec: Option<i32>,
+}
+
 /// Referencja przystanku w zweryfikowanym objezdzie (do uziemienia w lokalnym GTFS na telefonie).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -690,6 +726,14 @@ pub struct DetourHoursExport {
     pub to: String,
 }
 
+fn default_detour_source() -> String {
+    "disruption".to_string()
+}
+
+fn default_detour_confidence() -> f32 {
+    1.0
+}
+
 /// Objazd lub skrocenie linii zweryfikowane na RPi przez >= 3 niezalezne przejazdy GPS.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -702,6 +746,8 @@ pub struct VerifiedDetourExport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direction: Option<String>,
     pub change: String,
+    #[serde(default = "default_detour_source")]
+    pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from_stop: Option<DetourStopRefExport>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -714,6 +760,12 @@ pub struct VerifiedDetourExport {
     pub detour_duration_sec: i32,
     pub delta_sec: i32,
     pub confirmations: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mae_sec: Option<i32>,
+    #[serde(default = "default_detour_confidence")]
+    pub confidence: f32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub geometry: Vec<[f64; 2]>,
     pub verified_at_ms: i64,
     pub last_confirmed_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -722,6 +774,163 @@ pub struct VerifiedDetourExport {
     pub valid_until_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hours: Vec<DetourHoursExport>,
+}
+
+/// Linia zastepcza (np. 701 "Za tramwaj") spoza GTFS, zweryfikowana przez >= 3 przejazdy GPS.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifiedTemporaryLineExport {
+    pub id: String,
+    pub alert_id: String,
+    pub headline: String,
+    pub line: String,
+    pub mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub direction: Option<String>,
+    pub stops: Vec<DetourStopExport>,
+    pub headway_sec: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_observed_departure_sec: Option<i32>,
+    pub confirmations: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub geometry: Vec<[f64; 2]>,
+    pub verified_at_ms: i64,
+    pub last_confirmed_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid_from_ms: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid_until_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hours: Vec<DetourHoursExport>,
+}
+
+/// Realny profil czasu przejazdu miedzy para sasiednich przystankow (stop_a -> stop_b).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CorridorSegmentProfileExport {
+    pub from_stop_id: String,
+    pub from_stop_name: String,
+    pub to_stop_id: String,
+    pub to_stop_name: String,
+    pub mode: String,
+    pub scheduled_sec: i32,
+    pub mean_actual_sec: i32,
+    pub p90_actual_sec: i32,
+    pub delay_gain_sec: i32,
+    pub sample_count: u32,
+}
+
+/// Krotkoterminowa prognoza rozchodzenia sie opoznien w korytarzu (+15 / +30 min).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DelayForecastEntryExport {
+    pub hub_id: String,
+    pub hub_name: String,
+    pub lat: f64,
+    pub lon: f64,
+    pub current_delay_sec: i32,
+    pub predicted_15m_sec: i32,
+    pub predicted_30m_sec: i32,
+    pub confidence: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cause_hub_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub affected_lines: Vec<String>,
+}
+
+/// Eksport prognoz korytarzowych i wolnych odcinkow miasta (`GET /v1/corridors`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CityCorridorForecastExport {
+    pub schema_version: u32,
+    pub city: String,
+    pub updated_at_ms: i64,
+    pub day_type: String,
+    pub hour: u8,
+    pub forecasts: Vec<DelayForecastEntryExport>,
+    pub slowest_segments: Vec<CorridorSegmentProfileExport>,
+}
+
+/// Stacja kolejowa z mierzalnym przyrostem opoznienia lub dlugim postojem (PKP PLK).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RailStationHotspotExport {
+    pub agency: String,
+    pub station_name: String,
+    pub day_type: String,
+    pub hour: u8,
+    pub sample_count: u32,
+    pub mean_delay_gain_sec: i32,
+    pub p90_delay_gain_sec: i32,
+    pub mean_dwell_sec: i32,
+}
+
+/// Eksport hotspotow stacji kolejowych (`GET /v1/rail/hotspots`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RailHotspotsExport {
+    pub schema_version: u32,
+    pub updated_at_ms: i64,
+    pub hotspots: Vec<RailStationHotspotExport>,
+}
+
+/// Linia aktywna w GTFS bez zadnych pojazdow GPS mimo dzialajacego zrodla miasta.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GhostLineIssue {
+    pub city: String,
+    pub line: String,
+    pub mode: String,
+    pub active_city_vehicles: u32,
+    pub minutes_missing: u32,
+}
+
+/// Linia ze stalym, systematycznym przesunieciem czasu wzgledem rozkladu GTFS.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScheduleShiftIssue {
+    pub city: String,
+    pub line: String,
+    pub mode: String,
+    pub median_delay_sec: i32,
+    pub sample_vehicles: u32,
+    pub minutes_persistent: u32,
+}
+
+/// Wynik canary swiezosci manifest.json miasta na data.kilometr.app.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestFreshnessEntry {
+    pub city: String,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub age_hours: Option<f64>,
+    pub last_checked_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Zasoby serwera Raspberry Pi (RAM, dysk, uptime).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PiResourceSummary {
+    pub rss_mb: u64,
+    pub disk_free_gb: f64,
+    pub disk_total_gb: f64,
+    pub uptime_secs: u64,
+}
+
+/// Pelny raport jakosci danych GTFS vs GPS i canary (`GET /v1/quality`, `telemetry/quality-report.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QualityReportExport {
+    pub schema_version: u32,
+    pub generated_at_ms: i64,
+    pub ghost_lines: Vec<GhostLineIssue>,
+    pub schedule_shifts: Vec<ScheduleShiftIssue>,
+    pub manifest_freshness: Vec<ManifestFreshnessEntry>,
+    pub degraded_sources: Vec<String>,
+    pub pi_resources: PiResourceSummary,
 }
 
 /// Eksport Warstwy B dla miasta: `{city}/live-delays.json`.
@@ -741,7 +950,13 @@ pub struct CityLiveDelaysExport {
     pub hubs: Vec<CityLiveHubExport>,
     pub anomalies: Vec<CityLiveAnomalyExport>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bottlenecks: Vec<CityLiveBottleneckExport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verified_detours: Vec<VerifiedDetourExport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verified_temporary_lines: Vec<VerifiedTemporaryLineExport>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corridor_forecasts: Vec<DelayForecastEntryExport>,
 }
 
 /// Eksport Warstwy B: statystyki przewoznika kolejowego (camelCase).

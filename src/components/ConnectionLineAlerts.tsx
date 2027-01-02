@@ -1001,7 +1001,9 @@ export const ConnectionLineAlerts = memo(function ConnectionLineAlerts({
   const appliedDetourAlertIds = useMemo(() => {
     const ids = new Set<string>();
     for (const leg of connection?.legs ?? []) {
-      if (leg.detour?.alertId) ids.add(leg.detour.alertId);
+      if (leg.detour?.alertId && leg.detour.source !== 'gps_detected') {
+        ids.add(leg.detour.alertId);
+      }
     }
     return ids;
   }, [connection?.legs]);

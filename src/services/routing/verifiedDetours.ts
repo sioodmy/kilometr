@@ -4,6 +4,7 @@ import type {
   VerifiedDetour,
   VerifiedDetourHours,
   VerifiedDetourStopRef,
+  VerifiedTemporaryLine,
 } from '../delayTelemetry';
 import type { LocalGtfsStore } from './store';
 import type { TransitKind } from './network';
@@ -219,6 +220,8 @@ export interface CompiledPatternLike {
   arr: Int32Array;
   offset: number;
   detour?: PatternDetourMeta;
+  syntheticLine?: string;
+  syntheticDirection?: string;
 }
 
 /** Zwraca pozycję przystanku o tym samym stopIdx lub tej samej nazwie (inny słupek węzła) na wzorcu. */
@@ -446,12 +449,9 @@ function rewriteDetourSegment<T extends CompiledPatternLike>(
 
   const detourMeta: PatternDetourMeta = {
     info: {
-      id: cand.detour.id,
-      alertId: cand.detour.alertId,
-      headline: cand.detour.headline || undefined,
+      ...buildBaseDetourInfo(cand.detour),
       change: 'detour',
       deltaSec: cand.detour.deltaSec,
-      confirmations: cand.detour.confirmations,
       estimatedTimes: true,
     },
     changeStartPos: fromPos,
@@ -489,12 +489,9 @@ function truncatePatternAt<T extends CompiledPatternLike>(
   }
   const detourMeta: PatternDetourMeta = {
     info: {
-      id: cand.detour.id,
-      alertId: cand.detour.alertId,
-      headline: cand.detour.headline || undefined,
+      ...buildBaseDetourInfo(cand.detour),
       change: 'shortened',
       deltaSec: 0,
-      confirmations: cand.detour.confirmations,
       estimatedTimes: false,
     },
     changeStartPos: 0,
@@ -533,12 +530,9 @@ function dropSkippedStops<T extends CompiledPatternLike>(
   }
   const detourMeta: PatternDetourMeta = {
     info: {
-      id: cand.detour.id,
-      alertId: cand.detour.alertId,
-      headline: cand.detour.headline || undefined,
+      ...buildBaseDetourInfo(cand.detour),
       change: 'stops_skipped',
       deltaSec: 0,
-      confirmations: cand.detour.confirmations,
       estimatedTimes: false,
     },
     changeStartPos: 0,
@@ -554,6 +548,210 @@ function dropSkippedStops<T extends CompiledPatternLike>(
     arr: newArr,
     detour: detourMeta,
   };
+}
+
+function sanitizeGeometry(raw: [number, number][] | undefined): [number, number][] | undefined {
+  if (!Array.isArray(raw) || raw.length < 2) return undefined;
+  const out: [number, number][] = [];
+  for (const pt of raw) {
+    if (
+      Array.isArray(pt) &&
+      pt.length >= 2 &&
+      Number.isFinite(pt[0]) &&
+      Number.isFinite(pt[1])
+    ) {
+      out.push([pt[0], pt[1]]);
+    }
+  }
+  return out.length >= 2 ? out : undefined;
+}
+
+function buildBaseDetourInfo(
+  d: VerifiedDetour,
+): Pick<
+  LegDetourInfo,
+  'id' | 'alertId' | 'headline' | 'confirmations' | 'source' | 'maeSec' | 'confidence' | 'geometry'
+> {
+  const geometry = sanitizeGeometry(d.geometry);
+  return {
+    id: d.id,
+    alertId: d.alertId,
+    headline: d.headline || undefined,
+    confirmations: d.confirmations,
+    ...(d.source ? { source: d.source } : {}),
+    ...(typeof d.maeSec === 'number' && Number.isFinite(d.maeSec) ? { maeSec: d.maeSec } : {}),
+    ...(typeof d.confidence === 'number' && Number.isFinite(d.confidence)
+      ? { confidence: d.confidence }
+      : {}),
+    ...(geometry ? { geometry } : {}),
+  };
+}
+
+function modeToTransitKind(mode: string): TransitKind {
+  switch (mode) {
+    case 'tram':
+      return 'tram';
+    case 'train':
+      return 'train';
+    case 'subway':
+      return 'subway';
+    case 'trolleybus':
+      return 'trolleybus';
+    case 'cable':
+      return 'cable';
+    default:
+      return 'bus';
+  }
+}
+
+const DEFAULT_TEMP_START_SEC = 5 * 3600;
+const DEFAULT_TEMP_END_SEC = 23 * 3600 + 30 * 60;
+
+/**
+ * Buduje syntetyczne wzorce RAPTOR dla zweryfikowanych linii zastępczych spoza GTFS.
+ * Kursy są równomiernie rozłożone co `headwaySec` w oknie godzinowym doby.
+ */
+export function buildTemporaryLinePatterns(
+  tempLines: VerifiedTemporaryLine[],
+  store: LocalGtfsStore,
+  base: { stopIndex: Map<string, number>; stopIds: string[] },
+  nextRouteKeyStart: number,
+  nowSecOfDay?: number,
+): CompiledPatternLike[] {
+  if (tempLines.length === 0) return [];
+  const out: CompiledPatternLike[] = [];
+  const routeKeyByLine = new Map<string, number>();
+  let nextRouteKey = nextRouteKeyStart;
+
+  for (const tl of tempLines) {
+    if (!tl.stops || tl.stops.length < 2) continue;
+    const headway = Math.round(tl.headwaySec);
+    if (!Number.isFinite(headway) || headway < 120 || headway > 7200) continue;
+
+    const stopIndices: number[] = [];
+    const offsetsSec: number[] = [];
+    let prevOffset = -1;
+    for (const st of tl.stops) {
+      const sidx = resolveStopIdx(st, store, base.stopIndex, base.stopIds);
+      if (sidx == null) continue;
+      if (stopIndices.length > 0 && stopIndices[stopIndices.length - 1] === sidx) continue;
+      const rawOff = Math.max(0, Math.round(st.offsetSec));
+      const off = prevOffset < 0 ? rawOff : Math.max(prevOffset + 15, rawOff);
+      stopIndices.push(sidx);
+      offsetsSec.push(off);
+      prevOffset = off;
+    }
+    if (stopIndices.length < 2) continue;
+
+    const baseOff = offsetsSec[0];
+    if (baseOff > 0) {
+      for (let i = 0; i < offsetsSec.length; i++) offsetsSec[i] -= baseOff;
+    }
+
+    const rawWindows = parseHoursWindows(tl.hours);
+    const effectiveWindows: Array<[number, number]> =
+      rawWindows.length > 0
+        ? rawWindows.map(([from, to]) => (from <= to ? [from, to] : [from, to + 86400]))
+        : [[DEFAULT_TEMP_START_SEC, DEFAULT_TEMP_END_SEC]];
+
+    // Zakotwiczenie fazy siatki odjazdów na ostatnio zaobserwowanym kursie z GPS.
+    const anchor =
+      typeof tl.lastObservedDepartureSec === 'number' && Number.isFinite(tl.lastObservedDepartureSec)
+        ? Math.round(tl.lastObservedDepartureSec)
+        : null;
+
+    const depSet = new Set<number>();
+    for (const [winStart, winEnd] of effectiveWindows) {
+      let first = winStart;
+      if (anchor !== null) {
+        const phase = ((anchor % headway) + headway) % headway;
+        const rem = ((first % headway) + headway) % headway;
+        const delta = (phase - rem + headway) % headway;
+        first += delta;
+      }
+      for (let t = first; t <= winEnd; t += headway) {
+        depSet.add(t);
+      }
+    }
+
+    // Gdy linia jest aktywna poza standardowym oknem 05:00..23:30 bez jawnego `hours`,
+    // utrzymujemy bieżącą siatkę wokół `nowSecOfDay` dla kursów nocnych.
+    if (depSet.size === 0 && typeof nowSecOfDay === 'number' && Number.isFinite(nowSecOfDay)) {
+      const safeNow = Math.max(0, Math.round(nowSecOfDay));
+      depSet.add(safeNow);
+    }
+
+    const dep0s = Array.from(depSet).sort((a, b) => a - b);
+    if (dep0s.length === 0) continue;
+
+    const n = stopIndices.length;
+    const nTrips = dep0s.length;
+    const stops = Int32Array.from(stopIndices);
+    const dep = new Int32Array(nTrips * n);
+    const arr = new Int32Array(nTrips * n);
+    const tripIds = new Array<string>(nTrips);
+
+    for (let j = 0; j < nTrips; j++) {
+      const dep0 = dep0s[j];
+      tripIds[j] = `temp:${tl.id}:${dep0}`;
+      const rowOff = j * n;
+      for (let i = 0; i < n; i++) {
+        const t = dep0 + offsetsSec[i];
+        arr[rowOff + i] = t;
+        dep[rowOff + i] = t;
+      }
+    }
+
+    const kind = modeToTransitKind(tl.mode);
+    const lineNorm = normalizeLine(tl.line) || tl.id;
+    const rkLabel = `${kind}:${lineNorm}`;
+    let routeKey = routeKeyByLine.get(rkLabel);
+    if (routeKey === undefined) {
+      routeKey = nextRouteKey++;
+      routeKeyByLine.set(rkLabel, routeKey);
+    }
+
+    const geometry = sanitizeGeometry(tl.geometry);
+    const temporaryMask = new Uint8Array(n);
+    temporaryMask.fill(1);
+
+    const detourMeta: PatternDetourMeta = {
+      info: {
+        id: tl.id,
+        alertId: tl.alertId,
+        headline: tl.headline || undefined,
+        change: 'temporary_line',
+        deltaSec: 0,
+        confirmations: tl.confirmations,
+        estimatedTimes: true,
+        headwaySec: headway,
+        ...(geometry ? { geometry } : {}),
+      },
+      changeStartPos: 0,
+      changeEndPos: n - 1,
+      estimatedFromPos: 0,
+      temporaryMask,
+    };
+
+    out.push({
+      id: `temp:${tl.id}`,
+      routeId: `temp:${tl.id}`,
+      routeKey,
+      kind,
+      n,
+      stops,
+      nTrips,
+      tripIds,
+      dep,
+      arr,
+      offset: 0,
+      detour: detourMeta,
+      syntheticLine: tl.line,
+      syntheticDirection: tl.direction || tl.headline || '',
+    });
+  }
+
+  return out;
 }
 
 function enforceFifoMonotonicity(

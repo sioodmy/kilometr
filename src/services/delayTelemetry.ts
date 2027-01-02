@@ -14,6 +14,7 @@ import type {
   DelayHubSummary,
   RouteInsightsData,
 } from './kilometrApi';
+import { isDepotLabel } from './liveVehicleStatus';
 import { withTimeout } from './net';
 import { kvGet, kvSet } from './storage';
 
@@ -79,6 +80,30 @@ interface R2RailDelayProfiles {
   carriers?: Record<string, R2RailCarrierProfile>;
 }
 
+interface R2CityLiveBottleneckLine {
+  line: string;
+  mode: string;
+  avgGainSec: number;
+}
+
+interface R2CityLiveBottleneck {
+  id: string;
+  label: string;
+  fromStop?: string;
+  toStop?: string;
+  lat: number;
+  lon: number;
+  avgGainSec: number;
+  avgDelaySec: number;
+  affectedVehicles: number;
+  stalledVehicles: number;
+  mode: string;
+  cause: string;
+  topLines: R2CityLiveBottleneckLine[];
+  typicalDelaySec?: number;
+  deltaVsTypicalSec?: number;
+}
+
 export interface VerifiedDetourStopRef {
   stopId: string;
   name: string;
@@ -105,6 +130,7 @@ export interface VerifiedDetour {
   mode: string;
   direction?: string;
   change: 'detour' | 'shortened' | 'stops_skipped' | 'cancelled';
+  source?: 'disruption' | 'gps_detected';
   fromStop?: VerifiedDetourStopRef;
   toStop?: VerifiedDetourStopRef;
   stops?: VerifiedDetourStop[];
@@ -113,6 +139,29 @@ export interface VerifiedDetour {
   detourDurationSec: number;
   deltaSec: number;
   confirmations: number;
+  maeSec?: number;
+  confidence?: number;
+  geometry?: [number, number][];
+  verifiedAtMs: number;
+  lastConfirmedMs: number;
+  validFromMs?: number;
+  validUntilMs?: number;
+  hours?: VerifiedDetourHours[];
+}
+
+/** Linia zastępcza spoza GTFS zweryfikowana na RPi (>= 3 przejazdy GPS). */
+export interface VerifiedTemporaryLine {
+  id: string;
+  alertId: string;
+  headline: string;
+  line: string;
+  mode: string;
+  direction?: string;
+  stops: VerifiedDetourStop[];
+  headwaySec: number;
+  lastObservedDepartureSec?: number;
+  confirmations: number;
+  geometry?: [number, number][];
   verifiedAtMs: number;
   lastConfirmedMs: number;
   validFromMs?: number;
@@ -158,8 +207,10 @@ interface R2CityLiveDelays {
     deltaVsTypicalSec?: number;
   }>;
   anomalies: BackendTrafficAnomaly[];
+  bottlenecks?: R2CityLiveBottleneck[];
   weather?: R2CityWeather;
   verifiedDetours?: VerifiedDetour[];
+  verifiedTemporaryLines?: VerifiedTemporaryLine[];
 }
 
 interface R2RailLiveTrain {
@@ -470,7 +521,8 @@ function isValidCityLive(v: unknown): v is R2CityLiveDelays {
     Number.isFinite(v.updatedAtMs) &&
     Array.isArray(v.lines) &&
     Array.isArray(v.hubs) &&
-    Array.isArray(v.anomalies)
+    Array.isArray(v.anomalies) &&
+    (v.bottlenecks === undefined || Array.isArray(v.bottlenecks))
   );
 }
 
@@ -2103,14 +2155,34 @@ interface CityDelayLineRank {
   trend: 'rising' | 'falling' | 'stable';
 }
 
-interface CityDelayHubRank {
+type BottleneckCause =
+  | 'tram_stall'
+  | 'bus_congestion'
+  | 'mixed_congestion'
+  | 'slow_segment'
+  | 'above_normal'
+  | 'chronic';
+
+interface CityDelayBottleneckLine {
+  line: string;
+  mode: string;
+}
+
+export interface CityDelayBottleneck {
   id: string;
-  name: string;
+  label: string;
+  fromStop?: string;
+  toStop?: string;
   lat: number;
   lon: number;
-  avgDelaySec: number;
-  severity: 'normal' | 'moderate' | 'heavy' | 'severe';
-  topLines: string[];
+  delaySec: number;
+  isGain: boolean;
+  affectedVehicles: number;
+  stalledVehicles: number;
+  mode: string;
+  cause: BottleneckCause;
+  lines: CityDelayBottleneckLine[];
+  deltaVsTypicalSec?: number;
 }
 
 export interface CityDelaySummary {
@@ -2139,7 +2211,8 @@ export interface CityDelaySummary {
   } | null;
   hours: Array<CityDelaySummaryHour | null>;
   slowestLines: CityDelayLineRank[];
-  hottestHubs: CityDelayHubRank[];
+  bottlenecks: CityDelayBottleneck[];
+  lineModes: Record<string, string>;
   anomalies: BackendTrafficAnomaly[];
 }
 
@@ -2149,16 +2222,16 @@ const ANOMALY_SEVERITY_RANK: Record<BackendTrafficAnomaly['severity'], number> =
   minor: 1,
 };
 
-function severityForDelaySec(sec: number): 'normal' | 'moderate' | 'heavy' | 'severe' {
-  if (sec >= 480) return 'severe';
-  if (sec >= 300) return 'heavy';
-  if (sec >= 150) return 'moderate';
-  return 'normal';
-}
-
 function isBusLikeMode(mode: string): boolean {
   const m = mode.trim().toLowerCase();
   return m === 'bus' || m === 'trolleybus';
+}
+
+function normalizeBottleneckCause(raw: string): BottleneckCause {
+  if (raw === 'tram_stall') return 'tram_stall';
+  if (raw === 'bus_congestion') return 'bus_congestion';
+  if (raw === 'mixed_congestion') return 'mixed_congestion';
+  return 'slow_segment';
 }
 
 /**
@@ -2278,6 +2351,13 @@ export function getCachedCityDelaySummary(
             ? currentHourSlot.typicalDelaySec
             : null;
 
+      const lineModes: Record<string, string> = {};
+      for (const l of freshLive.lines) {
+        if (l?.line && l.mode) {
+          lineModes[l.line.trim().toUpperCase()] = l.mode.trim().toLowerCase();
+        }
+      }
+
       const slowestLines: CityDelayLineRank[] = freshLive.lines
         .filter((l) => l && l.line && Number.isFinite(l.avgDelaySec) && l.avgDelaySec > 0)
         .slice()
@@ -2292,21 +2372,6 @@ export function getCachedCityDelaySummary(
           trend: l.trend,
         }));
 
-      const hottestHubs: CityDelayHubRank[] = (freshLive.hubs ?? [])
-        .filter((h) => h && h.name && Number.isFinite(h.avgDelaySec) && h.avgDelaySec > 0)
-        .slice()
-        .sort((a, b) => b.avgDelaySec - a.avgDelaySec)
-        .slice(0, 5)
-        .map((h) => ({
-          id: h.id,
-          name: h.name,
-          lat: h.lat,
-          lon: h.lon,
-          avgDelaySec: Math.max(0, Math.round(h.avgDelaySec)),
-          severity: h.severity,
-          topLines: (h.topLines ?? []).slice(0, 4),
-        }));
-
       const anomalies = (freshLive.anomalies ?? [])
         .slice()
         .sort(
@@ -2314,6 +2379,137 @@ export function getCachedCityDelaySummary(
             (ANOMALY_SEVERITY_RANK[b.severity] ?? 0) - (ANOMALY_SEVERITY_RANK[a.severity] ?? 0) ||
             b.durationSec - a.durationSec,
         );
+
+      const resolveLineMode = (line: string, fallback = 'bus') =>
+        lineModes[line.trim().toUpperCase()] || fallback;
+
+      const bottlenecks: CityDelayBottleneck[] = [];
+      const rawBottlenecks = Array.isArray(freshLive.bottlenecks) ? freshLive.bottlenecks : [];
+      for (const b of rawBottlenecks) {
+        if (!b || !b.label || !Number.isFinite(b.avgGainSec) || b.avgGainSec <= 0) continue;
+        if (isDepotLabel(b.label) || isDepotLabel(b.fromStop) || isDepotLabel(b.toStop)) continue;
+        bottlenecks.push({
+          id: b.id,
+          label: b.label,
+          fromStop: b.fromStop,
+          toStop: b.toStop,
+          lat: b.lat,
+          lon: b.lon,
+          delaySec: Math.max(0, Math.round(b.avgGainSec)),
+          isGain: true,
+          affectedVehicles: Math.max(0, Math.round(b.affectedVehicles)),
+          stalledVehicles: Math.max(0, Math.round(b.stalledVehicles)),
+          mode: b.mode || 'bus',
+          cause: normalizeBottleneckCause(b.cause),
+          lines: (b.topLines ?? [])
+            .filter((l) => l && l.line)
+            .slice(0, 4)
+            .map((l) => ({
+              line: l.line.trim(),
+              mode: l.mode || resolveLineMode(l.line, b.mode === 'tram' ? 'tram' : 'bus'),
+            })),
+          deltaVsTypicalSec:
+            typeof b.deltaVsTypicalSec === 'number' && Number.isFinite(b.deltaVsTypicalSec)
+              ? Math.round(b.deltaVsTypicalSec)
+              : undefined,
+        });
+      }
+
+      // Fallback dla starszych zrzutów R2 bez pola bottlenecks: tylko potwierdzone
+      // wielopojazdowe zatory i węzły (bez pojedynczych kursów na pętlach/zajezdniach).
+      if (bottlenecks.length === 0) {
+        const seenNames = new Set<string>();
+        for (const a of anomalies) {
+          if (!a.locationName || isDepotLabel(a.locationName)) continue;
+          const norm = normalizePolish(a.locationName).trim();
+          if (norm) seenNames.add(norm);
+          const cause: BottleneckCause =
+            a.kind === 'tram_stall'
+              ? 'tram_stall'
+              : a.kind === 'bus_congestion'
+                ? 'bus_congestion'
+                : a.mode === 'mixed'
+                  ? 'mixed_congestion'
+                  : typeof a.deltaVsNormalSec === 'number' && a.deltaVsNormalSec >= 180
+                    ? 'above_normal'
+                    : 'slow_segment';
+          bottlenecks.push({
+            id: a.id,
+            label: a.locationName,
+            lat: a.lat,
+            lon: a.lon,
+            delaySec: Math.max(0, Math.round(a.avgDelaySec)),
+            isGain: false,
+            affectedVehicles: Math.max(0, Math.round(a.affectedVehicles)),
+            stalledVehicles: Math.max(0, Math.round(a.stalledVehicles)),
+            mode: a.mode || 'bus',
+            cause,
+            lines: (a.lines ?? []).slice(0, 4).map((line) => ({
+              line: line.trim(),
+              mode: resolveLineMode(line, a.mode === 'tram' ? 'tram' : 'bus'),
+            })),
+            deltaVsTypicalSec:
+              typeof a.deltaVsNormalSec === 'number' && Number.isFinite(a.deltaVsNormalSec)
+                ? Math.round(a.deltaVsNormalSec)
+                : undefined,
+          });
+        }
+
+        const confirmedHubs = (freshLive.hubs ?? [])
+          .filter(
+            (h) =>
+              h &&
+              h.name &&
+              !isDepotLabel(h.name) &&
+              Number.isFinite(h.avgDelaySec) &&
+              h.avgDelaySec >= 180 &&
+              h.vehicleCount >= 2 &&
+              h.delayedCount >= 2,
+          )
+          .slice()
+          .sort(
+            (a, b) =>
+              (b.deltaVsTypicalSec ?? 0) - (a.deltaVsTypicalSec ?? 0) ||
+              b.delayedCount - a.delayedCount ||
+              b.avgDelaySec - a.avgDelaySec,
+          );
+
+        for (const h of confirmedHubs) {
+          if (bottlenecks.length >= 6) break;
+          const norm = normalizePolish(h.name).trim();
+          if (norm && seenNames.has(norm)) continue;
+          if (norm) seenNames.add(norm);
+          const cause: BottleneckCause =
+            typeof h.deltaVsTypicalSec === 'number' && h.deltaVsTypicalSec >= 180
+              ? 'above_normal'
+              : typeof h.typicalDelaySec === 'number' && h.typicalDelaySec >= 180
+                ? 'chronic'
+                : 'slow_segment';
+          const lines = (h.topLines ?? []).slice(0, 4).map((line) => ({
+            line: line.trim(),
+            mode: resolveLineMode(line),
+          }));
+          const hasTram = lines.some((l) => l.mode === 'tram');
+          const hasBus = lines.some((l) => isBusLikeMode(l.mode));
+          bottlenecks.push({
+            id: h.id,
+            label: h.name,
+            lat: h.lat,
+            lon: h.lon,
+            delaySec: Math.max(0, Math.round(h.avgDelaySec)),
+            isGain: false,
+            affectedVehicles: Math.max(0, Math.round(h.vehicleCount)),
+            stalledVehicles: 0,
+            mode: hasTram && hasBus ? 'mixed' : hasTram ? 'tram' : 'bus',
+            cause,
+            lines,
+            deltaVsTypicalSec:
+              typeof h.deltaVsTypicalSec === 'number' && Number.isFinite(h.deltaVsTypicalSec)
+                ? Math.round(h.deltaVsTypicalSec)
+                : undefined,
+          });
+        }
+      }
 
       const weatherRaw = freshLive.weather;
       const weather =
@@ -2345,7 +2541,8 @@ export function getCachedCityDelaySummary(
         weather,
         hours,
         slowestLines,
-        hottestHubs,
+        bottlenecks: bottlenecks.slice(0, 6),
+        lineModes,
         anomalies,
       };
     }
@@ -2369,13 +2566,15 @@ export function getCachedCityDelaySummary(
     let busDelay = 0;
     const histLines: CityDelayLineRank[] = [];
 
+    const lineModes: Record<string, string> = {};
     for (const [lineName, entry] of Object.entries(hist.lines)) {
+      const mode = (entry.mode || 'bus').trim().toLowerCase();
+      lineModes[lineName.trim().toUpperCase()] = mode;
       const bucket = entry?.buckets?.[dayType]?.[refHourKey];
       if (!bucket || bucket[0] < minSamples) continue;
       const samples = bucket[0];
       const avg = Math.max(0, Math.round(bucket[1]));
       const p90 = Math.max(avg, Math.round(bucket[2]));
-      const mode = (entry.mode || 'bus').trim().toLowerCase();
       if (mode === 'tram') {
         tramW += samples;
         tramDelay += avg * samples;
@@ -2397,23 +2596,28 @@ export function getCachedCityDelaySummary(
 
     histLines.sort((a, b) => b.avgDelaySec - a.avgDelaySec || b.p90DelaySec - a.p90DelaySec);
 
-    const histHubs: CityDelayHubRank[] = [];
+    const histBottlenecks: CityDelayBottleneck[] = [];
     for (const [id, hub] of Object.entries(hist.hubs ?? {})) {
+      if (!hub?.name || isDepotLabel(hub.name)) continue;
       const bucket = hub?.buckets?.[dayType]?.[refHourKey];
-      if (!bucket || bucket[0] < minSamples) continue;
+      if (!bucket || bucket[0] < Math.max(minSamples, 10)) continue;
       const avg = Math.max(0, Math.round(bucket[1]));
-      if (avg <= 0) continue;
-      histHubs.push({
+      if (avg < 180) continue;
+      histBottlenecks.push({
         id,
-        name: hub.name,
+        label: hub.name,
         lat: hub.lat,
         lon: hub.lon,
-        avgDelaySec: avg,
-        severity: severityForDelaySec(avg),
-        topLines: [],
+        delaySec: avg,
+        isGain: false,
+        affectedVehicles: 0,
+        stalledVehicles: 0,
+        mode: 'bus',
+        cause: 'chronic',
+        lines: [],
       });
     }
-    histHubs.sort((a, b) => b.avgDelaySec - a.avgDelaySec);
+    histBottlenecks.sort((a, b) => b.delaySec - a.delaySec);
 
     return {
       isLive: false,
@@ -2433,7 +2637,8 @@ export function getCachedCityDelaySummary(
       weather: null,
       hours,
       slowestLines: histLines.slice(0, 5),
-      hottestHubs: histHubs.slice(0, 5),
+      bottlenecks: histBottlenecks.slice(0, 6),
+      lineModes,
       anomalies: [],
     };
   } catch {
@@ -2522,6 +2727,10 @@ export function getCachedTelemetryNewsSignals(
 /** Twardy limit wieku zweryfikowanych objazdów (3h), żeby offline nie routował po starych zmianach. */
 const VERIFIED_DETOURS_MAX_AGE_MS = 3 * 60 * 60_000;
 const MIN_VERIFIED_DETOUR_CONFIRMATIONS = 3;
+const MAX_VERIFIED_DETOUR_MAE_SEC = 180;
+const MIN_VERIFIED_DETOUR_CONFIDENCE = 0.35;
+const MIN_TEMP_LINE_HEADWAY_SEC = 120;
+const MAX_TEMP_LINE_HEADWAY_SEC = 7200;
 
 function isValidVerifiedDetour(v: unknown): v is VerifiedDetour {
   if (!isPlainObject(v)) return false;
@@ -2542,7 +2751,50 @@ function isValidVerifiedDetour(v: unknown): v is VerifiedDetour {
   ) {
     return false;
   }
-  return v.confirmations >= MIN_VERIFIED_DETOUR_CONFIRMATIONS;
+  if (v.confirmations < MIN_VERIFIED_DETOUR_CONFIRMATIONS) return false;
+  if (typeof v.maeSec === 'number' && (!Number.isFinite(v.maeSec) || v.maeSec > MAX_VERIFIED_DETOUR_MAE_SEC)) {
+    return false;
+  }
+  if (
+    typeof v.confidence === 'number' &&
+    (!Number.isFinite(v.confidence) || v.confidence < MIN_VERIFIED_DETOUR_CONFIDENCE)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isValidVerifiedTemporaryLine(v: unknown): v is VerifiedTemporaryLine {
+  if (!isPlainObject(v)) return false;
+  if (
+    typeof v.id !== 'string' ||
+    typeof v.alertId !== 'string' ||
+    typeof v.line !== 'string' ||
+    typeof v.mode !== 'string' ||
+    typeof v.confirmations !== 'number' ||
+    typeof v.headwaySec !== 'number'
+  ) {
+    return false;
+  }
+  if (!Number.isFinite(v.confirmations) || v.confirmations < MIN_VERIFIED_DETOUR_CONFIRMATIONS) {
+    return false;
+  }
+  if (
+    !Number.isFinite(v.headwaySec) ||
+    v.headwaySec < MIN_TEMP_LINE_HEADWAY_SEC ||
+    v.headwaySec > MAX_TEMP_LINE_HEADWAY_SEC
+  ) {
+    return false;
+  }
+  return Array.isArray(v.stops) && v.stops.length >= 2;
+}
+
+function isLiveWindowFresh(updatedAtMs: number, nowMs: number): boolean {
+  if (!Number.isFinite(updatedAtMs) || nowMs - updatedAtMs > VERIFIED_DETOURS_MAX_AGE_MS) {
+    return false;
+  }
+  if (updatedAtMs - nowMs > 5 * 60_000) return false;
+  return true;
 }
 
 /** Synchroniczny odczyt zweryfikowanych objazdów z Warstwy B pod kompilację sieci RAPTOR. */
@@ -2557,10 +2809,7 @@ export function getCachedVerifiedDetours(
     if (!live || !Array.isArray(live.verifiedDetours) || live.verifiedDetours.length === 0) {
       return [];
     }
-    if (!Number.isFinite(live.updatedAtMs) || nowMs - live.updatedAtMs > VERIFIED_DETOURS_MAX_AGE_MS) {
-      return [];
-    }
-    if (live.updatedAtMs - nowMs > 5 * 60_000) return [];
+    if (!isLiveWindowFresh(live.updatedAtMs, nowMs)) return [];
 
     const out: VerifiedDetour[] = [];
     for (const raw of live.verifiedDetours) {
@@ -2575,28 +2824,69 @@ export function getCachedVerifiedDetours(
   }
 }
 
-/** Deterministyczna sygnatura aktywnych objazdów do klucza cache'a sieci RAPTOR. */
+/** Synchroniczny odczyt zweryfikowanych linii zastępczych z Warstwy B pod kompilację sieci RAPTOR. */
+export function getCachedVerifiedTemporaryLines(
+  cityId: string,
+  nowMs: number = Date.now(),
+): VerifiedTemporaryLine[] {
+  try {
+    const cleanCity = (cityId || '').trim();
+    if (!cleanCity) return [];
+    const live = cityLiveStates.get(cleanCity)?.data ?? null;
+    if (
+      !live ||
+      !Array.isArray(live.verifiedTemporaryLines) ||
+      live.verifiedTemporaryLines.length === 0
+    ) {
+      return [];
+    }
+    if (!isLiveWindowFresh(live.updatedAtMs, nowMs)) return [];
+
+    const out: VerifiedTemporaryLine[] = [];
+    for (const raw of live.verifiedTemporaryLines) {
+      if (!isValidVerifiedTemporaryLine(raw)) continue;
+      if (typeof raw.validFromMs === 'number' && nowMs + 15 * 60_000 < raw.validFromMs) continue;
+      if (typeof raw.validUntilMs === 'number' && nowMs > raw.validUntilMs) continue;
+      out.push(raw);
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/** Deterministyczna sygnatura aktywnych objazdów i linii zastępczych do klucza cache'a sieci RAPTOR. */
 export function getVerifiedDetoursSignature(
   cityId: string,
   nowMs: number = Date.now(),
 ): string {
-  const list = getCachedVerifiedDetours(cityId, nowMs);
-  if (list.length === 0) return '';
-  return list
-    .map((d) => `${d.id}:${d.change}:${d.deltaSec}:${d.stops?.length ?? 0}:${d.lastConfirmedMs}`)
-    .sort()
-    .join('|');
+  const detours = getCachedVerifiedDetours(cityId, nowMs);
+  const tempLines = getCachedVerifiedTemporaryLines(cityId, nowMs);
+  if (detours.length === 0 && tempLines.length === 0) return '';
+  const parts: string[] = [];
+  for (const d of detours) {
+    parts.push(
+      `d:${d.id}:${d.change}:${d.source ?? 'disruption'}:${d.deltaSec}:${d.stops?.length ?? 0}:${d.geometry?.length ?? 0}:${d.lastConfirmedMs}`,
+    );
+  }
+  for (const t of tempLines) {
+    parts.push(
+      `t:${t.id}:${t.line}:${t.headwaySec}:${t.stops.length}:${t.lastObservedDepartureSec ?? -1}:${t.geometry?.length ?? 0}:${t.lastConfirmedMs}`,
+    );
+  }
+  return parts.sort().join('|');
 }
 
-/** Wstrzykuje zweryfikowane objazdy do pamięci RAM (wyłącznie do testów jednostkowych). */
+/** Wstrzykuje zweryfikowane objazdy i linie zastępcze do pamięci RAM (wyłącznie do testów jednostkowych). */
 export function setVerifiedDetoursForTests(
   cityId: string,
   detours: VerifiedDetour[] | null,
   updatedAtMs: number = Date.now(),
+  temporaryLines?: VerifiedTemporaryLine[],
 ): void {
   const cleanCity = (cityId || '').trim();
   if (!cleanCity) return;
-  if (!detours) {
+  if (!detours && (!temporaryLines || temporaryLines.length === 0)) {
     cityLiveStates.delete(cleanCity);
     return;
   }
@@ -2612,7 +2902,8 @@ export function setVerifiedDetoursForTests(
     lines: [],
     hubs: [],
     anomalies: [],
-    verifiedDetours: detours,
+    verifiedDetours: detours ?? [],
+    verifiedTemporaryLines: temporaryLines ?? [],
   };
   state.fetchedAt = updatedAtMs;
 }

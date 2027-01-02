@@ -21,8 +21,10 @@ use crate::analytics::AnalyticsEngine;
 use crate::cities::CityRegistry;
 use crate::collectors::SourceHealthRegistry;
 use crate::config::AppConfig;
+use crate::corridor_intel::{CorridorGraphView, CorridorIntelEngine};
 use crate::detours::DetourEngine;
 use crate::models::{Bbox, DelayEstimateRequest, RouteInsightsRequest, SystemStatus};
+use crate::quality_canary::QualityCanaryEngine;
 use crate::r2_publisher::R2PublisherStatus;
 use crate::storage::StorageHandle;
 
@@ -31,6 +33,8 @@ pub struct AppState {
     pub cities: Arc<CityRegistry>,
     pub engine: Arc<AnalyticsEngine>,
     pub detours: Arc<DetourEngine>,
+    pub corridors: Arc<CorridorIntelEngine>,
+    pub quality: Arc<QualityCanaryEngine>,
     pub storage: Arc<StorageHandle>,
     pub health: Arc<SourceHealthRegistry>,
     pub r2_status: Arc<R2PublisherStatus>,
@@ -93,6 +97,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v1/routes/insights", post(handle_route_insights))
         .route("/v1/anomalies", get(handle_anomalies))
         .route("/v1/detours", get(handle_detours))
+        .route("/v1/corridors", get(handle_corridors))
+        .route("/v1/rail/hotspots", get(handle_rail_hotspots))
+        .route("/v1/quality", get(handle_quality))
         .route("/v1/shared/live", post(handle_estimate))
         .route("/v1/rail/delays", get(handle_rail_delays))
         .route("/metrics", get(handle_metrics))
@@ -582,6 +589,75 @@ async fn handle_detours(
         .into_response()
 }
 
+async fn handle_corridors(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<DetoursQuery>,
+) -> Response {
+    let city = q.city.trim().to_ascii_lowercase();
+    if state.cities.get(&city).is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "unknown_city", "city": city })),
+        )
+            .into_response();
+    }
+    let now_ms = jiff::Timestamp::now().as_millisecond();
+    let vehicles = state.engine.city_vehicles_snapshot(&city, now_ms);
+    let resp = state
+        .detours
+        .with_city_graph(&city, |g| {
+            let view = CorridorGraphView::from_gtfs(g);
+            state
+                .corridors
+                .compute_corridor_forecast(&city, &vehicles, Some(&view), now_ms)
+        })
+        .unwrap_or_else(|| {
+            state
+                .corridors
+                .compute_corridor_forecast(&city, &vehicles, None::<&CorridorGraphView<'_>>, now_ms)
+        });
+    (
+        StatusCode::OK,
+        [(CACHE_CONTROL, HeaderValue::from_static("public, max-age=20"))],
+        Json(resp),
+    )
+        .into_response()
+}
+
+async fn handle_rail_hotspots(State(state): State<Arc<AppState>>) -> Response {
+    let now_ms = jiff::Timestamp::now().as_millisecond();
+    let resp = state.corridors.export_rail_hotspots(now_ms);
+    (
+        StatusCode::OK,
+        [(CACHE_CONTROL, HeaderValue::from_static("public, max-age=60"))],
+        Json(resp),
+    )
+        .into_response()
+}
+
+async fn handle_quality(State(state): State<Arc<AppState>>) -> Response {
+    let now_ms = jiff::Timestamp::now().as_millisecond();
+    let degraded_sources: Vec<String> = state
+        .health
+        .snapshot(now_ms)
+        .into_iter()
+        .filter(|s| s.circuit_open || s.consecutive_failures >= 3)
+        .map(|s| s.source)
+        .collect();
+    let resp = state.quality.export_report(
+        degraded_sources,
+        &state.config.db_path,
+        state.started_at.elapsed().as_secs(),
+        now_ms,
+    );
+    (
+        StatusCode::OK,
+        [(CACHE_CONTROL, HeaderValue::from_static("public, max-age=30"))],
+        Json(resp),
+    )
+        .into_response()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,12 +677,16 @@ mod tests {
         let (storage, loaded) = StorageHandle::open(&cfg.db_path, true).expect("sqlite");
         let engine = Arc::new(AnalyticsEngine::new(loaded));
         let detours = Arc::new(DetourEngine::new(&cfg.db_path));
+        let corridors = Arc::new(CorridorIntelEngine::empty());
+        let quality = Arc::new(QualityCanaryEngine::new());
         let r2_status = Arc::new(R2PublisherStatus::new(false, cfg.r2_bucket.clone(), 0));
         Arc::new(AppState {
             config: Arc::new(cfg),
             cities,
             engine,
             detours,
+            corridors,
+            quality,
             storage: Arc::new(storage),
             health: Arc::new(SourceHealthRegistry::new()),
             r2_status,
@@ -657,6 +737,7 @@ mod tests {
         assert_eq!(res_404.status(), StatusCode::NOT_FOUND);
 
         let res_det = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .uri("/v1/detours?city=wroclaw")
@@ -670,6 +751,47 @@ mod tests {
         let det_json: serde_json::Value = serde_json::from_slice(&det_bytes).unwrap();
         assert_eq!(det_json["city"], "wroclaw");
         assert_eq!(det_json["requiredConfirmations"], 3);
+
+        let res_cor = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/corridors?city=wroclaw")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_cor.status(), StatusCode::OK);
+        let cor_bytes = res_cor.into_body().collect().await.unwrap().to_bytes();
+        let cor_json: serde_json::Value = serde_json::from_slice(&cor_bytes).unwrap();
+        assert_eq!(cor_json["city"], "wroclaw");
+
+        let res_rail = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/rail/hotspots")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_rail.status(), StatusCode::OK);
+
+        let res_qual = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/quality")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_qual.status(), StatusCode::OK);
+        let qual_bytes = res_qual.into_body().collect().await.unwrap().to_bytes();
+        let qual_json: serde_json::Value = serde_json::from_slice(&qual_bytes).unwrap();
+        assert_eq!(qual_json["schemaVersion"], 1);
     }
 
     #[tokio::test]

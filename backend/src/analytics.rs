@@ -1,12 +1,14 @@
 use jiff::civil::{Date, Weekday};
 use dashmap::DashMap;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::ops::{Deref, DerefMut};
 use std::sync::{Mutex, RwLock};
 
 use crate::models::{
     AnomaliesResponse, Bbox, CityDelayCoverage, CityDelayProfilesExport, CityHubProfileExport,
     CityLineDirectionProfileExport, CityLineProfileExport, CityLiveAnomalyExport,
-    CityLiveDelaysExport, CityLiveHubExport, CityLiveLineExport, CityWeatherSnapshot,
+    CityLiveBottleneckExport, CityLiveBottleneckLineExport, CityLiveDelaysExport,
+    CityLiveHubExport, CityLiveLineExport, CityWeatherSnapshot,
     CoverageExport, DelayEstimateLegInput, DelayEstimateLegOutput, DelayEstimateRequest,
     DelayEstimateResponse, HeatmapCitySummary, HeatmapResponse, HeatmapZone, HourlyDelayPoint,
     HubDelaySummary, HubsDelayResponse, LineDelaySummary, LinesDelayResponse,
@@ -72,6 +74,45 @@ const CALIB_MAX_DT_MS: i64 = 20 * 60_000;
 const CALIB_MIN_DISTANCE_M: f64 = 500.0;
 const CALIB_MIN_PREV_DELAY_SEC: i32 = 180;
 const CALIB_MAX_RATIO: f64 = 2.5;
+/// Progi detekcji miejsc, w ktorych pojazdy realnie lapia opoznienie.
+const BOTTLENECK_WINDOW_SECS: i64 = 900;
+const BOTTLENECK_MIN_DT_MS: i64 = 20_000;
+const BOTTLENECK_MAX_DT_MS: i64 = 240_000;
+const BOTTLENECK_MIN_GAIN_SEC: i32 = -480;
+const BOTTLENECK_MAX_GAIN_SEC: i32 = 900;
+const BOTTLENECK_MIN_AFFECTED_VEHICLES: usize = 2;
+const BOTTLENECK_MIN_AVG_GAIN_SEC: i32 = 30;
+const BOTTLENECK_MAX_EXPORT: usize = 10;
+
+#[derive(Debug, Clone)]
+struct PrevBottleneckState {
+    lat: f64,
+    lon: f64,
+    delay_sec: i32,
+    ts_ms: i64,
+    line: String,
+    headsign_norm: Option<String>,
+    current_stop: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct BottleneckSample {
+    ts_sec: i64,
+    vehicle_id: String,
+    seg_key: String,
+    label: String,
+    from_stop: Option<String>,
+    to_stop: Option<String>,
+    lat: f64,
+    lon: f64,
+    cell_lat: i32,
+    cell_lon: i32,
+    line: String,
+    mode: String,
+    gain_sec: i32,
+    delay_sec: i32,
+    stalled: bool,
+}
 
 #[derive(Debug, Clone)]
 struct PrevMovingDelay {
@@ -116,6 +157,10 @@ struct CityVehicleBucket {
     hist_state: HashMap<String, VehicleHistState>,
     /// Stan ruchu pojazdow do deterministycznego wykrywania zatorow.
     motion: HashMap<String, VehicleMotionState>,
+    /// Poprzedni pomiar pojazdow miejskich do liczenia przyrostu opoznienia na odcinkach.
+    prev_bottleneck: HashMap<String, PrevBottleneckState>,
+    /// 15-minutowe okno zdarzen przyrostu/odrabiania opoznienia na odcinkach.
+    bottleneck_samples: VecDeque<BottleneckSample>,
     /// Aktywne anomalie z histereza i czasem trwania.
     anomalies: HashMap<String, TrafficAnomaly>,
 }
@@ -147,16 +192,37 @@ pub struct RailFeedCache {
     pub by_number: HashMap<String, Vec<RailTripLive>>,
 }
 
+#[derive(Debug, Clone)]
+struct TrackedProfile {
+    profile: HistoricalProfile,
+    /// Czas ostatniej aktualizacji profilu [epoch s]; 0 dla wpisow wczytanych ze starszego zrzutu.
+    updated_at: i64,
+}
+
+impl Deref for TrackedProfile {
+    type Target = HistoricalProfile;
+
+    fn deref(&self) -> &Self::Target {
+        &self.profile
+    }
+}
+
+impl DerefMut for TrackedProfile {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.profile
+    }
+}
+
 pub struct AnalyticsEngine {
     cities: DashMap<String, CityVehicleBucket>,
     windows: DashMap<String, VecDeque<WindowSample>>,
     rail_feed: RwLock<RailFeedCache>,
     rail_disruptions: RwLock<(i64, Vec<RailDisruption>)>,
     line_profiles: DashMap<LineProfileKey, HistoricalProfile>,
-    line_dir_profiles: DashMap<LineDirProfileKey, HistoricalProfile>,
+    line_dir_profiles: DashMap<LineDirProfileKey, TrackedProfile>,
     line_dir_meta: DashMap<LineDirMetaKey, String>,
-    hub_profiles: DashMap<HubProfileKey, HistoricalProfile>,
-    cell_profiles: DashMap<CellProfileKey, HistoricalProfile>,
+    hub_profiles: DashMap<HubProfileKey, TrackedProfile>,
+    cell_profiles: DashMap<CellProfileKey, TrackedProfile>,
     rail_profiles: DashMap<RailProfileKey, RailHistoricalProfile>,
     hub_meta: DashMap<HubMetaKey, (String, f64, f64)>,
     line_modes: DashMap<(String, String), String>,
@@ -175,7 +241,13 @@ impl AnalyticsEngine {
         }
         let line_dir_profiles = DashMap::with_capacity(loaded.line_dirs.len());
         for (k, v) in loaded.line_dirs {
-            line_dir_profiles.insert(k, v);
+            line_dir_profiles.insert(
+                k,
+                TrackedProfile {
+                    profile: v,
+                    updated_at: 0,
+                },
+            );
         }
         let line_dir_meta = DashMap::with_capacity(loaded.line_dir_meta.len());
         for (k, v) in loaded.line_dir_meta {
@@ -183,11 +255,23 @@ impl AnalyticsEngine {
         }
         let hub_profiles = DashMap::with_capacity(loaded.hubs.len());
         for (k, v) in loaded.hubs {
-            hub_profiles.insert(k, v);
+            hub_profiles.insert(
+                k,
+                TrackedProfile {
+                    profile: v,
+                    updated_at: 0,
+                },
+            );
         }
         let cell_profiles = DashMap::with_capacity(loaded.cells.len());
         for (k, v) in loaded.cells {
-            cell_profiles.insert(k, v);
+            cell_profiles.insert(
+                k,
+                TrackedProfile {
+                    profile: v,
+                    updated_at: 0,
+                },
+            );
         }
         let rail_profiles = DashMap::with_capacity(loaded.rails.len());
         for (k, v) in loaded.rails {
@@ -267,6 +351,82 @@ impl AnalyticsEngine {
             .iter()
             .map(|c| c.urban.len() + c.rail.len())
             .sum()
+    }
+
+    /// Zwraca biezace swieze pojazdy miejskie z pamieci RAM (do prognoz korytarzowych).
+    pub fn city_vehicles_snapshot(&self, city: &str, now_ms: i64) -> Vec<VehicleSnapshot> {
+        const FRESH_MS: i64 = 300_000;
+        let Some(bucket) = self.cities.get(city) else {
+            return Vec::new();
+        };
+        bucket
+            .urban
+            .iter()
+            .filter(|v| now_ms - v.timestamp_ms <= FRESH_MS)
+            .cloned()
+            .collect()
+    }
+
+    /// Usuwa z pamieci szumowe profile o niskiej liczbie probek oraz przeterminowane bufory tymczasowe.
+    pub fn prune_low_signal_in_memory_profiles(&self, now_sec: i64) -> usize {
+        const DAY_SEC: i64 = 24 * 3600;
+        const THREE_DAYS_SEC: i64 = 72 * 3600;
+        const PREV_MOVING_TTL_MS: i64 = 2 * 3600 * 1000;
+        const BOOSTED_CITY_TTL_MS: i64 = 3600 * 1000;
+        const SHRINK_THRESHOLD: usize = 1000;
+
+        let should_prune = |p: &TrackedProfile| {
+            let age_sec = now_sec.saturating_sub(p.updated_at);
+            (p.sample_count <= 1 && age_sec > DAY_SEC)
+                || (p.sample_count <= 2 && age_sec > THREE_DAYS_SEC)
+        };
+
+        let mut total_removed = 0usize;
+
+        let before = self.hub_profiles.len();
+        self.hub_profiles.retain(|_, p| !should_prune(p));
+        let removed = before.saturating_sub(self.hub_profiles.len());
+        if removed > SHRINK_THRESHOLD {
+            self.hub_profiles.shrink_to_fit();
+        }
+        total_removed += removed;
+
+        let before = self.cell_profiles.len();
+        self.cell_profiles.retain(|_, p| !should_prune(p));
+        let removed = before.saturating_sub(self.cell_profiles.len());
+        if removed > SHRINK_THRESHOLD {
+            self.cell_profiles.shrink_to_fit();
+        }
+        total_removed += removed;
+
+        let before = self.line_dir_profiles.len();
+        self.line_dir_profiles.retain(|_, p| !should_prune(p));
+        let removed = before.saturating_sub(self.line_dir_profiles.len());
+        if removed > SHRINK_THRESHOLD {
+            self.line_dir_profiles.shrink_to_fit();
+        }
+        total_removed += removed;
+
+        let now_ms = now_sec.saturating_mul(1000);
+        let before = self.prev_moving_delay.len();
+        self.prev_moving_delay
+            .retain(|_, st| now_ms.saturating_sub(st.ts_ms) <= PREV_MOVING_TTL_MS);
+        let removed = before.saturating_sub(self.prev_moving_delay.len());
+        if removed > SHRINK_THRESHOLD {
+            self.prev_moving_delay.shrink_to_fit();
+        }
+        total_removed += removed;
+
+        let before = self.boosted_cities.len();
+        self.boosted_cities
+            .retain(|_, ts| now_ms.saturating_sub(*ts) <= BOOSTED_CITY_TTL_MS);
+        let removed = before.saturating_sub(self.boosted_cities.len());
+        if removed > SHRINK_THRESHOLD {
+            self.boosted_cities.shrink_to_fit();
+        }
+        total_removed += removed;
+
+        total_removed
     }
 
     pub fn active_city_count(&self, now_ms: i64) -> usize {
@@ -475,6 +635,11 @@ impl AnalyticsEngine {
                         .motion
                         .retain(|_, st| now_ms - st.last_seen_ms <= 600_000);
                 }
+                if bucket.prev_bottleneck.len() > 2500 {
+                    bucket
+                        .prev_bottleneck
+                        .retain(|_, st| now_ms - st.ts_ms <= BOTTLENECK_MAX_DT_MS * 2);
+                }
                 for v in &clean {
                     let entry = bucket.motion.entry(v.vehicle_id.clone()).or_insert(
                         VehicleMotionState {
@@ -491,6 +656,102 @@ impl AnalyticsEngine {
                         entry.stationary_since_ms = now_ms;
                     }
                     entry.last_seen_ms = now_ms;
+
+                    // Pomiar przyrostu opoznienia na odcinkach z wykluczeniem zajezdni i koncowek.
+                    if is_depot_or_out_of_service(v) || is_final_stop_only(v) {
+                        bucket.prev_bottleneck.remove(&v.vehicle_id);
+                        continue;
+                    }
+                    let Some(delay_sec) = v.delay_sec else {
+                        continue;
+                    };
+                    let line_upper = v.line.to_ascii_uppercase();
+                    let headsign_norm = v
+                        .headsign
+                        .as_deref()
+                        .map(normalize_hub_name)
+                        .filter(|s| !s.is_empty());
+                    let cur_stop = v
+                        .current_stop
+                        .as_deref()
+                        .filter(|s| !is_depot_label(s))
+                        .map(clean_hub_display_name)
+                        .filter(|s| !s.is_empty());
+                    let next_stop = v
+                        .next_stop
+                        .as_deref()
+                        .filter(|s| !is_depot_label(s))
+                        .map(clean_hub_display_name)
+                        .filter(|s| !s.is_empty());
+
+                    let next_state = PrevBottleneckState {
+                        lat: v.lat,
+                        lon: v.lon,
+                        delay_sec,
+                        ts_ms: now_ms,
+                        line: line_upper.clone(),
+                        headsign_norm: headsign_norm.clone(),
+                        current_stop: cur_stop.clone(),
+                    };
+
+                    if let Some(prev) = bucket.prev_bottleneck.get(&v.vehicle_id).cloned() {
+                        let dt_ms = now_ms - prev.ts_ms;
+                        if dt_ms < BOTTLENECK_MIN_DT_MS {
+                            continue;
+                        }
+                        if dt_ms <= BOTTLENECK_MAX_DT_MS
+                            && prev.line == line_upper
+                            && prev.headsign_norm == headsign_norm
+                        {
+                            let gain_sec = delay_sec - prev.delay_sec;
+                            let moved_m = distance_meters_approx(prev.lat, prev.lon, v.lat, v.lon);
+                            let is_reset = !(BOTTLENECK_MIN_GAIN_SEC..=BOTTLENECK_MAX_GAIN_SEC)
+                                .contains(&gain_sec)
+                                || (prev.delay_sec > 1800 && delay_sec < 120);
+                            let is_idle_terminus =
+                                moved_m < STATIONARY_RADIUS_M && prev.delay_sec <= 30 && delay_sec <= 30;
+                            if !is_reset && !is_idle_terminus {
+                                let (seg_key, label, from_stop, to_stop) =
+                                    resolve_bottleneck_segment(
+                                        prev.current_stop.as_deref(),
+                                        cur_stop.as_deref(),
+                                        next_stop.as_deref(),
+                                        v.lat,
+                                        v.lon,
+                                    );
+                                let (cell_lat, cell_lon) = cell_coords(v.lat, v.lon);
+                                let stalled = moved_m < STATIONARY_RADIUS_M
+                                    && delay_sec >= 90
+                                    && (v.upcoming_stops.is_empty() || v.upcoming_stops.len() >= 2);
+                                bucket.bottleneck_samples.push_back(BottleneckSample {
+                                    ts_sec: now_sec,
+                                    vehicle_id: v.vehicle_id.clone(),
+                                    seg_key,
+                                    label,
+                                    from_stop,
+                                    to_stop,
+                                    lat: v.lat,
+                                    lon: v.lon,
+                                    cell_lat,
+                                    cell_lon,
+                                    line: line_upper,
+                                    mode: v.mode.clone(),
+                                    gain_sec,
+                                    delay_sec,
+                                    stalled,
+                                });
+                            }
+                        }
+                    }
+                    bucket.prev_bottleneck.insert(v.vehicle_id.clone(), next_state);
+                }
+                let bn_cutoff = now_sec - BOTTLENECK_WINDOW_SECS;
+                while let Some(front) = bucket.bottleneck_samples.front() {
+                    if front.ts_sec < bn_cutoff {
+                        bucket.bottleneck_samples.pop_front();
+                    } else {
+                        break;
+                    }
                 }
                 bucket.urban = clean;
                 bucket.urban_updated_at = now_ms;
@@ -554,7 +815,13 @@ impl AnalyticsEngine {
                     day_type.clone(),
                     hour_bucket,
                 );
-                update_in_memory_profile(&self.line_dir_profiles, dir_key, pos_delay, is_late);
+                update_in_memory_tracked_profile(
+                    &self.line_dir_profiles,
+                    dir_key,
+                    pos_delay,
+                    is_late,
+                    s.ts_sec,
+                );
                 self.line_dir_meta
                     .insert((city.to_string(), s.line.clone(), dkey.clone()), dname.clone());
                 batch.line_dirs.push(LineDirProfileDelta {
@@ -572,7 +839,13 @@ impl AnalyticsEngine {
             if let (Some(hkey), Some(hname)) = (s.hub_key.clone(), s.hub_name.clone()) {
                 let display_name = clean_hub_display_name(&hname);
                 let hub_key = (city.to_string(), hkey.clone(), day_type.clone(), hour_bucket);
-                update_in_memory_profile(&self.hub_profiles, hub_key, pos_delay, is_late);
+                update_in_memory_tracked_profile(
+                    &self.hub_profiles,
+                    hub_key,
+                    pos_delay,
+                    is_late,
+                    s.ts_sec,
+                );
                 self.hub_meta
                     .entry((city.to_string(), hkey.clone()))
                     .and_modify(|(name, lat, lon)| {
@@ -601,7 +874,13 @@ impl AnalyticsEngine {
                 day_type.clone(),
                 hour_bucket,
             );
-            update_in_memory_profile(&self.cell_profiles, cell_key, pos_delay, is_late);
+            update_in_memory_tracked_profile(
+                &self.cell_profiles,
+                cell_key,
+                pos_delay,
+                is_late,
+                s.ts_sec,
+            );
             batch.cells.push(CellProfileDelta {
                 city: city.to_string(),
                 cell_lat: s.cell_lat,
@@ -892,20 +1171,23 @@ impl AnalyticsEngine {
                         .or_insert_with(|| (hname.clone(), 0));
                     vote.1 += 1;
 
-                    let hub = hubs.entry(hkey).or_insert_with(|| HubAcc {
-                        name: hname,
-                        sum_lat: 0.0,
-                        sum_lon: 0.0,
-                        delays: Vec::new(),
-                        delayed_count: 0,
-                        lines: HashMap::new(),
-                    });
-                    hub.sum_lat += v.lat;
-                    hub.sum_lon += v.lon;
-                    hub.delays.push(pos_delay);
-                    if delay >= LATE_THRESHOLD_SEC {
-                        hub.delayed_count += 1;
-                        *hub.lines.entry(v.line.to_ascii_uppercase()).or_insert(0) += 1;
+                    // Ostatni przystanek kursu (zgodny z headsign albo bez niego) to petla, nie wezel.
+                    if v.is_rail || !is_final_stop_only(v) {
+                        let hub = hubs.entry(hkey).or_insert_with(|| HubAcc {
+                            name: hname,
+                            sum_lat: 0.0,
+                            sum_lon: 0.0,
+                            delays: Vec::new(),
+                            delayed_count: 0,
+                            lines: HashMap::new(),
+                        });
+                        hub.sum_lat += v.lat;
+                        hub.sum_lon += v.lon;
+                        hub.delays.push(pos_delay);
+                        if delay >= LATE_THRESHOLD_SEC {
+                            hub.delayed_count += 1;
+                            *hub.lines.entry(v.line.to_ascii_uppercase()).or_insert(0) += 1;
+                        }
                     }
                 }
             }
@@ -2359,12 +2641,15 @@ impl AnalyticsEngine {
                 .insert((city.to_string(), hkey.to_string()), (hname.to_string(), lat, lon));
             self.hub_profiles.insert(
                 (city.to_string(), hkey.to_string(), day_type.clone(), cur_hour),
-                HistoricalProfile {
-                    sample_count: 95,
-                    mean_delay_sec: 150.0,
-                    p90_delay_sec: 280.0,
-                    late_rate: 0.28,
-                    ema_delay_sec: 155.0,
+                TrackedProfile {
+                    profile: HistoricalProfile {
+                        sample_count: 95,
+                        mean_delay_sec: 150.0,
+                        p90_delay_sec: 280.0,
+                        late_rate: 0.28,
+                        ema_delay_sec: 155.0,
+                    },
+                    updated_at: now_ms / 1000,
                 },
             );
 
@@ -2661,6 +2946,248 @@ impl AnalyticsEngine {
         }
     }
 
+    pub fn compute_bottlenecks(
+        &self,
+        city: &str,
+        now_ms: i64,
+    ) -> Vec<CityLiveBottleneckExport> {
+        let now_sec = now_ms / 1000;
+        let cutoff = now_sec - BOTTLENECK_WINDOW_SECS;
+        let (day_type, hour_bucket) = warsaw_time_bucket(now_ms);
+
+        struct VehicleSegAcc {
+            line: String,
+            mode: String,
+            total_gain_sec: i32,
+            last_delay_sec: i32,
+            last_ts_sec: i64,
+            stalled: bool,
+        }
+
+        struct SegAcc {
+            label: String,
+            from_stop: Option<String>,
+            to_stop: Option<String>,
+            lat_sum: f64,
+            lon_sum: f64,
+            count: usize,
+            cell_lat: i32,
+            cell_lon: i32,
+            vehicles: HashMap<String, VehicleSegAcc>,
+        }
+
+        let Some(bucket) = self.cities.get(city) else {
+            return Vec::new();
+        };
+
+        let mut segs: HashMap<String, SegAcc> = HashMap::new();
+        for s in bucket
+            .bottleneck_samples
+            .iter()
+            .filter(|s| s.ts_sec >= cutoff)
+        {
+            let seg = segs.entry(s.seg_key.clone()).or_insert_with(|| SegAcc {
+                label: s.label.clone(),
+                from_stop: s.from_stop.clone(),
+                to_stop: s.to_stop.clone(),
+                lat_sum: 0.0,
+                lon_sum: 0.0,
+                count: 0,
+                cell_lat: s.cell_lat,
+                cell_lon: s.cell_lon,
+                vehicles: HashMap::new(),
+            });
+            seg.lat_sum += s.lat;
+            seg.lon_sum += s.lon;
+            seg.count += 1;
+
+            let veh = seg
+                .vehicles
+                .entry(s.vehicle_id.clone())
+                .or_insert_with(|| VehicleSegAcc {
+                    line: s.line.clone(),
+                    mode: s.mode.clone(),
+                    total_gain_sec: 0,
+                    last_delay_sec: s.delay_sec,
+                    last_ts_sec: s.ts_sec,
+                    stalled: false,
+                });
+            veh.total_gain_sec += s.gain_sec;
+            if s.ts_sec >= veh.last_ts_sec {
+                veh.last_ts_sec = s.ts_sec;
+                veh.last_delay_sec = s.delay_sec;
+            }
+            if s.stalled {
+                veh.stalled = true;
+            }
+        }
+        drop(bucket);
+
+        let mut scored: Vec<(f64, CityLiveBottleneckExport)> = Vec::new();
+        for (seg_key, acc) in segs {
+            if acc.vehicles.len() < BOTTLENECK_MIN_AFFECTED_VEHICLES || acc.count == 0 {
+                continue;
+            }
+
+            let gains: Vec<i32> = acc.vehicles.values().map(|v| v.total_gain_sec).collect();
+            let avg_gain_sec = rounded_mean(&gains);
+            if avg_gain_sec < BOTTLENECK_MIN_AVG_GAIN_SEC {
+                continue;
+            }
+
+            let delays: Vec<i32> = acc
+                .vehicles
+                .values()
+                .map(|v| v.last_delay_sec.max(0))
+                .collect();
+            let avg_delay_sec = rounded_mean(&delays);
+
+            let mut tram_vehicles: u32 = 0;
+            let mut tram_stalled: u32 = 0;
+            let mut bus_vehicles: u32 = 0;
+            let mut bus_stalled: u32 = 0;
+            let mut line_acc: HashMap<String, (String, Vec<i32>)> = HashMap::new();
+
+            for v in acc.vehicles.values() {
+                if v.mode == "tram" {
+                    tram_vehicles += 1;
+                    if v.stalled {
+                        tram_stalled += 1;
+                    }
+                } else {
+                    bus_vehicles += 1;
+                    if v.stalled {
+                        bus_stalled += 1;
+                    }
+                }
+                let entry = line_acc
+                    .entry(v.line.clone())
+                    .or_insert_with(|| (v.mode.clone(), Vec::new()));
+                entry.1.push(v.total_gain_sec);
+            }
+
+            let affected_vehicles = acc.vehicles.len() as u32;
+            let stalled_vehicles = tram_stalled + bus_stalled;
+            let distinct_lines = line_acc.len();
+            let mode = if tram_vehicles > 0 && bus_vehicles > 0 {
+                "mixed"
+            } else if tram_vehicles > 0 {
+                "tram"
+            } else {
+                "bus"
+            };
+
+            let cause = if tram_stalled >= 1 && (tram_vehicles >= bus_vehicles || tram_stalled >= 2)
+            {
+                "tram_stall"
+            } else if bus_stalled >= 1 && bus_vehicles >= tram_vehicles {
+                "bus_congestion"
+            } else if tram_vehicles > 0 && bus_vehicles > 0 {
+                "mixed_congestion"
+            } else if bus_vehicles >= 2 && distinct_lines >= 2 && avg_gain_sec >= 60 {
+                "bus_congestion"
+            } else {
+                "slow_segment"
+            };
+
+            let mut top_lines: Vec<(CityLiveBottleneckLineExport, usize)> = line_acc
+                .into_iter()
+                .map(|(line, (lmode, lgains))| {
+                    let cnt = lgains.len();
+                    (
+                        CityLiveBottleneckLineExport {
+                            line,
+                            mode: lmode,
+                            avg_gain_sec: rounded_mean(&lgains),
+                        },
+                        cnt,
+                    )
+                })
+                .collect();
+            top_lines.sort_by(|a, b| {
+                b.0.avg_gain_sec
+                    .cmp(&a.0.avg_gain_sec)
+                    .then_with(|| b.1.cmp(&a.1))
+                    .then_with(|| a.0.line.cmp(&b.0.line))
+            });
+            let positive_lines: Vec<CityLiveBottleneckLineExport> = top_lines
+                .iter()
+                .filter(|(l, _)| l.avg_gain_sec > 0)
+                .take(4)
+                .map(|(l, _)| l.clone())
+                .collect();
+            let final_lines = if !positive_lines.is_empty() {
+                positive_lines
+            } else {
+                top_lines.into_iter().take(4).map(|(l, _)| l).collect()
+            };
+
+            let typical = acc
+                .from_stop
+                .as_deref()
+                .or(acc.to_stop.as_deref())
+                .map(normalize_hub_name)
+                .filter(|k| !k.is_empty())
+                .and_then(|hkey| {
+                    self.hub_profiles
+                        .get(&(city.to_string(), hkey, day_type.clone(), hour_bucket))
+                        .filter(|p| p.sample_count >= 10)
+                        .map(|p| p.shrunk_delay_sec().round() as i32)
+                })
+                .or_else(|| {
+                    self.cell_profiles
+                        .get(&(
+                            city.to_string(),
+                            acc.cell_lat,
+                            acc.cell_lon,
+                            day_type.clone(),
+                            hour_bucket,
+                        ))
+                        .filter(|p| p.sample_count >= 10)
+                        .map(|p| p.shrunk_delay_sec().round() as i32)
+                });
+            let delta = typical.map(|t| avg_delay_sec - t);
+
+            let line_bonus = if distinct_lines >= 2 { 1.15 } else { 1.0 };
+            let score = (avg_gain_sec as f64)
+                * (affected_vehicles as f64).sqrt()
+                * (1.0 + 0.35 * (stalled_vehicles.min(4) as f64))
+                * line_bonus;
+
+            scored.push((
+                score,
+                CityLiveBottleneckExport {
+                    id: seg_key,
+                    label: acc.label,
+                    from_stop: acc.from_stop,
+                    to_stop: acc.to_stop,
+                    lat: round_coord(acc.lat_sum / acc.count as f64),
+                    lon: round_coord(acc.lon_sum / acc.count as f64),
+                    avg_gain_sec,
+                    avg_delay_sec,
+                    affected_vehicles,
+                    stalled_vehicles,
+                    mode: mode.to_string(),
+                    cause: cause.to_string(),
+                    top_lines: final_lines,
+                    typical_delay_sec: typical,
+                    delta_vs_typical_sec: delta,
+                },
+            ));
+        }
+
+        scored.sort_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| b.1.avg_gain_sec.cmp(&a.1.avg_gain_sec))
+                .then_with(|| b.1.affected_vehicles.cmp(&a.1.affected_vehicles))
+        });
+        scored
+            .into_iter()
+            .take(BOTTLENECK_MAX_EXPORT)
+            .map(|(_, item)| item)
+            .collect()
+    }
+
     /// Eksport Warstwy B dla miasta: `{city}/live-delays.json` (camelCase, bez wyzwalania boostu).
     pub fn export_city_live_delays(
         &self,
@@ -2672,6 +3199,7 @@ impl AnalyticsEngine {
         let hm = self.compute_heatmap(city, None, now_ms);
         let lines_resp = self.compute_lines(city, None, now_ms);
         let anomalies_resp = self.compute_anomalies(city, now_ms);
+        let bottlenecks = self.compute_bottlenecks(city, now_ms);
 
         let lines = lines_resp
             .lines
@@ -2749,7 +3277,10 @@ impl AnalyticsEngine {
             lines,
             hubs,
             anomalies,
+            bottlenecks,
             verified_detours: Vec::new(),
+            verified_temporary_lines: Vec::new(),
+            corridor_forecasts: Vec::new(),
         }
     }
 
@@ -3455,6 +3986,42 @@ fn update_in_memory_profile<K: Eq + std::hash::Hash>(
         });
 }
 
+fn update_in_memory_tracked_profile<K: Eq + std::hash::Hash>(
+    map: &DashMap<K, TrackedProfile>,
+    key: K,
+    pos_delay: f64,
+    is_late: bool,
+    now_sec: i64,
+) {
+    let late = if is_late { 1.0 } else { 0.0 };
+    map.entry(key)
+        .and_modify(|p| {
+            p.sample_count += 1;
+            let n = p.sample_count as f64;
+            p.mean_delay_sec += (pos_delay - p.mean_delay_sec) / n;
+            if pos_delay > p.p90_delay_sec {
+                p.p90_delay_sec += 0.12 * (pos_delay - p.p90_delay_sec);
+            } else {
+                p.p90_delay_sec -= 0.015 * (p.p90_delay_sec - pos_delay);
+            }
+            p.late_rate += (late - p.late_rate) / n;
+            p.ema_delay_sec = 0.92 * p.ema_delay_sec + 0.08 * pos_delay;
+            if now_sec > p.updated_at {
+                p.updated_at = now_sec;
+            }
+        })
+        .or_insert(TrackedProfile {
+            profile: HistoricalProfile {
+                sample_count: 1,
+                mean_delay_sec: pos_delay,
+                p90_delay_sec: pos_delay,
+                late_rate: late,
+                ema_delay_sec: pos_delay,
+            },
+            updated_at: now_sec,
+        });
+}
+
 fn update_in_memory_rail_profile(
     map: &DashMap<RailProfileKey, RailHistoricalProfile>,
     key: RailProfileKey,
@@ -3687,6 +4254,52 @@ fn is_final_stop_only(v: &VehicleSnapshot) -> bool {
         Some(ref hs) if !hs.is_empty() => hs == &only_stop || only_stop.starts_with(hs) || hs.starts_with(&only_stop),
         _ => true,
     }
+}
+
+fn resolve_bottleneck_segment(
+    prev_stop: Option<&str>,
+    cur_stop: Option<&str>,
+    next_stop: Option<&str>,
+    lat: f64,
+    lon: f64,
+) -> (String, String, Option<String>, Option<String>) {
+    if let (Some(from), Some(to)) = (prev_stop, cur_stop) {
+        let from_norm = normalize_hub_name(from);
+        let to_norm = normalize_hub_name(to);
+        if !from_norm.is_empty() && !to_norm.is_empty() && from_norm != to_norm {
+            return (
+                format!("seg:{from_norm}->{to_norm}"),
+                format!("{from} \u{2192} {to}"),
+                Some(from.to_string()),
+                Some(to.to_string()),
+            );
+        }
+    }
+    if let (Some(from), Some(to)) = (cur_stop, next_stop) {
+        let from_norm = normalize_hub_name(from);
+        let to_norm = normalize_hub_name(to);
+        if !from_norm.is_empty() && !to_norm.is_empty() && from_norm != to_norm {
+            return (
+                format!("seg:{from_norm}->{to_norm}"),
+                format!("{from} \u{2192} {to}"),
+                Some(from.to_string()),
+                Some(to.to_string()),
+            );
+        }
+    }
+    if let Some(stop) = cur_stop {
+        let norm = normalize_hub_name(stop);
+        if !norm.is_empty() {
+            return (format!("stop:{norm}"), stop.to_string(), Some(stop.to_string()), None);
+        }
+    }
+    let (clat, clon) = cell_coords(lat, lon);
+    (
+        format!("cell:{clat}:{clon}"),
+        format!("{lat:.4}, {lon:.4}"),
+        None,
+        None,
+    )
 }
 
 fn direction_from_vehicle(v: &VehicleSnapshot) -> (Option<String>, Option<String>) {
@@ -4542,5 +5155,135 @@ mod tests {
             "rain"
         );
         assert!(summary.cities[0].top_hubs.len() <= 3);
+    }
+
+    #[test]
+    fn detects_bottlenecks_by_delay_gain_and_ignores_single_late_terminus() {
+        let t0 = 1_795_518_000_000;
+        let t1 = t0 + 90_000;
+        let engine = AnalyticsEngine::new(LoadedProfiles::default());
+
+        // Dwa tramwaje jadace tym samym odcinkiem lapia opoznienie w zatorze.
+        let mut v1 = sample_vehicle("wroclaw", "t1", "4", 51.1100, 17.0500, 60, Some("Rondo Reagana"), t0);
+        v1.next_stop = Some("pl. Grunwaldzki".to_string());
+        v1.upcoming_stops = vec![
+            UpcomingStop { name: "Rondo Reagana".to_string(), sched_sec: 12 * 3600 },
+            UpcomingStop { name: "pl. Grunwaldzki".to_string(), sched_sec: 12 * 3600 + 120 },
+        ];
+        let mut v2 = sample_vehicle("wroclaw", "t2", "33", 51.1101, 17.0501, 30, Some("Rondo Reagana"), t0);
+        v2.next_stop = Some("pl. Grunwaldzki".to_string());
+        v2.upcoming_stops = v1.upcoming_stops.clone();
+
+        // Pojedynczy autobus na koncowce z duzym zastanym opoznieniem nie moze trafic do rankingu.
+        let mut lone = sample_vehicle("wroclaw", "b1", "119", 51.0950, 16.9600, 1260, Some("Tyrmanda"), t0);
+        lone.mode = "bus".to_string();
+        lone.headsign = Some("Tyrmanda".to_string());
+        lone.upcoming_stops = vec![UpcomingStop { name: "Tyrmanda".to_string(), sched_sec: 11 * 3600 }];
+
+        engine.ingest_city_vehicles("wroclaw", vec![v1.clone(), v2.clone(), lone.clone()], false, t0);
+
+        let v1_t1 = VehicleSnapshot {
+            lat: 51.11005,
+            lon: 17.05005,
+            delay_sec: Some(210),
+            timestamp_ms: t1,
+            ..v1
+        };
+        let v2_t1 = VehicleSnapshot {
+            lat: 51.1112,
+            lon: 17.0530,
+            delay_sec: Some(150),
+            timestamp_ms: t1,
+            current_stop: Some("pl. Grunwaldzki".to_string()),
+            next_stop: Some("Kliniki".to_string()),
+            ..v2
+        };
+        let lone_t1 = VehicleSnapshot {
+            delay_sec: Some(1350),
+            timestamp_ms: t1,
+            ..lone
+        };
+        engine.ingest_city_vehicles("wroclaw", vec![v1_t1, v2_t1, lone_t1], false, t1);
+
+        let live = engine.export_city_live_delays("wroclaw", t1, 180);
+        assert_eq!(live.bottlenecks.len(), 1);
+        let bn = &live.bottlenecks[0];
+        assert_eq!(bn.label, "Rondo Reagana \u{2192} pl. Grunwaldzki");
+        assert_eq!(bn.affected_vehicles, 2);
+        assert_eq!(bn.stalled_vehicles, 1);
+        assert_eq!(bn.avg_gain_sec, 135);
+        assert_eq!(bn.cause, "tram_stall");
+        assert_eq!(bn.top_lines.len(), 2);
+        assert!(live.hubs.iter().all(|h| h.name != "Tyrmanda"));
+    }
+
+    #[test]
+    fn prunes_low_signal_in_memory_profiles_and_keeps_valuable_ones() {
+        let now_sec: i64 = 1_795_600_000;
+        let now_ms = now_sec * 1000;
+        let engine = AnalyticsEngine::new(LoadedProfiles::default());
+
+        let mk = |sample_count: u64, updated_at: i64| TrackedProfile {
+            profile: HistoricalProfile {
+                sample_count,
+                mean_delay_sec: 120.0,
+                p90_delay_sec: 200.0,
+                late_rate: 0.25,
+                ema_delay_sec: 120.0,
+            },
+            updated_at,
+        };
+
+        // Szumowe wpisy do usuniecia.
+        engine
+            .hub_profiles
+            .insert(("wroclaw".into(), "old1".into(), "weekday".into(), 8), mk(1, now_sec - 25 * 3600));
+        engine
+            .cell_profiles
+            .insert(("wroclaw".into(), 100, 200, "weekday".into(), 8), mk(2, now_sec - 73 * 3600));
+        engine.line_dir_profiles.insert(
+            ("wroclaw".into(), "4".into(), "dir_old".into(), "weekday".into(), 8),
+            mk(1, 0),
+        );
+
+        // Wpisy, ktore musza zostac w pamieci.
+        engine
+            .hub_profiles
+            .insert(("wroclaw".into(), "fresh1".into(), "weekday".into(), 8), mk(1, now_sec - 3600));
+        engine
+            .hub_profiles
+            .insert(("wroclaw".into(), "keep5".into(), "weekday".into(), 8), mk(5, now_sec - 10 * 24 * 3600));
+        engine
+            .cell_profiles
+            .insert(("wroclaw".into(), 101, 201, "weekday".into(), 8), mk(2, now_sec - 48 * 3600));
+        engine.line_dir_profiles.insert(
+            ("wroclaw".into(), "4".into(), "dir_keep".into(), "weekday".into(), 8),
+            mk(6, now_sec - 10 * 24 * 3600),
+        );
+
+        // Przeterminowane i swieze bufory pomocnicze.
+        engine.prev_moving_delay.insert(
+            ("wroclaw".into(), "v_old".into()),
+            PrevMovingDelay { lat: 51.1, lon: 17.0, delay_sec: 100, ts_ms: now_ms - 3 * 3600 * 1000 },
+        );
+        engine.prev_moving_delay.insert(
+            ("wroclaw".into(), "v_new".into()),
+            PrevMovingDelay { lat: 51.1, lon: 17.0, delay_sec: 100, ts_ms: now_ms - 1800 * 1000 },
+        );
+        engine.boosted_cities.insert("old_city".into(), now_ms - 2 * 3600 * 1000);
+        engine.boosted_cities.insert("new_city".into(), now_ms - 1800 * 1000);
+
+        let removed = engine.prune_low_signal_in_memory_profiles(now_sec);
+        assert_eq!(removed, 5);
+
+        assert!(!engine.hub_profiles.contains_key(&("wroclaw".into(), "old1".into(), "weekday".into(), 8)));
+        assert!(engine.hub_profiles.contains_key(&("wroclaw".into(), "fresh1".into(), "weekday".into(), 8)));
+        assert!(engine.hub_profiles.contains_key(&("wroclaw".into(), "keep5".into(), "weekday".into(), 8)));
+        assert!(!engine.cell_profiles.contains_key(&("wroclaw".into(), 100, 200, "weekday".into(), 8)));
+        assert!(engine.cell_profiles.contains_key(&("wroclaw".into(), 101, 201, "weekday".into(), 8)));
+        assert!(!engine.line_dir_profiles.contains_key(&("wroclaw".into(), "4".into(), "dir_old".into(), "weekday".into(), 8)));
+        assert!(engine.line_dir_profiles.contains_key(&("wroclaw".into(), "4".into(), "dir_keep".into(), "weekday".into(), 8)));
+        assert_eq!(engine.prev_moving_delay.len(), 1);
+        assert_eq!(engine.boosted_cities.len(), 1);
     }
 }

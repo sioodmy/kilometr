@@ -111,6 +111,7 @@ export interface JourneySegment {
   vehicleModel?: string;
   detour?: import('../../types/models').LegDetourInfo;
   detourStops?: LegStop[];
+  detourGeometry?: [number, number][];
 }
 
 export interface RawJourney {

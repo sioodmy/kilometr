@@ -5,6 +5,7 @@ import { gzipSync, strToU8 } from 'fflate';
 import {
   computeHistoricalDelayHeatWeight,
   ensureDelayTelemetry,
+  getCachedCityDelaySummary,
   getCachedHistoricalDelayHeatmap,
   getCachedHistoricalLineBucket,
   getCachedLinePulse,
@@ -1406,5 +1407,164 @@ test('getCachedHistoricalDelayHeatmap buduje punkty heatmapy z Warstwy A dla bie
   } finally {
     globalThis.fetch = originalFetch;
     await clearTelemetryAndKv([city]);
+  }
+});
+
+test('getCachedCityDelaySummary preferuje bottlenecks i odrzuca pojedynczą pętlę w fallbacku', async () => {
+  const originalFetch = globalThis.fetch;
+  const cityA = 'test-bottlenecks-a';
+  const cityB = 'test-bottlenecks-b';
+  const nowMs = Date.now();
+  const refDate = new Date(nowMs);
+  await clearTelemetryAndKv([cityA, cityB]);
+
+  const liveWithBottlenecks = {
+    schemaVersion: 1,
+    city: cityA,
+    updatedAtMs: nowMs,
+    ttlSec: 180,
+    dayType: polishDayTypeForDate(refDate),
+    hour: refDate.getHours(),
+    activeVehicles: 42,
+    lines: [
+      {
+        line: '4',
+        mode: 'tram',
+        activeVehicles: 8,
+        avgDelaySec: 210,
+        medianDelaySec: 180,
+        p90DelaySec: 360,
+        delayedRatio: 0.4,
+        trend: 'rising',
+        estimatedUntrackedDelaySec: 180,
+        estimateConfidence: 0.8,
+        recommendedTransferBufferSec: 240,
+      },
+      {
+        line: '149',
+        mode: 'bus',
+        activeVehicles: 6,
+        avgDelaySec: 150,
+        medianDelaySec: 120,
+        p90DelaySec: 270,
+        delayedRatio: 0.25,
+        trend: 'stable',
+        estimatedUntrackedDelaySec: 120,
+        estimateConfidence: 0.7,
+        recommendedTransferBufferSec: 180,
+      },
+    ],
+    hubs: [
+      {
+        id: 'tyrmanda',
+        name: 'Tyrmanda',
+        lat: 51.09,
+        lon: 16.96,
+        avgDelaySec: 1260,
+        p90DelaySec: 1260,
+        maxDelaySec: 1260,
+        vehicleCount: 1,
+        delayedCount: 1,
+        severity: 'severe',
+        topLines: ['149'],
+      },
+    ],
+    anomalies: [],
+    bottlenecks: [
+      {
+        id: 'seg:rondo reagana->pl grunwaldzki',
+        label: 'Rondo Reagana \u2192 pl. Grunwaldzki',
+        fromStop: 'Rondo Reagana',
+        toStop: 'pl. Grunwaldzki',
+        lat: 51.111,
+        lon: 17.058,
+        avgGainSec: 150,
+        avgDelaySec: 240,
+        affectedVehicles: 3,
+        stalledVehicles: 2,
+        mode: 'tram',
+        cause: 'tram_stall',
+        topLines: [{ line: '4', mode: 'tram', avgGainSec: 150 }],
+        typicalDelaySec: 60,
+        deltaVsTypicalSec: 180,
+      },
+    ],
+  };
+
+  const legacyLiveWithoutBottlenecks = {
+    schemaVersion: 1,
+    city: cityB,
+    updatedAtMs: nowMs,
+    ttlSec: 180,
+    dayType: polishDayTypeForDate(refDate),
+    hour: refDate.getHours(),
+    activeVehicles: 20,
+    lines: liveWithBottlenecks.lines,
+    hubs: [
+      {
+        id: 'tyrmanda',
+        name: 'Tyrmanda',
+        lat: 51.09,
+        lon: 16.96,
+        avgDelaySec: 1260,
+        p90DelaySec: 1260,
+        maxDelaySec: 1260,
+        vehicleCount: 1,
+        delayedCount: 1,
+        severity: 'severe',
+        topLines: ['149'],
+      },
+      {
+        id: 'pl grunwaldzki',
+        name: 'pl. Grunwaldzki',
+        lat: 51.111,
+        lon: 17.06,
+        avgDelaySec: 320,
+        p90DelaySec: 450,
+        maxDelaySec: 540,
+        vehicleCount: 4,
+        delayedCount: 3,
+        severity: 'heavy',
+        topLines: ['4', '149'],
+        typicalDelaySec: 90,
+        deltaVsTypicalSec: 230,
+      },
+    ],
+    anomalies: [],
+  };
+
+  try {
+    globalThis.fetch = async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith(`/${cityA}/live-delays.json`)) {
+        return new Response(JSON.stringify(liveWithBottlenecks), { status: 200 });
+      }
+      if (url.endsWith(`/${cityB}/live-delays.json`)) {
+        return new Response(JSON.stringify(legacyLiveWithoutBottlenecks), { status: 200 });
+      }
+      return new Response('', { status: 404 });
+    };
+
+    await ensureDelayTelemetry(cityA);
+    const summaryA = getCachedCityDelaySummary(cityA, refDate);
+    assert.ok(summaryA);
+    assert.equal(summaryA.bottlenecks.length, 1);
+    assert.equal(summaryA.bottlenecks[0].isGain, true);
+    assert.equal(summaryA.bottlenecks[0].cause, 'tram_stall');
+    assert.equal(summaryA.bottlenecks[0].delaySec, 150);
+    assert.equal(summaryA.bottlenecks[0].lines[0].mode, 'tram');
+    assert.equal(summaryA.lineModes['4'], 'tram');
+
+    await ensureDelayTelemetry(cityB);
+    const summaryB = getCachedCityDelaySummary(cityB, refDate);
+    assert.ok(summaryB);
+    assert.equal(summaryB.bottlenecks.length, 1);
+    assert.equal(summaryB.bottlenecks[0].label, 'pl. Grunwaldzki');
+    assert.equal(summaryB.bottlenecks[0].isGain, false);
+    assert.equal(summaryB.bottlenecks[0].cause, 'above_normal');
+    assert.ok(summaryB.bottlenecks.every((item) => item.label !== 'Tyrmanda'));
+  } finally {
+    globalThis.fetch = originalFetch;
+    await clearTelemetryAndKv([cityA, cityB]);
   }
 });
