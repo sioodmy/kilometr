@@ -789,7 +789,7 @@ export function ConnectionSummary({
   const first = vehicles[0];
   const last = vehicles.at(-1);
   const departure = connection.boarded || !first ? connection.departAt : secondsToTimeString(boardingDepartureSec(connection));
-  const { departing, countdown, departedLabel } = departureCountdownState(
+  const { minutes, departing, countdown, departedLabel } = departureCountdownState(
     connection,
     now ?? clockNow,
     180,
