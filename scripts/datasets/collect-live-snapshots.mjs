@@ -79,7 +79,6 @@ async function fetchCity(city) {
 
 async function snapshot({ outDir, cities, citiesArg }) {
   const fetchedAt = new Date();
-  const fetchedMs = fetchedAt.getTime();
   const day = dayKey(fetchedAt);
   const dir = join(outDir, day);
   mkdirSync(dir, { recursive: true });
