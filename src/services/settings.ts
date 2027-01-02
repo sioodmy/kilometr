@@ -90,7 +90,7 @@ export const SETTINGS_LIMITS = {
   trainMinTransferSec: { min: 120, max: 1200, step: 60 },
 } as const;
 
-const STORAGE_KEY = 'kilometr.routingSettings.v1';
+export const ROUTING_SETTINGS_STORAGE_KEY = 'kilometr.routingSettings.v1';
 
 function clampInt(value: unknown, def: number, min: number, max: number): number {
   const n = Number(value);
@@ -174,7 +174,7 @@ function notify() {
 export async function loadSettings(): Promise<RoutingSettings> {
   if (loaded) return { ...cached };
   try {
-    const raw = await kvGet(STORAGE_KEY);
+    const raw = await kvGet(ROUTING_SETTINGS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as StoredSettings;
       cached = clampSettings(parsed);
@@ -206,7 +206,7 @@ export async function saveSettings(next: Partial<RoutingSettings>): Promise<Rout
   cached = clampSettings(merged);
   notify();
   try {
-    await kvSet(STORAGE_KEY, JSON.stringify(cached));
+    await kvSet(ROUTING_SETTINGS_STORAGE_KEY, JSON.stringify(cached));
   } catch {
     // ignoruj błąd zapisu
   }

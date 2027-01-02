@@ -16,8 +16,11 @@ import {
   type ViewRef,
 } from 'nitro-ui-renderer';
 import { getCity, type CityId } from '../../src/cities';
+import { MAP_SOURCE_URL } from '../../src/config';
 import { distanceMeters, secondsToTimeString, warsawNow } from '../../src/gtfs/geo';
 import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
+import { MAP_COLORS } from '../../src/map/mapStyle';
+import { invalidateOnlineVectorSource, prefetchOnlineVectorSource } from '../../src/map/mapTileSource';
 import { routeBridgeKey, routeCenter, toGeoJson } from '../../src/map/routeViewport';
 import { buildNavMapDocument } from '../../src/map/navMapDocument';
 import { buildRouteMapDocument } from '../../src/map/routeMapDocument';
@@ -76,7 +79,64 @@ import {
 } from '../../src/services/liveVehicleStatus';
 import { formatStopTitle } from './textFormat';
 import { PLANNER_GUTTER, PLANNER_TOP } from './plannerLayout';
-import { haptic, useEntrance } from './Motion';
+import { haptic, KineticRail, SkeletonPulse, useEntrance } from './Motion';
+
+function MapLoadingBackdrop({
+  topInset = 0,
+  bottomHeight,
+}: {
+  topInset?: number;
+  bottomHeight?: number;
+}) {
+  const s = useStrings();
+  const isBand = bottomHeight !== undefined;
+  return (
+    <View
+      isUserInteractionEnabled={false}
+      layout={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        ...(isBand ? { height: bottomHeight } : { bottom: 0 }),
+        overflow: 'hidden',
+      }}
+      style={{ background: MAP_COLORS.land }}
+    >
+      <SkeletonPulse layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
+        {/* Delikatna siatka ulic i korytarz torowiska spójna z tłem MapLibre. */}
+        <View layout={{ position: 'absolute', left: 0, right: 0, top: '26%', height: 1 }}
+          style={{ background: '#FFFFFF0D' }} />
+        <View layout={{ position: 'absolute', left: 0, right: 0, top: '52%', height: 1.5 }}
+          style={{ background: '#FFFFFF12' }} />
+        <View layout={{ position: 'absolute', left: 0, right: 0, top: '76%', height: 1 }}
+          style={{ background: '#FFFFFF0B' }} />
+        <View layout={{ position: 'absolute', top: 0, bottom: 0, left: '22%', width: 1 }}
+          style={{ background: '#FFFFFF0B' }} />
+        <View layout={{ position: 'absolute', top: 0, bottom: 0, left: '54%', width: 1.5 }}
+          style={{ background: '#FFFFFF12' }} />
+        <View layout={{ position: 'absolute', top: 0, bottom: 0, left: '81%', width: 1 }}
+          style={{ background: '#FFFFFF0A' }} />
+        <View layout={{ position: 'absolute', left: '12%', right: '14%', top: '44%', height: 2 }}
+          style={{ background: scheme.primary, opacity: 0.16, cornerRadius: 1 }} />
+      </SkeletonPulse>
+      <View layout={{
+        flex: 1,
+        paddingTop: topInset,
+        paddingBottom: 14,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}>
+        <Text fontSize={type.labelMedium.fontSize} color={scheme.onSurfaceVariant}>
+          {s.compass.mapLoading}
+        </Text>
+      </View>
+      <View layout={{ position: 'absolute', left: 28, right: 28, bottom: isBand ? 0 : 18 }}>
+        <KineticRail active color={scheme.primary} height={2.5} />
+      </View>
+    </View>
+  );
+}
 
 function useMapResources(
   route: MapRoute | null,
@@ -97,13 +157,16 @@ function useMapResources(
     setFailed(false);
     if (preloaded) return;
     void (async () => {
-      const head = await loadBundledMapLibreHead();
-      lease = await acquireMapServerForRoute(routeRef.current);
+      const [head, acquiredLease] = await Promise.all([
+        loadBundledMapLibreHead(),
+        acquireMapServerForRoute(routeRef.current),
+      ]);
       if (!active) {
-        lease.release();
+        acquiredLease.release();
         return;
       }
-      setResources({ head, base: lease.base });
+      lease = acquiredLease;
+      setResources({ head, base: acquiredLease.base });
     })().catch(() => { if (active) setFailed(true); });
     return () => {
       active = false;
@@ -130,6 +193,8 @@ const ROUTE_MAP_HERO_HEIGHT = 246;
 const SHEET_CORNER_RADIUS = 28;
 const EXPAND_DRAG_THRESHOLD = 74;
 const EXPAND_FLICK_VELOCITY = 520;
+const COLLAPSE_DRAG_THRESHOLD = 44;
+const COLLAPSE_FLICK_VELOCITY = 300;
 
 function routeMapPadding(
   preview: boolean,
@@ -140,7 +205,7 @@ function routeMapPadding(
   if (preview) {
     const heroHeight = ROUTE_MAP_HERO_HEIGHT + top;
     const bottom = viewportHeight > 0 ? Math.max(30, Math.round(viewportHeight - heroHeight) + 26) : 30;
-    return [top + 56, 28, bottom, 28];
+    return [top + 56, 76, bottom, 76];
   }
   const bottom = Math.max(bottomInset, 12) + 174;
   return [top + 58, 68, bottom, 28];
@@ -682,19 +747,19 @@ function MapRouteCard({
   );
 
   return (
-    <View layout={{ paddingHorizontal: 16, paddingBottom: 14, paddingTop: showHandle ? 2 : 14, gap: 10 }}>
+    <View layout={{ paddingHorizontal: 16, paddingBottom: 14, paddingTop: showHandle ? 0 : 14, gap: 8 }}>
       {showHandle && (
         <View gestureRecognizers={handleGestures}
-          layout={{ height: 18, justifyContent: 'center', alignItems: 'center', marginHorizontal: -16 }}>
-          <View layout={{ width: 34, height: 3.5 }}
-            style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.72 }} />
+          layout={{ height: 38, justifyContent: 'center', alignItems: 'center', marginHorizontal: -16 }}>
+          <View layout={{ width: 46, height: 4.5 }}
+            style={{ background: scheme.outlineVariant, cornerRadius: 3, opacity: 0.88 }} />
         </View>
       )}
       {topContent}
       {stages.length > 0 && (
         <View layout={{ gap: 8 }}>
-          <ScrollView layout={{ height: 48, flexGrow: 0, marginHorizontal: -16 }} showsHorizontalScrollIndicator={false}>
-            <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16 }}>
+          <ScrollView layout={{ height: 48, flexGrow: 0, flexShrink: 0, marginHorizontal: -16 }} showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}>
+            <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', flexShrink: 0, gap: 8, paddingHorizontal: 16 }}>
               {stages.map((st) => {
                 const active = stage?.id === st.id;
                 const dimmed = Boolean(stage && !active);
@@ -822,12 +887,17 @@ function RouteMapSurface({
   const windowHeight = useSyncExternalStore(subscribeSize, () => root.view.getFrame().height);
   const effectiveHeight = windowHeight > 0 ? windowHeight : 820;
   const heroVisibleHeight = ROUTE_MAP_HERO_HEIGHT + insets.top;
+  const heroRestY = Math.max(150, heroVisibleHeight - insets.top);
+  const heroRestYRef = useRef(heroRestY);
+  heroRestYRef.current = heroRestY;
+  const sheetTopRef = useRef(false);
   const collapseDistance = Math.max(420, Math.round(effectiveHeight - heroVisibleHeight) + 56);
   const collapseDistanceRef = useRef(collapseDistance);
   collapseDistanceRef.current = collapseDistance;
 
   const [warm] = useState(() => takeRouteMap(route, key, city, isSheetMode));
   const [map] = useState(() => warm?.map ?? new TransitMap());
+  useEffect(() => () => { map.discardPreload(); }, [map]);
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<MapStop>();
   const [ready, setReady] = useState(() => warm?.ready ?? false);
@@ -910,7 +980,8 @@ function RouteMapSurface({
     const sheetWrap = sheetWrapRef.current;
     const morphHost = morphHostRef.current;
     const summaryFrame = summarySlot?.getFrameInWindow();
-    const sheetOffsetY = sheetWrap?.translation.y ?? 0;
+    const baseSheetY = sheetTopRef.current ? 52 : heroRestYRef.current;
+    const sheetOffsetY = (sheetWrap?.translation.y ?? baseSheetY) - baseSheetY;
     const fallbackStartTop = heroVisibleHeight + 26 - scrollYRef.current;
     const startTop = summaryFrame && summaryFrame.height > 0
       ? summaryFrame.y - sheetOffsetY
@@ -929,9 +1000,10 @@ function RouteMapSurface({
     const distance = collapseDistanceRef.current;
     const scrollY = scrollYRef.current;
 
+    const baseSheetY = sheetTopRef.current ? 52 : heroRestYRef.current;
     const sheetWrap = sheetWrapRef.current;
     if (sheetWrap) {
-      sheetWrap.setTranslation(0, p * distance + extraY, 0);
+      sheetWrap.setTranslation(0, baseSheetY + p * distance + extraY, 0);
       sheetWrap.opacity = Math.max(0, 1 - p * 1.55);
     }
 
@@ -1074,13 +1146,13 @@ function RouteMapSurface({
     const target = nextExpanded ? 1 : 0;
     const driver = morphHostRef.current ?? sheetWrapRef.current;
     if (driver && SystemPreferences.motionEnabled()) {
-      const anim = driver.animateSpring(nextExpanded ? 0.42 : 0.38, nextExpanded ? 0.88 : 0.86, () => {
+      const anim = driver.animateSpring(nextExpanded ? 0.24 : 0.21, nextExpanded ? 0.92 : 0.90, () => {
         applyVisualState(target);
       });
       activeAnimRef.current = anim;
       anim.startAnimation();
       if (!nextExpanded) {
-        handoffTimerRef.current = setTimeout(finishCollapseHandoff, 410);
+        handoffTimerRef.current = setTimeout(finishCollapseHandoff, 240);
       }
     } else {
       applyVisualState(target);
@@ -1089,16 +1161,44 @@ function RouteMapSurface({
   }, [applyVisualState, finishCollapseHandoff, map, measureMorphMetrics]);
 
   const collapseSheet = useCallback(() => {
-    if (!expandedRef.current || draggingRef.current) return;
+    if (!expandedRef.current) return;
+    draggingRef.current = false;
+    if (selected || place) {
+      setSelected(undefined);
+      setPlace(undefined);
+      return;
+    }
     measureMorphMetrics();
     animateTo(false, true);
-  }, [animateTo, measureMorphMetrics]);
+  }, [animateTo, measureMorphMetrics, place, selected]);
 
   useEffect(() => {
-    if (!isSheetMode || !expanded) return;
+    if (!isSheetMode || !expanded || !focused) return;
     nav.setOptions({ onAndroidBackPress: collapseSheet });
     return () => nav.setOptions({ onAndroidBackPress: undefined });
-  }, [isSheetMode, expanded, collapseSheet, nav]);
+  }, [isSheetMode, expanded, focused, collapseSheet, nav]);
+
+  const setSheetTop = useCallback((toTop: boolean, withHaptic = true) => {
+    if (sheetTopRef.current === toTop) return;
+    sheetTopRef.current = toTop;
+    if (withHaptic) haptic('soft');
+    const targetY = toTop ? 52 : heroRestYRef.current;
+    const sheetWrap = sheetWrapRef.current;
+    const topScrim = topScrimRef.current;
+    const chip = chipRef.current;
+    if (topScrim) topScrim.opacity = toTop ? 0.94 : 0;
+    if (chip) {
+      chip.opacity = toTop ? 0 : 1;
+      chip.setTranslation(0, toTop ? -24 : 0, 0);
+    }
+    if (sheetWrap && SystemPreferences.motionEnabled()) {
+      sheetWrap.animateSpring(0.20, 0.90, () => {
+        sheetWrap.setTranslation(0, targetY, 0);
+      }).startAnimation();
+    } else if (sheetWrap) {
+      sheetWrap.setTranslation(0, targetY, 0);
+    }
+  }, []);
 
   const handleSheetScroll = useCallback((event: ScrollEvent) => {
     const y = Math.max(0, event.contentOffset.y);
@@ -1109,20 +1209,11 @@ function RouteMapSurface({
       activeAnimRef.current = undefined;
       finishCollapseHandoff();
     }
-    if (!draggingRef.current && !expandedRef.current) {
-      const topScrim = topScrimRef.current;
-      if (topScrim) {
-        const scrollRatio = Math.max(0, Math.min(1, (y - (heroVisibleHeight - insets.top - 28)) / 36));
-        topScrim.opacity = scrollRatio * 0.94;
-      }
-      const chip = chipRef.current;
-      if (chip) {
-        chip.opacity = Math.max(0, Math.min(1, 1 - y / 88));
-        chip.setTranslation(0, -Math.min(y, 48), 0);
-      }
+    if (!expandedRef.current && !draggingRef.current && y > 18 && !sheetTopRef.current) {
+      setSheetTop(true, false);
     }
     externalOnScrollRef.current?.(event);
-  }, [finishCollapseHandoff, heroVisibleHeight, insets.top]);
+  }, [finishCollapseHandoff, setSheetTop]);
 
   const pullDownPan = useMemo(() => {
     const gesture = new PanGestureRecognizer();
@@ -1130,11 +1221,65 @@ function RouteMapSurface({
     gesture.gestureRecognizerShouldBegin = (recognizer) => {
       if (expandedRef.current || !atTopRef.current) return false;
       const { x, y } = recognizer.translation(root.view);
-      return y > 0 && y > Math.abs(x) * 1.15;
+      return Math.abs(y) > Math.abs(x) * 1.15 && (y > 0 || !sheetTopRef.current);
     };
     gesture.onPan = (recognizer) => {
-      const raw = Math.max(0, recognizer.translation(root.view).y);
+      const dy = recognizer.translation(root.view).y;
       const distance = collapseDistanceRef.current;
+      if (sheetTopRef.current) {
+        const raw = Math.max(0, dy);
+        if (recognizer.state === GestureRecognizerState.Began) {
+          draggingRef.current = true;
+          armed = false;
+        }
+        if (recognizer.state === GestureRecognizerState.Changed) {
+          const sheetWrap = sheetWrapRef.current;
+          if (sheetWrap) sheetWrap.setTranslation(0, Math.min(heroRestYRef.current + 28, 52 + raw), 0);
+          const nextArmed = raw > EXPAND_DRAG_THRESHOLD;
+          if (nextArmed !== armed) {
+            armed = nextArmed;
+            haptic(armed ? 'threshold' : 'thresholdReset');
+          }
+        }
+        if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
+          draggingRef.current = false;
+          const vy = recognizer.velocity(root.view).y;
+          const drop = recognizer.state === GestureRecognizerState.Ended
+            && (raw > EXPAND_DRAG_THRESHOLD || vy > EXPAND_FLICK_VELOCITY);
+          armed = false;
+          if (drop) {
+            setSheetTop(false, true);
+          } else {
+            const sheetWrap = sheetWrapRef.current;
+            if (sheetWrap && SystemPreferences.motionEnabled()) {
+              sheetWrap.animateSpring(0.19, 0.90, () => sheetWrap.setTranslation(0, 52, 0)).startAnimation();
+            } else if (sheetWrap) {
+              sheetWrap.setTranslation(0, 52, 0);
+            }
+          }
+        }
+        return;
+      }
+      if (dy < 0) {
+        const up = -dy;
+        if (recognizer.state === GestureRecognizerState.Began) {
+          draggingRef.current = true;
+          armed = false;
+        }
+        if (recognizer.state === GestureRecognizerState.Changed) {
+          const sheetWrap = sheetWrapRef.current;
+          if (sheetWrap) sheetWrap.setTranslation(0, Math.max(0, heroRestYRef.current - up), 0);
+        }
+        if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
+          draggingRef.current = false;
+          const vy = recognizer.velocity(root.view).y;
+          const lift = recognizer.state === GestureRecognizerState.Ended
+            && (up > 56 || vy < -EXPAND_FLICK_VELOCITY);
+          setSheetTop(lift, lift);
+        }
+        return;
+      }
+      const raw = Math.max(0, dy);
       if (recognizer.state === GestureRecognizerState.Began) {
         clearTimeout(handoffTimerRef.current);
         handoffTimerRef.current = undefined;
@@ -1165,15 +1310,7 @@ function RouteMapSurface({
       }
     };
     return gesture;
-  }, [root, measureMorphMetrics, applyVisualState, animateTo]);
-
-  const mapTap = useMemo(() => {
-    const gesture = new TapGestureRecognizer();
-    gesture.onTap = () => {
-      if (!expandedRef.current && !draggingRef.current) animateTo(true, true);
-    };
-    return gesture;
-  }, [animateTo]);
+  }, [root, measureMorphMetrics, applyVisualState, animateTo, setSheetTop]);
 
   const pullUpPan = useMemo(() => {
     const gesture = new PanGestureRecognizer();
@@ -1181,7 +1318,7 @@ function RouteMapSurface({
     gesture.gestureRecognizerShouldBegin = (recognizer) => {
       if (!expandedRef.current) return false;
       const { x, y } = recognizer.translation(root.view);
-      return y < 0 && Math.abs(y) > Math.abs(x) * 1.15;
+      return y < 0 && Math.abs(y) > Math.abs(x) * 1.25;
     };
     gesture.onPan = (recognizer) => {
       const up = Math.max(0, -recognizer.translation(root.view).y);
@@ -1199,7 +1336,7 @@ function RouteMapSurface({
       if (recognizer.state === GestureRecognizerState.Changed) {
         const p = Math.max(0, 1 - up / distance);
         applyVisualState(p);
-        const nextArmed = up > EXPAND_DRAG_THRESHOLD;
+        const nextArmed = up > COLLAPSE_DRAG_THRESHOLD;
         if (nextArmed !== armed) {
           armed = nextArmed;
           haptic(armed ? 'threshold' : 'thresholdReset');
@@ -1209,7 +1346,7 @@ function RouteMapSurface({
         draggingRef.current = false;
         const vy = recognizer.velocity(root.view).y;
         const commit = recognizer.state === GestureRecognizerState.Ended
-          && (up > EXPAND_DRAG_THRESHOLD || vy < -EXPAND_FLICK_VELOCITY);
+          && (up > COLLAPSE_DRAG_THRESHOLD || vy < -COLLAPSE_FLICK_VELOCITY);
         armed = false;
         animateTo(!commit, commit);
       }
@@ -1230,13 +1367,11 @@ function RouteMapSurface({
 
   useEffect(() => () => {
     pullDownPan.dispose();
-    mapTap.dispose();
     pullUpPan.dispose();
     cardHandleTap.dispose();
-  }, [pullDownPan, mapTap, pullUpPan, cardHandleTap]);
+  }, [pullDownPan, pullUpPan, cardHandleTap]);
 
   const sheetGestures = useMemo(() => [pullDownPan], [pullDownPan]);
-  const mapTapGestures = useMemo(() => [mapTap], [mapTap]);
   const cardPullUpGestures = useMemo(() => [pullUpPan], [pullUpPan]);
   const cardHandleGestures = useMemo(() => [cardHandleTap], [cardHandleTap]);
 
@@ -1448,10 +1583,10 @@ function RouteMapSurface({
     const sheetMinHeight = Math.max(460, Math.round(effectiveHeight - heroVisibleHeight) + 24);
     return (
       <View layout={{ flex: 1, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
-        {/* Jedna pełnoekranowa mapa pod spodem eliminuje przeładowanie WebView i flash przy rozwijaniu. */}
+        {/* Jedna pełnoekranowa mapa pod spodem: górna odsłonięta część pozostaje zawsze interaktywna bez przytrzymywania. */}
         <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
           <MapHost map={map} layout={{ flex: 1 }} onMessage={receive}
-            isUserInteractionEnabled={expanded && canInteract} />
+            isUserInteractionEnabled={canInteract} />
         </View>
 
         {ready && (
@@ -1461,48 +1596,41 @@ function RouteMapSurface({
           </MapButtons>
         )}
 
-        {/* Warstwa szczegółów jako scrollowany bottom sheet z zaokrąglonymi rogami nad mapą. */}
-        <View isUserInteractionEnabled={!expanded} gestureRecognizers={sheetGestures}
-          layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
-          <View ref={sheetWrapRef} layout={{ flex: 1 }}>
+        {/* Dolny arkusz zaczyna się od insets.top i jest przesunięty przez translationY o heroRestY,
+            więc górna mapa trasy jest fizycznie odsłonięta i przyjmuje pan/zoom natychmiast. */}
+        <View ref={sheetWrapRef} isUserInteractionEnabled={!expanded}
+          layout={{ position: 'absolute', top: insets.top, left: 0, right: 0, bottom: 0 }}
+          style={{
+            background: scheme.surface,
+            cornerRadius: SHEET_CORNER_RADIUS,
+            maskedCorners: ['topLeft', 'topRight'],
+            cornerCurve: 'continuous',
+            boxShadow: [SHEET_SHADOW],
+          }}>
+          <View isUserInteractionEnabled={false}
+            layout={{ position: 'absolute', left: 0, right: 0, bottom: -420, height: 420 }}
+            style={{ background: scheme.surface }} />
+          {/* Uchwyt i górna karta podsumowania pełnią rolę stałego anchora podczas scrollowania listy odcinków. */}
+          <View gestureRecognizers={sheetGestures} layout={{ flexShrink: 0, paddingBottom: 10 }}>
+            <View layout={{ height: 28, justifyContent: 'center', alignItems: 'center' }}>
+              <View layout={{ width: 42, height: 4 }}
+                style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.85 }} />
+            </View>
+            <View layout={detailsSheet.summaryFullBleed
+              ? { gap: 4 }
+              : { paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 4 }}>
+              <View ref={summarySlotRef}>
+                {detailsSheet.summaryCard}
+              </View>
+              {detailsSheet.summaryFooter}
+            </View>
+          </View>
+          <View layout={{ height: 0.5, flexShrink: 0 }} style={{ background: scheme.outlineVariant, opacity: 0.5 }} />
+          <View gestureRecognizers={sheetGestures} layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
             <ScrollView onScroll={handleSheetScroll} layout={{ flex: 1 }}
               showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
-              <ScrollViewContent layout={{ gap: 0 }}>
-                <View gestureRecognizers={mapTapGestures} layout={{ height: heroVisibleHeight, width: '100%' }} />
-                <View
-                  layout={{
-                    minHeight: sheetMinHeight,
-                    paddingBottom: detailsSheet.bottomInset,
-                  }}
-                  style={{
-                    background: scheme.surface,
-                    cornerRadius: SHEET_CORNER_RADIUS,
-                    maskedCorners: ['topLeft', 'topRight'],
-                    cornerCurve: 'continuous',
-                    boxShadow: [SHEET_SHADOW],
-                  }}>
-                  {/* Przedłużenie tła pod dolną krawędzią maskuje mapę podczas overscrollu na iOS. */}
-                  <View isUserInteractionEnabled={false}
-                    layout={{ position: 'absolute', left: 0, right: 0, bottom: -420, height: 420 }}
-                    style={{ background: scheme.surface }} />
-                  <View layout={{ height: 22, justifyContent: 'center', alignItems: 'center' }}>
-                    <View layout={{ width: 38, height: 4 }}
-                      style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.78 }} />
-                  </View>
-                  <View layout={{ paddingTop: 4, gap: 12 }}>
-                    <View layout={detailsSheet.summaryFullBleed
-                      ? { gap: 4 }
-                      : { paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 4 }}>
-                      <View ref={summarySlotRef}>
-                        {detailsSheet.summaryCard}
-                      </View>
-                      {detailsSheet.summaryFooter}
-                    </View>
-                    <View layout={{ paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 12 }}>
-                      {detailsSheet.children}
-                    </View>
-                  </View>
-                </View>
+              <ScrollViewContent layout={{ minHeight: sheetMinHeight, paddingTop: 12, paddingBottom: detailsSheet.bottomInset + 52, gap: 12, paddingLeft: insets.left + 14, paddingRight: insets.right + 14 }}>
+                {detailsSheet.children}
               </ScrollViewContent>
             </ScrollView>
           </View>
@@ -1643,9 +1771,12 @@ export function LiveMap() {
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
   const [map] = useState(() => new TransitMap());
+  useEffect(() => () => { map.discardPreload(); }, [map]);
   const [revision, setRevision] = useState(0);
   const [ready, setReady] = useState(false);
   const [rendered, setRendered] = useState(false);
+  const tileCacheRetriedRef = useRef(false);
+  useEffect(() => { tileCacheRetriedRef.current = false; }, [city]);
   const [tilesAvailable, setTilesAvailable] = useState(true);
   const [failure, setFailure] = useState(false);
   const [vehicleId, setVehicleId] = useState<string | null>(null);
@@ -1973,7 +2104,9 @@ export function LiveMap() {
     [selected, schedule, now]);
   const upcoming = localUpcoming.length > 0 ? localUpcoming : national?.upcoming ?? [];
   const departures = useMemo(() => selectedStop && schedule ? getStopDepartureBoard(
-    selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles, liveTracker.getTripDelays(), now, city,
+    selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles,
+    liveTracker.getTripDelays(), now, city, 20,
+    liveTracker.getRoutingSnapshot(schedule.dayIndex, schedule.offsets),
   ) : [], [city, now, schedule, selectedStop, vehicles]);
   const stopDisruptions = useMemo(() => selectedStop && news.length
     ? matchDisruptionsToStop(news, {
@@ -2058,7 +2191,8 @@ export function LiveMap() {
     delayId
   );
   useEffect(() => {
-    nav.setOptions({ onAndroidBackPress: hasSelection ? clearSelection : undefined });
+    if (!hasSelection) return;
+    nav.setOptions({ onAndroidBackPress: clearSelection });
     return () => nav.setOptions({ onAndroidBackPress: undefined });
   }, [clearSelection, hasSelection, nav]);
 
@@ -2098,6 +2232,15 @@ export function LiveMap() {
       const data = JSON.parse(raw) as LiveMapOutMessage;
       if (data.t === 'ready') setReady(true);
       if (data.t === 'rendered') setRendered(true);
+      if (data.t === 'tileCacheExpired') {
+        if (!tileCacheRetriedRef.current) {
+          tileCacheRetriedRef.current = true;
+          invalidateOnlineVectorSource();
+          void prefetchOnlineVectorSource(MAP_SOURCE_URL, true)
+            .finally(() => setRevision((value) => value + 1));
+        }
+        return;
+      }
       if (data.t === 'tiles') setTilesAvailable(data.ok);
       if (data.t === 'error') setFailure(true);
       if (data.t === 'userDrag') setFollow(false);
@@ -2194,13 +2337,10 @@ export function LiveMap() {
   }, [map, ready, selected, vehicleRoute]);
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+    <View layout={{ flex: 1 }} style={{ background: MAP_COLORS.land }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
       {!rendered && !failure && !failed && (
-        <View layout={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }}
-          style={{ background: scheme.surface }}>
-          <Text color={scheme.onSurfaceVariant}>{s.compass.mapLoading}</Text>
-        </View>
+        <MapLoadingBackdrop topInset={insets.top + 56} />
       )}
       {ready && dockActive && !dockOverlayOpen && (
         <MapButtons bottom={dockHeight + 12}
@@ -2505,6 +2645,7 @@ export function Guide() {
   const tracked = trip?.id === params.connection.id ? trip : null;
   const connection = tracked?.connection ?? params.connection;
   const [map] = useState(() => new TransitMap());
+  useEffect(() => () => { map.discardPreload(); }, [map]);
   const [revision, setRevision] = useState(0);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -2743,6 +2884,8 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   const [revision, setRevision] = useState(0);
   const [ready, setReady] = useState(false);
   const [rendered, setRendered] = useState(false);
+  const tileCacheRetriedRef = useRef(false);
+  useEffect(() => { tileCacheRetriedRef.current = false; }, [city]);
   const [tilesAvailable, setTilesAvailable] = useState(true);
   const [failure, setFailure] = useState(false);
   const [vehicles, setVehicles] = useState<TrackedVehicle[]>(() => liveTracker.snapshot());
@@ -2774,8 +2917,9 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
 
   useFocusEffect(useCallback(() => {
     setFocused(true);
+    if (ready) map.evaluate('if (window.__mapRepaint) window.__mapRepaint(); window.dispatchEvent(new Event("resize")); true;');
     return () => setFocused(false);
-  }, []));
+  }, [map, ready]));
 
   // Delikatny poll 5 s w peek, szybki poll 1.5 s dopiero po rozwinięciu mapy.
   const activePoll = focused && !paused;
@@ -2813,6 +2957,7 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   }, [city, focused, rendered]);
 
   const initialCenteredRef = useRef(false);
+  const initialMapTargetRef = useRef<{ lat: number; lon: number; zoom: number; top: number; bottom: number } | null>(null);
   const lastCenteredRef = useRef<{ lat: number; lon: number } | null>(null);
   const userLocationRef = useRef(userLocation);
   userLocationRef.current = userLocation;
@@ -2820,6 +2965,8 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   peekTopPadRef.current = peekTopPad;
   const peekBottomPadRef = useRef(peekBottomPad);
   peekBottomPadRef.current = peekBottomPad;
+  const cityCenterLat = cityCenter.lat;
+  const cityCenterLon = cityCenter.lon;
 
   useEffect(() => {
     if (!resources) return;
@@ -2829,18 +2976,26 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
     setFailure(false);
     initialCenteredRef.current = false;
     lastCenteredRef.current = null;
-    const target = userLocationRef.current ?? cityCenter;
+    const target = userLocationRef.current ?? { lat: cityCenterLat, lon: cityCenterLon };
+    const initialZoom = userLocationRef.current ? 14.3 : 13.6;
+    initialMapTargetRef.current = {
+      lat: target.lat,
+      lon: target.lon,
+      zoom: initialZoom,
+      top: peekTopPadRef.current,
+      bottom: peekBottomPadRef.current,
+    };
     map.load(
       liveMapDocument(target, resources.head, resources.base, {
         initialPad: { top: peekTopPadRef.current, bottom: peekBottomPadRef.current },
-        initialZoom: userLocationRef.current ? 14.3 : 13.6,
+        initialZoom,
         allowDropPin: false,
       }),
       resources.base ?? undefined,
     );
-  }, [city, cityCenter, map, resources, theme]);
+  }, [city, cityCenterLat, cityCenterLon, map, resources, theme]);
 
-  // Po pierwszym `ready` zawsze centrujemy kamerę z paddingiem pod dolnym sheetem (naprawa ucinania pozycji GPS).
+  // Po pierwszym `ready` aktualizujemy kamerę tylko gdy zmieniła się pozycja GPS lub padding.
   useEffect(() => {
     if (!ready) return;
     const lat = userLocation?.lat ?? null;
@@ -2849,16 +3004,25 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
     if (expanded) return;
     if (!initialCenteredRef.current) {
       initialCenteredRef.current = true;
-      const target = lat != null && lon != null ? { lat, lon } : cityCenter;
+      const target = lat != null && lon != null ? { lat, lon } : { lat: cityCenterLat, lon: cityCenterLon };
+      const zoom = lat != null ? 14.3 : 13.6;
       lastCenteredRef.current = target;
-      mailMap(map, { t: 'pad', bottom: peekBottomPad, top: peekTopPad });
-      mailMap(map, {
-        t: 'center',
-        lat: target.lat,
-        lon: target.lon,
-        zoom: lat != null ? 14.3 : 13.6,
-        animate: false,
-      });
+      const initial = initialMapTargetRef.current;
+      const padChanged = !initial || Math.abs(initial.bottom - peekBottomPad) > 4 || Math.abs(initial.top - peekTopPad) > 4;
+      const targetChanged = !initial || Math.abs(initial.zoom - zoom) > 0.05 ||
+        distanceMeters(initial.lat, initial.lon, target.lat, target.lon) > 20;
+      if (padChanged) {
+        mailMap(map, { t: 'pad', bottom: peekBottomPad, top: peekTopPad });
+      }
+      if (padChanged || targetChanged) {
+        mailMap(map, {
+          t: 'center',
+          lat: target.lat,
+          lon: target.lon,
+          zoom,
+          animate: false,
+        });
+      }
       return;
     }
     if (lat != null && lon != null) {
@@ -2869,7 +3033,7 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
         mailMap(map, { t: 'center', lat, lon, zoom: 14.3, animate: true });
       }
     }
-  }, [cityCenter, expanded, map, peekBottomPad, peekTopPad, ready, userLocation?.lat, userLocation?.lon]);
+  }, [cityCenterLat, cityCenterLon, expanded, map, peekBottomPad, peekTopPad, ready, userLocation?.lat, userLocation?.lon]);
 
   const mapVehicles = useMemo<LiveMapVehicleItem[]>(() => vehicles
     .filter((vehicle) => matchesLiveMode(vehicle.type, mode) && (!lineFilter ||
@@ -2901,7 +3065,9 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   );
   const departures = useMemo(
     () => (expanded && selectedStop && schedule ? getStopDepartureBoard(
-      selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles, liveTracker.getTripDelays(), now, city,
+      selectedStop.id, gtfsStore, schedule.dayIndex, schedule.offsets, vehicles,
+      liveTracker.getTripDelays(), now, city, 20,
+      liveTracker.getRoutingSnapshot(schedule.dayIndex, schedule.offsets),
     ) : []),
     [city, expanded, now, schedule, selectedStop, vehicles],
   );
@@ -3093,7 +3259,7 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
     const targetY = detentToY(next);
     const driver = sheetWrapRef.current;
     if (driver && SystemPreferences.motionEnabled()) {
-      const anim = driver.animateSpring(isFull ? 0.38 : 0.34, isFull ? 0.88 : 0.86, () => {
+      const anim = driver.animateSpring(isFull ? 0.23 : 0.20, isFull ? 0.92 : 0.90, () => {
         applySheetY(targetY);
       });
       activeAnimRef.current = anim;
@@ -3109,15 +3275,16 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   }, [animateTo]);
 
   useEffect(() => {
-    if (detent === 'peek') return;
-    const hasSelection = expanded && Boolean(vehicleId || stopId || poiId !== null || savedPlaceId || droppedPin);
+    if (!focused || paused) return;
+    const hasSelection = Boolean(vehicleId || stopId || poiId !== null || savedPlaceId || droppedPin);
+    if (detent === 'peek' && !hasSelection) return;
     nav.setOptions({
       onAndroidBackPress: hasSelection
         ? clearSelection
         : () => animateTo('peek', true),
     });
     return () => nav.setOptions({ onAndroidBackPress: undefined });
-  }, [animateTo, clearSelection, detent, droppedPin, expanded, nav, poiId, savedPlaceId, stopId, vehicleId]);
+  }, [animateTo, clearSelection, detent, droppedPin, focused, nav, paused, poiId, savedPlaceId, stopId, vehicleId]);
 
   const handleSheetScroll = useCallback((event: ScrollEvent) => {
     const y = Math.max(0, event.contentOffset.y);
@@ -3376,6 +3543,15 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
       const data = JSON.parse(raw) as LiveMapOutMessage;
       if (data.t === 'ready') setReady(true);
       if (data.t === 'rendered') setRendered(true);
+      if (data.t === 'tileCacheExpired') {
+        if (!tileCacheRetriedRef.current) {
+          tileCacheRetriedRef.current = true;
+          invalidateOnlineVectorSource();
+          void prefetchOnlineVectorSource(MAP_SOURCE_URL, true)
+            .finally(() => setRevision((value) => value + 1));
+        }
+        return;
+      }
       if (data.t === 'tiles') setTilesAvailable(data.ok);
       if (data.t === 'error') setFailure(true);
       if (data.t === 'select') { selectVehicle(data.vehicleId); return; }
@@ -3420,11 +3596,17 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   };
 
   return (
-    <View layout={{ flex: 1, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
+    <View layout={{ flex: 1, overflow: 'hidden' }} style={{ background: MAP_COLORS.land }}>
       {/* Mapa jest zawsze interaktywna również w trybie podglądu: można ją przesuwać, zoomować i klikać pojazdy/przystanki. */}
       <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
         <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} isUserInteractionEnabled={!paused} />
       </View>
+      {!rendered && !failure && !failed && tilesAvailable && (
+        <MapLoadingBackdrop
+          topInset={insets.top + 56}
+          bottomHeight={expanded ? undefined : peekMapHeight}
+        />
+      )}
 
       {ready && fullDockVisible && !dockOverlayOpen && (
         <MapButtons containerRef={fullControlsRef} interactive={expanded}

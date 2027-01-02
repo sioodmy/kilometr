@@ -455,21 +455,16 @@ function DelayPill({ minutes, estimated = false }: { minutes: number; estimated?
   const late = minutes > 0;
   const useErrorTone = late && !estimated;
   const foreground = useErrorTone ? scheme.onErrorContainer : scheme.onWarningContainer;
-  const text = estimated
-    ? (late ? s.routeDetails.estimatedLate(minutes) : s.routeDetails.estimatedEarly(-minutes))
-    : (late ? s.widgets.late(String(minutes)) : s.widgets.early(String(-minutes)));
+  const text = late ? s.widgets.late(String(minutes)) : s.widgets.early(String(-minutes));
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 3,
-      minHeight: 18, maxWidth: '100%', paddingHorizontal: estimated ? 5 : 4,
-      ...(estimated ? { borderWidth: 1 } : {}) }}
+      minHeight: 18, paddingHorizontal: 5, flexShrink: 0 }}
       style={{
         background: useErrorTone ? scheme.errorContainer : scheme.warningContainer,
-        ...(estimated ? { borderColor: scheme.warning } : {}),
         cornerRadius: shape.full,
       }}>
-      <Icon name={estimated ? 'radar' : late ? 'more-time' : 'history'} size={12} color={foreground} />
-      <Text fontSize={10.5} lineHeight={14} numberOfLines={1} fontWeight="bold"
-        layout={{ flexShrink: 1, minWidth: 0 }} color={foreground}>
+      <Icon name={late ? 'more-time' : 'history'} size={12} color={foreground} />
+      <Text fontSize={10.5} lineHeight={14} numberOfLines={1} fontWeight="bold" color={foreground}>
         {text}
       </Text>
     </View>
@@ -486,7 +481,7 @@ function JourneyTimes({ departure, arrival, duration, departureDelay, arrivalDel
   const size = large ? 30 : 27;
   const time = (value: string, label?: string, delay?: LegDelayState) => {
     const showPill = Boolean(delay && delay.minutes !== 0);
-    const displayValue = delay?.estimated && showPill && !value.startsWith('~') ? `~${value}` : value;
+    const displayValue = value;
     return (
       <View layout={{ gap: 1, alignItems: 'flex-start' }}>
         <Text fontSize={size} lineHeight={size + 5} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{displayValue}</Text>
@@ -560,12 +555,13 @@ function departureCountdownState(
   return { minutes, departing, countdown, departedLabel };
 }
 
-function DepartureCountdown({ label, departing }: { label: string; departing: boolean }) {
+function DepartureCountdown({ label, departing, soon }: { label: string; departing: boolean; soon: boolean }) {
   const pulse = useEntrance(0, 0, 0.92, 0, departing);
-  const ink = departing ? scheme.onPrimary : scheme.onPrimaryContainer;
+  const bg = departing ? scheme.primary : soon ? scheme.primaryContainer : scheme.surfaceContainerHigh;
+  const ink = departing ? scheme.onPrimary : soon ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
   return (
     <View ref={pulse} layout={{ flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 25, paddingHorizontal: 8 }}
-      style={{ background: departing ? scheme.primary : scheme.primaryContainer, cornerRadius: shape.full }}>
+      style={{ background: bg, cornerRadius: shape.full }}>
       <Icon name={departing ? 'directions' : 'schedule'} size={14} color={ink} />
       <Text fontSize={13} fontWeight="bold" numberOfLines={1} color={ink}>{label}</Text>
     </View>
@@ -608,7 +604,7 @@ export function ConnectionCard({
     s,
   );
   const departureStatus = countdown
-    ? <DepartureCountdown key={String(departing)} label={countdown} departing={departing} />
+    ? <DepartureCountdown key={String(departing)} label={countdown} departing={departing} soon={minutes <= 15} />
     : departedLabel && <Text fontSize={12} color={scheme.onSurfaceVariant}>{departedLabel}</Text>;
   const departureDelay = !connection.boarded && minutes >= 0 ? legDelayState(first) : undefined;
   const delayAtArrival = legDelayState(last, true);
@@ -757,34 +753,6 @@ export function ConnectionVariants({ options, selectedId, onSelect, compact = fa
   );
 }
 
-function normalizeHexForAlpha(color: string | undefined): string | undefined {
-  if (!color) return undefined;
-  const trimmed = color.trim();
-  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed;
-  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
-    const [, r, g, b] = trimmed;
-    return `#${r}${r}${g}${g}${b}${b}`;
-  }
-  return undefined;
-}
-
-export function primaryLineAmbientColor(connection: Connection, cityId?: string): string | undefined {
-  const firstTransit = connection.legs.find((leg) => leg.mode !== 'walk' && leg.mode !== 'bike')
-    ?? connection.legs.find((leg) => leg.mode !== 'walk');
-  if (!firstTransit) return undefined;
-  const legCity = firstTransit.cityId ?? cityId;
-  const identity = resolveLineBadgeIdentity({
-    mode: firstTransit.mode,
-    line: railBadgeLine(firstTransit),
-    railColorOverride: firstTransit.railColor,
-    bikeColorOverride: firstTransit.bikeSystemColor,
-    railAgencyOverride: inferRailAgency(firstTransit, legCity),
-    compact: true,
-    cityId: legCity,
-  });
-  return normalizeHexForAlpha(identity.bg);
-}
-
 export type ConnectionSummaryParallaxRefs = {
   header?: RefObject<ViewRef | null>;
   meta?: RefObject<ViewRef | null>;
@@ -796,7 +764,6 @@ export function ConnectionSummary({
   compact = false,
   sharedId,
   now,
-  ambientColor,
   suppressPop = false,
   parallaxRefs,
 }: {
@@ -804,7 +771,6 @@ export function ConnectionSummary({
   compact?: boolean;
   sharedId?: string;
   now?: number;
-  ambientColor?: string;
   suppressPop?: boolean;
   parallaxRefs?: ConnectionSummaryParallaxRefs;
 }) {
@@ -818,7 +784,7 @@ export function ConnectionSummary({
   const first = vehicles[0];
   const last = vehicles.at(-1);
   const departure = connection.boarded || !first ? connection.departAt : secondsToTimeString(boardingDepartureSec(connection));
-  const { departing, countdown, departedLabel } = departureCountdownState(
+  const { minutes, departing, countdown, departedLabel } = departureCountdownState(
     connection,
     now ?? clockNow,
     180,
@@ -837,23 +803,10 @@ export function ConnectionSummary({
   const fromLabel = formatStopTitle(connection.boarded ? connection.fromTitle : first?.fromStop ?? connection.fromTitle);
   const toLabel = formatStopTitle(connection.toTitle);
   const bodyPop = useValuePop(suppressPop ? 'static' : `${connection.id}:${departure}:${connection.arriveAt}`, 'y', 1);
-  const washBase = normalizeHexForAlpha(ambientColor);
   const summary = (
     <View
       layout={{ overflow: 'hidden' }}
       style={{ background: scheme.surfaceContainer, cornerRadius: 24, cornerCurve: 'continuous' }}>
-      {washBase && (
-        <View isUserInteractionEnabled={false}
-          layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 112 }}
-          style={{
-            background: {
-              type: 'linear-gradient',
-              colors: [`${washBase}28`, `${washBase}0D`, '#00000000'],
-              start: { x: 0.08, y: 0 },
-              end: { x: 0.55, y: 1 },
-            },
-          }} />
-      )}
       <View ref={bodyPop} layout={{ padding: 16, gap: 8 }}>
         <View ref={parallaxRefs?.header}>
           <JourneyTimes large departure={departure} arrival={connection.arriveAt} duration={connection.durationMin}
@@ -863,7 +816,7 @@ export function ConnectionSummary({
         <View ref={parallaxRefs?.meta} layout={{ gap: 8 }}>
           <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 }}>
             {countdown ? (
-              <DepartureCountdown key={String(departing)} label={countdown} departing={departing} />
+              <DepartureCountdown key={String(departing)} label={countdown} departing={departing} soon={minutes <= 15} />
             ) : departedLabel ? (
               <Text fontSize={12.5} color={scheme.onSurfaceVariant}>{departedLabel}</Text>
             ) : null}
@@ -890,7 +843,7 @@ export function ConnectionSummary({
   return sharedId ? <SharedElement id={sharedId}>{summary}</SharedElement> : summary;
 }
 
-const LEG_TIME_WIDTH = 64;
+const LEG_TIME_WIDTH = 74;
 const LEG_AXIS_WIDTH = 26;
 const LEG_COLUMN_GAP = 10;
 const LEG_INSET = 12;
@@ -1241,7 +1194,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
       <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP }}>
         <View layout={{ width: LEG_TIME_WIDTH, alignItems: 'flex-end', gap: 2, paddingTop: 14 }}>
           <Text fontSize={15.5} lineHeight={20} fontWeight="bold" color={scheme.onSurface}>
-            {estimatedDelay && delayMin ? `~${leg.departAt}` : leg.departAt}
+            {leg.departAt}
           </Text>
           {delayMin ? <DelayPill minutes={delayMin} estimated={estimatedDelay} /> : null}
           {scheduledDepart && scheduledDepart !== leg.departAt && (
@@ -1425,7 +1378,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
       <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP }}>
         <View layout={{ width: LEG_TIME_WIDTH, alignItems: 'flex-end', gap: 2 }}>
           <Text fontSize={15.5} lineHeight={20} fontWeight="bold" color={scheme.onSurface}>
-            {arrivalDelayEstimated && arrivalDelayMin ? `~${leg.arriveAt}` : leg.arriveAt}
+            {leg.arriveAt}
           </Text>
           {arrivalDelayMin && (arrivalDelayMin !== delayMin || arrivalDelayEstimated !== estimatedDelay)
             ? <DelayPill minutes={arrivalDelayMin} estimated={arrivalDelayEstimated} />

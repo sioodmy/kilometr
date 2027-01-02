@@ -11,6 +11,7 @@ import type { TrackedVehicle } from './liveTracker';
 import { projectRoutePoint } from './routeGeometry';
 import { classifyTransitMode, mergeDayIndexes } from './routing/raptor';
 import { gtfsStore, type DayIndex, type LocalGtfsStore } from './routing/store';
+import type { RoutingSnapshot } from './routing/reliability';
 import type { LiveMapStopItem } from '../map/liveVehiclesMapDocument';
 import type { LegMode } from '../types/models';
 
@@ -22,11 +23,15 @@ export interface StopDepartureItem {
   bg: string;
   fg: string;
   headsign: string;
+  /** Nazwa kolejnego przystanku za bieżącym słupkiem, używana jako czytelny kierunek na tablicy odjazdów. */
+  nextStopName?: string;
   scheduledSec: number;
   expectedSec: number;
   delayMin: number | null;
   /** Historyczne typowe opóźnienie (min) dla kursów bez GPS, bez zmiany rozkładowego odjazdu. */
   typicalDelayMin?: number;
+  /** true gdy opóźnienie pochodzi z szacunku modelu (Duga 0.1), bez własnego GPS. */
+  estimated?: boolean;
   live: boolean;
   vehicleId?: string;
 }
@@ -246,6 +251,7 @@ export function getStopDepartureBoard(
   nowSec: number,
   cityId: string,
   limit = 20,
+  routingSnapshot?: Pick<RoutingSnapshot, 'delays' | 'confidence'>,
 ): StopDepartureItem[] {
   if (!dayIndex || !stopId) return [];
   const patternIds = dayIndex.stopRoutes.get(stopId);
@@ -308,18 +314,36 @@ export function getStopDepartureBoard(
 
         const scheduledSec = deps[k] + offset;
         const veh = vehicleByTrip.get(trip.trip_id);
+        const isLive = Boolean(veh || (tripDelays && tripDelays.has(trip.trip_id)));
+        const estDelaySec =
+          !isLive &&
+          routingSnapshot?.confidence.get(trip.trip_id) === 'estimated' &&
+          routingSnapshot.delays.has(trip.trip_id)
+            ? routingSnapshot.delays.get(trip.trip_id)!
+            : null;
+        const isEstimated = !isLive && estDelaySec != null && Math.round(estDelaySec / 60) !== 0;
         const delaySec =
-          veh?.delaySec ?? (tripDelays?.has(trip.trip_id) ? tripDelays.get(trip.trip_id)! : null);
+          veh?.delaySec ??
+          (tripDelays?.has(trip.trip_id)
+            ? tripDelays.get(trip.trip_id)!
+            : isEstimated
+              ? estDelaySec
+              : null);
         const expectedSec = scheduledSec + (delaySec ?? 0);
         if (expectedSec < minSec || expectedSec > maxSec) continue;
 
         seenTrips.add(trip.trip_id);
+        const currentStopName = store.stops.get(stopId)?.stop_name?.trim() || "";
+        const rawNextStopName = store.stops.get(pattern.stopSequence[sIdx + 1])?.stop_name?.trim() || "";
+        const nextStopName =
+          rawNextStopName && normalizePolish(rawNextStopName) !== normalizePolish(currentStopName)
+            ? rawNextStopName
+            : undefined;
         const lastStopId = pattern.stopSequence[pattern.stopSequence.length - 1];
         const headsign =
           trip.trip_headsign?.trim() ||
           store.stops.get(lastStopId)?.stop_name?.trim() ||
           line;
-        const isLive = Boolean(veh || (tripDelays && tripDelays.has(trip.trip_id)));
 
         items.push({
           tripId: trip.trip_id,
@@ -329,12 +353,14 @@ export function getStopDepartureBoard(
           bg,
           fg,
           headsign,
+          ...(nextStopName ? { nextStopName } : {}),
           scheduledSec,
           expectedSec,
           delayMin: delaySec != null ? Math.round(delaySec / 60) : null,
-          ...(!isLive && typicalSec !== undefined
+          ...(!isLive && !isEstimated && typicalSec !== undefined
             ? { typicalDelayMin: Math.round(typicalSec / 60) }
             : {}),
+          ...(isEstimated ? { estimated: true } : {}),
           live: isLive,
           vehicleId: veh?.vehicleId,
         });
@@ -365,16 +391,177 @@ export interface DepartureHub {
   distanceM: number;
   lat: number;
   lon: number;
+  mode?: Exclude<LegMode, 'walk'>;
   stopIds: string[];
   directions: DepartureDirectionGroup[];
   allItems: DepartureBoardRow[];
 }
 
-function dominantHeadsign(items: readonly StopDepartureItem[]): string | null {
+type HubModeGroup = 'rail' | 'tram' | 'bus';
+
+const MAX_HUB_POLE_SPREAD_M = 160;
+const MAX_DIRECTION_ANGLE_DIFF_DEG = 55;
+
+const HUB_MODE_GROUP_PRIORITY: Record<HubModeGroup, number> = {
+  rail: 3,
+  tram: 2,
+  bus: 1,
+};
+
+function modeGroupForMode(mode: Exclude<LegMode, 'walk'>): HubModeGroup {
+  if (mode === 'train' || mode === 'subway') return 'rail';
+  if (mode === 'tram' || mode === 'cable') return 'tram';
+  return 'bus';
+}
+
+function dominantMode(items: readonly StopDepartureItem[]): Exclude<LegMode, 'walk'> | undefined {
+  const counts = new Map<Exclude<LegMode, 'walk'>, number>();
+  for (const item of items) {
+    counts.set(item.mode, (counts.get(item.mode) ?? 0) + 1);
+  }
+  let best: Exclude<LegMode, 'walk'> | undefined;
+  let bestCount = -1;
+  for (const [mode, count] of counts) {
+    if (
+      best === undefined ||
+      count > bestCount ||
+      (count === bestCount && (MODE_PRIORITY[mode] ?? 0) > (MODE_PRIORITY[best] ?? 0))
+    ) {
+      best = mode;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+function dominantModeGroup(items: readonly StopDepartureItem[]): HubModeGroup {
+  const counts = new Map<HubModeGroup, number>();
+  for (const item of items) {
+    const group = modeGroupForMode(item.mode);
+    counts.set(group, (counts.get(group) ?? 0) + 1);
+  }
+  let best: HubModeGroup = 'bus';
+  let bestCount = -1;
+  for (const [group, count] of counts) {
+    if (
+      count > bestCount ||
+      (count === bestCount && HUB_MODE_GROUP_PRIORITY[group] > HUB_MODE_GROUP_PRIORITY[best])
+    ) {
+      best = group;
+      bestCount = count;
+    }
+  }
+  return best;
+}
+
+function computePoleBearing(
+  stopId: string,
+  board: readonly StopDepartureItem[],
+  store: LocalGtfsStore,
+  dayIndex: DayIndex,
+): number | null {
+  const patternIds = dayIndex.stopRoutes.get(stopId);
+  if (!patternIds || !board.length) return null;
+  const fromStop = store.stops.get(stopId);
+  if (!fromStop || !Number.isFinite(fromStop.stop_lat) || !Number.isFinite(fromStop.stop_lon)) {
+    return null;
+  }
+
+  const tripWeights = new Map<string, number>();
+  for (const item of board) {
+    tripWeights.set(item.tripId, (tripWeights.get(item.tripId) ?? 0) + 1);
+  }
+
+  let sinSum = 0;
+  let cosSum = 0;
+  let totalWeight = 0;
+
+  for (const patternId of patternIds) {
+    const pattern = dayIndex.patterns.get(patternId);
+    if (!pattern) continue;
+    let weight = 0;
+    for (const trip of pattern.trips) {
+      weight += tripWeights.get(trip.trip_id) ?? 0;
+    }
+    if (weight <= 0) continue;
+
+    const seq = pattern.stopSequence;
+    const sIdx = seq.indexOf(stopId);
+    if (sIdx < 0 || sIdx >= seq.length - 1) continue;
+
+    let nextStop = undefined;
+    for (let j = sIdx + 1; j < seq.length; j++) {
+      const candidate = store.stops.get(seq[j]);
+      if (
+        candidate &&
+        Number.isFinite(candidate.stop_lat) &&
+        Number.isFinite(candidate.stop_lon) &&
+        distanceMeters(fromStop.stop_lat, fromStop.stop_lon, candidate.stop_lat, candidate.stop_lon) >= 15
+      ) {
+        nextStop = candidate;
+        break;
+      }
+    }
+    if (!nextStop) continue;
+
+    const rad = (bearingDegrees(fromStop.stop_lat, fromStop.stop_lon, nextStop.stop_lat, nextStop.stop_lon) * Math.PI) / 180;
+    sinSum += Math.sin(rad) * weight;
+    cosSum += Math.cos(rad) * weight;
+    totalWeight += weight;
+  }
+
+  if (totalWeight <= 0) return null;
+  const len = Math.hypot(sinSum, cosSum) / totalWeight;
+  if (len < 0.6) return null;
+  const deg = (Math.atan2(sinSum, cosSum) * 180) / Math.PI;
+  return ((deg % 360) + 360) % 360;
+}
+
+interface RawHubPole {
+  stopId: string;
+  distanceM: number;
+  lat: number;
+  lon: number;
+}
+
+interface ResolvedHubPole extends RawHubPole {
+  board: StopDepartureItem[];
+  modeGroup: HubModeGroup;
+  bearing: number | null;
+}
+
+function clusterPolesByDistance(poles: readonly ResolvedHubPole[], maxDistM: number): ResolvedHubPole[][] {
+  const clusters: ResolvedHubPole[][] = [];
+  const visited = new Array<boolean>(poles.length).fill(false);
+
+  for (let i = 0; i < poles.length; i++) {
+    if (visited[i]) continue;
+    visited[i] = true;
+    const queue = [i];
+    const cluster: ResolvedHubPole[] = [];
+    while (queue.length > 0) {
+      const idx = queue.shift()!;
+      const cur = poles[idx];
+      cluster.push(cur);
+      for (let j = 0; j < poles.length; j++) {
+        if (visited[j]) continue;
+        const other = poles[j];
+        if (distanceMeters(cur.lat, cur.lon, other.lat, other.lon) <= maxDistM) {
+          visited[j] = true;
+          queue.push(j);
+        }
+      }
+    }
+    clusters.push(cluster);
+  }
+  return clusters;
+}
+
+function dominantLabel(items: readonly StopDepartureItem[], pick: (item: StopDepartureItem) => string | undefined): string | null {
   if (!items.length) return null;
   const counts = new Map<string, { label: string; count: number; firstSec: number }>();
   for (const item of items) {
-    const raw = item.headsign.trim();
+    const raw = pick(item)?.trim() ?? "";
     if (!raw) continue;
     const key = normalizePolish(raw);
     const prev = counts.get(key);
@@ -390,9 +577,17 @@ function dominantHeadsign(items: readonly StopDepartureItem[]): string | null {
   return best?.label ?? null;
 }
 
+function dominantHeadsign(items: readonly StopDepartureItem[]): string | null {
+  return dominantLabel(items, (item) => item.headsign);
+}
+
+function dominantNextStop(items: readonly StopDepartureItem[]): string | null {
+  return dominantLabel(items, (item) => item.nextStopName);
+}
+
 /**
- * Grupuje pobliskie słupki GTFS w węzły według nazwy przystanku i łączy je w czytelne
- * kierunki na podstawie najczęstszego kierunku najbliższych odjazdów.
+ * Grupuje pobliskie słupki GTFS w węzły według nazwy, trybu i bliskości,
+ * a kierunki scala po wspólnym headsignie lub kierunku geograficznym odjazdu.
  */
 export function buildNearbyDepartureHubs(
   lat: number,
@@ -406,6 +601,7 @@ export function buildNearbyDepartureHubs(
   cityId: string,
   maxHubs = 4,
   radiusM = 500,
+  routingSnapshot?: Pick<RoutingSnapshot, 'delays' | 'confidence'>,
 ): DepartureHub[] {
   if (!dayIndex || !Number.isFinite(lat) || !Number.isFinite(lon)) return [];
   const nearest = store.findNearestStops(lat, lon, radiusM, 28);
@@ -415,114 +611,194 @@ export function buildNearbyDepartureHubs(
     id: string;
     name: string;
     distanceM: number;
-    lat: number;
-    lon: number;
-    poles: { stopId: string; distanceM: number }[];
+    poles: RawHubPole[];
   }>();
 
   for (const entry of nearest) {
     const rawName = entry.stop.stop_name?.trim();
     if (!rawName) continue;
     const key = normalizePolish(rawName);
+    const pole: RawHubPole = {
+      stopId: entry.stop.stop_id,
+      distanceM: entry.distanceM,
+      lat: entry.stop.stop_lat,
+      lon: entry.stop.stop_lon,
+    };
     const existing = grouped.get(key);
     if (existing) {
-      existing.poles.push({ stopId: entry.stop.stop_id, distanceM: entry.distanceM });
+      existing.poles.push(pole);
       if (entry.distanceM < existing.distanceM) {
         existing.distanceM = entry.distanceM;
-        existing.lat = entry.stop.stop_lat;
-        existing.lon = entry.stop.stop_lon;
       }
     } else {
       grouped.set(key, {
         id: key,
         name: rawName,
         distanceM: entry.distanceM,
-        lat: entry.stop.stop_lat,
-        lon: entry.stop.stop_lon,
-        poles: [{ stopId: entry.stop.stop_id, distanceM: entry.distanceM }],
+        poles: [pole],
       });
     }
   }
 
-  const orderedHubs = [...grouped.values()].sort((a, b) => a.distanceM - b.distanceM).slice(0, maxHubs * 2);
+  const orderedNames = [...grouped.values()].sort((a, b) => a.distanceM - b.distanceM).slice(0, maxHubs * 2);
   const out: DepartureHub[] = [];
 
-  for (const rawHub of orderedHubs) {
-    if (out.length >= maxHubs) break;
-    const dirMap = new Map<string, DepartureDirectionGroup>();
-    const stopIds: string[] = [];
-
+  for (const rawHub of orderedNames) {
+    const resolvedPoles: ResolvedHubPole[] = [];
     for (const pole of rawHub.poles) {
       const board = getStopDepartureBoard(
-        pole.stopId, store, dayIndex, offsets, vehicles, tripDelays, nowSec, cityId, 10,
+        pole.stopId, store, dayIndex, offsets, vehicles, tripDelays, nowSec, cityId, 10, routingSnapshot,
       );
       if (!board.length) continue;
-      stopIds.push(pole.stopId);
-      const label = dominantHeadsign(board) ?? rawHub.name;
-      const dirId = normalizePolish(label) || pole.stopId;
-      const tagged: DepartureBoardRow[] = board.map((item) => ({
-        ...item,
-        directionId: dirId,
-        directionLabel: label,
-      }));
-      const prevDir = dirMap.get(dirId);
-      if (prevDir) {
-        if (!prevDir.stopIds.includes(pole.stopId)) prevDir.stopIds.push(pole.stopId);
-        prevDir.distanceM = Math.min(prevDir.distanceM, pole.distanceM);
-        prevDir.items.push(...tagged);
-      } else {
-        dirMap.set(dirId, {
-          id: dirId,
-          label,
-          stopIds: [pole.stopId],
-          items: tagged,
-          distanceM: pole.distanceM,
-        });
+      resolvedPoles.push({
+        ...pole,
+        board,
+        modeGroup: dominantModeGroup(board),
+        bearing: computePoleBearing(pole.stopId, board, store, dayIndex),
+      });
+    }
+    if (!resolvedPoles.length) continue;
+
+    // Osobne słupki tramwajowe i autobusowe (albo odległe pary na innych ulicach)
+    // tworzą osobne węzły, żeby nie mieszać ich w jeden przystanek z 4 kierunkami.
+    const byModeGroup = new Map<HubModeGroup, ResolvedHubPole[]>();
+    for (const pole of resolvedPoles) {
+      const list = byModeGroup.get(pole.modeGroup);
+      if (list) list.push(pole);
+      else byModeGroup.set(pole.modeGroup, [pole]);
+    }
+
+    const clusters: { modeGroup: HubModeGroup; poles: ResolvedHubPole[] }[] = [];
+    for (const [modeGroup, poles] of byModeGroup) {
+      for (const clusterPoles of clusterPolesByDistance(poles, MAX_HUB_POLE_SPREAD_M)) {
+        clusters.push({ modeGroup, poles: clusterPoles });
       }
     }
 
-    if (!dirMap.size) continue;
-    const directions = [...dirMap.values()]
-      .map((dir) => {
-        const seen = new Set<string>();
-        const deduped = dir.items
-          .sort((a, b) => a.expectedSec - b.expectedSec)
-          .filter((item) => {
-            const k = `${item.tripId}:${item.expectedSec}`;
-            if (seen.has(k)) return false;
-            seen.add(k);
-            return true;
-          });
-        return { ...dir, items: deduped.slice(0, 8) };
-      })
-      .sort((a, b) => (a.items[0]?.expectedSec ?? Infinity) - (b.items[0]?.expectedSec ?? Infinity))
-      .slice(0, 6);
-
-    const seenAll = new Set<string>();
-    const allItems = directions
-      .flatMap((dir) => dir.items)
-      .sort((a, b) => a.expectedSec - b.expectedSec)
-      .filter((item) => {
-        const k = `${item.tripId}:${item.expectedSec}`;
-        if (seenAll.has(k)) return false;
-        seenAll.add(k);
-        return true;
-      })
-      .slice(0, 12);
-
-    out.push({
-      id: rawHub.id,
-      name: rawHub.name,
-      distanceM: Math.round(rawHub.distanceM),
-      lat: rawHub.lat,
-      lon: rawHub.lon,
-      stopIds,
-      directions,
-      allItems,
+    const splitCount = clusters.length;
+    clusters.sort((a, b) => {
+      const aMin = Math.min(...a.poles.map((p) => p.distanceM));
+      const bMin = Math.min(...b.poles.map((p) => p.distanceM));
+      return aMin - bMin;
     });
+
+    for (let cIdx = 0; cIdx < clusters.length; cIdx++) {
+      const cluster = clusters[cIdx];
+      const stopIds: string[] = [];
+      const sortedPoles = [...cluster.poles].sort((a, b) => a.distanceM - b.distanceM);
+      const nearestPole = sortedPoles[0];
+
+      interface DirAccum {
+        id: string;
+        label: string;
+        dirKeys: Set<string>;
+        stopIds: string[];
+        items: StopDepartureItem[];
+        distanceM: number;
+        sinSum: number;
+        cosSum: number;
+        bearingCount: number;
+      }
+
+      const dirGroups: DirAccum[] = [];
+      for (const pole of sortedPoles) {
+        stopIds.push(pole.stopId);
+        const label = dominantHeadsign(pole.board) ?? rawHub.name;
+        const dirKey = normalizePolish(label) || pole.stopId;
+        const poleRad = pole.bearing != null ? (pole.bearing * Math.PI) / 180 : null;
+
+        let target = dirGroups.find((group) => {
+          if (group.dirKeys.has(dirKey)) return true;
+          if (pole.bearing == null || group.bearingCount === 0) return false;
+          const groupDeg = ((Math.atan2(group.sinSum, group.cosSum) * 180) / Math.PI + 360) % 360;
+          return angleDiffDeg(pole.bearing, groupDeg) <= MAX_DIRECTION_ANGLE_DIFF_DEG;
+        });
+
+        if (target) {
+          target.dirKeys.add(dirKey);
+          if (!target.stopIds.includes(pole.stopId)) target.stopIds.push(pole.stopId);
+          target.distanceM = Math.min(target.distanceM, pole.distanceM);
+          target.items.push(...pole.board);
+          if (poleRad != null) {
+            target.sinSum += Math.sin(poleRad);
+            target.cosSum += Math.cos(poleRad);
+            target.bearingCount += 1;
+          }
+        } else {
+          target = {
+            id: dirKey,
+            label,
+            dirKeys: new Set([dirKey]),
+            stopIds: [pole.stopId],
+            items: [...pole.board],
+            distanceM: pole.distanceM,
+            sinSum: poleRad != null ? Math.sin(poleRad) : 0,
+            cosSum: poleRad != null ? Math.cos(poleRad) : 0,
+            bearingCount: poleRad != null ? 1 : 0,
+          };
+          dirGroups.push(target);
+        }
+      }
+
+      const directions = dirGroups
+        .map((dir) => {
+          const finalLabel = dominantNextStop(dir.items) ?? dominantHeadsign(dir.items) ?? dir.label;
+          const seen = new Set<string>();
+          const deduped: DepartureBoardRow[] = dir.items
+            .sort((a, b) => a.expectedSec - b.expectedSec)
+            .filter((item) => {
+              const k = `${item.tripId}:${item.expectedSec}`;
+              if (seen.has(k)) return false;
+              seen.add(k);
+              return true;
+            })
+            .slice(0, 8)
+            .map((item) => ({
+              ...item,
+              directionId: dir.id,
+              directionLabel: finalLabel,
+            }));
+          return {
+            id: dir.id,
+            label: finalLabel,
+            stopIds: dir.stopIds,
+            items: deduped,
+            distanceM: dir.distanceM,
+          };
+        })
+        .sort((a, b) => (a.items[0]?.expectedSec ?? Infinity) - (b.items[0]?.expectedSec ?? Infinity))
+        .slice(0, 6);
+
+      const seenAll = new Set<string>();
+      const allItems = directions
+        .flatMap((dir) => dir.items)
+        .sort((a, b) => a.expectedSec - b.expectedSec)
+        .filter((item) => {
+          const k = `${item.tripId}:${item.expectedSec}`;
+          if (seenAll.has(k)) return false;
+          seenAll.add(k);
+          return true;
+        })
+        .slice(0, 12);
+
+      const hubId = splitCount > 1 ? `${rawHub.id}:${cluster.modeGroup}:${cIdx}` : rawHub.id;
+      out.push({
+        id: hubId,
+        name: rawHub.name,
+        distanceM: Math.round(nearestPole.distanceM),
+        lat: nearestPole.lat,
+        lon: nearestPole.lon,
+        mode: dominantMode(allItems),
+        stopIds,
+        directions,
+        allItems,
+      });
+    }
   }
 
-  return out;
+  return out
+    .sort((a, b) => a.distanceM - b.distanceM || (a.allItems[0]?.expectedSec ?? Infinity) - (b.allItems[0]?.expectedSec ?? Infinity))
+    .slice(0, maxHubs);
 }
 
 /**

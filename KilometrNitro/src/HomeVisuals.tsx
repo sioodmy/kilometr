@@ -245,7 +245,7 @@ export function HomePlanner({
             stop.onRequest && s.suggestion.requestStop,
           ].filter(Boolean).join(' ')}
           onPress={onOrigin}
-          layout={{ flex: 1, minWidth: 0, minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 4 }}
+          layout={{ flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 4 }}
         >
           {/* Pusty okrąg odpowiada znacznikowi startu w SearchSheet. */}
           <View
@@ -260,7 +260,7 @@ export function HomePlanner({
         </Pressable>
         {customOrigin && (
           <Pressable label={s.home.resetStartA11y} onPress={onReset}
-            layout={{ width: 44, height: 40, alignItems: 'center', justifyContent: 'center' }}>
+            layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
             <View layout={{ width: 28, height: 28, alignItems: 'center', justifyContent: 'center' }}
               style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
               <Icon name="close" size={16} color={scheme.onSurfaceVariant} />
@@ -283,7 +283,7 @@ export function HomePlanner({
               </Text>
             </Pressable>
             <Pressable label={s.timeSheet.title} haptic="selection" onPress={onTime}
-              layout={{ height: 40, paddingLeft: 11, paddingRight: 8, flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0 }}
+              layout={{ height: 44, paddingLeft: 11, paddingRight: 8, flexDirection: 'row', alignItems: 'center', gap: 2, flexShrink: 0 }}
               style={{
                 background: customTime ? scheme.primary : scheme.onPrimary,
                 cornerRadius: 13,
@@ -583,6 +583,18 @@ export function HomeTabs({ tab, count, onChange }: { tab: HomeTab; count: number
   );
 }
 
+function hubModeLabel(mode: Exclude<LegMode, 'walk'>, s: ReturnType<typeof useStrings>): string {
+  switch (mode) {
+    case 'tram': return s.settings.modeTram;
+    case 'train': return s.settings.modeTrain;
+    case 'subway': return s.settings.modeSubway;
+    case 'trolleybus': return s.settings.modeTrolleybus;
+    case 'cable': return s.settings.modeCable;
+    case 'bike': return s.bike.modeLabel;
+    default: return s.settings.modeBus;
+  }
+}
+
 export function HomeDeparturesBoard({
   hubs,
   activeHubId,
@@ -605,6 +617,19 @@ export function HomeDeparturesBoard({
   const activeHub = hubs.find((hub) => hub.id === activeHubId) ?? hubs[0];
   if (!activeHub) return null;
 
+  const modesByHubName = new Map<string, Set<string>>();
+  for (const hub of hubs) {
+    const key = normalizePolish(hub.name);
+    let set = modesByHubName.get(key);
+    if (!set) {
+      set = new Set<string>();
+      modesByHubName.set(key, set);
+    }
+    if (hub.mode) set.add(hub.mode);
+  }
+  const hasModeSplit = (hub: DepartureHub) =>
+    Boolean(hub.mode && (modesByHubName.get(normalizePolish(hub.name))?.size ?? 0) > 1);
+
   const activeDir = activeDirectionId === 'all'
     ? undefined
     : activeHub.directions.find((dir) => dir.id === activeDirectionId);
@@ -612,6 +637,7 @@ export function HomeDeparturesBoard({
   const otherCount = Math.max(0, hubs.length - 1);
   const showDirectionTabs = activeHub.directions.length > 1;
   const showDirTag = !activeDir && showDirectionTabs;
+  const activeModeSplit = hasModeSplit(activeHub);
 
   return (
     <Reveal y={7}>
@@ -642,9 +668,16 @@ export function HomeDeparturesBoard({
                 {formatDistance(activeHub.distanceM)}
               </Text>
             </View>
-            <Text fontSize={11.5} color={scheme.onSurfaceVariant} numberOfLines={1}>
-              {s.home.departuresDirectionsCount(activeHub.directions.length)}
-            </Text>
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {activeModeSplit && activeHub.mode && (
+                <Icon name={modeIcons[activeHub.mode]} size={13} color={scheme.onSurfaceVariant} />
+              )}
+              <Text fontSize={11.5} color={scheme.onSurfaceVariant} numberOfLines={1}>
+                {activeModeSplit && activeHub.mode
+                  ? `${hubModeLabel(activeHub.mode, s)} · ${s.home.departuresDirectionsCount(activeHub.directions.length)}`
+                  : s.home.departuresDirectionsCount(activeHub.directions.length)}
+              </Text>
+            </View>
           </Pressable>
           {otherCount > 0 && (
             <Pressable
@@ -674,6 +707,8 @@ export function HomeDeparturesBoard({
             <View layout={{ padding: 6, gap: 3 }} style={{ background: scheme.surfaceContainerLowest }}>
             {hubs.map((hub) => {
               const selected = hub.id === activeHub.id;
+              const hubSplit = hasModeSplit(hub);
+              const subColor = selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant;
               return (
                 <Pressable
                   key={hub.id}
@@ -705,9 +740,16 @@ export function HomeDeparturesBoard({
                         color={selected ? scheme.onSecondaryContainer : scheme.onSurface}>
                         {formatStopTitle(hub.name)}
                       </Text>
-                      <Text fontSize={11} color={selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>
-                        {s.home.departuresDirectionsCount(hub.directions.length)}
-                      </Text>
+                      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        {hubSplit && hub.mode && (
+                          <Icon name={modeIcons[hub.mode]} size={12} color={subColor} />
+                        )}
+                        <Text fontSize={11} color={subColor}>
+                          {hubSplit && hub.mode
+                            ? `${hubModeLabel(hub.mode, s)} · ${s.home.departuresDirectionsCount(hub.directions.length)}`
+                            : s.home.departuresDirectionsCount(hub.directions.length)}
+                        </Text>
+                      </View>
                     </View>
                   </View>
                   <Text fontSize={12} fontWeight="semibold"
@@ -760,7 +802,9 @@ export function HomeDeparturesBoard({
             const minutes = Math.max(0, Math.round((item.expectedSec - nowSec) / 60));
             const urgent = minutes <= 4;
             const timeStr = minutes <= 0 ? s.common.departNow : s.common.departIn(minutes);
-            const clock = secondsToTimeString(item.expectedSec);
+            const isEstimated = Boolean(item.estimated && !item.live && item.delayMin);
+            const rawClock = secondsToTimeString(item.expectedSec);
+            const clock = rawClock;
             const delayMin = item.delayMin != null && item.delayMin > 0 ? Math.round(item.delayMin) : null;
             const status = item.live
               ? delayMin != null
@@ -768,14 +812,20 @@ export function HomeDeparturesBoard({
                 : item.delayMin != null && item.delayMin < 0
                   ? s.liveMap.delayEarly(-Math.round(item.delayMin))
                   : s.liveMap.delayOnTime
-              : s.liveMap.scheduledOnly;
-            const statusColor = !item.live
-              ? scheme.onSurfaceVariant
-              : delayMin != null
-                ? scheme.warning
-                : item.delayMin != null && item.delayMin < 0
-                  ? scheme.primary
-                  : scheme.success;
+              : isEstimated && item.delayMin != null
+                ? item.delayMin > 0
+                  ? s.routeDetails.estimatedLate(item.delayMin)
+                  : s.routeDetails.estimatedEarly(-item.delayMin)
+                : s.liveMap.scheduledOnly;
+            const statusColor = isEstimated
+              ? scheme.warning
+              : !item.live
+                ? scheme.onSurfaceVariant
+                : delayMin != null
+                  ? scheme.warning
+                  : item.delayMin != null && item.delayMin < 0
+                    ? scheme.primary
+                    : scheme.success;
             return (
               <View key={`${item.tripId}-${item.expectedSec}`}>
                 {index > 0 && (
@@ -813,9 +863,12 @@ export function HomeDeparturesBoard({
                     <Text fontSize={13.5} fontWeight="bold" color={urgent ? scheme.primary : scheme.onSurface}>
                       {timeStr}
                     </Text>
-                    <Text fontSize={11} color={statusColor}>
-                      {status}
-                    </Text>
+                    <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                      {isEstimated && <Icon name="schedule" size={11} color={statusColor} />}
+                      <Text fontSize={11} fontWeight={isEstimated ? 'semibold' : 'regular'} color={statusColor}>
+                        {status}
+                      </Text>
+                    </View>
                   </View>
                 </Pressable>
               </View>

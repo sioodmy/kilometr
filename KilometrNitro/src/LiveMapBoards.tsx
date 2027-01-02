@@ -57,15 +57,22 @@ export function useVehicleStatusLabel() {
 }
 
 function useDelayStatus() {
-  const { liveMap: s } = useStrings();
+  const { liveMap: s, routeDetails } = useStrings();
   const vehicleStatus = useVehicleStatusLabel();
   return (
     delay: number | null,
     scheduled = false,
     typicalDelayMin?: number,
     standing?: LiveVehicleStanding,
+    estimated = false,
   ) => {
     if (scheduled) {
+      if (estimated && delay !== null && delay !== 0) {
+        return {
+          text: delay > 0 ? routeDetails.estimatedLate(delay) : routeDetails.estimatedEarly(-delay),
+          color: scheme.warning,
+        };
+      }
       if (typicalDelayMin != null && typicalDelayMin >= 3) {
         return {
           text: s.scheduledTypicalDelay(typicalDelayMin),
@@ -270,10 +277,12 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
   ) : undefined;
   const rows = departures.map((item, index) => {
     const standing = item.vehicleId ? vehicleStandings?.get(item.vehicleId) : undefined;
-    const delay = status(item.delayMin ?? null, !item.live, item.typicalDelayMin, standing);
-    const time = secondsToTimeString(item.expectedSec);
+    const isEstimated = Boolean(item.estimated && !item.live && item.delayMin);
+    const delay = status(item.delayMin ?? null, !item.live, item.typicalDelayMin, standing, isEstimated);
+    const clock = secondsToTimeString(item.expectedSec);
+    const time = clock;
     const countdown = s.departInMin(Math.round((item.expectedSec - now) / 60));
-    const countdownColor = item.live ? delay.color : scheme.onSurface;
+    const countdownColor = item.live ? delay.color : isEstimated ? scheme.warning : scheme.onSurface;
     const info = (
       <>
         {index > 0 && <RowDivider />}
@@ -282,7 +291,13 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
           <Text fontSize={type.bodyMedium.fontSize} color={scheme.onSurface} fontWeight="semibold" numberOfLines={1}>
             {formatStopTitle(item.headsign)}
           </Text>
-          <Text fontSize={type.labelSmall.fontSize} color={delay.color} numberOfLines={1}>{delay.text} · {time}</Text>
+          <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 }}>
+            {isEstimated && <Icon name="schedule" size={12} color={delay.color} />}
+            <Text fontSize={type.labelSmall.fontSize} color={delay.color} numberOfLines={1}
+              layout={{ flexShrink: 1, minWidth: 0 }}>
+              {delay.text} · {time}
+            </Text>
+          </View>
         </View>
         <Text fontSize={type.titleSmall.fontSize} fontWeight="bold" color={countdownColor}>{countdown}</Text>
       </>

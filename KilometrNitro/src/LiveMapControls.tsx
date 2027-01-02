@@ -505,7 +505,7 @@ export function LiveMapBottomDock({
               return (
                 <Pressable key={entry.mode} label={`${entry.title}, ${s.vehiclesCount(count)}`}
                   selected={active} haptic="selection" onPress={() => onMode(entry.mode)}
-                  layout={{ flex: entry.mode === 'all' ? 1.25 : 1, flexDirection: 'row', minHeight: 38,
+                  layout={{ flex: entry.mode === 'all' ? 1.25 : 1, flexDirection: 'row', minHeight: 44,
                     alignItems: 'center', justifyContent: 'center', gap: 5, paddingHorizontal: 6 }}
                   style={{ background: active ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
                   {entry.mode !== 'all' && <Icon name={entry.icon} size={16} color={color} />}

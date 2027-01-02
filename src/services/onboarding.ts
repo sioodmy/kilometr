@@ -1,10 +1,10 @@
 import { kvGet, kvSet } from './storage';
 
-const KEY = 'kilometr.onboardingSeen.v1';
+export const ONBOARDING_SEEN_KEY = 'kilometr.onboardingSeen.v1';
 
 export async function hasSeenOnboarding(): Promise<boolean> {
   try {
-    return (await kvGet(KEY)) === '1';
+    return (await kvGet(ONBOARDING_SEEN_KEY)) === '1';
   } catch {
     return false;
   }
@@ -12,7 +12,7 @@ export async function hasSeenOnboarding(): Promise<boolean> {
 
 export async function setOnboardingSeen(): Promise<void> {
   try {
-    await kvSet(KEY, '1');
+    await kvSet(ONBOARDING_SEEN_KEY, '1');
   } catch {
     // flaga opcjonalna - najgorszy wypadek to powtórka onboardingu
   }

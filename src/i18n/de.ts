@@ -1862,8 +1862,8 @@ export const de: Strings = {
     departure: 'Abfahrt',
     vehicleDeparture: 'Abfahrt',
     scheduledTime: (time: string) => `Planmäßig ${time}`,
-    estimatedLate: (n: number) => `~+${n} Min.`,
-    estimatedEarly: (n: number) => `~-${n} Min.`,
+    estimatedLate: (n: number) => `+${n} Min.`,
+    estimatedEarly: (n: number) => `-${n} Min.`,
     estimatedLateA11y: (n: number) => `Geschätzte Verspätung: ${n} Min.`,
     estimatedEarlyA11y: (n: number) => `Geschätzt ${n} Min. früher`,
     typicalDelay: (n: number) => `Üblicherweise +${n} Min. um diese Zeit`,
@@ -2879,9 +2879,9 @@ export const de: Strings = {
     dayWeekday: 'werktags',
     daySaturday: 'samstags',
     daySunday: 'sonntags',
-    basisLine: (line: string, day: string, n: number) =>
-      `Linie ${line} · ${day} (${n} Messungen)`,
-    basisGeneric: (day: string, n: number) => `Basierend auf ${n} Messungen (${day})`,
+    basisLine: (line: string, day: string, _n?: number) =>
+      `Linie ${line} · ${day}`,
+    basisGeneric: (day: string, _n?: number) => `Verlaufsdaten (${day})`,
     historicalEstimateNote:
       'Geschätzt aus historischen Daten. Die tatsächliche Verspätung ist unbekannt und kann abweichen.',
     upToMin: (min: number) => `p90 +${min}m`,

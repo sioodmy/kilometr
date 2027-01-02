@@ -507,7 +507,7 @@ export function Departures() {
           {!fullscreen && (
             <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
               <IconButton grouped icon="open-in-full" label={t.openFullScreen}
-                onPress={() => navigation.replace('Departures', { ...params, index, fullscreen: true })} />
+                onPress={() => navigation.push('Departures', { ...params, index, fullscreen: true })} />
             </View>
           )}
           <View style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>

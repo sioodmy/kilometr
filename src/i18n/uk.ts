@@ -2338,8 +2338,8 @@ export const uk: Strings = {
     departure: 'Вихід',
     vehicleDeparture: 'Відправлення',
     scheduledTime: (time: string) => `За розкладом ${time}`,
-    estimatedLate: (n: number) => `~+${n} хв`,
-    estimatedEarly: (n: number) => `~-${n} хв`,
+    estimatedLate: (n: number) => `+${n} хв`,
+    estimatedEarly: (n: number) => `-${n} хв`,
     estimatedLateA11y: (n: number) => `Орієнтовне запізнення: ${n} хв`,
     estimatedEarlyA11y: (n: number) => `Орієнтовно на ${n} хв раніше`,
     typicalDelay: (n: number) => `Зазвичай +${n} хв у цей час`,
@@ -3390,9 +3390,9 @@ export const uk: Strings = {
     dayWeekday: 'будні',
     daySaturday: 'суботи',
     daySunday: 'неділі',
-    basisLine: (line: string, day: string, n: number) =>
-      `Лінія ${line} · ${day} (${n} вимірів)`,
-    basisGeneric: (day: string, n: number) => `На основі ${n} вимірів (${day})`,
+    basisLine: (line: string, day: string, _n?: number) =>
+      `Лінія ${line} · ${day}`,
+    basisGeneric: (day: string, _n?: number) => `Історичні дані (${day})`,
     historicalEstimateNote:
       'Оцінка на основі історичних даних. Фактична затримка невідома й може відрізнятися.',
     upToMin: (min: number) => `p90 +${min}хв`,

@@ -9,32 +9,16 @@ import {
   useSafeAreaInsets,
   type ViewRef,
 } from 'nitro-ui-renderer';
-import { scheme } from '../../src/theme/scheme';
-import { shape } from '../../src/theme/material';
 import type { Connection } from '../../src/types/models';
 import type { ConnectionDeckItem } from './connectionDeck';
 import {
   ConnectionSummary,
-  primaryLineAmbientColor,
   type ConnectionSummaryParallaxRefs,
 } from './ConnectionVisuals';
-import { Icon } from './icons';
-import { Pressable } from './layout';
-import { useStrings } from './locale';
-import { haptic, SkeletonPulse } from './Motion';
+import { haptic } from './Motion';
 
 export type DeckMotionPhase = 'drag' | 'exit' | 'enter' | 'cancel';
 
-export type DeckStepCommand = {
-  seq: number;
-  direction: -1 | 1;
-};
-
-const MAX_DOTS = 7;
-const DOT_SIZE = 5;
-const ACTIVE_PILL_WIDTH = 20;
-const DOT_GAP = 6;
-const DOT_STEP = DOT_SIZE + DOT_GAP;
 const CARD_GUTTER = 14;
 const COMMIT_RATIO = 0.24;
 const COMMIT_MAX_PX = 84;
@@ -80,10 +64,8 @@ export const ConnectionSwipeDeck = memo(function ConnectionSwipeDeck({
   activeConnection,
   sharedId,
   now,
-  cityId,
   canLoadEarlier,
   canLoadLater,
-  stepCommand,
   onSelectConnection,
   onRequestLoadEdge,
   onMotion,
@@ -93,10 +75,8 @@ export const ConnectionSwipeDeck = memo(function ConnectionSwipeDeck({
   activeConnection: Connection;
   sharedId?: string;
   now: number;
-  cityId: string;
   canLoadEarlier: boolean;
   canLoadLater: boolean;
-  stepCommand?: DeckStepCommand;
   onSelectConnection: (connection: Connection) => void;
   onRequestLoadEdge: (edge: 'earlier' | 'later') => void;
   onMotion?: (dx: number, progress: number, phase: DeckMotionPhase) => void;
@@ -108,10 +88,6 @@ export const ConnectionSwipeDeck = memo(function ConnectionSwipeDeck({
   const nextConnection = activeIndex >= 0 && activeIndex < items.length - 1
     ? items[activeIndex + 1]?.connection
     : undefined;
-
-  const activeAmbient = useMemo(() => primaryLineAmbientColor(activeConnection, cityId), [activeConnection, cityId]);
-  const prevAmbient = useMemo(() => (prevConnection ? primaryLineAmbientColor(prevConnection, cityId) : undefined), [prevConnection, cityId]);
-  const nextAmbient = useMemo(() => (nextConnection ? primaryLineAmbientColor(nextConnection, cityId) : undefined), [nextConnection, cityId]);
 
   const deckRef = useRef<ViewRef>(null);
   const activeCardRef = useRef<ViewRef>(null);
@@ -136,7 +112,6 @@ export const ConnectionSwipeDeck = memo(function ConnectionSwipeDeck({
   const committingRef = useRef(false);
   const pendingEnterDirRef = useRef<-1 | 1 | 0>(0);
   const lastDragXRef = useRef(0);
-  const handledCommandSeqRef = useRef(0);
 
   const stateRef = useRef({
     items,
@@ -362,12 +337,6 @@ export const ConnectionSwipeDeck = memo(function ConnectionSwipeDeck({
     }, CROSSOVER_MS);
   }, [snapBack, widthOf]);
 
-  useEffect(() => {
-    if (!stepCommand || stepCommand.seq === handledCommandSeqRef.current) return;
-    handledCommandSeqRef.current = stepCommand.seq;
-    commitStep(stepCommand.direction);
-  }, [stepCommand, commitStep]);
-
   useLayoutEffect(() => {
     const dir = pendingEnterDirRef.current;
     pendingEnterDirRef.current = 0;
@@ -500,7 +469,7 @@ export const ConnectionSwipeDeck = memo(function ConnectionSwipeDeck({
           layout={{ position: 'absolute', top: 0, left: padLeft, right: padRight }}
           style={{ opacity: 0 }}>
           <ConnectionSummary connection={prevConnection} now={now}
-            ambientColor={prevAmbient} suppressPop parallaxRefs={prevParallax} />
+            suppressPop parallaxRefs={prevParallax} />
         </View>
       )}
       {nextConnection && (
@@ -508,109 +477,13 @@ export const ConnectionSwipeDeck = memo(function ConnectionSwipeDeck({
           layout={{ position: 'absolute', top: 0, left: padLeft, right: padRight }}
           style={{ opacity: 0 }}>
           <ConnectionSummary connection={nextConnection} now={now}
-            ambientColor={nextAmbient} suppressPop parallaxRefs={nextParallax} />
+            suppressPop parallaxRefs={nextParallax} />
         </View>
       )}
       <View ref={activeCardRef}>
         <ConnectionSummary connection={activeConnection} sharedId={sharedId} now={now}
-          ambientColor={activeAmbient} suppressPop parallaxRefs={activeParallax} />
+          suppressPop parallaxRefs={activeParallax} />
       </View>
-    </View>
-  );
-});
-
-export const ConnectionDeckPager = memo(function ConnectionDeckPager({
-  activeIndex,
-  total,
-  canLoadEarlier,
-  canLoadLater,
-  loadingEdge,
-  onStep,
-}: {
-  activeIndex: number;
-  total: number;
-  canLoadEarlier: boolean;
-  canLoadLater: boolean;
-  loadingEdge: 'earlier' | 'later' | null;
-  onStep: (direction: -1 | 1) => void;
-}) {
-  const s = useStrings();
-  const insets = useSafeAreaInsets();
-  const count = Math.min(MAX_DOTS, Math.max(1, total));
-  const windowStart = total <= MAX_DOTS
-    ? 0
-    : clamp(activeIndex - Math.floor(MAX_DOTS / 2), 0, total - MAX_DOTS);
-  const activeSlot = clamp(activeIndex - windowStart, 0, count - 1);
-  const capsuleRef = useRef<ViewRef>(null);
-  const prevSlotRef = useRef(activeSlot);
-
-  useLayoutEffect(() => {
-    const prev = prevSlotRef.current;
-    prevSlotRef.current = activeSlot;
-    const view = capsuleRef.current;
-    if (prev === activeSlot || !view || !SystemPreferences.motionEnabled()) return;
-    view.setTranslation((prev - activeSlot) * DOT_STEP, 0, 0);
-    const anim = view.animateSpring(0.32, 0.8, () => view.setTranslation(0, 0, 0));
-    anim.startAnimation();
-    return () => anim.stopAnimation(false);
-  }, [activeSlot]);
-
-  const canPrev = activeIndex > 0 || canLoadEarlier;
-  const canNext = activeIndex < total - 1 || canLoadLater;
-  const trackWidth = (count - 1) * DOT_STEP + ACTIVE_PILL_WIDTH;
-  const positionLabel = s.routeDetails.connectionPagerA11y(activeIndex + 1, total);
-
-  return (
-    <View layout={{
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingLeft: insets.left + 8,
-      paddingRight: insets.right + 8,
-      minHeight: 44,
-    }}>
-      <Pressable
-        label={`${s.routeDetails.previousConnectionA11y}, ${positionLabel}`}
-        disabled={!canPrev || loadingEdge === 'earlier'}
-        haptic="none"
-        onPress={() => onStep(-1)}
-        layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-        style={{ opacity: canPrev ? 0.72 : 0.24, cornerRadius: shape.full }}>
-        {loadingEdge === 'earlier'
-          ? <SkeletonPulse layout={{ width: 10, height: 10 }} style={{ background: scheme.primary, cornerRadius: shape.full }} />
-          : <Icon name="chevron-left" size={20} color={scheme.onSurfaceVariant} />}
-      </Pressable>
-
-      <View
-        layout={{ width: trackWidth, height: 14, flexDirection: 'row', alignItems: 'center', gap: DOT_GAP }}>
-        {Array.from({ length: count }, (_, slot) => {
-          const active = slot === activeSlot;
-          if (active) {
-            return (
-              <View key="active" ref={capsuleRef}
-                layout={{ width: ACTIVE_PILL_WIDTH, height: DOT_SIZE }}
-                style={{ background: scheme.primary, cornerRadius: shape.full }} />
-            );
-          }
-          return (
-            <View key={slot}
-              layout={{ width: DOT_SIZE, height: DOT_SIZE }}
-              style={{ background: scheme.outlineVariant, opacity: 0.75, cornerRadius: shape.full }} />
-          );
-        })}
-      </View>
-
-      <Pressable
-        label={`${s.routeDetails.nextConnectionA11y}, ${positionLabel}`}
-        disabled={!canNext || loadingEdge === 'later'}
-        haptic="none"
-        onPress={() => onStep(1)}
-        layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
-        style={{ opacity: canNext ? 0.72 : 0.24, cornerRadius: shape.full }}>
-        {loadingEdge === 'later'
-          ? <SkeletonPulse layout={{ width: 10, height: 10 }} style={{ background: scheme.primary, cornerRadius: shape.full }} />
-          : <Icon name="chevron-right" size={20} color={scheme.onSurfaceVariant} />}
-      </Pressable>
     </View>
   );
 });
