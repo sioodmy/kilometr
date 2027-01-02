@@ -455,21 +455,16 @@ function DelayPill({ minutes, estimated = false }: { minutes: number; estimated?
   const late = minutes > 0;
   const useErrorTone = late && !estimated;
   const foreground = useErrorTone ? scheme.onErrorContainer : scheme.onWarningContainer;
-  const text = estimated
-    ? (late ? s.routeDetails.estimatedLate(minutes) : s.routeDetails.estimatedEarly(-minutes))
-    : (late ? s.widgets.late(String(minutes)) : s.widgets.early(String(-minutes)));
+  const text = late ? s.widgets.late(String(minutes)) : s.widgets.early(String(-minutes));
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 3,
-      minHeight: 18, maxWidth: '100%', paddingHorizontal: estimated ? 5 : 4,
-      ...(estimated ? { borderWidth: 1 } : {}) }}
+      minHeight: 18, paddingHorizontal: 5, flexShrink: 0 }}
       style={{
         background: useErrorTone ? scheme.errorContainer : scheme.warningContainer,
-        ...(estimated ? { borderColor: scheme.warning } : {}),
         cornerRadius: shape.full,
       }}>
-      <Icon name={estimated ? 'schedule' : late ? 'more-time' : 'history'} size={12} color={foreground} />
-      <Text fontSize={10.5} lineHeight={14} numberOfLines={1} fontWeight="bold"
-        layout={{ flexShrink: 1, minWidth: 0 }} color={foreground}>
+      <Icon name={late ? 'more-time' : 'history'} size={12} color={foreground} />
+      <Text fontSize={10.5} lineHeight={14} numberOfLines={1} fontWeight="bold" color={foreground}>
         {text}
       </Text>
     </View>
@@ -486,7 +481,7 @@ function JourneyTimes({ departure, arrival, duration, departureDelay, arrivalDel
   const size = large ? 30 : 27;
   const time = (value: string, label?: string, delay?: LegDelayState) => {
     const showPill = Boolean(delay && delay.minutes !== 0);
-    const displayValue = delay?.estimated && showPill && !value.startsWith('~') ? `~${value}` : value;
+    const displayValue = value;
     return (
       <View layout={{ gap: 1, alignItems: 'flex-start' }}>
         <Text fontSize={size} lineHeight={size + 5} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{displayValue}</Text>
@@ -848,7 +843,7 @@ export function ConnectionSummary({
   return sharedId ? <SharedElement id={sharedId}>{summary}</SharedElement> : summary;
 }
 
-const LEG_TIME_WIDTH = 64;
+const LEG_TIME_WIDTH = 74;
 const LEG_AXIS_WIDTH = 26;
 const LEG_COLUMN_GAP = 10;
 const LEG_INSET = 12;
@@ -1199,7 +1194,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
       <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP }}>
         <View layout={{ width: LEG_TIME_WIDTH, alignItems: 'flex-end', gap: 2, paddingTop: 14 }}>
           <Text fontSize={15.5} lineHeight={20} fontWeight="bold" color={scheme.onSurface}>
-            {estimatedDelay && delayMin ? `~${leg.departAt}` : leg.departAt}
+            {leg.departAt}
           </Text>
           {delayMin ? <DelayPill minutes={delayMin} estimated={estimatedDelay} /> : null}
           {scheduledDepart && scheduledDepart !== leg.departAt && (
@@ -1383,7 +1378,7 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
       <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP }}>
         <View layout={{ width: LEG_TIME_WIDTH, alignItems: 'flex-end', gap: 2 }}>
           <Text fontSize={15.5} lineHeight={20} fontWeight="bold" color={scheme.onSurface}>
-            {arrivalDelayEstimated && arrivalDelayMin ? `~${leg.arriveAt}` : leg.arriveAt}
+            {leg.arriveAt}
           </Text>
           {arrivalDelayMin && (arrivalDelayMin !== delayMin || arrivalDelayEstimated !== estimatedDelay)
             ? <DelayPill minutes={arrivalDelayMin} estimated={arrivalDelayEstimated} />
