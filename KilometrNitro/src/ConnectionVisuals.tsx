@@ -757,34 +757,6 @@ export function ConnectionVariants({ options, selectedId, onSelect, compact = fa
   );
 }
 
-function normalizeHexForAlpha(color: string | undefined): string | undefined {
-  if (!color) return undefined;
-  const trimmed = color.trim();
-  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed;
-  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
-    const [, r, g, b] = trimmed;
-    return `#${r}${r}${g}${g}${b}${b}`;
-  }
-  return undefined;
-}
-
-export function primaryLineAmbientColor(connection: Connection, cityId?: string): string | undefined {
-  const firstTransit = connection.legs.find((leg) => leg.mode !== 'walk' && leg.mode !== 'bike')
-    ?? connection.legs.find((leg) => leg.mode !== 'walk');
-  if (!firstTransit) return undefined;
-  const legCity = firstTransit.cityId ?? cityId;
-  const identity = resolveLineBadgeIdentity({
-    mode: firstTransit.mode,
-    line: railBadgeLine(firstTransit),
-    railColorOverride: firstTransit.railColor,
-    bikeColorOverride: firstTransit.bikeSystemColor,
-    railAgencyOverride: inferRailAgency(firstTransit, legCity),
-    compact: true,
-    cityId: legCity,
-  });
-  return normalizeHexForAlpha(identity.bg);
-}
-
 export type ConnectionSummaryParallaxRefs = {
   header?: RefObject<ViewRef | null>;
   meta?: RefObject<ViewRef | null>;
@@ -796,7 +768,6 @@ export function ConnectionSummary({
   compact = false,
   sharedId,
   now,
-  ambientColor,
   suppressPop = false,
   parallaxRefs,
 }: {
@@ -804,7 +775,6 @@ export function ConnectionSummary({
   compact?: boolean;
   sharedId?: string;
   now?: number;
-  ambientColor?: string;
   suppressPop?: boolean;
   parallaxRefs?: ConnectionSummaryParallaxRefs;
 }) {
@@ -837,23 +807,10 @@ export function ConnectionSummary({
   const fromLabel = formatStopTitle(connection.boarded ? connection.fromTitle : first?.fromStop ?? connection.fromTitle);
   const toLabel = formatStopTitle(connection.toTitle);
   const bodyPop = useValuePop(suppressPop ? 'static' : `${connection.id}:${departure}:${connection.arriveAt}`, 'y', 1);
-  const washBase = normalizeHexForAlpha(ambientColor);
   const summary = (
     <View
       layout={{ overflow: 'hidden' }}
       style={{ background: scheme.surfaceContainer, cornerRadius: 24, cornerCurve: 'continuous' }}>
-      {washBase && (
-        <View isUserInteractionEnabled={false}
-          layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 112 }}
-          style={{
-            background: {
-              type: 'linear-gradient',
-              colors: [`${washBase}28`, `${washBase}0D`, '#00000000'],
-              start: { x: 0.08, y: 0 },
-              end: { x: 0.55, y: 1 },
-            },
-          }} />
-      )}
       <View ref={bodyPop} layout={{ padding: 16, gap: 8 }}>
         <View ref={parallaxRefs?.header}>
           <JourneyTimes large departure={departure} arrival={connection.arriveAt} duration={connection.durationMin}
