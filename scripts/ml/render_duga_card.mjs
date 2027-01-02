@@ -306,9 +306,8 @@ function buildMyslowiceMapSvg() {
     ${
       route160Path
         ? `
-      <!-- Gruba, wyraźna trasa linii 160 z zielonym gradientem tylko na środku + punktowym glow -->
+      <!-- Gruba, wyraźna trasa linii 160 z zielonym gradientem tylko na środku (bez rozmytego glow) -->
       <path d="${route160Path}" fill="none" stroke="#080c0b" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="${route160Path}" fill="none" stroke="url(#route160SpotGlow)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
       <path d="${route160Path}" fill="none" stroke="url(#route160Grad)" stroke-width="6.0" stroke-linecap="round" stroke-linejoin="round"/>
     `
         : ''
@@ -482,33 +481,95 @@ const ghostBadge = renderLineBadge({
   size: 'xxs',
 });
 
-// Gładka, wyraźna krzywa ze strzałką biegnąca nad ciemnym tłem mapy od ghosta 160 w stronę punktu predykcji Duga 0.1.
-const arrX0 = ghostX + ghostW - 10;
-const arrY0 = ghostY - 5;
-const arrCx = 426;
-const arrCy = 314;
-const arrX1 = t160X - 18;
-const arrY1 = t160Y - 10;
-const tanDx = arrX1 - arrCx;
-const tanDy = arrY1 - arrCy;
-const tanLen = Math.hypot(tanDx, tanDy);
-const ux = tanDx / tanLen;
-const uy = tanDy / tanLen;
-const headLen = 10;
-const headWing = 5.4;
-const h1x = arrX1 - ux * headLen - uy * headWing;
-const h1y = arrY1 - uy * headLen + ux * headWing;
-const h2x = arrX1 - ux * headLen + uy * headWing;
-const h2y = arrY1 - uy * headLen - ux * headWing;
+// Pole kropek (dot-matrix / halftone probability field) zamiast rozmytego glow i strzałki:
+// rozlewa się organicznie od ghosta 160 wzdłuż korytarza i koncentruje w punkcie predykcji Duga 0.1.
+function buildDottedFieldSvg() {
+  const ghostCx = ghostX + ghostW * 0.56;
+  const ghostCy = ghostY + ghostH * 0.5;
+  // Krzywa przejścia od chipa ghosta 160 przez punkt na trasie wprost do punktu Duga 0.1.
+  const ctrlX = 434;
+  const ctrlY = 342;
+  const samples = [];
+  const N = 32;
+  for (let i = 0; i <= N; i++) {
+    const t = i / N;
+    const mt = 1 - t;
+    const sx = mt * mt * ghostCx + 2 * mt * t * ctrlX + t * t * t160X;
+    const sy = mt * mt * ghostCy + 2 * mt * t * ctrlY + t * t * t160Y;
+    samples.push([sx, sy, t]);
+  }
+
+  const step = 7.5;
+  const minX = Math.max(MAP_X + 6, Math.floor((ghostX - 42) / step) * step);
+  const maxX = Math.min(MAP_X + MAP_W - 6, Math.ceil((t160X + 115) / step) * step);
+  const minY = Math.max(MAP_Y + 6, Math.floor((t160Y - 102) / step) * step);
+  const maxY = Math.min(MAP_Y + MAP_H - 6, Math.ceil((ghostY + ghostH + 46) / step) * step);
+
+  const dots = [];
+  for (let gy = minY; gy <= maxY; gy += step) {
+    for (let gx = minX; gx <= maxX; gx += step) {
+      // 1. Główne ognisko predykcji w punkcie Duga 0.1 (rozszerzone lekko wzdłuż korytarza).
+      const dxM = gx - t160X;
+      const dyM = gy - t160Y;
+      const dMainSq = dxM * dxM * 0.82 + dyM * dyM * 1.08;
+      const fMain = Math.exp(-dMainSq / (2 * 48 * 48));
+
+      // 2. Rozlewający się strumień łączący ghosta 160 z punktem Duga 0.1.
+      let bestBridge = 0;
+      let bestT = 0;
+      for (let i = 0; i < samples.length; i++) {
+        const [sx, sy, t] = samples[i];
+        const dSq = (gx - sx) * (gx - sx) + (gy - sy) * (gy - sy);
+        const sigma = 18 + t * 23;
+        const amp = 0.56 + 0.44 * Math.pow(t, 0.7);
+        const v = amp * Math.exp(-dSq / (2 * sigma * sigma));
+        if (v > bestBridge) {
+          bestBridge = v;
+          bestT = t;
+        }
+      }
+
+      // 3. Miękka obwódka kropek wypływająca spod ghosta 160.
+      const dxG = gx - ghostCx;
+      const dyG = gy - ghostCy;
+      const fGhost = 0.64 * Math.exp(-(dxG * dxG + dyG * dyG) / (2 * 27 * 27));
+
+      // Gładka fuzja metaball (bez szwów).
+      let val = 1 - (1 - fMain) * (1 - bestBridge * 0.88) * (1 - fGhost * 0.68);
+
+      // Subtelna, deterministyczna modulacja brzegu dla organicznego efektu rozlania.
+      const organic = 0.90 + 0.10 * Math.sin(gx * 0.095 + gy * 0.07) * Math.cos(gx * 0.05 - gy * 0.11);
+      val *= organic;
+
+      if (val < 0.12) continue;
+
+      // Subtelny oddech wokół samych punktów Dugi i rzeczywistej pozycji, żeby punkty były ostre.
+      const dReal = Math.hypot(gx - realDotX, gy - realDotY);
+      const dPin = Math.hypot(gx - t160X, gy - t160Y);
+      if (dReal < 9.5 || dPin < 10) continue;
+
+      const norm = Math.min(1, (val - 0.12) / 0.88);
+      const radius = 0.65 + Math.pow(norm, 1.05) * 1.85;
+      const opacity = 0.22 + Math.pow(norm, 0.85) * 0.74;
+      const color =
+        norm > 0.70
+          ? '#a6f7d2'
+          : norm > 0.40
+            ? '#64d9a6'
+            : bestT > 0.30
+              ? '#34bf8e'
+              : '#3ea887';
+
+      dots.push(
+        `<circle cx="${r1(gx)}" cy="${r1(gy)}" r="${radius.toFixed(2)}" fill="${color}" opacity="${opacity.toFixed(2)}"/>`,
+      );
+    }
+  }
+  return dots.join('');
+}
 
 const ghostSvg = `
   <g>
-    <!-- Czysta strzałka łukowa (z ciemnym halo pod spodem, wyraźnie ponad linią trasy 160) -->
-    <path d="M ${r1(arrX0)} ${r1(arrY0)} Q ${arrCx} ${arrCy} ${r1(arrX1)} ${r1(arrY1)}" fill="none" stroke="#09110d" stroke-width="6.2" stroke-linecap="round" opacity="0.82"/>
-    <path d="M ${r1(arrX0)} ${r1(arrY0)} Q ${arrCx} ${arrCy} ${r1(arrX1)} ${r1(arrY1)}" fill="none" stroke="url(#ghostArrowGrad)" stroke-width="2.5" stroke-linecap="round"/>
-    <path d="M ${r1(h1x)} ${r1(h1y)} L ${r1(arrX1)} ${r1(arrY1)} L ${r1(h2x)} ${r1(h2y)}" fill="none" stroke="#09110d" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.82"/>
-    <path d="M ${r1(h1x)} ${r1(h1y)} L ${r1(arrX1)} ${r1(arrY1)} L ${r1(h2x)} ${r1(h2y)}" fill="none" stroke="#9cf5cb" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
-
     <!-- Punkt ghosta na trasie -->
     <g opacity="0.72">
       <line x1="${r1(ghostDotX)}" y1="${r1(ghostDotY)}" x2="${r1(ghostX + ghostW)}" y2="${r1(ghostY + ghostH / 2)}" stroke="#6e7875" stroke-width="1.1" stroke-dasharray="3 3"/>
@@ -517,7 +578,7 @@ const ghostSvg = `
     </g>
 
     <!-- Mały chip ghosta: wyszarzałe wnętrze + wyraźny zielony przerywany obrys z długimi przerwami -->
-    <rect x="${ghostX}" y="${ghostY}" width="${ghostW}" height="${ghostH}" rx="8.5" fill="#121716" fill-opacity="0.90"/>
+    <rect x="${ghostX}" y="${ghostY}" width="${ghostW}" height="${ghostH}" rx="8.5" fill="#121716" fill-opacity="0.92"/>
     <g opacity="0.72">
       ${ghostBadge.svg}
       <g transform="translate(${r1(ghostX + 5 + ghostBadge.width + 6)}, ${r1(ghostY + (ghostH - ghostSigSize) / 2)}) scale(${(ghostSigSize / 24).toFixed(4)})">
@@ -549,6 +610,8 @@ const realTagW = measureTextPx(realTagText, 11.8) + 18;
 const realTagH = 24;
 const realTagX = Math.round(realDotX - realTagW / 2);
 const realTagY = Math.round(realDotY + 19);
+
+const dottedFieldSvg = buildDottedFieldSvg();
 
 /**
  * Renderuje czytelny, stonowany koralowo-czerwony pill opóźnienia (Material 3 dark errorContainer).
@@ -675,26 +738,6 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
       <stop offset="100%" stop-color="#3a4643"/>
     </radialGradient>
 
-    <!-- Punktowy glow na trasie dokładnie w pozycji autobusu 160 -->
-    <radialGradient id="route160SpotGlow" gradientUnits="userSpaceOnUse" cx="${r1(t160X)}" cy="${r1(t160Y)}" r="88">
-      <stop offset="0%" stop-color="#7fdbb1" stop-opacity="0.65"/>
-      <stop offset="40%" stop-color="#00a884" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#00a884" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Punktowy glow samego węzła 160 na mapie -->
-    <radialGradient id="pinHalo" cx="0.5" cy="0.5" r="0.5">
-      <stop offset="0%" stop-color="#7fdbb1" stop-opacity="0.62"/>
-      <stop offset="38%" stop-color="#00a884" stop-opacity="0.24"/>
-      <stop offset="100%" stop-color="#00a884" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Gradient strzałki z ghosta 160 do punktu predykcji Duga 0.1 -->
-    <linearGradient id="ghostArrowGrad" gradientUnits="userSpaceOnUse" x1="${r1(arrX0)}" y1="${r1(arrY0)}" x2="${r1(arrX1)}" y2="${r1(arrY1)}">
-      <stop offset="0%" stop-color="#7fdbb1" stop-opacity="0.65"/>
-      <stop offset="100%" stop-color="#9cf5cb" stop-opacity="1"/>
-    </linearGradient>
-
     <clipPath id="mapCardClip">
       <path d="M 88 176 H 896 Q 920 176 920 200 V 492 H 64 V 200 Q 64 176 88 176 Z"/>
     </clipPath>
@@ -737,8 +780,8 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
     <!-- Prawdziwe warstwy wektorowe OSM/OpenFreeMap Mysłowic + trasa linii 160 -->
     ${mapVectorSvg}
 
-    <!-- Punktowy glow w pozycji wyznaczonej przez Duga 0.1 (bez kółek radaru) -->
-    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="70" fill="url(#pinHalo)"/>
+    <!-- Geometryczne pole kropek (dot-matrix) rozlewające się od ghosta 160 do punktu Duga 0.1 -->
+    <g>${dottedFieldSvg}</g>
 
     <!-- Linie sygnału od sąsiednich pojazdów GPS, czasu, pogody i słów kluczowych do Duga 0.1 -->
     ${signalLinesSvg}
@@ -754,13 +797,11 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
     ${neighborPinsSvg}
     ${contextNodesSvg}
 
-    <!-- Punkt Duga 0.1 na trasie + symboliczna złota kropeczka rzeczywistej pozycji -->
-    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="15" fill="#7fdbb1" opacity="0.28"/>
+    <!-- Ostry punkt Duga 0.1 na trasie + symboliczna złota kropeczka rzeczywistej pozycji -->
     <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="7.5" fill="#0b110d" stroke="#7fdbb1" stroke-width="2.4"/>
     <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="3.4" fill="#a2f5ce"/>
 
     <!-- Złota kropeczka + wyszczególniona złota etykieta "Rzeczywista pozycja" -->
-    <circle cx="${r1(realDotX)}" cy="${r1(realDotY)}" r="11" fill="#ffd166" opacity="0.28"/>
     <circle cx="${r1(realDotX)}" cy="${r1(realDotY)}" r="5.0" fill="#ffd166" stroke="#0b110d" stroke-width="1.8"/>
     <line x1="${r1(realDotX)}" y1="${r1(realDotY + 6)}" x2="${r1(realDotX)}" y2="${realTagY}" stroke="#d8b256" stroke-width="1.4" opacity="0.88"/>
     <rect x="${realTagX}" y="${realTagY}" width="${realTagW}" height="${realTagH}" rx="7.5" fill="#18150d" fill-opacity="0.94" stroke="#997b36" stroke-width="1.3"/>
@@ -768,7 +809,6 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
 
     <!-- Wyszczególniony centralny chip Duga 0.1 (rozwiązanie problemu) -->
     <line x1="${r1(t160X)}" y1="${r1(t160Y - 9)}" x2="${r1(t160X)}" y2="${dugaChipY + dugaChipH}" stroke="#7fdbb1" stroke-width="2"/>
-    <rect x="${dugaChipX - 3}" y="${dugaChipY - 3}" width="${dugaChipW + 6}" height="${dugaChipH + 6}" rx="16" fill="#00a884" opacity="0.18"/>
     <rect x="${dugaChipX}" y="${dugaChipY}" width="${dugaChipW}" height="${dugaChipH}" rx="13" fill="#091912" fill-opacity="0.97" stroke="#7fdbb1" stroke-width="2"/>
     <rect x="${dugaChipX + 12}" y="${r1(dugaChipY + (dugaChipH - dugaChipIcon) / 2)}" width="${dugaChipIcon}" height="${dugaChipIcon}" rx="6.5" fill="#00a884"/>
     <g transform="translate(${r1(dugaChipIconCx)}, ${r1(dugaChipIconCy)}) scale(${dugaChipScale.toFixed(5)}) translate(-512, -512)">
