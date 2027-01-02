@@ -124,6 +124,7 @@ export function BikeNav() {
   targetStopHintRef.current = targetStopHint ?? undefined;
 
   const [map] = useState(() => new TransitMap());
+  useEffect(() => () => { map.discardPreload(); }, [map]);
   const [mapReady, setMapReady] = useState(false);
   const [focused, setFocused] = useState(false);
   const [resources, setResources] = useState<{ head: string; base: string | null }>();
