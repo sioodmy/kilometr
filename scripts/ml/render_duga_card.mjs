@@ -1,35 +1,66 @@
 // Generuje grafikę 1600x900 (16:9, Twitter/X) dla modelu Kilometr Duga 0.1.
-// Używa 1:1 prawdziwych kolorów LineBadge (resolveLineBadgeIdentity) i ikon
-// Material (directions-bus, tram) z aplikacji Kilometr. Zero pigułek i kropek.
+// Podkład mapy: prawdziwe kafelki wektorowe OpenFreeMap (z=14) Mysłowic
+// w palecie MAP_COLORS z src/map/mapStyle.ts + realna geometria linii 160 z GTFS
+// oraz autentyczne kolory i ikony LineBadge z aplikacji Kilometr.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { PbfReader } from 'pbf';
+
+const require = createRequire(import.meta.url);
+const { VectorTile } = require('@mapbox/vector-tile');
 
 const ART_DIR = path.resolve('scripts/ml/artifacts');
+const MVT_DIR = '/tmp/mys_mvt';
+const GTFS_SHAPES_PATH = '/tmp/myslowice_gtfs_shapes.json';
 
-// Dokładne ścieżki SVG Material Icons z src/map/routeMapDocument.ts (viewBox 0 0 24 24).
+// Dokładne ścieżki SVG Material Icons (viewBox 0 0 24 24): bus/tram z routeMapDocument.ts + ikony kontekstu.
 const ICON_PATH = {
   bus: 'M4 16c0 .88.39 1.67 1 2.22V20c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h8v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1.78c.61-.55 1-1.34 1-2.22V6c0-3.5-3.58-4-8-4s-8 .5-8 4zm3.5 1c-.83 0-1.5-.67-1.5-1.5S6.67 14 7.5 14s1.5.67 1.5 1.5S8.33 17 7.5 17m9 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5m1.5-6H6V6h12z',
   tram: 'M19 16.94V8.5c0-2.79-2.61-3.4-6.01-3.49l.76-1.51H17V2H7v1.5h4.75l-.76 1.52C7.86 5.11 5 5.73 5 8.5v8.44c0 1.45 1.19 2.66 2.59 2.97L6 21.5v.5h2.23l2-2H14l2 2h2v-.5L16.5 20h-.08c1.69 0 2.58-1.37 2.58-3.06m-7 1.56c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5m5-4.5H7V9h10z',
+  rain: 'M19.35 10.04A7.49 7.49 0 0 0 12 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 0 0 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z',
+  campaign: 'M18 11v2h4v-2h-4zm-2 6.61c.96.71 2.21 1.65 3.2 2.39.4-.53.8-1.07 1.2-1.6-.99-.74-2.24-1.68-3.2-2.4-.4.54-.8 1.08-1.2 1.61zM20.4 5.6c-.4-.53-.8-1.07-1.2-1.6-.99.74-2.24 1.68-3.2 2.4.4.53.8 1.07 1.2 1.6.96-.72 2.21-1.65 3.2-2.4zM4 9c-1.1 0-2 .9-2 2v2c0 1.1.9 2 2 2h1v4h2v-4h1l5 3V6L8 9H4zm11.5 3c0-1.33-.58-2.53-1.5-3.35v6.69c.92-.81 1.5-2.01 1.5-3.34z',
+};
+
+// Paleta ciemnej mapy aplikacji (src/map/mapStyle.ts).
+const MAP_COLORS = {
+  land: '#101513',
+  residential: '#151c19',
+  park: '#14221c',
+  water: '#123039',
+  waterLine: '#17414e',
+  building: '#1d2622',
+  buildingEdge: '#25312c',
+  casing: '#080c0b',
+  motorway: '#52615e',
+  major: '#3d4b48',
+  minor: '#2a3532',
+  rail: '#303b39',
 };
 
 function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+function r1(v) {
+  return Math.round(v * 10) / 10;
+}
+
 /**
- * Renderuje autentyczny LineBadge z aplikacji (shape.small/medium, kolor bg,
- * czarny tekst + ikona directions-bus lub tram). Zwraca { svg, width }.
+ * Renderuje autentyczny LineBadge z aplikacji (kolor bg z resolveLineBadgeIdentity,
+ * czarny tekst + ikona directions-bus lub tram). Zwraca { svg, width, height }.
  */
 function renderLineBadge({ x, y, line, mode, bg, fg = '#000000', size = 'medium' }) {
   const isLarge = size === 'large';
   const isSmall = size === 'small';
-  const h = isLarge ? 44 : isSmall ? 30 : 36;
-  const rx = isLarge ? 12 : isSmall ? 8 : 10;
-  const iconPx = isLarge ? 22 : isSmall ? 15 : 18;
-  const fontSize = isLarge ? 22 : isSmall ? 14.5 : 17.5;
-  const padX = isLarge ? 13 : isSmall ? 8 : 10;
-  const gap = isLarge ? 7 : isSmall ? 4.5 : 5.5;
+  const isXs = size === 'xs';
+  const h = isLarge ? 44 : isXs ? 26 : isSmall ? 28 : 36;
+  const rx = isLarge ? 12 : isXs ? 7 : isSmall ? 8 : 10;
+  const iconPx = isLarge ? 22 : isXs ? 13.5 : isSmall ? 14.5 : 18;
+  const fontSize = isLarge ? 22 : isXs ? 13.5 : isSmall ? 14 : 17.5;
+  const padX = isLarge ? 13 : isXs ? 7 : isSmall ? 7.5 : 10;
+  const gap = isLarge ? 7 : isXs ? 4 : isSmall ? 4.5 : 5.5;
   const charW = fontSize * 0.62;
   const textW = Math.max(charW, line.length * charW);
   const w = Math.round(padX * 2 + iconPx + gap + textW);
@@ -40,62 +71,314 @@ function renderLineBadge({ x, y, line, mode, bg, fg = '#000000', size = 'medium'
 
   const svg = `
     <g>
-      <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${bg}"/>
-      <g transform="translate(${x + padX}, ${iconY}) scale(${iconScale.toFixed(4)})">
+      <rect x="${r1(x)}" y="${r1(y)}" width="${w}" height="${h}" rx="${rx}" fill="${bg}"/>
+      <g transform="translate(${r1(x + padX)}, ${r1(iconY)}) scale(${iconScale.toFixed(4)})">
         <path d="${ICON_PATH[mode]}" fill="${fg}"/>
       </g>
-      <text x="${textX}" y="${textY}" fill="${fg}" font-family="Inter, DejaVu Sans, sans-serif" font-size="${fontSize}" font-weight="800" letter-spacing="-0.2">${esc(line)}</text>
+      <text x="${r1(textX)}" y="${r1(textY)}" fill="${fg}" font-family="Inter, DejaVu Sans, sans-serif" font-size="${fontSize}" font-weight="800" letter-spacing="-0.2">${esc(line)}</text>
     </g>
   `;
   return { svg, width: w, height: h };
 }
 
-// 5 prawdziwych sąsiednich autobusów z GZM wokół linii 160 w dniu 22.12.2026 15:03 (Mysłowice):
-const cx = 492;
-const cy = 352;
-const neighbors = [
-  { line: '149', mode: 'bus', bg: '#CECC50', delay: '+10 min', x: 138, y: 264 },
-  { line: 'M13', mode: 'bus', bg: '#FFB1C5', delay: '+12 min', x: 716, y: 262 },
-  { line: '35',  mode: 'bus', bg: '#FFB95A', delay: '+8 min',  x: 112, y: 392 },
-  { line: '931', mode: 'bus', bg: '#87CFFA', delay: '+6 min',  x: 254, y: 422 },
-  { line: '18',  mode: 'bus', bg: '#FFB596', delay: '+22 min', x: 726, y: 398 },
+// Parametry rzutu Web Mercator dla mapy Mysłowic (górna część lewej karty).
+const MAP_X = 64;
+const MAP_Y = 176;
+const MAP_W = 856;
+const MAP_H = 316;
+const MAP_Z = 14.15;
+const CENTER_LAT = 50.2426;
+const CENTER_LON = 19.1422;
+
+function latLonToWorld(lat, lon) {
+  const s = 256 * Math.pow(2, MAP_Z);
+  const x = ((lon + 180) / 360) * s;
+  const rad = (lat * Math.PI) / 180;
+  const y = ((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * s;
+  return [x, y];
+}
+
+const [CENTER_WX, CENTER_WY] = latLonToWorld(CENTER_LAT, CENTER_LON);
+const TILE14_SCALE = 256 * Math.pow(2, MAP_Z - 14);
+
+function latLonToScreen(lat, lon) {
+  const [wx, wy] = latLonToWorld(lat, lon);
+  return [MAP_X + MAP_W / 2 + (wx - CENTER_WX), MAP_Y + MAP_H / 2 + (wy - CENTER_WY)];
+}
+
+function tile14ToScreen(tx, ty, gx, gy, extent) {
+  const wx = (tx + gx / extent) * TILE14_SCALE;
+  const wy = (ty + gy / extent) * TILE14_SCALE;
+  return [MAP_X + MAP_W / 2 + (wx - CENTER_WX), MAP_Y + MAP_H / 2 + (wy - CENTER_WY)];
+}
+
+function buildMyslowiceMapSvg() {
+  const PAD = 30;
+  const inView = (x, y) =>
+    x >= MAP_X - PAD && x <= MAP_X + MAP_W + PAD && y >= MAP_Y - PAD && y <= MAP_Y + MAP_H + PAD;
+
+  const layers = {
+    landuse: [],
+    park: [],
+    water: [],
+    waterway: [],
+    building: [],
+    rail: [],
+    minor: [],
+    major: [],
+    motorway: [],
+  };
+
+  for (const tx of [9061, 9062, 9063, 9064, 9065]) {
+    for (const ty of [5538, 5539, 5540]) {
+      const pbfPath = path.join(MVT_DIR, `14_${tx}_${ty}.pbf`);
+      if (!fs.existsSync(pbfPath)) continue;
+      const tile = new VectorTile(new PbfReader(fs.readFileSync(pbfPath)));
+
+      const collectPolys = (layerName, outArr, pred) => {
+        const layer = tile.layers[layerName];
+        if (!layer) return;
+        for (let i = 0; i < layer.length; i++) {
+          const f = layer.feature(i);
+          if (f.type !== 3 || (pred && !pred(f.properties))) continue;
+          const rings = f.loadGeometry();
+          let anyIn = false;
+          const dParts = [];
+          for (const ring of rings) {
+            if (ring.length < 3) continue;
+            let seg = '';
+            for (let j = 0; j < ring.length; j++) {
+              const [sx, sy] = tile14ToScreen(tx, ty, ring[j].x, ring[j].y, f.extent);
+              if (inView(sx, sy)) anyIn = true;
+              seg += `${j === 0 ? 'M' : 'L'}${r1(sx)} ${r1(sy)}`;
+            }
+            seg += 'Z';
+            dParts.push(seg);
+          }
+          if (anyIn && dParts.length) outArr.push(dParts.join(''));
+        }
+      };
+
+      const collectLines = (layerName, outArr, pred) => {
+        const layer = tile.layers[layerName];
+        if (!layer) return;
+        for (let i = 0; i < layer.length; i++) {
+          const f = layer.feature(i);
+          if (f.type !== 2 || (pred && !pred(f.properties))) continue;
+          for (const line of f.loadGeometry()) {
+            if (line.length < 2) continue;
+            let anyIn = false;
+            let seg = '';
+            for (let j = 0; j < line.length; j++) {
+              const [sx, sy] = tile14ToScreen(tx, ty, line[j].x, line[j].y, f.extent);
+              if (inView(sx, sy)) anyIn = true;
+              seg += `${j === 0 ? 'M' : 'L'}${r1(sx)} ${r1(sy)}`;
+            }
+            if (anyIn) outArr.push(seg);
+          }
+        }
+      };
+
+      collectPolys('landuse', layers.landuse, (p) =>
+        ['residential', 'commercial', 'industrial', 'retail'].includes(p.class),
+      );
+      collectPolys('landcover', layers.park, (p) => ['wood', 'grass', 'wetland'].includes(p.class));
+      collectPolys('park', layers.park, () => true);
+      collectPolys('water', layers.water, () => true);
+      collectLines('waterway', layers.waterway, () => true);
+      collectPolys('building', layers.building, () => true);
+
+      collectLines('transportation', layers.rail, (p) => p.class === 'rail' || p.class === 'transit');
+      collectLines('transportation', layers.minor, (p) => ['minor', 'service', 'track'].includes(p.class));
+      collectLines('transportation', layers.major, (p) =>
+        ['primary', 'secondary', 'tertiary', 'trunk'].includes(p.class),
+      );
+      collectLines('transportation', layers.motorway, (p) => p.class === 'motorway');
+    }
+  }
+
+  // Realna geometria linii 160 z GTFS GZM.
+  let route160Path = '';
+  if (fs.existsSync(GTFS_SHAPES_PATH)) {
+    const shapes = JSON.parse(fs.readFileSync(GTFS_SHAPES_PATH, 'utf8'));
+    const pts = shapes.route160 || [];
+    route160Path = pts
+      .map(([lat, lon], idx) => {
+        const [sx, sy] = latLonToScreen(lat, lon);
+        return `${idx === 0 ? 'M' : 'L'}${r1(sx)} ${r1(sy)}`;
+      })
+      .join('');
+  }
+
+  return `
+    <rect x="${MAP_X}" y="${MAP_Y}" width="${MAP_W}" height="${MAP_H}" fill="${MAP_COLORS.land}"/>
+    <path d="${layers.landuse.join('')}" fill="${MAP_COLORS.residential}" fill-opacity="0.8"/>
+    <path d="${layers.park.join('')}" fill="${MAP_COLORS.park}"/>
+    <path d="${layers.water.join('')}" fill="${MAP_COLORS.water}"/>
+    <path d="${layers.waterway.join('')}" fill="none" stroke="${MAP_COLORS.waterLine}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="${layers.building.join('')}" fill="${MAP_COLORS.building}" stroke="${MAP_COLORS.buildingEdge}" stroke-width="0.6"/>
+    <path d="${layers.rail.join('')}" fill="none" stroke="${MAP_COLORS.rail}" stroke-width="1.3" stroke-dasharray="4 3"/>
+    <path d="${layers.minor.join('')}" fill="none" stroke="${MAP_COLORS.minor}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="${layers.major.join('')}" fill="none" stroke="${MAP_COLORS.casing}" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="${layers.major.join('')}" fill="none" stroke="${MAP_COLORS.major}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="${layers.motorway.join('')}" fill="none" stroke="${MAP_COLORS.casing}" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="${layers.motorway.join('')}" fill="none" stroke="${MAP_COLORS.motorway}" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+    ${
+      route160Path
+        ? `
+      <path d="${route160Path}" fill="none" stroke="#00a884" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" opacity="0.16"/>
+      <path d="${route160Path}" fill="none" stroke="#080c0b" stroke-width="6.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="${route160Path}" fill="none" stroke="#7fdbb1" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.88"/>
+    `
+        : ''
+    }
+  `;
+}
+
+// Dokładne pozycje GPS z realnego przejazdu GZM 22.12.2026 15:03 (Mysłowice).
+const target160 = {
+  line: '160',
+  mode: 'bus',
+  bg: '#ABCAE5',
+  lat: 50.24323,
+  lon: 19.14410,
+};
+const [t160X, t160Y] = latLonToScreen(target160.lat, target160.lon);
+
+function measureTextPx(str, fontSize) {
+  let units = 0;
+  for (const ch of str) {
+    if ('ilI.,·:„” '.includes(ch)) units += 0.34;
+    else if ('mMwW'.includes(ch)) units += 0.86;
+    else if ('+°'.includes(ch)) units += 0.52;
+    else units += 0.59;
+  }
+  return Math.ceil(units * fontSize);
+}
+
+// 5 prawdziwych sąsiednich autobusów z GPS (z wyraźnym rozłożeniem wokół linii 160).
+const realNeighbors = [
+  { line: '150', mode: 'bus', bg: '#DAB9FF', delay: '+29 min', lat: 50.24687, lon: 19.13251, dx: -172, dy: -16 },
+  { line: '149', mode: 'bus', bg: '#CECC50', delay: '+10 min', lat: 50.24293, lon: 19.13421, dx: -176, dy: -18 },
+  { line: 'M13', mode: 'bus', bg: '#FFB1C5', delay: '+12 min', lat: 50.23761, lon: 19.13175, dx: -180, dy: -18 },
+  { line: '931', mode: 'bus', bg: '#87CFFA', delay: '+6 min',  lat: 50.23708, lon: 19.14126, dx: 20,   dy: -18 },
+  { line: '35',  mode: 'bus', bg: '#FFB95A', delay: '+8 min',  lat: 50.24775, lon: 19.15331, dx: 18,   dy: -14 },
 ];
 
-let radarLinesSvg = '';
-let neighborsSvg = '';
-for (const n of neighbors) {
-  const b = renderLineBadge({ x: n.x, y: n.y, line: n.line, mode: n.mode, bg: n.bg, size: 'small' });
-  const nx = n.x + b.width / 2;
-  const ny = n.y + b.height / 2;
-  radarLinesSvg += `<line x1="${nx}" y1="${ny}" x2="${cx}" y2="${cy}" stroke="#7fdbb1" stroke-width="1.6" stroke-dasharray="5 6" opacity="0.48"/>`;
-  neighborsSvg += `
+let signalLinesSvg = '';
+let neighborPinsSvg = '';
+for (const n of realNeighbors) {
+  const [px, py] = latLonToScreen(n.lat, n.lon);
+  // Delikatna linia sygnału między realnym punktem GPS a punktem linii 160 na drodze.
+  signalLinesSvg += `<line x1="${r1(px)}" y1="${r1(py)}" x2="${r1(t160X)}" y2="${r1(t160Y)}" stroke="#7fdbb1" stroke-width="1.5" stroke-dasharray="4 5" opacity="0.46"/>`;
+
+  const bx = px + n.dx;
+  const by = py + n.dy;
+  const badge = renderLineBadge({ x: bx + 6, y: by + 6, line: n.line, mode: n.mode, bg: n.bg, size: 'xs' });
+  const delayW = measureTextPx(n.delay, 13.5);
+  const tagW = badge.width + delayW + 24;
+  const tagH = badge.height + 12;
+
+  // Krótka linia łącząca etykietę z dokładnym punktem na drodze.
+  const anchorX = n.dx < 0 ? bx + tagW : bx;
+  const anchorY = by + tagH / 2;
+
+  neighborPinsSvg += `
     <g>
-      <rect x="${n.x - 8}" y="${n.y - 8}" width="${b.width + 78}" height="${b.height + 16}" rx="13" fill="#101713" stroke="#293d30" stroke-width="1.2"/>
-      ${b.svg}
-      <text x="${n.x + b.width + 9}" y="${n.y + 20}" fill="#d6e4d8" font-family="Inter, DejaVu Sans, sans-serif" font-size="14.5" font-weight="700">${esc(n.delay)}</text>
+      <line x1="${r1(px)}" y1="${r1(py)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="#7fdbb1" stroke-width="1.2" opacity="0.6"/>
+      <circle cx="${r1(px)}" cy="${r1(py)}" r="6" fill="#0b110d" opacity="0.85"/>
+      <circle cx="${r1(px)}" cy="${r1(py)}" r="4" fill="#eef4ee" stroke="#00a884" stroke-width="1.5"/>
+      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="11" fill="#0d1511" fill-opacity="0.92" stroke="#2c4335" stroke-width="1.2"/>
+      ${badge.svg}
+      <text x="${r1(bx + badge.width + 13)}" y="${r1(by + tagH / 2 + 5)}" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">${esc(n.delay)}</text>
     </g>
   `;
 }
 
-// Środkowy kurs bez GPS: GZM 160 (#ABCAE5), idealnie wyśrodkowany w ramce.
-const ghostW = 152;
-const ghostH = 82;
-const ghostX = cx - ghostW / 2;
-const ghostY = cy - ghostH / 2;
-const badge160Probe = renderLineBadge({ x: 0, y: 0, line: '160', mode: 'bus', bg: '#ABCAE5', size: 'medium' });
+// 2 minimalistyczne węzły kontekstowe po prawej stronie mapy (realna pogoda + słowa kluczowe komunikatów),
+// spięte liniami przerywanymi bezpośrednio z autobusem 160 (ponad linią trasy 160 dla pełnej czytelności).
+const contextNodes = [
+  {
+    id: 'weather',
+    icon: 'rain',
+    accent: '#8cc8e8',
+    stroke: '#355c70',
+    text: '5°C · deszcz',
+    rightX: 892,
+    y: 314,
+  },
+  {
+    id: 'keywords',
+    icon: 'campaign',
+    accent: '#e8be78',
+    stroke: '#5e4d2e',
+    text: '„objazd” · „prace”',
+    rightX: 892,
+    y: 378,
+  },
+];
+
+let contextNodesSvg = '';
+for (const c of contextNodes) {
+  const tagH = 38;
+  const textW = measureTextPx(c.text, 13.5);
+  const tagW = 12 + 18 + 9 + textW + 18;
+  const bx = c.rightX - tagW;
+  const by = c.y;
+  const anchorX = bx;
+  const anchorY = by + tagH / 2;
+
+  // Wyraźna linia przerywana od autobusu 160 do węzła kontekstowego.
+  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${c.accent}" stroke-width="1.8" stroke-dasharray="5 5" opacity="0.78"/>`;
+
+  const iconSvg =
+    c.icon === 'rain'
+      ? `
+        <g transform="translate(${r1(bx + 11)}, ${r1(by + 7)}) scale(0.75)">
+          <path d="${ICON_PATH.rain}" fill="${c.accent}"/>
+          <line x1="7" y1="22" x2="5.5" y2="25.5" stroke="${c.accent}" stroke-width="2.1" stroke-linecap="round"/>
+          <line x1="12.5" y1="22" x2="11" y2="25.5" stroke="${c.accent}" stroke-width="2.1" stroke-linecap="round"/>
+          <line x1="18" y1="22" x2="16.5" y2="25.5" stroke="${c.accent}" stroke-width="2.1" stroke-linecap="round"/>
+        </g>
+      `
+      : `
+        <g transform="translate(${r1(bx + 11)}, ${r1(by + 10)}) scale(0.75)">
+          <path d="${ICON_PATH.campaign}" fill="${c.accent}"/>
+        </g>
+      `;
+
+  contextNodesSvg += `
+    <g>
+      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="11" fill="#0d1511" fill-opacity="0.94" stroke="${c.stroke}" stroke-width="1.3"/>
+      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="4" fill="#0d1511" stroke="${c.accent}" stroke-width="1.6"/>
+      ${iconSvg}
+      <text x="${r1(bx + 36)}" y="${r1(by + tagH / 2 + 5)}" fill="#e3ede5" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5" font-weight="700">${esc(c.text)}</text>
+    </g>
+  `;
+}
+
+// Punkt docelowy 160 (BRAK GPS): czysty pin na drodze + ściśle dopasowana etykieta tuż nad nim.
+const badge160Probe = renderLineBadge({ x: 0, y: 0, line: '160', mode: 'bus', bg: '#ABCAE5', size: 'small' });
+const calloutPadX = 8;
+const calloutPadY = 7;
+const brakLabelW = 78;
+const calloutW = calloutPadX + badge160Probe.width + 10 + brakLabelW + calloutPadX;
+const calloutH = badge160Probe.height + calloutPadY * 2;
+const calloutX = Math.round(t160X - calloutW / 2);
+const calloutY = Math.round(t160Y - calloutH - 22);
 const badge160 = renderLineBadge({
-  x: Math.round(cx - badge160Probe.width / 2),
-  y: ghostY + 10,
+  x: calloutX + calloutPadX,
+  y: calloutY + calloutPadY,
   line: '160',
   mode: 'bus',
   bg: '#ABCAE5',
-  size: 'medium',
+  size: 'small',
 });
 
-// 2 zwarte wiersze porównawcze pod radarem (prawdziwe kursy z grudnia + realne kolory LineBadge):
+// 2 zwarte wiersze porównawcze pod mapą (prawdziwe kursy z grudnia + realne kolory LineBadge).
 const compactRows = [
   {
-    y: 604,
+    y: 608,
     line: '111',
     mode: 'bus',
     bg: '#96CCFF',
@@ -126,29 +409,29 @@ const compactRows = [
 
 let rowsSvg = '';
 for (const r of compactRows) {
-  const b = renderLineBadge({ x: 92, y: r.y + 30, line: r.line, mode: r.mode, bg: r.bg, size: 'medium' });
+  const b = renderLineBadge({ x: 88, y: r.y + 30, line: r.line, mode: r.mode, bg: r.bg, size: 'medium' });
   rowsSvg += `
     <rect x="64" y="${r.y}" width="856" height="96" rx="20" fill="#17221b" stroke="#283a2e" stroke-width="1.4"/>
     ${b.svg}
-    <text x="${92 + b.width + 14}" y="${r.y + 44}" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="20" font-weight="700">${esc(r.city)}</text>
-    <text x="${92 + b.width + 14}" y="${r.y + 66}" fill="#93a897" font-family="Inter, DejaVu Sans, sans-serif" font-size="14">${esc(r.ctx)}</text>
+    <text x="${88 + b.width + 14}" y="${r.y + 44}" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="20" font-weight="700">${esc(r.city)}</text>
+    <text x="${88 + b.width + 14}" y="${r.y + 66}" fill="#93a897" font-family="Inter, DejaVu Sans, sans-serif" font-size="14">${esc(r.ctx)}</text>
 
     <!-- Rozkład (przekreślony) -->
-    <text x="410" y="${r.y + 33}" fill="#788c7d" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.5" font-weight="600">ROZKŁAD</text>
-    <text x="410" y="${r.y + 64}" fill="#788c7d" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="24" font-weight="700" text-decoration="line-through">${esc(r.sched)}</text>
+    <text x="382" y="${r.y + 32}" fill="#788c7d" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.4">ROZKŁAD</text>
+    <text x="382" y="${r.y + 63}" fill="#788c7d" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="24" font-weight="700" text-decoration="line-through">${esc(r.sched)}</text>
 
     <!-- Strzałka -->
-    <path d="M 488 ${r.y + 56} H 510 M 504 ${r.y + 50} L 511 ${r.y + 56} L 504 ${r.y + 62}" stroke="#4e6958" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <path d="M 460 ${r.y + 55} H 482 M 476 ${r.y + 49} L 483 ${r.y + 55} L 476 ${r.y + 61}" stroke="#4e6958" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 
     <!-- Duga 0.1 -->
-    <text x="530" y="${r.y + 33}" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.5" font-weight="700">DUGA 0.1</text>
-    <text x="530" y="${r.y + 62}" fill="#7fdbb1" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="25" font-weight="800">${esc(r.dugaTime)}</text>
-    <text x="530" y="${r.y + 81}" fill="#98c9b0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13">${esc(r.dugaDelta)}</text>
+    <text x="502" y="${r.y + 32}" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="700" letter-spacing="0.4">DUGA 0.1</text>
+    <text x="502" y="${r.y + 62}" fill="#7fdbb1" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="25" font-weight="800">${esc(r.dugaTime)}</text>
+    <text x="502" y="${r.y + 81}" fill="#98c9b0" font-family="Inter, DejaVu Sans, sans-serif" font-size="13">${esc(r.dugaDelta)}</text>
 
-    <!-- Przyjechał -->
-    <text x="676" y="${r.y + 33}" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.5" font-weight="600">PRZYJECHAŁ</text>
-    <text x="676" y="${r.y + 62}" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="25" font-weight="700">${esc(r.realTime)}</text>
-    <text x="676" y="${r.y + 81}" fill="#93a897" font-family="Inter, DejaVu Sans, sans-serif" font-size="13">${esc(r.realDelta)}</text>
+    <!-- Rzeczywisty odjazd -->
+    <text x="634" y="${r.y + 32}" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
+    <text x="634" y="${r.y + 62}" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="25" font-weight="700">${esc(r.realTime)}</text>
+    <text x="634" y="${r.y + 81}" fill="#93a897" font-family="Inter, DejaVu Sans, sans-serif" font-size="13">${esc(r.realDelta)}</text>
 
     <!-- Różnica -->
     <text x="892" y="${r.y + 44}" text-anchor="end" fill="#7fdbb1" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="22" font-weight="800">${esc(r.err)}</text>
@@ -156,26 +439,7 @@ for (const r of compactRows) {
   `;
 }
 
-const datasetFacts = [
-  ['775 tys. kursów', '11 polskich miast, lipiec do grudnia 2026'],
-  ['Pogoda, święta i awarie', '55 tys. komunikatów i pogoda co godzinę'],
-  ['Niezależny test', 'Grudzień oraz feedy ZTP Kraków i ZTM Gdańsk'],
-  ['200 KB na telefonie', 'Działa lokalnie, bez ID linii i miast'],
-];
-
-let factsSvg = '';
-let fy = 556;
-for (let i = 0; i < datasetFacts.length; i++) {
-  const [head, desc] = datasetFacts[i];
-  if (i > 0) {
-    factsSvg += `<line x1="984" y1="${fy - 21}" x2="1504" y2="${fy - 21}" stroke="#243429" stroke-width="1"/>`;
-  }
-  factsSvg += `
-    <text x="984" y="${fy + 4}" fill="#eef4ee" font-family="Inter, DejaVu Sans, sans-serif" font-size="20" font-weight="700">${esc(head)}</text>
-    <text x="984" y="${fy + 28}" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5">${esc(desc)}</text>
-  `;
-  fy += 68;
-}
+const mapVectorSvg = buildMyslowiceMapSvg();
 
 const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
@@ -188,22 +452,31 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
       <stop offset="0%" stop-color="#00a884" stop-opacity="0.20"/>
       <stop offset="100%" stop-color="#00a884" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="radarGlow" cx="0.31" cy="0.39" r="0.25">
-      <stop offset="0%" stop-color="#00a884" stop-opacity="0.22"/>
+    <linearGradient id="mapTopFade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b110d" stop-opacity="0.86"/>
+      <stop offset="65%" stop-color="#0b110d" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#0b110d" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="mapBottomFade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#152019" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#152019" stop-opacity="0.78"/>
+    </linearGradient>
+    <radialGradient id="pinHalo" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#7fdbb1" stop-opacity="0.42"/>
+      <stop offset="60%" stop-color="#00a884" stop-opacity="0.14"/>
       <stop offset="100%" stop-color="#00a884" stop-opacity="0"/>
     </radialGradient>
-    <clipPath id="radarClip">
-      <rect x="64" y="230" width="856" height="258"/>
+    <clipPath id="mapCardClip">
+      <path d="M 88 176 H 896 Q 920 176 920 200 V 492 H 64 V 200 Q 64 176 88 176 Z"/>
     </clipPath>
   </defs>
 
   <!-- Tło -->
   <rect width="1600" height="900" fill="url(#bgGrad)"/>
   <rect width="1600" height="900" fill="url(#topGlow)"/>
-  <rect width="1600" height="900" fill="url(#radarGlow)"/>
 
   <!-- Wyśrodkowany nagłówek: oficjalne logo + "Kilometr Duga 0.1" -->
-  <g transform="translate(534, 42)">
+  <g transform="translate(550, 40)">
     <rect x="0" y="6" width="54" height="54" rx="14" fill="#00a884"/>
     <g transform="translate(27, 33) scale(0.043) translate(-512, -512)">
       <g fill="none" stroke="#04362c" stroke-width="80" stroke-linecap="round" stroke-linejoin="round">
@@ -220,70 +493,97 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
     </g>
     <text x="72" y="52" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="54" font-weight="800" letter-spacing="-1.2">Kilometr <tspan fill="#7fdbb1">Duga 0.1</tspan></text>
   </g>
-  <text x="800" y="136" text-anchor="middle" fill="#a8b9ab" font-family="Inter, DejaVu Sans, sans-serif" font-size="20">Widzi opóźnienia tramwajów i autobusów, które nie mają GPS</text>
+  <text x="800" y="134" text-anchor="middle" fill="#a8b9ab" font-family="Inter, DejaVu Sans, sans-serif" font-size="20">Widzi opóźnienia tramwajów i autobusów, które nie mają GPS</text>
 
-  <!-- LEWA KOLUMNA: GÓRA — Schemat radaru dla realnego przypadku GZM 160 (cała linia bez GPS) -->
-  <rect x="64" y="180" width="856" height="408" rx="24" fill="#17221b" stroke="#283a2e" stroke-width="1.4"/>
-  <text x="92" y="218" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="20" font-weight="700">GZM · Mysłowice, 22 grudnia</text>
-  <text x="892" y="218" text-anchor="end" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="700">0 GPS na całej linii 160</text>
+  <!-- LEWA KOLUMNA: GÓRA (Prawdziwa wektorowa mapa Mysłowic + kurs GZM 160 bez GPS) -->
+  <rect x="64" y="176" width="856" height="416" rx="24" fill="#152019" stroke="#283a2e" stroke-width="1.4"/>
 
-  <!-- Korytarz i kręgi radaru Duga -->
-  <g clip-path="url(#radarClip)">
-    <path d="M 88 378 C 250 374, 340 356, 492 352 C 640 348, 760 326, 896 314" fill="none" stroke="#253a2d" stroke-width="14" stroke-linecap="round"/>
-    <path d="M 88 378 C 250 374, 340 356, 492 352 C 640 348, 760 326, 896 314" fill="none" stroke="#365442" stroke-width="2" stroke-dasharray="10 10"/>
-    <circle cx="${cx}" cy="${cy}" r="96" fill="none" stroke="#00a884" stroke-width="1.4" opacity="0.34"/>
-    <circle cx="${cx}" cy="${cy}" r="168" fill="none" stroke="#00a884" stroke-width="1.2" opacity="0.20"/>
-    <circle cx="${cx}" cy="${cy}" r="244" fill="none" stroke="#00a884" stroke-width="1" opacity="0.11"/>
-    ${radarLinesSvg}
+  <g clip-path="url(#mapCardClip)">
+    <!-- Prawdziwe warstwy wektorowe OSM/OpenFreeMap Mysłowic + trasa linii 160 -->
+    ${mapVectorSvg}
+
+    <!-- Delikatne kręgi zasięgu wyśrodkowane dokładnie na punkcie 160 na drodze -->
+    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="74" fill="url(#pinHalo)"/>
+    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="104" fill="none" stroke="#7fdbb1" stroke-width="1.1" opacity="0.24"/>
+    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="184" fill="none" stroke="#7fdbb1" stroke-width="1" opacity="0.14"/>
+
+    <!-- Linie sygnału od prawdziwych pojazdów GPS do punktu 160 -->
+    ${signalLinesSvg}
+
+    <!-- Górny i dolny gradient winietujący mapę -->
+    <rect x="${MAP_X}" y="${MAP_Y}" width="${MAP_W}" height="68" fill="url(#mapTopFade)"/>
+    <rect x="${MAP_X}" y="${MAP_Y + MAP_H - 36}" width="${MAP_W}" height="36" fill="url(#mapBottomFade)"/>
+
+    <!-- Prawdziwi sąsiedzi z GPS na swoich realnych współrzędnych + kontekst (pogoda, słowa kluczowe) -->
+    ${neighborPinsSvg}
+    ${contextNodesSvg}
+
+    <!-- Punkt linii 160 (BRAK GPS) dokładnie na ulicy + dopasowana etykieta -->
+    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="12" fill="#7fdbb1" opacity="0.28"/>
+    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="7.5" fill="#0b110d" stroke="#7fdbb1" stroke-width="2.4"/>
+    <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="3.2" fill="#7fdbb1"/>
+
+    <line x1="${r1(t160X)}" y1="${r1(t160Y - 9)}" x2="${r1(t160X)}" y2="${calloutY + calloutH}" stroke="#7fdbb1" stroke-width="1.8"/>
+    <rect x="${calloutX}" y="${calloutY}" width="${calloutW}" height="${calloutH}" rx="12" fill="#0b140f" fill-opacity="0.95" stroke="#7fdbb1" stroke-width="1.8"/>
+    ${badge160.svg}
+    <text x="${calloutX + calloutPadX + badge160.width + 10}" y="${calloutY + calloutH / 2 + 4.5}" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.5" font-weight="800" letter-spacing="0.8">BRAK GPS</text>
+
+    <!-- Nagłówek mapy -->
+    <text x="92" y="213" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="19" font-weight="700">GZM · Mysłowice, 22 grudnia</text>
+    <text x="892" y="213" text-anchor="end" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5" font-weight="700">0 GPS na całej linii 160</text>
   </g>
 
-  <!-- Prawdziwi sąsiedzi z GPS -->
-  ${neighborsSvg}
+  <!-- Ramka zewnętrzna karty mapy, żeby obrys był ostry na górnych rogach -->
+  <rect x="64" y="176" width="856" height="416" rx="24" fill="none" stroke="#283a2e" stroke-width="1.4"/>
 
-  <!-- Centralny "niewidzialny" autobus 160 (brak GPS) -->
-  <rect x="${ghostX}" y="${ghostY}" width="${ghostW}" height="${ghostH}" rx="18" fill="#101713" fill-opacity="0.94" stroke="#7fdbb1" stroke-width="2.2" stroke-dasharray="7 5"/>
-  ${badge160.svg}
-  <text x="${cx}" y="${ghostY + 69}" text-anchor="middle" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" font-weight="800" letter-spacing="1.2">BRAK GPS</text>
+  <!-- Dolny pasek wyniku mapy (Rozkład -> Duga 0.1 vs Rzeczywisty odjazd) -->
+  <line x1="64" y1="492" x2="920" y2="492" stroke="#26392d" stroke-width="1.3"/>
 
-  <!-- Dolny pasek wyniku radaru (Rozkład -> Duga 0.1 vs Przyjechał) -->
-  <line x1="92" y1="490" x2="892" y2="490" stroke="#243429" stroke-width="1.2"/>
+  <text x="92" y="520" fill="#788c7d" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" font-weight="600" letter-spacing="0.4">ROZKŁAD</text>
+  <text x="92" y="556" fill="#788c7d" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="30" font-weight="700" text-decoration="line-through">15:03</text>
 
-  <text x="92" y="518" fill="#788c7d" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" font-weight="600">ROZKŁAD</text>
-  <text x="92" y="554" fill="#788c7d" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="30" font-weight="700" text-decoration="line-through">15:03</text>
+  <path d="M 196 546 H 224 M 216 538 L 226 546 L 216 554" stroke="#4e6958" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
 
-  <path d="M 206 544 H 236 M 228 536 L 238 544 L 228 552" stroke="#4e6958" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="248" y="520" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" font-weight="700" letter-spacing="0.4">DUGA 0.1</text>
+  <text x="248" y="556" fill="#7fdbb1" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="32" font-weight="800">15:15</text>
+  <text x="342" y="555" fill="#98c9b0" font-family="Inter, DejaVu Sans, sans-serif" font-size="17" font-weight="600">+12 min 14 s</text>
 
-  <text x="262" y="518" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" font-weight="700">DUGA 0.1</text>
-  <text x="262" y="554" fill="#7fdbb1" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="32" font-weight="800">15:15</text>
-  <text x="358" y="553" fill="#98c9b0" font-family="Inter, DejaVu Sans, sans-serif" font-size="17" font-weight="600">+12 min 14 s</text>
+  <text x="496" y="520" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
+  <text x="496" y="556" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="32" font-weight="700">15:15</text>
+  <text x="590" y="555" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="17" font-weight="500">+12 min 13 s</text>
 
-  <text x="516" y="518" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="13" font-weight="600">PRZYJECHAŁ</text>
-  <text x="516" y="554" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="32" font-weight="700">15:15</text>
-  <text x="612" y="553" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="17" font-weight="500">+12 min 13 s</text>
+  <text x="892" y="546" text-anchor="end" fill="#7fdbb1" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="800">1 s</text>
+  <text x="892" y="568" text-anchor="end" fill="#93a897" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5">różnicy</text>
 
-  <text x="892" y="544" text-anchor="end" fill="#7fdbb1" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="800">1 s</text>
-  <text x="892" y="566" text-anchor="end" fill="#93a897" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5">różnicy</text>
-
-  <!-- LEWA KOLUMNA: DÓŁ — 2 szybkie wiersze z prawdziwymi LineBadge -->
+  <!-- LEWA KOLUMNA: DÓŁ (2 szybkie wiersze z prawdziwymi LineBadge) -->
   ${rowsSvg}
 
-  <!-- PRAWA KOLUMNA: Winrate co do minuty + czyste informacje o datasecie -->
-  <rect x="948" y="180" width="588" height="314" rx="24" fill="#17221b" stroke="#283a2e" stroke-width="1.4"/>
-  <text x="984" y="302" fill="#7fdbb1" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="114" font-weight="800" letter-spacing="-3">89%</text>
-  <text x="1248" y="256" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="700">zgodności</text>
-  <text x="1248" y="290" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="700">co do minuty</text>
-  <text x="984" y="352" fill="#a8b9ab" font-family="Inter, DejaVu Sans, sans-serif" font-size="17">Dla szacunków powyżej progu pewności (błąd ≤ 60 s)</text>
-  <line x1="984" y1="382" x2="1504" y2="382" stroke="#243429" stroke-width="1"/>
-  <text x="984" y="432" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="32" font-weight="700">99%</text>
+  <!-- PRAWA KOLUMNA: GÓRA (Skuteczność co do minuty) -->
+  <rect x="948" y="176" width="588" height="318" rx="24" fill="#17221b" stroke="#283a2e" stroke-width="1.4"/>
+  <text x="984" y="298" fill="#7fdbb1" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="112" font-weight="800" letter-spacing="-3">89%</text>
+  <text x="1252" y="254" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="700">zgodności</text>
+  <text x="1252" y="288" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="28" font-weight="700">co do minuty</text>
+  <text x="984" y="348" fill="#a8b9ab" font-family="Inter, DejaVu Sans, sans-serif" font-size="17">Dla szacunków powyżej progu pewności (błąd ≤ 60 s)</text>
+  <line x1="984" y1="380" x2="1504" y2="380" stroke="#243429" stroke-width="1"/>
+  <text x="984" y="432" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="34" font-weight="700">99%</text>
   <text x="984" y="458" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5">w granicach ±2 min</text>
-  <text x="1264" y="432" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="32" font-weight="700">31 s</text>
+  <text x="1264" y="432" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="34" font-weight="700">31 s</text>
   <text x="1264" y="458" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5">średni błąd po progu</text>
 
+  <!-- PRAWA KOLUMNA: DÓŁ (Wydajność modelu lokalnie na telefonie) -->
   <rect x="948" y="512" width="588" height="300" rx="24" fill="#17221b" stroke="#283a2e" stroke-width="1.4"/>
-  ${factsSvg}
+  <text x="984" y="624" fill="#7fdbb1" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="104" font-weight="800" letter-spacing="-3">22<tspan font-size="48" font-weight="700" dx="4">ms</tspan></text>
+  <text x="1252" y="582" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="27" font-weight="700">na całe miasto</text>
+  <text x="1252" y="616" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="27" font-weight="700">500 kursów naraz</text>
+  <text x="984" y="672" fill="#a8b9ab" font-family="Inter, DejaVu Sans, sans-serif" font-size="17">0,045 ms na pojazd, liczone lokalnie na telefonie</text>
+  <line x1="984" y1="702" x2="1504" y2="702" stroke="#243429" stroke-width="1"/>
+  <text x="984" y="752" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="34" font-weight="700">200 KB</text>
+  <text x="984" y="778" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5">waga modelu w aplikacji</text>
+  <text x="1264" y="752" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="34" font-weight="700">Offline</text>
+  <text x="1264" y="778" fill="#9eb0a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="15.5">zero zapytań do serwera</text>
 
   <!-- Minimalna stopka -->
-  <text x="64" y="866" fill="#7c9080" font-family="Inter, DejaVu Sans, sans-serif" font-size="15">Prawdziwe kursy z grudniowego zbioru testowego</text>
+  <text x="64" y="866" fill="#7c9080" font-family="Inter, DejaVu Sans, sans-serif" font-size="15">Trening: 775 tys. kursów z 11 polskich miast · prawdziwe przejazdy z grudniowego testu</text>
   <text x="1536" y="866" text-anchor="end" fill="#7fdbb1" font-family="Inter, DejaVu Sans, sans-serif" font-size="16" font-weight="700">kilometr.app</text>
 </svg>
 `;
