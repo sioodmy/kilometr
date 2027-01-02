@@ -471,7 +471,26 @@ const oldCaptureChildren = `  private fun captureChildren(values: TransitionValu
     }
   }`;
 // Ograniczenie rekurencji do obrysu karty eliminuje dziesiątki animatorów ChangeBounds dla ikon i etykiet.
-const newCaptureChildren = `  private fun captureChildren(values: TransitionValues, capture: (TransitionValues) -> Unit, depth: Int = 0) {
+const newCaptureChildren = `  private fun captureChildren(values: TransitionValues, capture: (TransitionValues) -> Unit) =
+    captureChildren(values, 0, capture)
+
+  private fun captureChildren(values: TransitionValues, depth: Int, capture: (TransitionValues) -> Unit) {
+    if (depth >= 1) return
+    val parent = values.view as? NitroViewGroup ?: return
+    if (parent.childCount == 0) return
+    values.values[CHILDREN] = List(parent.childCount) { index ->
+      val child = parent.getChildAt(index)
+      if (child.visibility != View.VISIBLE) {
+        null
+      } else {
+        TransitionValues(child).also {
+          capture(it)
+          captureChildren(it, depth + 1, capture)
+        }
+      }
+    }
+  }`;
+const brokenCaptureChildren = `  private fun captureChildren(values: TransitionValues, capture: (TransitionValues) -> Unit, depth: Int = 0) {
     if (depth >= 1) return
     val parent = values.view as? NitroViewGroup ?: return
     if (parent.childCount == 0) return
@@ -487,11 +506,14 @@ const newCaptureChildren = `  private fun captureChildren(values: TransitionValu
       }
     }
   }`;
-if (!sharedBounds.includes('depth: Int = 0')) {
-  if (!sharedBounds.includes(oldCaptureChildren)) {
+if (!sharedBounds.includes('captureChildren(values, 0, capture)')) {
+  if (sharedBounds.includes(brokenCaptureChildren)) {
+    sharedBounds = sharedBounds.replace(brokenCaptureChildren, newCaptureChildren);
+  } else if (sharedBounds.includes(oldCaptureChildren)) {
+    sharedBounds = sharedBounds.replace(oldCaptureChildren, newCaptureChildren);
+  } else {
     throw new Error('NitroUI SharedElementChangeBounds changed; update scripts/patch-navigation.ts.');
   }
-  sharedBounds = sharedBounds.replace(oldCaptureChildren, newCaptureChildren);
   writeFileSync(sharedBoundsPath, sharedBounds);
 }
 
