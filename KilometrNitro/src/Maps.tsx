@@ -203,7 +203,7 @@ function routeMapPadding(
   if (preview) {
     const heroHeight = ROUTE_MAP_HERO_HEIGHT + top;
     const bottom = viewportHeight > 0 ? Math.max(30, Math.round(viewportHeight - heroHeight) + 26) : 30;
-    return [top + 56, 64, bottom, 64];
+    return [top + 56, 76, bottom, 76];
   }
   const bottom = Math.max(bottomInset, 12) + 174;
   return [top + 58, 68, bottom, 28];
@@ -977,7 +977,7 @@ function RouteMapSurface({
     const sheetWrap = sheetWrapRef.current;
     const morphHost = morphHostRef.current;
     const summaryFrame = summarySlot?.getFrameInWindow();
-    const baseSheetY = sheetTopRef.current ? 0 : heroRestYRef.current;
+    const baseSheetY = sheetTopRef.current ? 52 : heroRestYRef.current;
     const sheetOffsetY = (sheetWrap?.translation.y ?? baseSheetY) - baseSheetY;
     const fallbackStartTop = heroVisibleHeight + 26 - scrollYRef.current;
     const startTop = summaryFrame && summaryFrame.height > 0
@@ -997,7 +997,7 @@ function RouteMapSurface({
     const distance = collapseDistanceRef.current;
     const scrollY = scrollYRef.current;
 
-    const baseSheetY = sheetTopRef.current ? 0 : heroRestYRef.current;
+    const baseSheetY = sheetTopRef.current ? 52 : heroRestYRef.current;
     const sheetWrap = sheetWrapRef.current;
     if (sheetWrap) {
       sheetWrap.setTranslation(0, baseSheetY + p * distance + extraY, 0);
@@ -1173,7 +1173,7 @@ function RouteMapSurface({
     if (sheetTopRef.current === toTop) return;
     sheetTopRef.current = toTop;
     if (withHaptic) haptic('soft');
-    const targetY = toTop ? 0 : heroRestYRef.current;
+    const targetY = toTop ? 52 : heroRestYRef.current;
     const sheetWrap = sheetWrapRef.current;
     const topScrim = topScrimRef.current;
     const chip = chipRef.current;
@@ -1225,7 +1225,7 @@ function RouteMapSurface({
         }
         if (recognizer.state === GestureRecognizerState.Changed) {
           const sheetWrap = sheetWrapRef.current;
-          if (sheetWrap) sheetWrap.setTranslation(0, Math.min(heroRestYRef.current + 28, raw), 0);
+          if (sheetWrap) sheetWrap.setTranslation(0, Math.min(heroRestYRef.current + 28, 52 + raw), 0);
           const nextArmed = raw > EXPAND_DRAG_THRESHOLD;
           if (nextArmed !== armed) {
             armed = nextArmed;
@@ -1243,9 +1243,9 @@ function RouteMapSurface({
           } else {
             const sheetWrap = sheetWrapRef.current;
             if (sheetWrap && SystemPreferences.motionEnabled()) {
-              sheetWrap.animateSpring(0.28, 0.86, () => sheetWrap.setTranslation(0, 0, 0)).startAnimation();
+              sheetWrap.animateSpring(0.28, 0.86, () => sheetWrap.setTranslation(0, 52, 0)).startAnimation();
             } else if (sheetWrap) {
-              sheetWrap.setTranslation(0, 0, 0);
+              sheetWrap.setTranslation(0, 52, 0);
             }
           }
         }

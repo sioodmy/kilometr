@@ -245,7 +245,7 @@ export function TripTime({ selected, onConfirm, onCancel }: {
 
   return (
     <RouteSheet
-      height={past ? 748 : 700}
+      height={past ? 784 : 736}
       scrollable={false}
       action={t.confirmAction}
       onClose={onCancel}
@@ -329,7 +329,7 @@ export function TripTime({ selected, onConfirm, onCancel }: {
         })}
       </View>
 
-      <ScrollView layout={{ height: 58, marginHorizontal: -20 }} showsHorizontalScrollIndicator={false}>
+      <ScrollView layout={{ height: 60, flexShrink: 0, marginHorizontal: -20 }} showsHorizontalScrollIndicator={false} showsVerticalScrollIndicator={false}>
         <ScrollViewContent layout={{ flexDirection: 'row', gap: 8, width: daysContentWidth, paddingHorizontal: 20 }}>
           {days.map(({ title, date }, index) => {
             const active = day === index;
