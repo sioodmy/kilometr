@@ -275,11 +275,12 @@
     <circle cx="516.6" cy="321.3" r="7.5" fill="#0b110d" stroke="#7fdbb1" stroke-width="2.4"/>
     <circle cx="516.6" cy="321.3" r="3.4" fill="#a2f5ce"/>
 
-    <!-- Złota kropeczka + dyskretny label "rzeczywista pozycja" w czystej przestrzeni poniżej -->
-    <circle cx="527.6" cy="325.3" r="8.5" fill="#f2c45a" opacity="0.24"/>
-    <circle cx="527.6" cy="325.3" r="4.2" fill="#f2c45a" stroke="#0b110d" stroke-width="1.6"/>
-    <line x1="527.6" y1="330.3" x2="527.6" y2="348.3" stroke="#d8c07a" stroke-width="1" opacity="0.55"/>
-    <text x="527.6" y="360.3" text-anchor="middle" fill="#d8c07a" stroke="#0b110d" stroke-width="3.2" paint-order="stroke" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" opacity="0.92">rzeczywista pozycja</text>
+    <!-- Złota kropeczka + wyszczególniona złota etykieta "rzeczywista pozycja" -->
+    <circle cx="527.6" cy="325.3" r="11" fill="#ffd166" opacity="0.28"/>
+    <circle cx="527.6" cy="325.3" r="5.0" fill="#ffd166" stroke="#0b110d" stroke-width="1.8"/>
+    <line x1="527.6" y1="331.3" x2="527.6" y2="344" stroke="#d8b256" stroke-width="1.4" opacity="0.88"/>
+    <rect x="453" y="344" width="149" height="24" rx="7.5" fill="#18150d" fill-opacity="0.94" stroke="#997b36" stroke-width="1.3"/>
+    <text x="527.5" y="360" text-anchor="middle" fill="#ffd678" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.8" font-weight="700">rzeczywista pozycja</text>
 
     <!-- Wyszczególniony centralny chip Duga 0.1 (rozwiązanie problemu) -->
     <line x1="516.6" y1="312.3" x2="516.6" y2="299" stroke="#7fdbb1" stroke-width="2"/>

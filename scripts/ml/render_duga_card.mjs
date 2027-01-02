@@ -540,9 +540,15 @@ const dugaChipScale = (dugaChipIcon / 54) * 0.043;
 const dugaChipIconCx = dugaChipX + 12 + dugaChipIcon / 2;
 const dugaChipIconCy = dugaChipY + dugaChipH / 2;
 
-// Symboliczna złota kropeczka rzeczywistej pozycji tuż obok punktu Dugi (1 s różnicy).
+// Symboliczna złota kropeczka rzeczywistej pozycji tuż obok punktu Dugi (1 s różnicy)
+// z wyraźną, elegancką złotą etykietą poniżej.
 const realDotX = t160X + 11;
 const realDotY = t160Y + 4;
+const realTagText = 'rzeczywista pozycja';
+const realTagW = measureTextPx(realTagText, 11.8) + 18;
+const realTagH = 24;
+const realTagX = Math.round(realDotX - realTagW / 2);
+const realTagY = Math.round(realDotY + 19);
 
 /**
  * Renderuje czytelny, stonowany koralowo-czerwony pill opóźnienia (Material 3 dark errorContainer).
@@ -740,11 +746,12 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
     <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="7.5" fill="#0b110d" stroke="#7fdbb1" stroke-width="2.4"/>
     <circle cx="${r1(t160X)}" cy="${r1(t160Y)}" r="3.4" fill="#a2f5ce"/>
 
-    <!-- Złota kropeczka + dyskretny label "rzeczywista pozycja" w czystej przestrzeni poniżej -->
-    <circle cx="${r1(realDotX)}" cy="${r1(realDotY)}" r="8.5" fill="#f2c45a" opacity="0.24"/>
-    <circle cx="${r1(realDotX)}" cy="${r1(realDotY)}" r="4.2" fill="#f2c45a" stroke="#0b110d" stroke-width="1.6"/>
-    <line x1="${r1(realDotX)}" y1="${r1(realDotY + 5)}" x2="${r1(realDotX)}" y2="${r1(realDotY + 23)}" stroke="#d8c07a" stroke-width="1" opacity="0.55"/>
-    <text x="${r1(realDotX)}" y="${r1(realDotY + 35)}" text-anchor="middle" fill="#d8c07a" stroke="#0b110d" stroke-width="3.2" paint-order="stroke" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" opacity="0.92">rzeczywista pozycja</text>
+    <!-- Złota kropeczka + wyszczególniona złota etykieta "rzeczywista pozycja" -->
+    <circle cx="${r1(realDotX)}" cy="${r1(realDotY)}" r="11" fill="#ffd166" opacity="0.28"/>
+    <circle cx="${r1(realDotX)}" cy="${r1(realDotY)}" r="5.0" fill="#ffd166" stroke="#0b110d" stroke-width="1.8"/>
+    <line x1="${r1(realDotX)}" y1="${r1(realDotY + 6)}" x2="${r1(realDotX)}" y2="${realTagY}" stroke="#d8b256" stroke-width="1.4" opacity="0.88"/>
+    <rect x="${realTagX}" y="${realTagY}" width="${realTagW}" height="${realTagH}" rx="7.5" fill="#18150d" fill-opacity="0.94" stroke="#997b36" stroke-width="1.3"/>
+    <text x="${r1(realTagX + realTagW / 2)}" y="${r1(realTagY + realTagH / 2 + 4)}" text-anchor="middle" fill="#ffd678" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.8" font-weight="700">${realTagText}</text>
 
     <!-- Wyszczególniony centralny chip Duga 0.1 (rozwiązanie problemu) -->
     <line x1="${r1(t160X)}" y1="${r1(t160Y - 9)}" x2="${r1(t160X)}" y2="${dugaChipY + dugaChipH}" stroke="#7fdbb1" stroke-width="2"/>
