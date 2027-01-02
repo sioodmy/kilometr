@@ -6,7 +6,7 @@ import { DEFAULT_NOTIFICATION_PREFERENCES, type NotificationPreferences } from '
 // wpływają na wynik wyszukiwania, te pierwsze na to, czy czegoś się
 // usłyszy. Zapis w kv-store, wzorzec identyczny jak w services/settings.ts.
 
-const STORAGE_KEY = 'kilometr.notificationPrefs.v1';
+export const NOTIFICATION_PREFS_STORAGE_KEY = 'kilometr.notificationPrefs.v1';
 
 let cached: NotificationPreferences = { ...DEFAULT_NOTIFICATION_PREFERENCES };
 let loaded = false;
@@ -48,7 +48,7 @@ export function subscribeNotificationPreferences(
 export async function loadNotificationPreferences(): Promise<NotificationPreferences> {
   if (loaded) return { ...cached };
   try {
-    const raw = await kvGet(STORAGE_KEY);
+    const raw = await kvGet(NOTIFICATION_PREFS_STORAGE_KEY);
     if (raw) {
       const parsed: unknown = JSON.parse(raw);
       if (typeof parsed === 'object' && parsed !== null) cached = clampPrefs(parsed as PrefsInput);
@@ -67,7 +67,7 @@ export async function saveNotificationPreferences(
   cached = clampPrefs({ ...cached, ...next }, cached);
   notify();
   try {
-    await kvSet(STORAGE_KEY, JSON.stringify(cached));
+    await kvSet(NOTIFICATION_PREFS_STORAGE_KEY, JSON.stringify(cached));
   } catch {
     // ignoruj błąd zapisu
   }

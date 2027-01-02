@@ -211,7 +211,7 @@ const PRESET_PATCHES: Record<keyof typeof THEME_SEEDS, Partial<Record<SchemeKey,
   },
 };
 
-const STORAGE_KEY = 'kilometr.theme.v1';
+export const THEME_STORAGE_KEY = 'kilometr.theme.v1';
 const DEFAULT_SETTING: ThemeSetting = Platform.OS === 'web' ? 'teal' : 'system';
 const listeners = new Set<() => void>();
 let setting: ThemeSetting = DEFAULT_SETTING;
@@ -277,7 +277,7 @@ async function ensureWallpaperLoaded(notify: boolean): Promise<void> {
 
 export async function initTheme(options?: { initialPalette?: 'brand' }): Promise<void> {
   const initSeq = themeRequestSeq;
-  const stored = await kvGet(STORAGE_KEY);
+  const stored = await kvGet(THEME_STORAGE_KEY);
   const brand = options?.initialPalette === 'brand';
   if (brand) {
     presetCache.teal = { ...defaultScheme };
@@ -306,7 +306,7 @@ export async function setThemeSetting(next: ThemeSetting): Promise<void> {
       await ensureWallpaperLoaded(false).catch(() => {});
       if (requestId !== themeRequestSeq) return;
     }
-    await kvSetStrict(STORAGE_KEY, next);
+    await kvSetStrict(THEME_STORAGE_KEY, next);
     if (requestId !== themeRequestSeq) return;
     applySetting(next);
   } finally {

@@ -9,7 +9,7 @@ import { DEFAULT_CITY_ID, getCity, isCityId, type CityDef, type CityId } from '.
 import { kvGet, kvSet } from './storage';
 import { stopTrackedTripForCityChange } from './cityTracking';
 
-const KEY = 'kilometr.activeCity.v1';
+export const ACTIVE_CITY_KEY = 'kilometr.activeCity.v1';
 
 let cachedId: CityId = DEFAULT_CITY_ID;
 let pendingId: CityId = DEFAULT_CITY_ID;
@@ -54,7 +54,7 @@ export async function loadActiveCity(options?: { skipStoreSwap?: boolean }): Pro
   if (loaded) return cachedId;
   let id: CityId = DEFAULT_CITY_ID;
   try {
-    const raw = await kvGet(KEY);
+    const raw = await kvGet(ACTIVE_CITY_KEY);
     if (raw && isCityId(raw)) id = raw;
   } catch {
     // storage niedostępny, zostaje default
@@ -183,7 +183,7 @@ export function setActiveCityId(id: CityId, options?: SetActiveCityOptions): Pro
     cachedId = id;
     notify();
     try {
-      await kvSet(KEY, id);
+      await kvSet(ACTIVE_CITY_KEY, id);
     } catch {
       // ignoruj błąd zapisu
     }

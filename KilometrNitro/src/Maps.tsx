@@ -16,8 +16,11 @@ import {
   type ViewRef,
 } from 'nitro-ui-renderer';
 import { getCity, type CityId } from '../../src/cities';
+import { MAP_SOURCE_URL } from '../../src/config';
 import { distanceMeters, secondsToTimeString, warsawNow } from '../../src/gtfs/geo';
 import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
+import { MAP_COLORS } from '../../src/map/mapStyle';
+import { invalidateOnlineVectorSource, prefetchOnlineVectorSource } from '../../src/map/mapTileSource';
 import { routeBridgeKey, routeCenter, toGeoJson } from '../../src/map/routeViewport';
 import { buildNavMapDocument } from '../../src/map/navMapDocument';
 import { buildRouteMapDocument } from '../../src/map/routeMapDocument';
@@ -76,7 +79,64 @@ import {
 } from '../../src/services/liveVehicleStatus';
 import { formatStopTitle } from './textFormat';
 import { PLANNER_GUTTER, PLANNER_TOP } from './plannerLayout';
-import { haptic, useEntrance } from './Motion';
+import { haptic, KineticRail, SkeletonPulse, useEntrance } from './Motion';
+
+function MapLoadingBackdrop({
+  topInset = 0,
+  bottomHeight,
+}: {
+  topInset?: number;
+  bottomHeight?: number;
+}) {
+  const s = useStrings();
+  const isBand = bottomHeight !== undefined;
+  return (
+    <View
+      isUserInteractionEnabled={false}
+      layout={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        ...(isBand ? { height: bottomHeight } : { bottom: 0 }),
+        overflow: 'hidden',
+      }}
+      style={{ background: MAP_COLORS.land }}
+    >
+      <SkeletonPulse layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
+        {/* Delikatna siatka ulic i korytarz torowiska spójna z tłem MapLibre. */}
+        <View layout={{ position: 'absolute', left: 0, right: 0, top: '26%', height: 1 }}
+          style={{ background: '#FFFFFF0D' }} />
+        <View layout={{ position: 'absolute', left: 0, right: 0, top: '52%', height: 1.5 }}
+          style={{ background: '#FFFFFF12' }} />
+        <View layout={{ position: 'absolute', left: 0, right: 0, top: '76%', height: 1 }}
+          style={{ background: '#FFFFFF0B' }} />
+        <View layout={{ position: 'absolute', top: 0, bottom: 0, left: '22%', width: 1 }}
+          style={{ background: '#FFFFFF0B' }} />
+        <View layout={{ position: 'absolute', top: 0, bottom: 0, left: '54%', width: 1.5 }}
+          style={{ background: '#FFFFFF12' }} />
+        <View layout={{ position: 'absolute', top: 0, bottom: 0, left: '81%', width: 1 }}
+          style={{ background: '#FFFFFF0A' }} />
+        <View layout={{ position: 'absolute', left: '12%', right: '14%', top: '44%', height: 2 }}
+          style={{ background: scheme.primary, opacity: 0.16, cornerRadius: 1 }} />
+      </SkeletonPulse>
+      <View layout={{
+        flex: 1,
+        paddingTop: topInset,
+        paddingBottom: 14,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}>
+        <Text fontSize={type.labelMedium.fontSize} color={scheme.onSurfaceVariant}>
+          {s.compass.mapLoading}
+        </Text>
+      </View>
+      <View layout={{ position: 'absolute', left: 28, right: 28, bottom: isBand ? 0 : 18 }}>
+        <KineticRail active color={scheme.primary} height={2.5} />
+      </View>
+    </View>
+  );
+}
 
 function useMapResources(
   route: MapRoute | null,
@@ -97,13 +157,16 @@ function useMapResources(
     setFailed(false);
     if (preloaded) return;
     void (async () => {
-      const head = await loadBundledMapLibreHead();
-      lease = await acquireMapServerForRoute(routeRef.current);
+      const [head, acquiredLease] = await Promise.all([
+        loadBundledMapLibreHead(),
+        acquireMapServerForRoute(routeRef.current),
+      ]);
       if (!active) {
-        lease.release();
+        acquiredLease.release();
         return;
       }
-      setResources({ head, base: lease.base });
+      lease = acquiredLease;
+      setResources({ head, base: acquiredLease.base });
     })().catch(() => { if (active) setFailed(true); });
     return () => {
       active = false;
@@ -1646,6 +1709,8 @@ export function LiveMap() {
   const [revision, setRevision] = useState(0);
   const [ready, setReady] = useState(false);
   const [rendered, setRendered] = useState(false);
+  const tileCacheRetriedRef = useRef(false);
+  useEffect(() => { tileCacheRetriedRef.current = false; }, [city]);
   const [tilesAvailable, setTilesAvailable] = useState(true);
   const [failure, setFailure] = useState(false);
   const [vehicleId, setVehicleId] = useState<string | null>(null);
@@ -2100,6 +2165,15 @@ export function LiveMap() {
       const data = JSON.parse(raw) as LiveMapOutMessage;
       if (data.t === 'ready') setReady(true);
       if (data.t === 'rendered') setRendered(true);
+      if (data.t === 'tileCacheExpired') {
+        if (!tileCacheRetriedRef.current) {
+          tileCacheRetriedRef.current = true;
+          invalidateOnlineVectorSource();
+          void prefetchOnlineVectorSource(MAP_SOURCE_URL, true)
+            .finally(() => setRevision((value) => value + 1));
+        }
+        return;
+      }
       if (data.t === 'tiles') setTilesAvailable(data.ok);
       if (data.t === 'error') setFailure(true);
       if (data.t === 'userDrag') setFollow(false);
@@ -2196,13 +2270,10 @@ export function LiveMap() {
   }, [map, ready, selected, vehicleRoute]);
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
+    <View layout={{ flex: 1 }} style={{ background: MAP_COLORS.land }}>
       <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} />
       {!rendered && !failure && !failed && (
-        <View layout={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, alignItems: 'center', justifyContent: 'center' }}
-          style={{ background: scheme.surface }}>
-          <Text color={scheme.onSurfaceVariant}>{s.compass.mapLoading}</Text>
-        </View>
+        <MapLoadingBackdrop topInset={insets.top + 56} />
       )}
       {ready && dockActive && !dockOverlayOpen && (
         <MapButtons bottom={dockHeight + 12}
@@ -2745,6 +2816,8 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   const [revision, setRevision] = useState(0);
   const [ready, setReady] = useState(false);
   const [rendered, setRendered] = useState(false);
+  const tileCacheRetriedRef = useRef(false);
+  useEffect(() => { tileCacheRetriedRef.current = false; }, [city]);
   const [tilesAvailable, setTilesAvailable] = useState(true);
   const [failure, setFailure] = useState(false);
   const [vehicles, setVehicles] = useState<TrackedVehicle[]>(() => liveTracker.snapshot());
@@ -2815,6 +2888,7 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   }, [city, focused, rendered]);
 
   const initialCenteredRef = useRef(false);
+  const initialMapTargetRef = useRef<{ lat: number; lon: number; zoom: number; top: number; bottom: number } | null>(null);
   const lastCenteredRef = useRef<{ lat: number; lon: number } | null>(null);
   const userLocationRef = useRef(userLocation);
   userLocationRef.current = userLocation;
@@ -2822,6 +2896,8 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   peekTopPadRef.current = peekTopPad;
   const peekBottomPadRef = useRef(peekBottomPad);
   peekBottomPadRef.current = peekBottomPad;
+  const cityCenterLat = cityCenter.lat;
+  const cityCenterLon = cityCenter.lon;
 
   useEffect(() => {
     if (!resources) return;
@@ -2831,18 +2907,26 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
     setFailure(false);
     initialCenteredRef.current = false;
     lastCenteredRef.current = null;
-    const target = userLocationRef.current ?? cityCenter;
+    const target = userLocationRef.current ?? { lat: cityCenterLat, lon: cityCenterLon };
+    const initialZoom = userLocationRef.current ? 14.3 : 13.6;
+    initialMapTargetRef.current = {
+      lat: target.lat,
+      lon: target.lon,
+      zoom: initialZoom,
+      top: peekTopPadRef.current,
+      bottom: peekBottomPadRef.current,
+    };
     map.load(
       liveMapDocument(target, resources.head, resources.base, {
         initialPad: { top: peekTopPadRef.current, bottom: peekBottomPadRef.current },
-        initialZoom: userLocationRef.current ? 14.3 : 13.6,
+        initialZoom,
         allowDropPin: false,
       }),
       resources.base ?? undefined,
     );
-  }, [city, cityCenter, map, resources, theme]);
+  }, [city, cityCenterLat, cityCenterLon, map, resources, theme]);
 
-  // Po pierwszym `ready` zawsze centrujemy kamerę z paddingiem pod dolnym sheetem (naprawa ucinania pozycji GPS).
+  // Po pierwszym `ready` aktualizujemy kamerę tylko gdy zmieniła się pozycja GPS lub padding.
   useEffect(() => {
     if (!ready) return;
     const lat = userLocation?.lat ?? null;
@@ -2851,16 +2935,25 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
     if (expanded) return;
     if (!initialCenteredRef.current) {
       initialCenteredRef.current = true;
-      const target = lat != null && lon != null ? { lat, lon } : cityCenter;
+      const target = lat != null && lon != null ? { lat, lon } : { lat: cityCenterLat, lon: cityCenterLon };
+      const zoom = lat != null ? 14.3 : 13.6;
       lastCenteredRef.current = target;
-      mailMap(map, { t: 'pad', bottom: peekBottomPad, top: peekTopPad });
-      mailMap(map, {
-        t: 'center',
-        lat: target.lat,
-        lon: target.lon,
-        zoom: lat != null ? 14.3 : 13.6,
-        animate: false,
-      });
+      const initial = initialMapTargetRef.current;
+      const padChanged = !initial || Math.abs(initial.bottom - peekBottomPad) > 4 || Math.abs(initial.top - peekTopPad) > 4;
+      const targetChanged = !initial || Math.abs(initial.zoom - zoom) > 0.05 ||
+        distanceMeters(initial.lat, initial.lon, target.lat, target.lon) > 20;
+      if (padChanged) {
+        mailMap(map, { t: 'pad', bottom: peekBottomPad, top: peekTopPad });
+      }
+      if (padChanged || targetChanged) {
+        mailMap(map, {
+          t: 'center',
+          lat: target.lat,
+          lon: target.lon,
+          zoom,
+          animate: false,
+        });
+      }
       return;
     }
     if (lat != null && lon != null) {
@@ -2871,7 +2964,7 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
         mailMap(map, { t: 'center', lat, lon, zoom: 14.3, animate: true });
       }
     }
-  }, [cityCenter, expanded, map, peekBottomPad, peekTopPad, ready, userLocation?.lat, userLocation?.lon]);
+  }, [cityCenterLat, cityCenterLon, expanded, map, peekBottomPad, peekTopPad, ready, userLocation?.lat, userLocation?.lon]);
 
   const mapVehicles = useMemo<LiveMapVehicleItem[]>(() => vehicles
     .filter((vehicle) => matchesLiveMode(vehicle.type, mode) && (!lineFilter ||
@@ -3380,6 +3473,15 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
       const data = JSON.parse(raw) as LiveMapOutMessage;
       if (data.t === 'ready') setReady(true);
       if (data.t === 'rendered') setRendered(true);
+      if (data.t === 'tileCacheExpired') {
+        if (!tileCacheRetriedRef.current) {
+          tileCacheRetriedRef.current = true;
+          invalidateOnlineVectorSource();
+          void prefetchOnlineVectorSource(MAP_SOURCE_URL, true)
+            .finally(() => setRevision((value) => value + 1));
+        }
+        return;
+      }
       if (data.t === 'tiles') setTilesAvailable(data.ok);
       if (data.t === 'error') setFailure(true);
       if (data.t === 'select') { selectVehicle(data.vehicleId); return; }
@@ -3424,11 +3526,17 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   };
 
   return (
-    <View layout={{ flex: 1, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
+    <View layout={{ flex: 1, overflow: 'hidden' }} style={{ background: MAP_COLORS.land }}>
       {/* Mapa jest zawsze interaktywna również w trybie podglądu: można ją przesuwać, zoomować i klikać pojazdy/przystanki. */}
       <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
         <MapHost map={map} layout={{ flex: 1 }} onMessage={receive} isUserInteractionEnabled={!paused} />
       </View>
+      {!rendered && !failure && !failed && tilesAvailable && (
+        <MapLoadingBackdrop
+          topInset={insets.top + 56}
+          bottomHeight={expanded ? undefined : peekMapHeight}
+        />
+      )}
 
       {ready && fullDockVisible && !dockOverlayOpen && (
         <MapButtons containerRef={fullControlsRef} interactive={expanded}
