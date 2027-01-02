@@ -748,7 +748,8 @@ export function Planner() {
           needsOrigin={!from && gps !== 'locating'}
           timeLabel={timeLabel}
           customTime={tripTime?.seconds !== undefined}
-          sharedHeaderId={sheet ? 'home-search-header' : sharedHeaderId}
+          // Osobny identyfikator zapobiega rozciąganiu niebieskiego pilla do wysokiej karty RouteControls przy powrocie.
+          sharedHeaderId="home-search-header"
           ctaRef={searchCtaRef}
           onSearch={() => openSheet('to')}
           onOrigin={() => openSheet('from')}
