@@ -140,7 +140,7 @@ function Wheel({ label, value, count, onChange }: {
             >
               <Text
                 fontSize={fontSize}
-                fontWeight={isCenter ? 'bold' : abs === 1 ? 'semibold' : 'normal'}
+                fontWeight={isCenter ? 'bold' : abs === 1 ? 'semibold' : 'regular'}
                 color={color}
                 style={{ opacity }}
               >
