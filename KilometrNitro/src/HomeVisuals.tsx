@@ -583,6 +583,18 @@ export function HomeTabs({ tab, count, onChange }: { tab: HomeTab; count: number
   );
 }
 
+function hubModeLabel(mode: Exclude<LegMode, 'walk'>, s: ReturnType<typeof useStrings>): string {
+  switch (mode) {
+    case 'tram': return s.settings.modeTram;
+    case 'train': return s.settings.modeTrain;
+    case 'subway': return s.settings.modeSubway;
+    case 'trolleybus': return s.settings.modeTrolleybus;
+    case 'cable': return s.settings.modeCable;
+    case 'bike': return s.bike.modeLabel;
+    default: return s.settings.modeBus;
+  }
+}
+
 export function HomeDeparturesBoard({
   hubs,
   activeHubId,
@@ -605,6 +617,19 @@ export function HomeDeparturesBoard({
   const activeHub = hubs.find((hub) => hub.id === activeHubId) ?? hubs[0];
   if (!activeHub) return null;
 
+  const modesByHubName = new Map<string, Set<string>>();
+  for (const hub of hubs) {
+    const key = normalizePolish(hub.name);
+    let set = modesByHubName.get(key);
+    if (!set) {
+      set = new Set<string>();
+      modesByHubName.set(key, set);
+    }
+    if (hub.mode) set.add(hub.mode);
+  }
+  const hasModeSplit = (hub: DepartureHub) =>
+    Boolean(hub.mode && (modesByHubName.get(normalizePolish(hub.name))?.size ?? 0) > 1);
+
   const activeDir = activeDirectionId === 'all'
     ? undefined
     : activeHub.directions.find((dir) => dir.id === activeDirectionId);
@@ -612,6 +637,7 @@ export function HomeDeparturesBoard({
   const otherCount = Math.max(0, hubs.length - 1);
   const showDirectionTabs = activeHub.directions.length > 1;
   const showDirTag = !activeDir && showDirectionTabs;
+  const activeModeSplit = hasModeSplit(activeHub);
 
   return (
     <Reveal y={7}>
@@ -642,9 +668,16 @@ export function HomeDeparturesBoard({
                 {formatDistance(activeHub.distanceM)}
               </Text>
             </View>
-            <Text fontSize={11.5} color={scheme.onSurfaceVariant} numberOfLines={1}>
-              {s.home.departuresDirectionsCount(activeHub.directions.length)}
-            </Text>
+            <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              {activeModeSplit && activeHub.mode && (
+                <Icon name={modeIcons[activeHub.mode]} size={13} color={scheme.onSurfaceVariant} />
+              )}
+              <Text fontSize={11.5} color={scheme.onSurfaceVariant} numberOfLines={1}>
+                {activeModeSplit && activeHub.mode
+                  ? `${hubModeLabel(activeHub.mode, s)} · ${s.home.departuresDirectionsCount(activeHub.directions.length)}`
+                  : s.home.departuresDirectionsCount(activeHub.directions.length)}
+              </Text>
+            </View>
           </Pressable>
           {otherCount > 0 && (
             <Pressable
@@ -674,6 +707,8 @@ export function HomeDeparturesBoard({
             <View layout={{ padding: 6, gap: 3 }} style={{ background: scheme.surfaceContainerLowest }}>
             {hubs.map((hub) => {
               const selected = hub.id === activeHub.id;
+              const hubSplit = hasModeSplit(hub);
+              const subColor = selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant;
               return (
                 <Pressable
                   key={hub.id}
@@ -705,9 +740,16 @@ export function HomeDeparturesBoard({
                         color={selected ? scheme.onSecondaryContainer : scheme.onSurface}>
                         {formatStopTitle(hub.name)}
                       </Text>
-                      <Text fontSize={11} color={selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant}>
-                        {s.home.departuresDirectionsCount(hub.directions.length)}
-                      </Text>
+                      <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        {hubSplit && hub.mode && (
+                          <Icon name={modeIcons[hub.mode]} size={12} color={subColor} />
+                        )}
+                        <Text fontSize={11} color={subColor}>
+                          {hubSplit && hub.mode
+                            ? `${hubModeLabel(hub.mode, s)} · ${s.home.departuresDirectionsCount(hub.directions.length)}`
+                            : s.home.departuresDirectionsCount(hub.directions.length)}
+                        </Text>
+                      </View>
                     </View>
                   </View>
                   <Text fontSize={12} fontWeight="semibold"
