@@ -692,7 +692,7 @@ export function DelaySummary() {
                 layout={{ flex: 1, padding: 14, justifyContent: 'space-between', gap: 10 }}
                 style={{ background: scheme.surfaceContainer, cornerRadius: shape.large, cornerCurve: 'continuous' }}
               >
-                <View layout={{ flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 6 }}>
+                <View layout={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
                   <Text fontSize={26} lineHeight={28} fontWeight="bold" color={weatherBoostPct > 0 ? scheme.warning : scheme.onSurface}>
                     {weatherBoostPct > 0 ? `+${weatherBoostPct}%` : String(summary.activeVehicles)}
                   </Text>
@@ -804,13 +804,14 @@ export function DelaySummary() {
                     const maxSec = Math.max(60, summary.slowestLines[0]?.avgDelaySec ?? 60);
                     const pct = Math.max(12, Math.min(100, Math.round((entry.avgDelaySec / maxSec) * 100)));
                     const barColor = delayToneColor(delayTone(entry.avgDelaySec));
-                    const arrow = entry.trend === 'rising' ? ' ↑' : entry.trend === 'falling' ? ' ↓' : '';
+                    const arrow = entry.trend === 'rising' ? '↑' : entry.trend === 'falling' ? '↓' : '';
+                    const arrowColor = entry.trend === 'rising' ? scheme.error : scheme.success;
                     return (
                       <Pressable
                         key={entry.line}
                         label={`${s.news.forLine(entry.line)} ${formatDelayMin(entry.avgDelaySec, true)} ${d.unitMin}`}
                         onPress={() => nav.replace('Line', { routeId: '', line: entry.line })}
-                        layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 36 }}
+                        layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 }}
                       >
                         <View layout={{ minWidth: 68, alignItems: 'flex-start', flexShrink: 0 }}>
                           <RouteLineBadge
@@ -826,15 +827,14 @@ export function DelaySummary() {
                           <View layout={{ flex: pct, height: 8 }} style={{ background: barColor, cornerRadius: shape.full }} />
                           {pct < 100 && <View layout={{ flex: 100 - pct, height: 8 }} />}
                         </View>
-                        <Text
-                          fontSize={13}
-                          fontWeight="bold"
-                          color={scheme.onSurface}
-                          textAlign="end"
-                          layout={{ minWidth: 54, flexShrink: 0 }}
-                        >
-                          {`${formatDelayMin(entry.avgDelaySec, true)}${arrow}`}
-                        </Text>
+                        <View layout={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 2, minWidth: 58, flexShrink: 0 }}>
+                          <Text fontSize={13} fontWeight="bold" color={scheme.onSurface} textAlign="end">
+                            {formatDelayMin(entry.avgDelaySec, true)}
+                          </Text>
+                          <Text fontSize={12} fontWeight="bold" color={arrow ? arrowColor : 'transparent'} textAlign="center" layout={{ width: 12 }}>
+                            {arrow || '↑'}
+                          </Text>
+                        </View>
                       </Pressable>
                     );
                   })

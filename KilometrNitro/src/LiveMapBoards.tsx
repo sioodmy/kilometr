@@ -292,7 +292,7 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
             {formatStopTitle(item.headsign)}
           </Text>
           <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 4, minWidth: 0 }}>
-            {isEstimated && <Icon name="radar" size={12} color={delay.color} />}
+            {isEstimated && <Icon name="schedule" size={12} color={delay.color} />}
             <Text fontSize={type.labelSmall.fontSize} color={delay.color} numberOfLines={1}
               layout={{ flexShrink: 1, minWidth: 0 }}>
               {delay.text} · {time}

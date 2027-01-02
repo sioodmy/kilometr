@@ -467,7 +467,7 @@ function DelayPill({ minutes, estimated = false }: { minutes: number; estimated?
         ...(estimated ? { borderColor: scheme.warning } : {}),
         cornerRadius: shape.full,
       }}>
-      <Icon name={estimated ? 'radar' : late ? 'more-time' : 'history'} size={12} color={foreground} />
+      <Icon name={estimated ? 'schedule' : late ? 'more-time' : 'history'} size={12} color={foreground} />
       <Text fontSize={10.5} lineHeight={14} numberOfLines={1} fontWeight="bold"
         layout={{ flexShrink: 1, minWidth: 0 }} color={foreground}>
         {text}
@@ -560,12 +560,13 @@ function departureCountdownState(
   return { minutes, departing, countdown, departedLabel };
 }
 
-function DepartureCountdown({ label, departing }: { label: string; departing: boolean }) {
+function DepartureCountdown({ label, departing, soon }: { label: string; departing: boolean; soon: boolean }) {
   const pulse = useEntrance(0, 0, 0.92, 0, departing);
-  const ink = departing ? scheme.onPrimary : scheme.onPrimaryContainer;
+  const bg = departing ? scheme.primary : soon ? scheme.primaryContainer : scheme.surfaceContainerHigh;
+  const ink = departing ? scheme.onPrimary : soon ? scheme.onPrimaryContainer : scheme.onSurfaceVariant;
   return (
     <View ref={pulse} layout={{ flexDirection: 'row', alignItems: 'center', gap: 5, minHeight: 25, paddingHorizontal: 8 }}
-      style={{ background: departing ? scheme.primary : scheme.primaryContainer, cornerRadius: shape.full }}>
+      style={{ background: bg, cornerRadius: shape.full }}>
       <Icon name={departing ? 'directions' : 'schedule'} size={14} color={ink} />
       <Text fontSize={13} fontWeight="bold" numberOfLines={1} color={ink}>{label}</Text>
     </View>
@@ -608,7 +609,7 @@ export function ConnectionCard({
     s,
   );
   const departureStatus = countdown
-    ? <DepartureCountdown key={String(departing)} label={countdown} departing={departing} />
+    ? <DepartureCountdown key={String(departing)} label={countdown} departing={departing} soon={minutes <= 15} />
     : departedLabel && <Text fontSize={12} color={scheme.onSurfaceVariant}>{departedLabel}</Text>;
   const departureDelay = !connection.boarded && minutes >= 0 ? legDelayState(first) : undefined;
   const delayAtArrival = legDelayState(last, true);
@@ -820,7 +821,7 @@ export function ConnectionSummary({
         <View ref={parallaxRefs?.meta} layout={{ gap: 8 }}>
           <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 7 }}>
             {countdown ? (
-              <DepartureCountdown key={String(departing)} label={countdown} departing={departing} />
+              <DepartureCountdown key={String(departing)} label={countdown} departing={departing} soon={minutes <= 15} />
             ) : departedLabel ? (
               <Text fontSize={12.5} color={scheme.onSurfaceVariant}>{departedLabel}</Text>
             ) : null}

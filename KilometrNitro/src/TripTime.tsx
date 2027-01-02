@@ -240,19 +240,20 @@ export function TripTime({ selected, onConfirm, onCancel }: {
     45: s.common.add45,
     60: s.common.add60,
   };
-  const estimatedDayWidth = 84;
-  const daysContentWidth = days.length * estimatedDayWidth + Math.max(0, days.length - 1) * 8 + 4;
+  const estimatedDayWidth = 74;
+  const daysContentWidth = days.length * estimatedDayWidth + Math.max(0, days.length - 1) * 8 + 40;
 
   return (
     <RouteSheet
-      height={648}
+      height={past ? 748 : 700}
+      scrollable={false}
       action={t.confirmAction}
       onClose={onCancel}
       onConfirm={() => onConfirm({ mode, seconds: minutes === undefined ? undefined : minutes * 60 })}
       header={
         <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           <Text fontSize={22} fontWeight="bold" layout={{ flex: 1 }} color={scheme.onSurface}>{t.title}</Text>
-          {minutes !== undefined && (
+          {minutes !== undefined && (mode === 'arrival' || day > 0) && (
             <Pressable
               label={s.common.now}
               onPress={reset}
@@ -328,8 +329,8 @@ export function TripTime({ selected, onConfirm, onCancel }: {
         })}
       </View>
 
-      <ScrollView layout={{ height: 58 }} showsHorizontalScrollIndicator={false}>
-        <ScrollViewContent layout={{ flexDirection: 'row', gap: 8, width: daysContentWidth, paddingHorizontal: 2 }}>
+      <ScrollView layout={{ height: 58, marginHorizontal: -20 }} showsHorizontalScrollIndicator={false}>
+        <ScrollViewContent layout={{ flexDirection: 'row', gap: 8, width: daysContentWidth, paddingHorizontal: 20 }}>
           {days.map(({ title, date }, index) => {
             const active = day === index;
             return (

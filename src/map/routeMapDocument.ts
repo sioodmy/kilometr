@@ -100,7 +100,7 @@ const css = () => [
   '#map .maplibregl-cooperative-gestures,#map .maplibregl-cooperative-gestures .maplibregl-canvas{touch-action:none;}',
   '#map .maplibregl-cooperative-gesture-screen{display:none;}',
   '#map.k-preview{-webkit-touch-callout:none;}',
-  '.maplibregl-ctrl-attrib{background:transparent !important;margin:0 8px 8px 0 !important;font-size:10px !important;line-height:1.2 !important;opacity:.6;transition:margin-bottom .2s ease;}',
+  '.maplibregl-ctrl-attrib{background:rgba(16,20,19,0.52) !important;backdrop-filter:blur(4px);border-radius:8px;padding:2px 7px !important;margin:0 8px 8px 0 !important;max-width:calc(100% - 20px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px !important;line-height:1.2 !important;opacity:.72;transition:margin-bottom .2s ease;}',
   '.maplibregl-ctrl-attrib a{color:var(--k-on-surface-variant) !important;text-decoration:none !important;}',
   '.maplibregl-ctrl-attrib-inner{display:flex;align-items:center;gap:4px;}',
   // Pinezki start (zielona) i cel (czerwona) z wyraźną obwódką

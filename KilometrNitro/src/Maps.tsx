@@ -203,7 +203,7 @@ function routeMapPadding(
   if (preview) {
     const heroHeight = ROUTE_MAP_HERO_HEIGHT + top;
     const bottom = viewportHeight > 0 ? Math.max(30, Math.round(viewportHeight - heroHeight) + 26) : 30;
-    return [top + 56, 28, bottom, 28];
+    return [top + 56, 64, bottom, 64];
   }
   const bottom = Math.max(bottomInset, 12) + 174;
   return [top + 58, 68, bottom, 28];
@@ -885,6 +885,10 @@ function RouteMapSurface({
   const windowHeight = useSyncExternalStore(subscribeSize, () => root.view.getFrame().height);
   const effectiveHeight = windowHeight > 0 ? windowHeight : 820;
   const heroVisibleHeight = ROUTE_MAP_HERO_HEIGHT + insets.top;
+  const heroRestY = Math.max(150, heroVisibleHeight - insets.top);
+  const heroRestYRef = useRef(heroRestY);
+  heroRestYRef.current = heroRestY;
+  const sheetTopRef = useRef(false);
   const collapseDistance = Math.max(420, Math.round(effectiveHeight - heroVisibleHeight) + 56);
   const collapseDistanceRef = useRef(collapseDistance);
   collapseDistanceRef.current = collapseDistance;
@@ -973,7 +977,8 @@ function RouteMapSurface({
     const sheetWrap = sheetWrapRef.current;
     const morphHost = morphHostRef.current;
     const summaryFrame = summarySlot?.getFrameInWindow();
-    const sheetOffsetY = sheetWrap?.translation.y ?? 0;
+    const baseSheetY = sheetTopRef.current ? 0 : heroRestYRef.current;
+    const sheetOffsetY = (sheetWrap?.translation.y ?? baseSheetY) - baseSheetY;
     const fallbackStartTop = heroVisibleHeight + 26 - scrollYRef.current;
     const startTop = summaryFrame && summaryFrame.height > 0
       ? summaryFrame.y - sheetOffsetY
@@ -992,9 +997,10 @@ function RouteMapSurface({
     const distance = collapseDistanceRef.current;
     const scrollY = scrollYRef.current;
 
+    const baseSheetY = sheetTopRef.current ? 0 : heroRestYRef.current;
     const sheetWrap = sheetWrapRef.current;
     if (sheetWrap) {
-      sheetWrap.setTranslation(0, p * distance + extraY, 0);
+      sheetWrap.setTranslation(0, baseSheetY + p * distance + extraY, 0);
       sheetWrap.opacity = Math.max(0, 1 - p * 1.55);
     }
 
@@ -1163,6 +1169,28 @@ function RouteMapSurface({
     return () => nav.setOptions({ onAndroidBackPress: undefined });
   }, [isSheetMode, expanded, collapseSheet, nav]);
 
+  const setSheetTop = useCallback((toTop: boolean, withHaptic = true) => {
+    if (sheetTopRef.current === toTop) return;
+    sheetTopRef.current = toTop;
+    if (withHaptic) haptic('soft');
+    const targetY = toTop ? 0 : heroRestYRef.current;
+    const sheetWrap = sheetWrapRef.current;
+    const topScrim = topScrimRef.current;
+    const chip = chipRef.current;
+    if (topScrim) topScrim.opacity = toTop ? 0.94 : 0;
+    if (chip) {
+      chip.opacity = toTop ? 0 : 1;
+      chip.setTranslation(0, toTop ? -24 : 0, 0);
+    }
+    if (sheetWrap && SystemPreferences.motionEnabled()) {
+      sheetWrap.animateSpring(0.32, 0.86, () => {
+        sheetWrap.setTranslation(0, targetY, 0);
+      }).startAnimation();
+    } else if (sheetWrap) {
+      sheetWrap.setTranslation(0, targetY, 0);
+    }
+  }, []);
+
   const handleSheetScroll = useCallback((event: ScrollEvent) => {
     const y = Math.max(0, event.contentOffset.y);
     scrollYRef.current = y;
@@ -1172,20 +1200,11 @@ function RouteMapSurface({
       activeAnimRef.current = undefined;
       finishCollapseHandoff();
     }
-    if (!draggingRef.current && !expandedRef.current) {
-      const topScrim = topScrimRef.current;
-      if (topScrim) {
-        const scrollRatio = Math.max(0, Math.min(1, (y - (heroVisibleHeight - insets.top - 28)) / 36));
-        topScrim.opacity = scrollRatio * 0.94;
-      }
-      const chip = chipRef.current;
-      if (chip) {
-        chip.opacity = Math.max(0, Math.min(1, 1 - y / 88));
-        chip.setTranslation(0, -Math.min(y, 48), 0);
-      }
+    if (!expandedRef.current && !draggingRef.current && y > 18 && !sheetTopRef.current) {
+      setSheetTop(true, false);
     }
     externalOnScrollRef.current?.(event);
-  }, [finishCollapseHandoff, heroVisibleHeight, insets.top]);
+  }, [finishCollapseHandoff, setSheetTop]);
 
   const pullDownPan = useMemo(() => {
     const gesture = new PanGestureRecognizer();
@@ -1193,11 +1212,65 @@ function RouteMapSurface({
     gesture.gestureRecognizerShouldBegin = (recognizer) => {
       if (expandedRef.current || !atTopRef.current) return false;
       const { x, y } = recognizer.translation(root.view);
-      return y > 0 && y > Math.abs(x) * 1.15;
+      return Math.abs(y) > Math.abs(x) * 1.15 && (y > 0 || !sheetTopRef.current);
     };
     gesture.onPan = (recognizer) => {
-      const raw = Math.max(0, recognizer.translation(root.view).y);
+      const dy = recognizer.translation(root.view).y;
       const distance = collapseDistanceRef.current;
+      if (sheetTopRef.current) {
+        const raw = Math.max(0, dy);
+        if (recognizer.state === GestureRecognizerState.Began) {
+          draggingRef.current = true;
+          armed = false;
+        }
+        if (recognizer.state === GestureRecognizerState.Changed) {
+          const sheetWrap = sheetWrapRef.current;
+          if (sheetWrap) sheetWrap.setTranslation(0, Math.min(heroRestYRef.current + 28, raw), 0);
+          const nextArmed = raw > EXPAND_DRAG_THRESHOLD;
+          if (nextArmed !== armed) {
+            armed = nextArmed;
+            haptic(armed ? 'threshold' : 'thresholdReset');
+          }
+        }
+        if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
+          draggingRef.current = false;
+          const vy = recognizer.velocity(root.view).y;
+          const drop = recognizer.state === GestureRecognizerState.Ended
+            && (raw > EXPAND_DRAG_THRESHOLD || vy > EXPAND_FLICK_VELOCITY);
+          armed = false;
+          if (drop) {
+            setSheetTop(false, true);
+          } else {
+            const sheetWrap = sheetWrapRef.current;
+            if (sheetWrap && SystemPreferences.motionEnabled()) {
+              sheetWrap.animateSpring(0.28, 0.86, () => sheetWrap.setTranslation(0, 0, 0)).startAnimation();
+            } else if (sheetWrap) {
+              sheetWrap.setTranslation(0, 0, 0);
+            }
+          }
+        }
+        return;
+      }
+      if (dy < 0) {
+        const up = -dy;
+        if (recognizer.state === GestureRecognizerState.Began) {
+          draggingRef.current = true;
+          armed = false;
+        }
+        if (recognizer.state === GestureRecognizerState.Changed) {
+          const sheetWrap = sheetWrapRef.current;
+          if (sheetWrap) sheetWrap.setTranslation(0, Math.max(0, heroRestYRef.current - up), 0);
+        }
+        if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
+          draggingRef.current = false;
+          const vy = recognizer.velocity(root.view).y;
+          const lift = recognizer.state === GestureRecognizerState.Ended
+            && (up > 56 || vy < -EXPAND_FLICK_VELOCITY);
+          setSheetTop(lift, lift);
+        }
+        return;
+      }
+      const raw = Math.max(0, dy);
       if (recognizer.state === GestureRecognizerState.Began) {
         clearTimeout(handoffTimerRef.current);
         handoffTimerRef.current = undefined;
@@ -1228,15 +1301,7 @@ function RouteMapSurface({
       }
     };
     return gesture;
-  }, [root, measureMorphMetrics, applyVisualState, animateTo]);
-
-  const mapTap = useMemo(() => {
-    const gesture = new TapGestureRecognizer();
-    gesture.onTap = () => {
-      if (!expandedRef.current && !draggingRef.current) animateTo(true, true);
-    };
-    return gesture;
-  }, [animateTo]);
+  }, [root, measureMorphMetrics, applyVisualState, animateTo, setSheetTop]);
 
   const pullUpPan = useMemo(() => {
     const gesture = new PanGestureRecognizer();
@@ -1293,13 +1358,11 @@ function RouteMapSurface({
 
   useEffect(() => () => {
     pullDownPan.dispose();
-    mapTap.dispose();
     pullUpPan.dispose();
     cardHandleTap.dispose();
-  }, [pullDownPan, mapTap, pullUpPan, cardHandleTap]);
+  }, [pullDownPan, pullUpPan, cardHandleTap]);
 
   const sheetGestures = useMemo(() => [pullDownPan], [pullDownPan]);
-  const mapTapGestures = useMemo(() => [mapTap], [mapTap]);
   const cardPullUpGestures = useMemo(() => [pullUpPan], [pullUpPan]);
   const cardHandleGestures = useMemo(() => [cardHandleTap], [cardHandleTap]);
 
@@ -1511,10 +1574,10 @@ function RouteMapSurface({
     const sheetMinHeight = Math.max(460, Math.round(effectiveHeight - heroVisibleHeight) + 24);
     return (
       <View layout={{ flex: 1, overflow: 'hidden' }} style={{ background: scheme.surfaceContainerLowest }}>
-        {/* Jedna pełnoekranowa mapa pod spodem eliminuje przeładowanie WebView i flash przy rozwijaniu. */}
+        {/* Jedna pełnoekranowa mapa pod spodem: górna odsłonięta część pozostaje zawsze interaktywna bez przytrzymywania. */}
         <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
           <MapHost map={map} layout={{ flex: 1 }} onMessage={receive}
-            isUserInteractionEnabled={expanded && canInteract} />
+            isUserInteractionEnabled={canInteract} />
         </View>
 
         {ready && (
@@ -1524,47 +1587,39 @@ function RouteMapSurface({
           </MapButtons>
         )}
 
-        {/* Warstwa szczegółów jako scrollowany bottom sheet z zaokrąglonymi rogami nad mapą. */}
-        <View isUserInteractionEnabled={!expanded} gestureRecognizers={sheetGestures}
-          layout={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }}>
-          <View ref={sheetWrapRef} layout={{ flex: 1 }}>
+        {/* Dolny arkusz zaczyna się od insets.top i jest przesunięty przez translationY o heroRestY,
+            więc górna mapa trasy jest fizycznie odsłonięta i przyjmuje pan/zoom natychmiast. */}
+        <View ref={sheetWrapRef} isUserInteractionEnabled={!expanded}
+          layout={{ position: 'absolute', top: insets.top, left: 0, right: 0, bottom: 0 }}
+          style={{
+            background: scheme.surface,
+            cornerRadius: SHEET_CORNER_RADIUS,
+            maskedCorners: ['topLeft', 'topRight'],
+            cornerCurve: 'continuous',
+            boxShadow: [SHEET_SHADOW],
+          }}>
+          <View isUserInteractionEnabled={false}
+            layout={{ position: 'absolute', left: 0, right: 0, bottom: -420, height: 420 }}
+            style={{ background: scheme.surface }} />
+          <View gestureRecognizers={sheetGestures}
+            layout={{ height: 28, justifyContent: 'center', alignItems: 'center', flexShrink: 0 }}>
+            <View layout={{ width: 38, height: 4 }}
+              style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.78 }} />
+          </View>
+          <View gestureRecognizers={sheetGestures} layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
             <ScrollView onScroll={handleSheetScroll} layout={{ flex: 1 }}
               showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
-              <ScrollViewContent layout={{ gap: 0 }}>
-                <View gestureRecognizers={mapTapGestures} layout={{ height: heroVisibleHeight, width: '100%' }} />
-                <View
-                  layout={{
-                    minHeight: sheetMinHeight,
-                    paddingBottom: detailsSheet.bottomInset,
-                  }}
-                  style={{
-                    background: scheme.surface,
-                    cornerRadius: SHEET_CORNER_RADIUS,
-                    maskedCorners: ['topLeft', 'topRight'],
-                    cornerCurve: 'continuous',
-                    boxShadow: [SHEET_SHADOW],
-                  }}>
-                  {/* Przedłużenie tła pod dolną krawędzią maskuje mapę podczas overscrollu na iOS. */}
-                  <View isUserInteractionEnabled={false}
-                    layout={{ position: 'absolute', left: 0, right: 0, bottom: -420, height: 420 }}
-                    style={{ background: scheme.surface }} />
-                  <View layout={{ height: 22, justifyContent: 'center', alignItems: 'center' }}>
-                    <View layout={{ width: 38, height: 4 }}
-                      style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.78 }} />
+              <ScrollViewContent layout={{ minHeight: sheetMinHeight, paddingTop: 4, paddingBottom: detailsSheet.bottomInset + heroRestY, gap: 12 }}>
+                <View layout={detailsSheet.summaryFullBleed
+                  ? { gap: 4 }
+                  : { paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 4 }}>
+                  <View ref={summarySlotRef}>
+                    {detailsSheet.summaryCard}
                   </View>
-                  <View layout={{ paddingTop: 4, gap: 12 }}>
-                    <View layout={detailsSheet.summaryFullBleed
-                      ? { gap: 4 }
-                      : { paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 4 }}>
-                      <View ref={summarySlotRef}>
-                        {detailsSheet.summaryCard}
-                      </View>
-                      {detailsSheet.summaryFooter}
-                    </View>
-                    <View layout={{ paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 12 }}>
-                      {detailsSheet.children}
-                    </View>
-                  </View>
+                  {detailsSheet.summaryFooter}
+                </View>
+                <View layout={{ paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 12 }}>
+                  {detailsSheet.children}
                 </View>
               </ScrollViewContent>
             </ScrollView>

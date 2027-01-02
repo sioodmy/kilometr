@@ -63,9 +63,9 @@ export function useSheetPan(
   }, [sheet, backdrop]);
 }
 
-export function RouteSheet({ height, header, children, footer, action, onClose, onConfirm }: {
+export function RouteSheet({ height, header, children, footer, action, onClose, onConfirm, scrollable = true }: {
   height: number; header: ReactNode; children: ReactNode; footer?: ReactNode; action: string;
-  onClose: () => void; onConfirm: () => void;
+  onClose: () => void; onConfirm: () => void; scrollable?: boolean;
 }) {
   const s = useStrings();
   const insets = useSafeAreaInsets();
@@ -114,9 +114,13 @@ export function RouteSheet({ height, header, children, footer, action, onClose, 
           <SheetHandle />
           {header}
         </View>
-        <ScrollView layout={{ flex: 1 }} contentInsetAdjustmentBehavior="never">
-          <ScrollViewContent layout={{ paddingHorizontal: 20, paddingBottom: 8, gap: 14 }}>{children}</ScrollViewContent>
-        </ScrollView>
+        {scrollable ? (
+          <ScrollView layout={{ flex: 1 }} contentInsetAdjustmentBehavior="never">
+            <ScrollViewContent layout={{ paddingHorizontal: 20, paddingBottom: 8, gap: 14 }}>{children}</ScrollViewContent>
+          </ScrollView>
+        ) : (
+          <View layout={{ flex: 1, paddingHorizontal: 20, paddingBottom: 8, gap: 14 }}>{children}</View>
+        )}
         <View layout={{ height: 0.5 }} style={{ background: scheme.outlineVariant }} />
         <View layout={{ gap: 12, paddingVertical: 14, paddingHorizontal: 20 }}>
           {footer}
