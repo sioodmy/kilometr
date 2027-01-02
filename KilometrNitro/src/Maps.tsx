@@ -1146,13 +1146,13 @@ function RouteMapSurface({
     const target = nextExpanded ? 1 : 0;
     const driver = morphHostRef.current ?? sheetWrapRef.current;
     if (driver && SystemPreferences.motionEnabled()) {
-      const anim = driver.animateSpring(nextExpanded ? 0.42 : 0.38, nextExpanded ? 0.88 : 0.86, () => {
+      const anim = driver.animateSpring(nextExpanded ? 0.24 : 0.21, nextExpanded ? 0.92 : 0.90, () => {
         applyVisualState(target);
       });
       activeAnimRef.current = anim;
       anim.startAnimation();
       if (!nextExpanded) {
-        handoffTimerRef.current = setTimeout(finishCollapseHandoff, 410);
+        handoffTimerRef.current = setTimeout(finishCollapseHandoff, 240);
       }
     } else {
       applyVisualState(target);
@@ -1192,7 +1192,7 @@ function RouteMapSurface({
       chip.setTranslation(0, toTop ? -24 : 0, 0);
     }
     if (sheetWrap && SystemPreferences.motionEnabled()) {
-      sheetWrap.animateSpring(0.32, 0.86, () => {
+      sheetWrap.animateSpring(0.20, 0.90, () => {
         sheetWrap.setTranslation(0, targetY, 0);
       }).startAnimation();
     } else if (sheetWrap) {
@@ -1252,7 +1252,7 @@ function RouteMapSurface({
           } else {
             const sheetWrap = sheetWrapRef.current;
             if (sheetWrap && SystemPreferences.motionEnabled()) {
-              sheetWrap.animateSpring(0.28, 0.86, () => sheetWrap.setTranslation(0, 52, 0)).startAnimation();
+              sheetWrap.animateSpring(0.19, 0.90, () => sheetWrap.setTranslation(0, 52, 0)).startAnimation();
             } else if (sheetWrap) {
               sheetWrap.setTranslation(0, 52, 0);
             }
@@ -3259,7 +3259,7 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
     const targetY = detentToY(next);
     const driver = sheetWrapRef.current;
     if (driver && SystemPreferences.motionEnabled()) {
-      const anim = driver.animateSpring(isFull ? 0.38 : 0.34, isFull ? 0.88 : 0.86, () => {
+      const anim = driver.animateSpring(isFull ? 0.23 : 0.20, isFull ? 0.92 : 0.90, () => {
         applySheetY(targetY);
       });
       activeAnimRef.current = anim;

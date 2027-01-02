@@ -138,6 +138,7 @@ export function SearchSheet({
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const typedQuery = useRef(query);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mask = useRef<ViewRef>(null);
   const panel = useRef<ViewRef>(null);
@@ -173,19 +174,19 @@ export function SearchSheet({
     const card = headerWrap.current;
     if (card) {
       card.setTranslation(0, delta * (1 - p) + extraY, 0);
-      const scale = 0.965 + 0.035 * p;
+      const scale = 0.985 + 0.015 * p;
       card.setScale(scale, scale, 1);
     }
-    if (backdrop.current) backdrop.current.opacity = Math.min(1, p * 1.15);
+    if (backdrop.current) backdrop.current.opacity = Math.min(1, p * 1.25);
     if (topNav.current) {
-      const np = Math.max(0, Math.min(1, (p - 0.2) / 0.8));
+      const np = Math.max(0, Math.min(1, (p - 0.1) / 0.9));
       topNav.current.opacity = np;
-      topNav.current.setTranslation(0, -10 * (1 - np), 0);
+      topNav.current.setTranslation(0, -8 * (1 - np), 0);
     }
     if (panel.current) {
-      const pp = Math.max(0, Math.min(1, (p - 0.18) / 0.82));
+      const pp = Math.max(0, Math.min(1, (p - 0.08) / 0.92));
       panel.current.opacity = pp;
-      panel.current.setTranslation(0, 26 * (1 - pp), 0);
+      panel.current.setTranslation(0, 18 * (1 - pp), 0);
     }
   }, []);
 
@@ -217,6 +218,8 @@ export function SearchSheet({
   const requestClose = useCallback((immediate = false) => {
     if (closing.current) return;
     closing.current = true;
+    clearTimeout(focusTimer.current);
+    focusTimer.current = undefined;
     if (returnsToDestination && !immediate) {
       finishClose();
       return;
@@ -231,15 +234,15 @@ export function SearchSheet({
     }
     if (delta > 0) {
       haptic('soft');
-      animation.current = view.animate(0.21, AnimationCurve.EaseInOut, () => setLaunchProgress(0));
+      animation.current = view.animate(0.13, AnimationCurve.EaseIn, () => setLaunchProgress(0));
       animation.current.startAnimation();
-      timer.current = setTimeout(finishClose, 215);
+      timer.current = setTimeout(finishClose, 135);
       return;
     }
     const height = view.getFrame().height;
-    animation.current = view.animate(0.15, AnimationCurve.EaseIn, () => setReveal(height, 0, 0));
+    animation.current = view.animate(0.11, AnimationCurve.EaseIn, () => setReveal(height, 0, 0));
     animation.current.startAnimation();
-    timer.current = setTimeout(finishClose, 160);
+    timer.current = setTimeout(finishClose, 115);
   }, [finishClose, returnsToDestination, setLaunchProgress, setReveal]);
 
   // Ustaw pozycję przed pierwszą klatką. Zmiana insetu klawiatury skraca tylko listę.
@@ -256,12 +259,18 @@ export function SearchSheet({
       if (closing.current) return;
       if (animated) {
         if (delta > 0 && headerWrap.current) {
-          animation.current = headerWrap.current.animateSpring(0.36, 0.88, () => setLaunchProgress(1));
+          animation.current = headerWrap.current.animateSpring(0.19, 0.92, () => setLaunchProgress(1));
           animation.current.startAnimation();
+          // Opóźnienie fokusu IME pozwala karcie dolecieć bez zacięcia od relayoutu klawiatury.
+          focusTimer.current = setTimeout(() => {
+            focusTimer.current = undefined;
+            if (!closing.current) input.current?.focus();
+          }, 90);
+          return;
         } else if (mask.current) {
           const height = mask.current.getFrame().height;
           setReveal(height, 0, height > 0 ? 1 : 0);
-          animation.current = mask.current.animate(0.22, AnimationCurve.EaseOut, () => setReveal(0, 1));
+          animation.current = mask.current.animate(0.15, AnimationCurve.EaseOut, () => setReveal(0, 1));
           animation.current.startAnimation();
         }
       }
@@ -270,6 +279,8 @@ export function SearchSheet({
     return () => {
       cancelAnimationFrame(handle);
       clearTimeout(timer.current);
+      clearTimeout(focusTimer.current);
+      focusTimer.current = undefined;
       animation.current?.stopAnimation(true);
     };
   }, [insets.top, launchFromY, setLaunchProgress, setReveal]);
@@ -315,12 +326,12 @@ export function SearchSheet({
         const threshold = delta > 0 ? 84 : 96;
         if (recognizer.state === GestureRecognizerState.Ended && (dy > threshold || velocity > 680)) requestClose();
         else if (delta > 0 && headerWrap.current && SystemPreferences.motionEnabled()) {
-          animation.current = headerWrap.current.animateSpring(0.3, 0.86, () => setLaunchProgress(1));
+          animation.current = headerWrap.current.animateSpring(0.17, 0.92, () => setLaunchProgress(1));
           animation.current.startAnimation();
         } else if (delta > 0) {
           setLaunchProgress(1);
         } else if (mask.current && SystemPreferences.motionEnabled()) {
-          animation.current = mask.current.animate(0.18, AnimationCurve.EaseOut, () => setReveal(0, 1));
+          animation.current = mask.current.animate(0.13, AnimationCurve.EaseOut, () => setReveal(0, 1));
           animation.current.startAnimation();
         } else {
           setReveal(0, 1);

@@ -168,8 +168,9 @@ class HybridTransitMap private constructor(
   override fun discardPreload() {
     onMessage = null
     pending = null
-    webView.post {
-      if (destroyed) return@post
+    // Opóźnienie pozwala zakończyć animację powrotu, zanim Chromium zwolni kontekst WebGL.
+    webView.postDelayed({
+      if (destroyed) return@postDelayed
       destroyed = true
       try {
         webView.stopLoading()
@@ -178,7 +179,7 @@ class HybridTransitMap private constructor(
       } catch (t: Throwable) {
         Log.w("KilometrMap", "Nie udało się zwolnić WebView: ${t.message}")
       }
-    }
+    }, 260L)
   }
 
   override fun evaluate(source: String) {
