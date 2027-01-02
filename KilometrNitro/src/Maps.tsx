@@ -1610,26 +1610,27 @@ function RouteMapSurface({
           <View isUserInteractionEnabled={false}
             layout={{ position: 'absolute', left: 0, right: 0, bottom: -420, height: 420 }}
             style={{ background: scheme.surface }} />
-          <View gestureRecognizers={sheetGestures}
-            layout={{ height: 28, justifyContent: 'center', alignItems: 'center', flexShrink: 0 }}>
-            <View layout={{ width: 38, height: 4 }}
-              style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.78 }} />
+          {/* Uchwyt i górna karta podsumowania pełnią rolę stałego anchora podczas scrollowania listy odcinków. */}
+          <View gestureRecognizers={sheetGestures} layout={{ flexShrink: 0, paddingBottom: 10 }}>
+            <View layout={{ height: 28, justifyContent: 'center', alignItems: 'center' }}>
+              <View layout={{ width: 42, height: 4 }}
+                style={{ background: scheme.outlineVariant, cornerRadius: 2, opacity: 0.85 }} />
+            </View>
+            <View layout={detailsSheet.summaryFullBleed
+              ? { gap: 4 }
+              : { paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 4 }}>
+              <View ref={summarySlotRef}>
+                {detailsSheet.summaryCard}
+              </View>
+              {detailsSheet.summaryFooter}
+            </View>
           </View>
+          <View layout={{ height: 0.5, flexShrink: 0 }} style={{ background: scheme.outlineVariant, opacity: 0.5 }} />
           <View gestureRecognizers={sheetGestures} layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
             <ScrollView onScroll={handleSheetScroll} layout={{ flex: 1 }}
               showsVerticalScrollIndicator={false} contentInsetAdjustmentBehavior="never">
-              <ScrollViewContent layout={{ minHeight: sheetMinHeight, paddingTop: 4, paddingBottom: detailsSheet.bottomInset + heroRestY, gap: 12 }}>
-                <View layout={detailsSheet.summaryFullBleed
-                  ? { gap: 4 }
-                  : { paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 4 }}>
-                  <View ref={summarySlotRef}>
-                    {detailsSheet.summaryCard}
-                  </View>
-                  {detailsSheet.summaryFooter}
-                </View>
-                <View layout={{ paddingLeft: insets.left + 14, paddingRight: insets.right + 14, gap: 12 }}>
-                  {detailsSheet.children}
-                </View>
+              <ScrollViewContent layout={{ minHeight: sheetMinHeight, paddingTop: 12, paddingBottom: detailsSheet.bottomInset + 52, gap: 12, paddingLeft: insets.left + 14, paddingRight: insets.right + 14 }}>
+                {detailsSheet.children}
               </ScrollViewContent>
             </ScrollView>
           </View>
