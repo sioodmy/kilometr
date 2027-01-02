@@ -8,13 +8,6 @@ export function reliabilityNoticeDetail(
   if (legs.some((leg) => leg.cancelled)) {
     return { text: t.routeDetails.cancelledTrain, tone: 'error' };
   }
-  const estimated = legs.filter((leg) => leg.delayConfidence === 'estimated');
-  if (estimated.length) {
-    const delay = Math.max(...estimated.map((leg) => Math.round((leg.delaySec ?? 0) / 60)));
-    if (delay >= 2) {
-      return { text: t.routeDetails.estimatedDelay(delay), tone: 'warning' };
-    }
-  }
   const historical = legs.filter((leg) => leg.delayConfidence === 'historical');
   if (historical.length) {
     const typicalDelayMin = Math.max(

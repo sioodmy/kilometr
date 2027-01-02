@@ -1359,7 +1359,9 @@ const TransitLegCard = memo(function TransitLegCard({
   const liveLeadText =
     delayMin !== 0 && (isBoardedLeg || scheduledDeparture != null)
       ? leg.delayConfidence === 'estimated'
-        ? t.routeDetails.estimatedDelay(delayMin)
+        ? delayMin > 0
+          ? t.routeDetails.estimatedLate(delayMin)
+          : t.routeDetails.estimatedEarly(-delayMin)
         : delayMin > 0
           ? t.routeDetails.late(delayMin)
           : t.routeDetails.early(-delayMin)

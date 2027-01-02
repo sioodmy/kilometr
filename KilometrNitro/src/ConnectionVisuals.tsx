@@ -455,33 +455,47 @@ function DelayPill({ minutes, estimated = false }: { minutes: number; estimated?
   const late = minutes > 0;
   const useErrorTone = late && !estimated;
   const foreground = useErrorTone ? scheme.onErrorContainer : scheme.onWarningContainer;
+  const text = estimated
+    ? (late ? s.routeDetails.estimatedLate(minutes) : s.routeDetails.estimatedEarly(-minutes))
+    : (late ? s.widgets.late(String(minutes)) : s.widgets.early(String(-minutes)));
   return (
     <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 3,
-      minHeight: 18, maxWidth: '100%', paddingHorizontal: 4 }}
-      style={{ background: useErrorTone ? scheme.errorContainer : scheme.warningContainer, cornerRadius: shape.full }}>
-      <Icon name={estimated ? 'schedule' : late ? 'more-time' : 'history'} size={12} color={foreground} />
+      minHeight: 18, maxWidth: '100%', paddingHorizontal: estimated ? 5 : 4,
+      ...(estimated ? { borderWidth: 1 } : {}) }}
+      style={{
+        background: useErrorTone ? scheme.errorContainer : scheme.warningContainer,
+        ...(estimated ? { borderColor: scheme.warning } : {}),
+        cornerRadius: shape.full,
+      }}>
+      <Icon name={estimated ? 'radar' : late ? 'more-time' : 'history'} size={12} color={foreground} />
       <Text fontSize={10.5} lineHeight={14} numberOfLines={1} fontWeight="bold"
         layout={{ flexShrink: 1, minWidth: 0 }} color={foreground}>
-        {late ? s.widgets.late(String(minutes)) : s.widgets.early(String(-minutes))}
+        {text}
       </Text>
     </View>
   );
 }
 
+type LegDelayState = { minutes: number; estimated: boolean };
+
 function JourneyTimes({ departure, arrival, duration, departureDelay, arrivalDelay, departureLabel, large }: {
   departure: string; arrival: string; duration: number;
-  departureDelay?: number; arrivalDelay?: number; departureLabel?: string; large?: boolean;
+  departureDelay?: LegDelayState; arrivalDelay?: LegDelayState; departureLabel?: string; large?: boolean;
 }) {
   const s = useStrings();
   const size = large ? 30 : 27;
-  const time = (value: string, label?: string, delay?: number) => (
-    <View layout={{ gap: 1, alignItems: 'flex-start' }}>
-      <Text fontSize={size} lineHeight={size + 5} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{value}</Text>
-      {delay ? <DelayPill minutes={delay} /> : label && (
-        <Text fontSize={11.5} lineHeight={15} numberOfLines={1} color={scheme.onSurfaceVariant}>{label}</Text>
-      )}
-    </View>
-  );
+  const time = (value: string, label?: string, delay?: LegDelayState) => {
+    const showPill = Boolean(delay && delay.minutes !== 0);
+    const displayValue = delay?.estimated && showPill && !value.startsWith('~') ? `~${value}` : value;
+    return (
+      <View layout={{ gap: 1, alignItems: 'flex-start' }}>
+        <Text fontSize={size} lineHeight={size + 5} fontWeight="bold" numberOfLines={1} color={scheme.onSurface}>{displayValue}</Text>
+        {showPill && delay ? <DelayPill minutes={delay.minutes} estimated={delay.estimated} /> : label && (
+          <Text fontSize={11.5} lineHeight={15} numberOfLines={1} color={scheme.onSurfaceVariant}>{label}</Text>
+        )}
+      </View>
+    );
+  };
   return (
     <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
       <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 9 }}>
@@ -497,15 +511,31 @@ function JourneyTimes({ departure, arrival, duration, departureDelay, arrivalDel
   );
 }
 
+function legDelayState(leg: Leg | undefined, arrival = false): LegDelayState | undefined {
+  const value = arrival ? leg?.arrivalDelaySec : leg?.delaySec;
+  if (value == null || !Number.isFinite(value)) return undefined;
+  const minutes = Math.round(value / 60);
+  if (leg?.live) return { minutes, estimated: false };
+  if (leg?.delayConfidence === 'estimated' && minutes !== 0) {
+    return { minutes, estimated: true };
+  }
+  return undefined;
+}
+
 function liveDelay(leg: Leg | undefined, arrival = false) {
   const value = arrival ? leg?.arrivalDelaySec : leg?.delaySec;
   return leg?.live && value != null && Number.isFinite(value) ? Math.round(value / 60) : undefined;
 }
 
-function delayDescription(s: ReturnType<typeof useStrings>, minutes?: number) {
-  if (minutes === undefined) return undefined;
-  if (minutes === 0) return s.connection.onTimeBadge;
-  return minutes > 0 ? s.routeDetails.late(minutes) : s.routeDetails.early(-minutes);
+function delayDescription(s: ReturnType<typeof useStrings>, delay?: LegDelayState) {
+  if (!delay) return undefined;
+  if (delay.minutes === 0) return delay.estimated ? undefined : s.connection.onTimeBadge;
+  if (delay.estimated) {
+    return delay.minutes > 0
+      ? s.routeDetails.estimatedLateA11y(delay.minutes)
+      : s.routeDetails.estimatedEarlyA11y(-delay.minutes);
+  }
+  return delay.minutes > 0 ? s.routeDetails.late(delay.minutes) : s.routeDetails.early(-delay.minutes);
 }
 
 function departureCountdownState(
@@ -580,10 +610,19 @@ export function ConnectionCard({
   const departureStatus = countdown
     ? <DepartureCountdown key={String(departing)} label={countdown} departing={departing} />
     : departedLabel && <Text fontSize={12} color={scheme.onSurfaceVariant}>{departedLabel}</Text>;
-  const departureDelay = !connection.boarded && minutes >= 0 ? liveDelay(first) : undefined;
-  const delayAtArrival = liveDelay(last, true);
-  const arrivalDelay = delayAtArrival === departureDelay ? undefined : delayAtArrival;
-  const planned = first && departureDelay ? scheduledLegTimes(first, boardingDepartureSec(connection)).departure : undefined;
+  const departureDelay = !connection.boarded && minutes >= 0 ? legDelayState(first) : undefined;
+  const delayAtArrival = legDelayState(last, true);
+  const arrivalDelay =
+    delayAtArrival &&
+    departureDelay &&
+    delayAtArrival.minutes === departureDelay.minutes &&
+    delayAtArrival.estimated === departureDelay.estimated
+      ? undefined
+      : delayAtArrival;
+  const planned =
+    first && departureDelay && departureDelay.minutes !== 0
+      ? scheduledLegTimes(first, boardingDepartureSec(connection)).departure
+      : undefined;
   const floor = first && !isTrainLeg(first) ? classifyVehicleModel(first.vehicleModel, first.mode)?.floor : undefined;
   const boardingAccess = floor === 'low' ? s.vehicleInfo.lowFloor : floor === 'partial' ? s.vehicleInfo.partialLowFloor : undefined;
   const firstStop = transit[0]?.fromStop ? formatStopTitle(transit[0].fromStop) : undefined;
@@ -786,9 +825,15 @@ export function ConnectionSummary({
     s,
   );
   const transfers = vehicles.length ? s.connection.transfers(connection.transfers) : s.connection.walkAll;
-  const departureDelay = connection.boarded ? undefined : liveDelay(first);
-  const delayAtArrival = liveDelay(last, true);
-  const arrivalDelay = delayAtArrival === departureDelay ? undefined : delayAtArrival;
+  const departureDelay = connection.boarded ? undefined : legDelayState(first);
+  const delayAtArrival = legDelayState(last, true);
+  const arrivalDelay =
+    delayAtArrival &&
+    departureDelay &&
+    delayAtArrival.minutes === departureDelay.minutes &&
+    delayAtArrival.estimated === departureDelay.estimated
+      ? undefined
+      : delayAtArrival;
   const fromLabel = formatStopTitle(connection.boarded ? connection.fromTitle : first?.fromStop ?? connection.fromTitle);
   const toLabel = formatStopTitle(connection.toTitle);
   const bodyPop = useValuePop(suppressPop ? 'static' : `${connection.id}:${departure}:${connection.arriveAt}`, 'y', 1);
@@ -1035,7 +1080,9 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
   const estimatedDelay = leg.delayConfidence === 'estimated' && !leg.live && liveDetail?.minutes === undefined;
   const delayMin = liveDetail?.minutes ?? (estimatedDelay && leg.delaySec != null && Number.isFinite(leg.delaySec)
     ? Math.round(leg.delaySec / 60) : liveDelay(leg));
-  const arrivalDelayMin = liveDelay(leg, true);
+  const arrivalDelayState = legDelayState(leg, true);
+  const arrivalDelayMin = arrivalDelayState?.minutes;
+  const arrivalDelayEstimated = Boolean(arrivalDelayState?.estimated);
   const scheduledDepart = delayMin && leg.scheduledDepartureSec !== undefined
     ? secondsToTimeString(leg.scheduledDepartureSec) : undefined;
   const hasLiveOrEstimated = Boolean(leg.live || liveDetail?.minutes !== undefined || estimatedDelay);
@@ -1193,7 +1240,9 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
     <View layout={{ paddingHorizontal: LEG_INSET }}>
       <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP }}>
         <View layout={{ width: LEG_TIME_WIDTH, alignItems: 'flex-end', gap: 2, paddingTop: 14 }}>
-          <Text fontSize={15.5} lineHeight={20} fontWeight="bold" color={scheme.onSurface}>{leg.departAt}</Text>
+          <Text fontSize={15.5} lineHeight={20} fontWeight="bold" color={scheme.onSurface}>
+            {estimatedDelay && delayMin ? `~${leg.departAt}` : leg.departAt}
+          </Text>
           {delayMin ? <DelayPill minutes={delayMin} estimated={estimatedDelay} /> : null}
           {scheduledDepart && scheduledDepart !== leg.departAt && (
             <Text fontSize={11} color={scheme.onSurfaceVariant}>{scheduledDepart}</Text>
@@ -1375,8 +1424,12 @@ export function LegCard({ leg, legs, index, children, onHeaderPress, onStartBike
         entryColor={departureSpineColor} failed={failed} loading={loading} retry={fetchStops} />}
       <View layout={{ flexDirection: 'row', gap: LEG_COLUMN_GAP }}>
         <View layout={{ width: LEG_TIME_WIDTH, alignItems: 'flex-end', gap: 2 }}>
-          <Text fontSize={15.5} lineHeight={20} fontWeight="bold" color={scheme.onSurface}>{leg.arriveAt}</Text>
-          {arrivalDelayMin && arrivalDelayMin !== delayMin ? <DelayPill minutes={arrivalDelayMin} /> : null}
+          <Text fontSize={15.5} lineHeight={20} fontWeight="bold" color={scheme.onSurface}>
+            {arrivalDelayEstimated && arrivalDelayMin ? `~${leg.arriveAt}` : leg.arriveAt}
+          </Text>
+          {arrivalDelayMin && (arrivalDelayMin !== delayMin || arrivalDelayEstimated !== estimatedDelay)
+            ? <DelayPill minutes={arrivalDelayMin} estimated={arrivalDelayEstimated} />
+            : null}
         </View>
         <View layout={{ width: LEG_AXIS_WIDTH, alignItems: 'center' }}>
           <View layout={{ position: 'absolute', left: LEG_STEM_LEFT, top: -LEG_STEM_OVERLAP, height: 10 + LEG_STEM_OVERLAP, width: LEG_STEM_WIDTH }}
