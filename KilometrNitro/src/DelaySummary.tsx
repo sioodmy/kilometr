@@ -512,7 +512,7 @@ export function DelaySummary() {
   };
 
   const openMap = (focus?: { lat: number; lon: number }) => {
-    nav.replace('LiveMap', focus ? { focus } : undefined);
+    nav.push('LiveMap', focus ? { focus } : undefined);
   };
 
   return (
@@ -810,7 +810,7 @@ export function DelaySummary() {
                       <Pressable
                         key={entry.line}
                         label={`${s.news.forLine(entry.line)} ${formatDelayMin(entry.avgDelaySec, true)} ${d.unitMin}`}
-                        onPress={() => nav.replace('Line', { routeId: '', line: entry.line })}
+                        onPress={() => nav.push('Line', { routeId: '', line: entry.line })}
                         layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44 }}
                       >
                         <View layout={{ minWidth: 68, alignItems: 'flex-start', flexShrink: 0 }}>

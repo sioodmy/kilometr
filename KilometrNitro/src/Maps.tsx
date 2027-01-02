@@ -1158,16 +1158,22 @@ function RouteMapSurface({
   }, [applyVisualState, finishCollapseHandoff, map, measureMorphMetrics]);
 
   const collapseSheet = useCallback(() => {
-    if (!expandedRef.current || draggingRef.current) return;
+    if (!expandedRef.current) return;
+    draggingRef.current = false;
+    if (selected || place) {
+      setSelected(undefined);
+      setPlace(undefined);
+      return;
+    }
     measureMorphMetrics();
     animateTo(false, true);
-  }, [animateTo, measureMorphMetrics]);
+  }, [animateTo, measureMorphMetrics, place, selected]);
 
   useEffect(() => {
-    if (!isSheetMode || !expanded) return;
+    if (!isSheetMode || !expanded || !focused) return;
     nav.setOptions({ onAndroidBackPress: collapseSheet });
     return () => nav.setOptions({ onAndroidBackPress: undefined });
-  }, [isSheetMode, expanded, collapseSheet, nav]);
+  }, [isSheetMode, expanded, focused, collapseSheet, nav]);
 
   const setSheetTop = useCallback((toTop: boolean, withHaptic = true) => {
     if (sheetTopRef.current === toTop) return;
@@ -2180,7 +2186,8 @@ export function LiveMap() {
     delayId
   );
   useEffect(() => {
-    nav.setOptions({ onAndroidBackPress: hasSelection ? clearSelection : undefined });
+    if (!hasSelection) return;
+    nav.setOptions({ onAndroidBackPress: clearSelection });
     return () => nav.setOptions({ onAndroidBackPress: undefined });
   }, [clearSelection, hasSelection, nav]);
 
@@ -3261,7 +3268,7 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
   }, [animateTo]);
 
   useEffect(() => {
-    if (detent === 'peek') return;
+    if (!focused || paused || detent === 'peek') return;
     const hasSelection = expanded && Boolean(vehicleId || stopId || poiId !== null || savedPlaceId || droppedPin);
     nav.setOptions({
       onAndroidBackPress: hasSelection
@@ -3269,7 +3276,7 @@ export const HomeLiveMapSurface = memo(function HomeLiveMapSurface({
         : () => animateTo('peek', true),
     });
     return () => nav.setOptions({ onAndroidBackPress: undefined });
-  }, [animateTo, clearSelection, detent, droppedPin, expanded, nav, poiId, savedPlaceId, stopId, vehicleId]);
+  }, [animateTo, clearSelection, detent, droppedPin, expanded, focused, nav, paused, poiId, savedPlaceId, stopId, vehicleId]);
 
   const handleSheetScroll = useCallback((event: ScrollEvent) => {
     const y = Math.max(0, event.contentOffset.y);

@@ -463,13 +463,11 @@ export function Planner() {
   }, [sheet, city]);
 
   useEffect(() => {
+    if (!sheet && !choosingTime) return;
     navigation.setOptions({
-      onAndroidBackPress: sheet
-        ? dismissSearch
-        : choosingTime
-          ? () => setChoosingTime(false)
-          : undefined,
+      onAndroidBackPress: sheet ? dismissSearch : () => setChoosingTime(false),
     });
+    return () => navigation.setOptions({ onAndroidBackPress: undefined });
   }, [choosingTime, dismissSearch, navigation, sheet]);
 
   useEffect(() => {
