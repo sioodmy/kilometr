@@ -639,6 +639,13 @@ for (let idx = 0; idx < compactRows.length; idx++) {
 
 const mapVectorSvg = buildMyslowiceMapSvg();
 
+const subtitleText = 'Wyznaczanie opóźnień pojazdów bez pozycji live';
+const subtitleFontSize = 24;
+const subtitleIconSize = 23;
+const subtitleGap = 11;
+// Zmierzone na wyrenderowanym PNG (589 px dla pary ikona + tekst), żeby środek był równo w x=800.
+const subtitleStartX = 504;
+
 const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
   <defs>
@@ -698,7 +705,7 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
   <rect width="1600" height="900" fill="url(#topGlow)"/>
 
   <!-- Wyśrodkowany nagłówek: oficjalne logo + "Kilometr Duga 0.1" -->
-  <g transform="translate(550, 40)">
+  <g transform="translate(555, 40)">
     <rect x="0" y="6" width="54" height="54" rx="14" fill="#00a884"/>
     <g transform="translate(27, 33) scale(0.043) translate(-512, -512)">
       <g fill="none" stroke="#04362c" stroke-width="80" stroke-linecap="round" stroke-linejoin="round">
@@ -715,7 +722,13 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
     </g>
     <text x="72" y="52" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="54" font-weight="800" letter-spacing="-1.2">Kilometr <tspan fill="#7fdbb1">Duga 0.1</tspan></text>
   </g>
-  <text x="800" y="134" text-anchor="middle" fill="#a8b9ab" font-family="Inter, DejaVu Sans, sans-serif" font-size="20">Widzi opóźnienia tramwajów i autobusów, które nie mają GPS</text>
+  <!-- Subheading offline: ikonka signal_disconnected + opis -->
+  <g>
+    <g transform="translate(${subtitleStartX}, 119) scale(${(subtitleIconSize / 24).toFixed(4)})">
+      <path d="${ICON_PATH.signalDisconnected}" fill="#909b97"/>
+    </g>
+    <text x="${subtitleStartX + subtitleIconSize + subtitleGap}" y="139" fill="#9ba5a1" font-family="Inter, DejaVu Sans, sans-serif" font-size="${subtitleFontSize}" font-weight="500" letter-spacing="-0.2">${subtitleText}</text>
+  </g>
 
   <!-- LEWA KOLUMNA: GÓRA (Prawdziwa wektorowa mapa Mysłowic + kurs GZM 160 bez GPS) -->
   <rect x="64" y="176" width="856" height="416" rx="24" fill="#152019" stroke="#283a2e" stroke-width="1.4"/>
