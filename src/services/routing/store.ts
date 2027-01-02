@@ -19,7 +19,7 @@ import { getUiYieldBudgetMs, UI_YIELD_BUDGET_MS, yieldToUiFrame } from './yieldF
 import { getCity, type CityId } from '../../cities';
 import { getActiveCityIdSync } from '../cityStore';
 import { isFareBoundary } from '../../gtfs/fareBoundary';
-import type { GtfsRoute, GtfsStop, GtfsStopTime, GtfsTrip } from '../../gtfs/types';
+import type { GtfsRoute, GtfsStop, GtfsStopTime, GtfsTrip, WheelchairAccess } from '../../gtfs/types';
 import {
   POLINKA_ROUTE_ID,
   polinkaRoute,
@@ -246,7 +246,7 @@ export class LocalGtfsStore {
   private jsStopGrid: Map<number, StoreStop[]> | null = null;
   private jsStopGridSize = -1;
   // Schemat bazy i kolejność refów stopów (patrz buildSlice).
-  private tripBlobSchema: boolean | null = null;
+  private tripSchema: { blobs: boolean; wheelchair: boolean } | null = null;
   private maxTripDurCache: number | null | undefined = undefined;
   private stopRefsCache: string[] | null = null;
   private routeIdsByShortNameCache: Map<string, string[]> | null = null;
@@ -279,7 +279,7 @@ export class LocalGtfsStore {
     this.rustStopCount = -1;
     this.jsStopGrid = null;
     this.jsStopGridSize = -1;
-    this.tripBlobSchema = null;
+    this.tripSchema = null;
     this.maxTripDurCache = undefined;
     this.stopRefsCache = null;
     this.routeIdsByShortNameCache = null;
@@ -338,7 +338,7 @@ export class LocalGtfsStore {
     const footpaths = new Map<string, Footpath[]>();
 
     // 1. Load stops (ORDER BY stop_id wykorzystuje klucz główny i od razu daje kolejność stopRefs).
-    const stopsRows = await db.getAllAsync<{stop_id: string, code: string, name: string, lat: number, lon: number, norm: string}>('SELECT * FROM stops ORDER BY stop_id');
+    const stopsRows = await db.getAllAsync<{stop_id: string, code: string, name: string, lat: number, lon: number, norm: string, wheelchair_boarding?: WheelchairAccess}>('SELECT * FROM stops ORDER BY stop_id');
     if (generation !== this.generation) return;
     const stopRefs = new Array<string>(stopsRows.length);
     let stopSliceStart = performance.now();
@@ -351,6 +351,7 @@ export class LocalGtfsStore {
         stop_name: r.name,
         stop_lat: r.lat,
         stop_lon: r.lon,
+        wheelchair_boarding: r.wheelchair_boarding,
         normalized_name: r.norm
       });
       if ((i & 255) === 255 && performance.now() - stopSliceStart >= UI_YIELD_BUDGET_MS) {
@@ -796,7 +797,11 @@ export class LocalGtfsStore {
     const tripIds: string[] = [];
     const tripPatternMeta = new Map<string, { key: string; stopIds: string[] }>();
 
-    if (await this.hasTripBlobs(db)) {
+    const schema = await this.getTripSchema(db);
+    const wheelchairColumn = schema.wheelchair
+      ? 'wheelchair_accessible'
+      : '0 AS wheelchair_accessible';
+    if (schema.blobs) {
       if (this.generation !== genAtStart) return emptyIdx;
       const [stopRefs, maxTripDur] = await Promise.all([
         this.getStopRefs(db),
@@ -812,14 +817,14 @@ export class LocalGtfsStore {
       const minStartSec = maxTripDur !== null ? bFrom - maxTripDur : null;
       const startFilter = minStartSec !== null ? 'start_sec >= ? AND start_sec <= ?' : 'start_sec <= ?';
       const firstPageSql =
-        `SELECT start_sec AS _start_sec, rowid AS _rowid, trip_id, route_id, service_id, headsign, direction, shape,
+        `SELECT start_sec AS _start_sec, rowid AS _rowid, trip_id, route_id, service_id, headsign, direction, shape, ${wheelchairColumn},
                 seq_blob, arr_blob, dep_blob
          FROM trips
          WHERE service_id = ? AND ${startFilter} AND end_sec >= ?
          ORDER BY start_sec, rowid
          LIMIT ${TRIP_BLOB_PAGE_SIZE}`;
       const nextPageSql =
-        `SELECT start_sec AS _start_sec, rowid AS _rowid, trip_id, route_id, service_id, headsign, direction, shape,
+        `SELECT start_sec AS _start_sec, rowid AS _rowid, trip_id, route_id, service_id, headsign, direction, shape, ${wheelchairColumn},
                 seq_blob, arr_blob, dep_blob
          FROM trips
          WHERE service_id = ? AND ${startFilter} AND end_sec >= ?
@@ -849,6 +854,7 @@ export class LocalGtfsStore {
             headsign: string;
             direction: number;
             shape: string;
+            wheelchair_accessible?: WheelchairAccess;
             seq_blob: BlobValue;
             arr_blob: BlobValue;
             dep_blob: BlobValue;
@@ -868,6 +874,7 @@ export class LocalGtfsStore {
               trip_headsign: r.headsign,
               direction_id: r.direction,
               shape_id: r.shape,
+              wheelchair_accessible: r.wheelchair_accessible,
             };
             this.trips.set(r.trip_id, t);
             let group = tripsByRouteId.get(r.route_id);
@@ -1023,8 +1030,8 @@ export class LocalGtfsStore {
       for (let i = 0; i < tripIds.length; i += CHUNK) {
         const chunk = tripIds.slice(i, i + CHUNK);
         const placeholders = chunk.map(() => '?').join(',');
-        const tripsRows = await db.getAllAsync<{trip_id: string, route_id: string, service_id: string, headsign: string, direction: number, shape: string}>(
-          `SELECT trip_id, route_id, service_id, headsign, direction, shape FROM trips WHERE trip_id IN (${placeholders})`,
+        const tripsRows = await db.getAllAsync<{trip_id: string, route_id: string, service_id: string, headsign: string, direction: number, shape: string, wheelchair_accessible?: WheelchairAccess}>(
+          `SELECT trip_id, route_id, service_id, headsign, direction, shape, ${wheelchairColumn} FROM trips WHERE trip_id IN (${placeholders})`,
           ...chunk,
         );
         if (this.generation !== genAtStart) return emptyIdx;
@@ -1036,6 +1043,7 @@ export class LocalGtfsStore {
             trip_headsign: r.headsign,
             direction_id: r.direction,
             shape_id: r.shape,
+            wheelchair_accessible: r.wheelchair_accessible,
           };
           this.trips.set(r.trip_id, t);
           let group = tripsByRouteId.get(r.route_id);
@@ -1087,13 +1095,16 @@ export class LocalGtfsStore {
   }
 
   /** Czy baza ma blob wzorca kursu (nowy builder); wynik cache'owany na sesję. */
-  private async hasTripBlobs(db: GtfsDbHandle): Promise<boolean> {
-    if (this.tripBlobSchema !== null) return this.tripBlobSchema;
+  private async getTripSchema(db: GtfsDbHandle) {
+    if (this.tripSchema) return this.tripSchema;
     const generation = this.generation;
     const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(trips)');
-    const hasBlobs = cols.some((c) => c.name === 'seq_blob');
-    if (generation === this.generation) this.tripBlobSchema = hasBlobs;
-    return hasBlobs;
+    const schema = {
+      blobs: cols.some((c) => c.name === 'seq_blob'),
+      wheelchair: cols.some((c) => c.name === 'wheelchair_accessible'),
+    };
+    if (generation === this.generation) this.tripSchema = schema;
+    return schema;
   }
 
   /** Najdłuższy czas trwania kursu z meta (do dolnej granicy start_sec w wycinku). */

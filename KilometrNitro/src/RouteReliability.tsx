@@ -31,6 +31,18 @@ export function RouteReliability({ connection, city }: { connection: Connection;
   const data = result?.key === key ? result.data : undefined;
   if (!data) return null;
 
+  const expected = Math.max(0, Math.round(data.expectedDelaySec / 60));
+  const p90 = Math.max(expected, Math.round(data.p90DelaySec / 60));
+  if (
+    expected < 2 &&
+    p90 < 4 &&
+    !data.activeAnomaly &&
+    !data.hotspot &&
+    data.transferRisks.length === 0
+  ) {
+    return null;
+  }
+
   const labels = s.routeInsights;
   const [verdict, background, foreground] = {
     low: [labels.verdictLow, scheme.successContainer, scheme.onSuccessContainer],
@@ -38,9 +50,23 @@ export function RouteReliability({ connection, city }: { connection: Connection;
     high: [labels.verdictHigh, scheme.errorContainer, scheme.onErrorContainer],
   }[data.riskLevel];
   const day = { weekday: labels.dayWeekday, saturday: labels.daySaturday, sunday: labels.daySunday }[data.dayType];
-  const expected = Math.max(0, Math.round(data.expectedDelaySec / 60));
-  const p90 = Math.max(expected, Math.round(data.p90DelaySec / 60));
   const maxDelay = Math.max(240, ...data.hourlyProfile.map((point) => point.avgDelaySec));
+  const hasChartData = data.hourlyProfile.some((point) => point.sampleCount > 0 && point.avgDelaySec >= 60);
+  const departureIdx = data.hourlyProfile.findIndex((point) => point.isDepartureHour);
+  const currentPoint = departureIdx >= 0 ? data.hourlyProfile[departureIdx] : undefined;
+  const nextPoint = departureIdx >= 0 ? data.hourlyProfile[departureIdx + 1] : undefined;
+  const betterLater =
+    currentPoint &&
+    nextPoint &&
+    nextPoint.hour === ((currentPoint.hour + 1) % 24 + 24) % 24 &&
+    currentPoint.avgDelaySec >= 240 &&
+    nextPoint.sampleCount >= 5 &&
+    currentPoint.avgDelaySec - nextPoint.avgDelaySec >= 180
+      ? {
+          hour: `${String(((nextPoint.hour % 24) + 24) % 24).padStart(2, '0')}:00`,
+          savingMin: Math.round((currentPoint.avgDelaySec - nextPoint.avgDelaySec) / 60),
+        }
+      : null;
 
   return (
     <View layout={{ padding: 16, gap: 14, borderWidth: 0.5 }}
@@ -59,41 +85,75 @@ export function RouteReliability({ connection, city }: { connection: Connection;
         {expected > 0 && (
           <View layout={{ paddingHorizontal: 11, paddingVertical: 7, alignItems: 'flex-end' }}
             style={{ background, cornerRadius: 16 }}>
-            <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={foreground}>{`+${s.common.durMin(expected)}`}</Text>
+            <Text fontSize={type.labelLarge.fontSize} fontWeight="bold" color={foreground}>{`~${s.common.durMin(expected)}`}</Text>
             {p90 > expected && <Text fontSize={type.labelSmall.fontSize} color={foreground}>{labels.upToMin(p90)}</Text>}
           </View>
         )}
       </View>
-      {data.hourlyProfile.some((point) => point.sampleCount > 0 && point.avgDelaySec > 0) && (
+      <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>
+        {labels.historicalEstimateNote}
+      </Text>
+      {hasChartData && (
         <View layout={{ padding: 12, gap: 8 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}>
           <Text fontSize={type.labelLarge.fontSize} fontWeight="semibold" color={scheme.onSurface}>{labels.chartCaption}</Text>
           <View layout={{ flexDirection: 'row', gap: 4 }}>
-            {data.hourlyProfile.map(({ hour, avgDelaySec, sampleCount }) => (
-              <View key={hour} layout={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 6 }}>
-                <View layout={{ height: 54, width: '100%', alignItems: 'center', justifyContent: 'flex-end' }}>
-                  {sampleCount > 0 && <View layout={{ width: '60%', maxWidth: 44, height: Math.max(2, 54 * avgDelaySec / maxDelay) }}
-                    style={{ background: hour === data.focusHour ? scheme.primary : scheme.secondary, cornerRadius: 4 }} />}
+            {data.hourlyProfile.map(({ hour, avgDelaySec, sampleCount }) => {
+              const isFocus = hour === data.focusHour;
+              const minVal = Math.round(avgDelaySec / 60);
+              const barColor = isFocus
+                ? scheme.primary
+                : avgDelaySec >= 300
+                  ? scheme.error
+                  : avgDelaySec >= 150
+                    ? scheme.warning
+                    : scheme.outline;
+              return (
+                <View key={hour} layout={{ flex: 1, minWidth: 0, alignItems: 'center', gap: 4 }}>
+                  <Text fontSize={type.labelSmall.fontSize} fontWeight={isFocus ? 'bold' : 'medium'} numberOfLines={1}
+                    color={isFocus ? scheme.onSurface : scheme.onSurfaceVariant}>
+                    {sampleCount > 0 ? (minVal > 0 ? `+${minVal}m` : '0m') : '·'}
+                  </Text>
+                  <View layout={{ height: 54, width: '100%', alignItems: 'center', justifyContent: 'flex-end' }}>
+                    {sampleCount > 0 && <View layout={{ width: '60%', maxWidth: 44, height: Math.max(4, 54 * avgDelaySec / maxDelay) }}
+                      style={{ background: barColor, cornerRadius: 6 }} />}
+                  </View>
+                  <Text fontSize={type.labelSmall.fontSize} fontWeight={isFocus ? 'bold' : 'regular'} numberOfLines={1}
+                    color={isFocus ? scheme.onSurface : scheme.onSurfaceVariant}>
+                    {`${String(hour).padStart(2, '0')}:00`}
+                  </Text>
                 </View>
-                <Text fontSize={type.labelSmall.fontSize} numberOfLines={1} color={scheme.onSurfaceVariant}>
-                  {`${String(hour).padStart(2, '0')}:00`}
-                </Text>
-              </View>
-            ))}
+              );
+            })}
           </View>
         </View>
       )}
-      {data.activeAnomaly && <Text color={scheme.onSurfaceVariant}>{labels.activeJamFactor(
+      {data.activeAnomaly && <Text fontSize={type.bodySmall.fontSize} fontWeight="semibold" color={scheme.error}>{labels.activeJamFactor(
         data.activeAnomaly.locationName, Math.max(1, Math.round(data.activeAnomaly.avgDelaySec / 60)),
       )}</Text>}
-      {data.hotspot && <Text color={scheme.onSurfaceVariant}>{labels.hotspotNow(
-        data.hotspot.name, Math.max(1, Math.round(data.hotspot.avgDelaySec / 60)),
-      )}</Text>}
+      {data.hotspot && <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurface}>
+        {data.hotspot.deltaVsTypicalSec != null && data.hotspot.deltaVsTypicalSec >= 120
+          ? labels.hotspotWithDelta(
+              data.hotspot.name,
+              Math.max(1, Math.round(data.hotspot.avgDelaySec / 60)),
+              Math.round(data.hotspot.deltaVsTypicalSec / 60),
+            )
+          : labels.hotspotNow(
+              data.hotspot.name,
+              Math.max(1, Math.round(data.hotspot.avgDelaySec / 60)),
+            )}
+      </Text>}
       {data.transferRisks.slice(0, 2).map((risk) => (
-        <Text key={`${risk.fromLine}:${risk.toLine}:${risk.stopName}`} color={scheme.onSurfaceVariant}>{labels.transferRisk(
+        <Text key={`${risk.fromLine}:${risk.toLine}:${risk.stopName}`} fontSize={type.bodySmall.fontSize}
+          fontWeight="semibold" color={risk.risk === 'risky' ? scheme.error : scheme.warning}>{labels.transferRisk(
           risk.stopName, Math.max(1, Math.round(risk.marginSec / 60)), risk.fromLine,
           Math.max(1, Math.round(risk.feederP90DelaySec / 60)),
         )}</Text>
       ))}
+      {betterLater && (
+        <Text fontSize={type.bodySmall.fontSize} color={scheme.onSurfaceVariant}>
+          {labels.betterLaterHour(betterLater.hour, betterLater.savingMin)}
+        </Text>
+      )}
     </View>
   );
 }

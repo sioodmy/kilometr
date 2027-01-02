@@ -2,7 +2,7 @@
 // od domenowego `Connection`: mapa potrzebuje kolorów, ról przystanków i flag
 // „geometria jeszcze się dociąga”, a nie całej reszty planera.
 
-import type { LatLon, LegMode, MetroEntranceRef } from '../types/models';
+import type { LatLon, LegDetourInfo, LegMode, MetroEntranceRef } from '../types/models';
 
 export type MapStopRole = 'board' | 'alight' | 'intermediate' | 'walk';
 
@@ -19,6 +19,8 @@ export interface MapStop extends LatLon {
 
 export interface MapLeg {
   id: string;
+  cityId?: string;
+  wheelchairPath?: boolean;
   geometry?: [number, number][];
   mode: LegMode;
   line?: string;
@@ -45,6 +47,7 @@ export interface MapLeg {
   trackCode?: string;
   fromEntrance?: MetroEntranceRef;
   toEntrance?: MetroEntranceRef;
+  detour?: LegDetourInfo;
   stops: MapStop[];
   /**
    * true = noga rysowana po prostych między przystankami, dopóki nie wróci
@@ -103,9 +106,19 @@ export interface MapPoiFeature {
   minZoom: number;
 }
 
+export type RouteMapCamera = {
+  center: [number, number];
+  zoom: number;
+  bearing: number;
+  pitch: number;
+};
+
 /** Komunikat mapa -> aplikacja (RouteMap -> rodzic). */
 export type MapOutMessage =
   | { t: 'ready' }
+  | { t: 'expandPreview'; camera: RouteMapCamera; gesture?: boolean }
+  | { t: 'previewCamera'; camera: RouteMapCamera }
+  | { t: 'previewPanReady' }
   | { t: 'error'; message: string }
   | {
       t: 'stopTap';
@@ -124,7 +137,13 @@ export type MapOutMessage =
 
 /** Komunikat aplikacja -> mapa (RouteMap -> WebView). */
 export type MapInMessage =
-  | { t: 'route'; route: MapRoute; fit?: boolean; pad?: [number, number, number, number] }
+  | {
+      t: 'route';
+      route: MapRoute;
+      fit?: boolean;
+      pad?: [number, number, number, number];
+      animate?: boolean;
+    }
   | {
       t: 'geometry';
       legId: string;
@@ -140,7 +159,11 @@ export type MapInMessage =
       stopRange?: [number, number] | null;
       maxZoom?: number | null;
       pad?: [number, number, number, number];
+      camera?: RouteMapCamera;
+      preserveCamera?: boolean;
     }
+  | { t: 'expandPreview' }
+  | { t: 'camera'; camera: RouteMapCamera }
   | { t: 'fit'; pad?: [number, number, number, number] }
   | { t: 'incidents'; items: RouteIncident[] }
   | { t: 'vehicle'; vehicle: MapVehicle | null }
@@ -148,4 +171,5 @@ export type MapInMessage =
   | { t: 'center'; lat: number; lon: number; zoom?: number; follow?: boolean }
   | { t: 'zoom'; delta: number }
   | { t: 'poi'; visible: boolean }
-  | { t: 'pois'; pois: MapPoiFeature[]; selectedPoiId?: number | null };
+  | { t: 'pois'; pois: MapPoiFeature[]; selectedPoiId?: number | null }
+  | { t: 'mode'; expanded: boolean; pad: [number, number, number, number]; animate?: boolean };

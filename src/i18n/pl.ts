@@ -1,6 +1,7 @@
 // Polski słownik - WZORZEC typów dla pozostałych języków.
 // `Strings = typeof pl`: brak klucza w en/de/uk = błąd kompilacji.
 // Zasady (patrz AGENTS.md): zero hardkodu PL w UI, liczby mnogie jako funkcje.
+import { inflectStopName } from '../services/bikeNavigation/polishInflection';
 import { pl as landing } from './landing/pl';
 import { pl as share } from './share/pl';
 
@@ -1291,6 +1292,27 @@ export const pl = {
     fromOrigin: (name: string) => `Z: ${name}`,
     openFullScreen: 'Otwórz na pełnym ekranie',
   },
+  linePulse: {
+    chartLabel: 'Opóźnienia w ciągu dnia',
+    verdictOnTime: 'Zwykle punktualna',
+    verdictPeak: (hour: string) => `Korki wokół ${hour}`,
+    verdictBusy: (hour: string) => `Lekko tłoczno ok. ${hour}`,
+    verdictSlowerNow: 'Wolniej niż zwykle',
+    onTimeBadge: 'na czas',
+    nowTag: 'Teraz',
+    readoutQuiet: (hour: string) => `${hour} · Zwykle spokojnie`,
+    readoutDelay: (hour: string, avgMin: number) => `${hour} · Zwykle +${avgMin} min`,
+    readoutDelayRange: (hour: string, avgMin: number, upperMin: number) =>
+      `${hour} · Zwykle +${avgMin} min, czasem +${upperMin} min`,
+    readoutNoData: (hour: string) => `${hour} · Mało danych`,
+    betterLater: (hour: string, savingMin: number) =>
+      `O ${hour} zwykle ${savingMin} min szybciej.`,
+    liveDeltaNow: (min: number) => `Teraz +${min} min wolniej niż zwykle.`,
+    weatherRain: (tempC: number) => `Deszcz (${tempC}°C): zostaw mały zapas.`,
+    weatherSnow: (tempC: number) => `Śnieg (${tempC}°C): możliwe dłuższe przestoje.`,
+    weatherFreezing: (tempC: number) => `Gołoledź (${tempC}°C): zostaw większy zapas.`,
+    barA11y: (summary: string) => summary,
+  },
   transferGuard: {
     enabled: 'Włączona',
     disabled: 'Wyłączona',
@@ -1420,6 +1442,18 @@ export const pl = {
     editCard: 'Edytuj',
     tabRecent: 'Ostatnie połączenia',
     tabSaved: 'Twoje trasy',
+    tabRecentShort: 'Ostatnie',
+    tabSavedShort: 'Zapisane',
+    tabDeparturesShort: 'Odjazdy',
+    departuresEmptyTitle: 'Brak najbliższych odjazdów',
+    departuresEmptyBody: 'Wybierz przystanek początkowy lub włącz lokalizację.',
+    departuresAll: 'Wszystkie',
+    departuresSwitch: (count: number) => `Zmień (${count})`,
+    departuresDirectionsCount: (n: number) =>
+      n === 1 ? '1 kierunek' : isFew(n) ? `${n} kierunki` : `${n} kierunków`,
+    departuresPickHubA11y: 'Zmień przystanek',
+    addPlaceShort: 'Dodaj',
+    editSavedPlaceA11y: (name: string) => `Edytuj ${name}`,
     historyTitle: 'Ostatnie miejsca',
     historyEmptyTitle: 'Brak ostatnich miejsc',
     historyEmptyBody: 'Wyszukaj połączenie, a zapisze się tutaj jako szybki cel.',
@@ -1550,6 +1584,8 @@ export const pl = {
     openErrorBody: 'Sprawdź połączenie i spróbuj ponownie.',
   },
   settings: {
+    wheelchairTitle: 'Trasy dla osób na wózkach',
+    wheelchairHint: 'Preferuje dostępne przystanki, dostępne pojazdy i mniej przesiadek.',
     offlineTimetableShort: 'Rozkład',
     offlineMapShort: 'Mapa',
     offlineRailShort: 'Kolej',
@@ -1994,6 +2030,8 @@ export const pl = {
     gpsJamTitleTram: (place: string) => `Zator tramwajowy: ${place}`,
     gpsJamTitleBus: (place: string) => `Zator autobusowy: ${place}`,
     gpsJamTitleHub: (place: string) => `Duże opóźnienia: ${place}`,
+    gpsJamTitleUnusual: (place: string) =>
+      `Nietypowe utrudnienia przy ${inflectStopName(place, 'loc')}`,
     gpsJamProblemStalled: (stalled: number, avgMin: number, durMin: number) =>
       `${stalled} pojazdy stoją w pobliżu od ${durMin} min. Średnie opóźnienie +${avgMin} min.`,
     gpsJamProblemAnomaly: (count: number, avgMin: number) =>
@@ -2001,6 +2039,18 @@ export const pl = {
     gpsJamDelta: (deltaMin: number) => `+${deltaMin} min powyżej normy dla tej godziny.`,
     gpsJamTimeframe: (durMin: number) =>
       durMin >= 2 ? `Trwa od ok. ${durMin} min (analiza GPS)` : 'Wykryto przed chwilą (analiza GPS)',
+    gpsOfficialEnrichSuffix: (avgMin: number) =>
+      `Bieżące opóźnienie z GPS: średnio +${avgMin} min.`,
+    weatherAlertFreezingTitle: 'Gołoledź: możliwe opóźnienia',
+    weatherAlertSnowTitle: 'Opady śniegu: możliwe opóźnienia',
+    weatherAlertBody: (tempC: number) =>
+      `Temperatura ok. ${tempC}°C. Zostaw większy zapas czasu na przesiadki.`,
+    weatherAlertTimeframe: 'Warunki pogodowe (Open-Meteo)',
+    railDelayTitle: (agency: string, avgMin: number) =>
+      `Pociągi ${agency}: średnio +${avgMin} min`,
+    railDelayBody: (delayedPct: number, activeTrains: number) =>
+      `${delayedPct}% z ${activeTrains} aktywnych pociągów jedzie z opóźnieniem.`,
+    railDelayTimeframe: 'Bieżące dane kolejowe',
     openBrowser: 'Otwórz w przeglądarce',
     articleFail: 'Nie udało się wczytać treści tej strony.',
     articleEmpty: 'Na tej stronie nie ma treści, którą da się pokazać w aplikacji.',
@@ -2014,6 +2064,7 @@ export const pl = {
     filterNoHistoryBody:
       'Sprawdź połączenie w aplikacji, a tu zobaczysz komunikaty o liniach z tej trasy.',
     resolved: 'Ruch przywrócony',
+    appliedInRoute: 'Uwzględniono w trasie',
     solutionLabel: 'Trasa objazdu',
     detourLabel: 'Trasa objazdu',
     detourAndReplacement: 'Objazd i autobus zastępczy',
@@ -2034,6 +2085,56 @@ export const pl = {
     stopActionOpposite: 'Wsiadanie po przeciwnej stronie',
     stopPlatformBadge: (code: string) => `Słupek ${code}`,
     stopsSectionTitle: 'Zmiany na przystankach',
+    delay: {
+      avgNow: 'śr. opóźnienie',
+      offlineProfile: 'profil offline',
+      norm: (minText: string) => `norma ${minText}`,
+      unitMin: 'min',
+      openStatsA11y: 'Otwórz podsumowanie opóźnień',
+      filterMineShort: 'Moje',
+      filterLinesA11y: 'Filtruj według linii',
+      clearFilter: 'Wyczyść',
+      updatedNow: 'teraz',
+      updatedMinAgo: (min: number) => `${min} min temu`,
+      onTime: 'punktualnie',
+      delayedShort: 'spóźn.',
+      p90Label: (minText: string) => `p90: ${minText}`,
+      dayProfile: 'profil dnia',
+      hourNow: (hour: string, minText: string) => `${hour} · teraz ${minText}`,
+      hourTypical: (hour: string, minText: string) => `${hour} · zwykle ${minText}`,
+      hourBarA11y: (hour: string) => `Godzina ${hour}`,
+      tramShort: 'tram',
+      busShort: 'bus',
+      vehiclesCount: (n: number): string => (n === 1 ? 'pojazd' : isFew(n) ? 'pojazdy' : 'pojazdów'),
+      weatherRain: 'Deszcz',
+      weatherSnow: 'Śnieg',
+      weatherFreezing: 'Mróz',
+      weatherImpactRain: 'przez deszcz',
+      weatherImpactSnow: 'przez śnieg',
+      weatherImpactFreezing: 'przez mróz',
+      anomalyPrefix: 'Zator',
+      anomalyMeta: (durMin: number, stalled: number) =>
+        stalled > 0
+          ? `${durMin} min · ${stalled} ${stalled === 1 ? 'stoi' : 'stoją'}`
+          : `${durMin} min`,
+      rankLines: 'Linie',
+      rankHubs: 'Miejsca',
+      rankSlowest: 'najwolniejsze',
+      rankHeaviest: 'zatory',
+      rankGainHint: 'strata czasu',
+      causeTramStall: 'Zator na torowisku',
+      causeBusCongestion: 'Korek drogowy',
+      causeMixedCongestion: 'Zator w węźle',
+      causeSlowSegment: 'Wolny przejazd',
+      causeAboveNormal: 'Ponad normę',
+      causeChronic: 'Częste opóźnienia',
+      stalledCount: (n: number) => `${n} ${n === 1 ? 'stoi' : 'stoją'}`,
+      affectedShort: (n: number) => `${n} poj.`,
+      aboveNormalDelta: (minText: string) => `${minText} ponad normę`,
+      mapCta: 'Mapa opóźnień',
+      closeA11y: 'Zamknij',
+      openHubOnMapA11y: (name: string) => `Pokaż ${name} na mapie`,
+    },
     directStopImpact: 'Dotyczy przystanku na Twojej trasie',
     corridorImpact: 'Utrudnienia na odcinku Twojej trasy',
     detail: {
@@ -2231,10 +2332,16 @@ export const pl = {
     departure: 'Wyjście',
     vehicleDeparture: 'Odjazd',
     scheduledTime: (time: string) => `Planowo ${time}`,
-    estimatedDelay: (n: number) => `Około +${n} min, szacunek z innych autobusów`,
+    estimatedLate: (n: number) => `+${n} min`,
+    estimatedEarly: (n: number) => `-${n} min`,
+    estimatedLateA11y: (n: number) => `Szacowane opóźnienie: ${n} min`,
+    estimatedEarlyA11y: (n: number) => `Szacunkowo ${n} min przed czasem`,
+    typicalDelay: (n: number) => `Zwykle +${n} min o tej porze`,
     untrackedVehicle: 'Brak aktualnej pozycji. Możliwe opóźnienie.',
     cancelledTrain: 'Pociąg odwołany',
-    uncertainTransfer: 'Mało czasu na przesiadkę. Opóźnienie tego autobusu jest niepewne.',
+    uncertainTransfer: 'Mało czasu na przesiadkę. Opóźnienie tego pojazdu jest niepewne.',
+    tightTransferByHistory: (line: string, p90Min: number) =>
+      `Ciasna przesiadka: linia ${line} często łapie +${p90Min} min.`,
     arrival: 'Na miejscu',
     origin: 'Skąd',
     destination: 'Dokąd',
@@ -2262,6 +2369,9 @@ export const pl = {
       n === 1 ? '1 komunikat' : isFew(n) ? `${n} komunikaty` : `${n} komunikatów`,
     lineAlertsLoading: 'Sprawdzam utrudnienia…',
     lineAlertsError: 'Nie udało się sprawdzić utrudnień.',
+    previousConnectionA11y: 'Wcześniejsze połączenie',
+    nextConnectionA11y: 'Późniejsze połączenie',
+    connectionPagerA11y: (index: number, total: number) => `Połączenie ${index} z ${total}`,
   },
   search: {
     vehicleDirectionTo: (dir: string) => `kierunek ${dir}`,
@@ -2427,6 +2537,10 @@ export const pl = {
     switchTomorrow: 'Przełącz na jutro',
   },
   routesBar: {
+    lowFloor: 'Niska podłoga',
+    lowFloorA11y: 'Tylko pojazdy niskopodłogowe',
+    lowFloorEmpty: 'Brak połączeń z potwierdzoną niską podłogą na każdym odcinku.',
+    wheelchairCoverage: 'Dane o krawężnikach i dostępie do przystanków mogą być niepełne.',
     modeTram: 'Tram',
     modeBus: 'Bus',
     reverse: 'Odwróć',
@@ -2472,6 +2586,7 @@ export const pl = {
       bridge: 'Przejedź przez most',
       tunnel: 'Przejedź przez tunel',
       steps: 'Schody. Przeprowadź rower',
+      platform: 'Wejdź na peron',
       surfaceWarn: 'Odcinek nieutwardzony',
       arrive: 'Zwróć rower',
     },
@@ -2511,8 +2626,11 @@ export const pl = {
       bridge: 'Przejdź przez most',
       tunnel: 'Przejście podziemne',
       steps: 'Schody',
+      platform: 'Wejdź na peron',
       arrive: 'Cel podróży',
     },
+    navShortcut: 'Kieruj się w stronę trasy',
+    navShortcutTo: (dest: string) => `Kieruj się w stronę ${dest}`,
     navPaceOk: (min: number) => `+${min} min zapasu`,
     navPaceTight: (min: number) => (min <= 0 ? 'Spiesz się, odjazd zaraz' : `Przyspiesz · odjazd za ${min} min`),
     navPaceMissed: 'Odjazd już minął',
@@ -2572,6 +2690,9 @@ export const pl = {
     ) =>
       `${dep}, czas jazdy ${formatDuration(dur)}, odjazd ${depAt}, przyjazd ${arrAt}, ${via}${lines ? `, linie ${lines}` : ''}`,
     walkRoute: 'trasa piesza',
+    detourInline: (lines: string) => `Objazd · ${lines}`,
+    detourShortenedInline: (lines: string) => `Skrócona trasa · ${lines}`,
+    temporaryLineInline: (lines: string) => `Linia zastępcza · ${lines}`,
     riskyTransferA11y: (stop: string, min: number) =>
       min <= 0
         ? `Ryzykowna przesiadka na przystanku ${stop}, mniej niż minuta zapasu`
@@ -2639,6 +2760,13 @@ export const pl = {
     arrTime: (time: string) => `przyj. ${time}`,
     depTime: (time: string) => `odj. ${time}`,
     dwellMin: (min: number) => `postój ${min} min`,
+    detourEstimated: 'Trasa objazdowa · czasy szacowane',
+    detourGpsDetected: 'Wykryty objazd (GPS) · czasy szacowane',
+    temporaryLine: 'Linia zastępcza',
+    temporaryLineHeadway: (min: number) => `Linia zastępcza · co ~${min} min`,
+    detourShortened: 'Trasa skrócona (zweryfikowana)',
+    detourSkippedStops: 'Pomija wybrane przystanki',
+    detourStopMeta: 'przystanek na objeździe',
     platformPeron: (code: string) => `Peron ${code}`,
     platformPeronTrack: (code: string, track: string) => `Peron ${code}, Tor ${track}`,
     platformTrack: (track: string) => `Tor ${track}`,
@@ -3155,6 +3283,19 @@ export const pl = {
     delayLate: (min: number) => `+${min} min opóźnienia`,
     delayEarly: (min: number) => `${min} min przed czasem`,
     delayUnknown: 'Brak danych o opóźnieniu',
+    vehicleStandingTerminus: 'Na pętli',
+    vehicleStandingTerminusWait: (min: number) =>
+      min <= 0 ? 'Na pętli · czeka na wyjazd' : `Na pętli · wyjazd za ${min} min`,
+    vehicleStandingTerminusLate: (min: number) => `Na pętli · +${min} min opóźnienia`,
+    vehicleStandingDepot: 'W zajezdni',
+    vehicleStandingDepotWait: (min: number) =>
+      min <= 0 ? 'W zajezdni · czeka na wyjazd' : `W zajezdni · wyjazd za ${min} min`,
+    vehicleStandingDepotPullIn: 'Zjazd do zajezdni',
+    vehicleAtStop: (stop: string) => `Przy: ${stop}`,
+    vehicleBetweenStops: (from: string, to: string) => `${from} → ${to}`,
+    vehiclePositionUnknown: 'Pozycja z GPS',
+    vehicleLineListToggle: (count: number) =>
+      count === 1 ? '1 pojazd' : isFew(count) ? `${count} pojazdy` : `${count} pojazdów`,
     unmatchedTitle: 'Nie można użyć jako startu',
     unmatchedBody:
       'Ten pojazd nie jest dopasowany do kursu w pobranym rozkładzie, więc nie wyznaczymy z niego przesiadek.',
@@ -3163,6 +3304,7 @@ export const pl = {
     stopBoardTitle: 'Tablica odjazdów',
     vehicleBoardTitle: 'Następne przystanki',
     scheduledOnly: 'Rozkładowo',
+    scheduledTypicalDelay: (min: number) => `Rozkładowo · zwykle +${min} min`,
     stopNoDepartures: 'Brak najbliższych odjazdów w tym oknie czasowym.',
     stopBoardUnavailable: 'Pobierz rozkład miasta, aby zobaczyć tablicę odjazdów.',
     stopCodeLabel: (code: string) => `Słupek ${code}`,
@@ -3189,17 +3331,22 @@ export const pl = {
     mapErrorTitle: 'Nie udało się wczytać mapy',
     mapErrorBody: 'Sprawdź połączenie z internetem i odśwież widok mapy.',
     mapRetryCta: 'Odśwież mapę',
-    searchPlaceholder: 'Szukaj linii lub przystanku…',
-    searchA11y: 'Wyszukaj linię lub przystanek na mapie',
+    searchPlaceholder: 'Szukaj linii, np. tramwaj 11…',
+    searchA11y: 'Wyszukaj pojazd, linię lub przystanek na mapie',
     clearSearchA11y: 'Wyczyść wyszukiwanie',
     searchLinesHeader: 'Linie na żywo',
+    searchVehiclesHeader: 'Pojazdy na mapie',
     searchStopsHeader: 'Przystanki',
-    searchNoResults: 'Brak pasujących linii lub przystanków',
+    searchNoResults: 'Brak pasujących pojazdów, linii lub przystanków',
     filterStops: 'Przystanki',
     filterPois: 'Miejsca',
     poiRouteCta: 'Wyznacz trasę',
     poiWebsiteCta: 'Strona www',
     poiCloseA11y: 'Zamknij kartę miejsca',
+    droppedPinTitle: 'Wybrany punkt',
+    droppedPinNear: (stop: string) => `W pobliżu: ${stop}`,
+    droppedPinOriginCta: 'Ustaw jako start',
+    dockSearchHint: 'Szukaj linii lub przystanku',
     poiRatingLabel: (score: number) => `Ocena ${score.toFixed(1)}`,
     resetFilterCta: 'Pokaż wszystkie',
     zoomInA11y: 'Przybliż mapę',
@@ -3216,6 +3363,7 @@ export const pl = {
     delayP90: (min: number) => `Szczyt (p90): +${min} min`,
     delayVsTypicalHigher: (min: number) => `+${min} min powyżej normy`,
     delayVsTypicalLower: (min: number) => `${min} min mniej niż zwykle`,
+    delayTypicalInline: (min: number) => `zwykle +${min} min`,
     delayVehiclesAffected: (delayed: number, total: number) =>
       `${delayed} z ${total} pojazdów ma opóźnienie`,
     delayAffectedLines: 'Opóźnione linie',
@@ -3231,22 +3379,26 @@ export const pl = {
     dayWeekday: 'dni robocze',
     daySaturday: 'soboty',
     daySunday: 'niedziele',
-    basisLine: (line: string, day: string, n: number) =>
-      `Linia ${line} · ${day} (${n} pomiarów)`,
-    basisGeneric: (day: string, n: number) => `Na podstawie ${n} pomiarów (${day})`,
+    basisLine: (line: string, day: string, _n?: number) =>
+      `Linia ${line} · ${day}`,
+    basisGeneric: (day: string, _n?: number) => `Dane historyczne (${day})`,
+    historicalEstimateNote:
+      'Oszacowane na podstawie danych historycznych. Rzeczywiste opóźnienie nie jest znane i może się różnić.',
     upToMin: (min: number) => `p90 +${min}m`,
     chartCaption: 'Średnie opóźnienie wg godziny',
     yourDeparture: 'Twój wyjazd',
     chartA11y: (line: string, hour: string, min: number) =>
       `Profil opóźnień linii ${line}. O godzinie ${hour} średnio plus ${min} minut.`,
     activeJamFactor: (place: string, min: number) =>
-      `Aktywny zator przy ${place}: obecnie średnio +${min} min opóźnienia.`,
+      `Aktywny zator przy ${inflectStopName(place, 'loc')}: obecnie średnio +${min} min opóźnienia.`,
     hotspotWithDelta: (place: string, min: number, delta: number) =>
       `${place}: teraz +${min} min (+${delta} min powyżej normy).`,
     hotspotNow: (place: string, min: number) =>
       `${place}: spowolnienie na trasie, obecnie +${min} min.`,
     transferRisk: (stop: string, marginMin: number, fromLine: string, p90Min: number) =>
       `Ciasna przesiadka (${stop}): ${marginMin} min zapasu, a linia ${fromLine} miewa do +${p90Min} min.`,
+    betterLaterHour: (hour: string, savingMin: number) =>
+      `O ${hour} zwykle ok. ${savingMin} min mniej opóźnienia.`,
   },
   widgets: {
     journeyTitle: 'Twoje kierunki',

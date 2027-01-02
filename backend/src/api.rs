@@ -21,15 +21,23 @@ use crate::analytics::AnalyticsEngine;
 use crate::cities::CityRegistry;
 use crate::collectors::SourceHealthRegistry;
 use crate::config::AppConfig;
+use crate::corridor_intel::{CorridorGraphView, CorridorIntelEngine};
+use crate::detours::DetourEngine;
 use crate::models::{Bbox, DelayEstimateRequest, RouteInsightsRequest, SystemStatus};
+use crate::quality_canary::QualityCanaryEngine;
+use crate::r2_publisher::R2PublisherStatus;
 use crate::storage::StorageHandle;
 
 pub struct AppState {
     pub config: Arc<AppConfig>,
     pub cities: Arc<CityRegistry>,
     pub engine: Arc<AnalyticsEngine>,
+    pub detours: Arc<DetourEngine>,
+    pub corridors: Arc<CorridorIntelEngine>,
+    pub quality: Arc<QualityCanaryEngine>,
     pub storage: Arc<StorageHandle>,
     pub health: Arc<SourceHealthRegistry>,
+    pub r2_status: Arc<R2PublisherStatus>,
     pub started_at: Instant,
     pub total_requests: AtomicU64,
     pub rate_limiter: RateLimiter,
@@ -88,6 +96,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/v1/delays/estimate", post(handle_estimate))
         .route("/v1/routes/insights", post(handle_route_insights))
         .route("/v1/anomalies", get(handle_anomalies))
+        .route("/v1/detours", get(handle_detours))
+        .route("/v1/corridors", get(handle_corridors))
+        .route("/v1/rail/hotspots", get(handle_rail_hotspots))
+        .route("/v1/quality", get(handle_quality))
         .route("/v1/shared/live", post(handle_estimate))
         .route("/v1/rail/delays", get(handle_rail_delays))
         .route("/metrics", get(handle_metrics))
@@ -140,7 +152,8 @@ fn extract_client_ip(req: &Request) -> IpAddr {
         .unwrap_or_else(|| IpAddr::from([127, 0, 0, 1]))
 }
 
-async fn handle_health() -> impl IntoResponse {
+async fn handle_health(State(state): State<Arc<AppState>>) -> impl IntoResponse {
+    let r2 = state.r2_status.snapshot();
     (
         StatusCode::OK,
         [(CACHE_CONTROL, "no-store")],
@@ -148,6 +161,9 @@ async fn handle_health() -> impl IntoResponse {
             "ok": true,
             "service": "kilometr-api",
             "version": env!("CARGO_PKG_VERSION"),
+            "r2_enabled": r2.enabled,
+            "r2_last_ok_ms": r2.last_ok_ms,
+            "r2_consecutive_errors": r2.consecutive_errors,
         })),
     )
 }
@@ -170,6 +186,7 @@ async fn handle_status(State(state): State<Arc<AppState>>) -> impl IntoResponse 
         historical_line_profiles: hist_lines,
         historical_hub_profiles: hist_hubs,
         sources: state.health.snapshot(now_ms),
+        r2: state.r2_status.snapshot(),
     };
     (StatusCode::OK, [(CACHE_CONTROL, "public, max-age=5")], Json(status))
 }
@@ -497,6 +514,8 @@ async fn handle_rail_delays(
 async fn handle_metrics(State(state): State<Arc<AppState>>) -> Response {
     let now_ms = jiff::Timestamp::now().as_millisecond();
     let (hist_lines, hist_hubs) = state.engine.historical_counts();
+    let hist_rails = state.engine.historical_rail_count();
+    let r2 = state.r2_status.snapshot();
     let body = format!(
         "# TYPE kilometr_uptime_seconds counter\n\
          kilometr_uptime_seconds {}\n\
@@ -513,7 +532,15 @@ async fn handle_metrics(State(state): State<Arc<AppState>>) -> Response {
          # TYPE kilometr_historical_line_profiles gauge\n\
          kilometr_historical_line_profiles {}\n\
          # TYPE kilometr_historical_hub_profiles gauge\n\
-         kilometr_historical_hub_profiles {}\n",
+         kilometr_historical_hub_profiles {}\n\
+         # TYPE kilometr_historical_rail_profiles gauge\n\
+         kilometr_historical_rail_profiles {}\n\
+         # TYPE kilometr_r2_uploads_ok_total counter\n\
+         kilometr_r2_uploads_ok_total {}\n\
+         # TYPE kilometr_r2_uploads_failed_total counter\n\
+         kilometr_r2_uploads_failed_total {}\n\
+         # TYPE kilometr_r2_uploads_skipped_total counter\n\
+         kilometr_r2_uploads_skipped_total {}\n",
         state.started_at.elapsed().as_secs(),
         state.total_requests.load(Ordering::Relaxed),
         state.engine.total_vehicles_in_memory(),
@@ -522,11 +549,111 @@ async fn handle_metrics(State(state): State<Arc<AppState>>) -> Response {
         state.storage.db_size_bytes(),
         hist_lines,
         hist_hubs,
+        hist_rails,
+        r2.uploads_ok,
+        r2.uploads_failed,
+        r2.uploads_skipped,
     );
     (
         StatusCode::OK,
         [(CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")],
         body,
+    )
+        .into_response()
+}
+
+#[derive(Deserialize)]
+struct DetoursQuery {
+    city: String,
+}
+
+async fn handle_detours(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<DetoursQuery>,
+) -> Response {
+    let city = q.city.trim().to_ascii_lowercase();
+    if state.cities.get(&city).is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "unknown_city", "city": city })),
+        )
+            .into_response();
+    }
+    let now_ms = jiff::Timestamp::now().as_millisecond();
+    let resp = state.detours.status_for_city(&city, now_ms);
+    (
+        StatusCode::OK,
+        [(CACHE_CONTROL, HeaderValue::from_static("public, max-age=15"))],
+        Json(resp),
+    )
+        .into_response()
+}
+
+async fn handle_corridors(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<DetoursQuery>,
+) -> Response {
+    let city = q.city.trim().to_ascii_lowercase();
+    if state.cities.get(&city).is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": "unknown_city", "city": city })),
+        )
+            .into_response();
+    }
+    let now_ms = jiff::Timestamp::now().as_millisecond();
+    let vehicles = state.engine.city_vehicles_snapshot(&city, now_ms);
+    let resp = state
+        .detours
+        .with_city_graph(&city, |g| {
+            let view = CorridorGraphView::from_gtfs(g);
+            state
+                .corridors
+                .compute_corridor_forecast(&city, &vehicles, Some(&view), now_ms)
+        })
+        .unwrap_or_else(|| {
+            state
+                .corridors
+                .compute_corridor_forecast(&city, &vehicles, None::<&CorridorGraphView<'_>>, now_ms)
+        });
+    (
+        StatusCode::OK,
+        [(CACHE_CONTROL, HeaderValue::from_static("public, max-age=20"))],
+        Json(resp),
+    )
+        .into_response()
+}
+
+async fn handle_rail_hotspots(State(state): State<Arc<AppState>>) -> Response {
+    let now_ms = jiff::Timestamp::now().as_millisecond();
+    let resp = state.corridors.export_rail_hotspots(now_ms);
+    (
+        StatusCode::OK,
+        [(CACHE_CONTROL, HeaderValue::from_static("public, max-age=60"))],
+        Json(resp),
+    )
+        .into_response()
+}
+
+async fn handle_quality(State(state): State<Arc<AppState>>) -> Response {
+    let now_ms = jiff::Timestamp::now().as_millisecond();
+    let degraded_sources: Vec<String> = state
+        .health
+        .snapshot(now_ms)
+        .into_iter()
+        .filter(|s| s.circuit_open || s.consecutive_failures >= 3)
+        .map(|s| s.source)
+        .collect();
+    let resp = state.quality.export_report(
+        degraded_sources,
+        &state.config.db_path,
+        state.started_at.elapsed().as_secs(),
+        now_ms,
+    );
+    (
+        StatusCode::OK,
+        [(CACHE_CONTROL, HeaderValue::from_static("public, max-age=30"))],
+        Json(resp),
     )
         .into_response()
 }
@@ -547,14 +674,22 @@ mod tests {
         ));
         cfg.db_path = tmp;
         let cities = Arc::new(CityRegistry::load(None).expect("cities"));
-        let (storage, loaded) = StorageHandle::open(&cfg.db_path).expect("sqlite");
+        let (storage, loaded) = StorageHandle::open(&cfg.db_path, true).expect("sqlite");
         let engine = Arc::new(AnalyticsEngine::new(loaded));
+        let detours = Arc::new(DetourEngine::new(&cfg.db_path));
+        let corridors = Arc::new(CorridorIntelEngine::empty());
+        let quality = Arc::new(QualityCanaryEngine::new());
+        let r2_status = Arc::new(R2PublisherStatus::new(false, cfg.r2_bucket.clone(), 0));
         Arc::new(AppState {
             config: Arc::new(cfg),
             cities,
             engine,
+            detours,
+            corridors,
+            quality,
             storage: Arc::new(storage),
             health: Arc::new(SourceHealthRegistry::new()),
+            r2_status,
             started_at: Instant::now(),
             total_requests: AtomicU64::new(0),
             rate_limiter: RateLimiter::new(100, 200),
@@ -590,6 +725,7 @@ mod tests {
         assert_eq!(json["boosted"], true);
 
         let res_404 = app
+            .clone()
             .oneshot(
                 Request::builder()
                     .uri("/v1/vehicles?city=atlantyda")
@@ -599,6 +735,63 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res_404.status(), StatusCode::NOT_FOUND);
+
+        let res_det = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/detours?city=wroclaw")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_det.status(), StatusCode::OK);
+        let det_bytes = res_det.into_body().collect().await.unwrap().to_bytes();
+        let det_json: serde_json::Value = serde_json::from_slice(&det_bytes).unwrap();
+        assert_eq!(det_json["city"], "wroclaw");
+        assert_eq!(det_json["requiredConfirmations"], 3);
+
+        let res_cor = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/corridors?city=wroclaw")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_cor.status(), StatusCode::OK);
+        let cor_bytes = res_cor.into_body().collect().await.unwrap().to_bytes();
+        let cor_json: serde_json::Value = serde_json::from_slice(&cor_bytes).unwrap();
+        assert_eq!(cor_json["city"], "wroclaw");
+
+        let res_rail = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/rail/hotspots")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_rail.status(), StatusCode::OK);
+
+        let res_qual = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v1/quality")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res_qual.status(), StatusCode::OK);
+        let qual_bytes = res_qual.into_body().collect().await.unwrap().to_bytes();
+        let qual_json: serde_json::Value = serde_json::from_slice(&qual_bytes).unwrap();
+        assert_eq!(qual_json["schemaVersion"], 1);
     }
 
     #[tokio::test]

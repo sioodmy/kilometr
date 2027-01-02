@@ -17,7 +17,7 @@ import Animated, {
   withSpring,
   type AnimatedStyle,
 } from 'react-native-reanimated';
-import { AltRoute, ChevronRight, Footprints, M3SolidArrowDown, M3SolidArrowRight, TriangleAlert } from './icons';
+import { AltRoute, ChevronRight, Footprints, M3SolidArrowDown, M3SolidArrowRight, Radar, TriangleAlert } from './icons';
 import { hapticTap } from '../services/haptics';
 import { motion } from '../theme/motion';
 import { elev, scheme, shape, type } from '../theme/tokens';
@@ -50,7 +50,7 @@ import {
   boardingDepartureSec,
   scheduledLegTimes,
 } from '../services/routing/connectionTimes';
-import { reliabilityNotice } from './reliabilityNotice';
+import { reliabilityNoticeDetail } from './reliabilityNotice';
 import { transfersLabel } from './connectionLabels';
 import { secondsToTimeString } from '../gtfs/geo';
 
@@ -241,10 +241,19 @@ function useConnectionCardModel(item: Connection, dimmed: boolean, tick: number)
   const departureMs = boardingDepartureMs(item, now);
   const departAt = walkOnly ? item.departAt : secondsToTimeString(boardingDepartureSec(item));
   const firstVehicle = boarding[0];
-  const notice = reliabilityNotice(boarding, s);
+  const notice = reliabilityNoticeDetail(boarding, s);
+  const firstVehicleHasDelay =
+    firstVehicle?.delaySec != null && Number.isFinite(firstVehicle.delaySec);
+  const isEstimatedDelay =
+    !item.boarded &&
+    !firstVehicle?.live &&
+    firstVehicle?.delayConfidence === 'estimated' &&
+    firstVehicleHasDelay &&
+    item.delayMin !== 0;
   const scheduledDeparture =
     !item.boarded &&
-    firstVehicle?.live &&
+    (firstVehicle?.live || isEstimatedDelay) &&
+    firstVehicleHasDelay &&
     Math.round((firstVehicle.delaySec ?? 0) / 60) === item.delayMin
       ? scheduledLegTimes(firstVehicle, boardingDepartureSec(item)).departure
       : undefined;
@@ -276,9 +285,20 @@ function useConnectionCardModel(item: Connection, dimmed: boolean, tick: number)
             ? departAt
             : tr().common.departIn(effectiveMin);
 
-  const showLiveOnTime = item.live && item.delayMin === 0 && !item.boarded && !dimmed && !walkOnly;
+  const showLiveOnTime =
+    item.live &&
+    firstVehicleHasDelay &&
+    item.delayMin === 0 &&
+    !item.boarded &&
+    !dimmed &&
+    !walkOnly;
   const showDelayPill =
-    !notice && item.live && item.delayMin !== 0 && !item.boarded && !dimmed && !walkOnly;
+    !notice &&
+    (item.live || isEstimatedDelay) &&
+    item.delayMin !== 0 &&
+    !item.boarded &&
+    !dimmed &&
+    !walkOnly;
 
   const departureColor =
     dimmed || historical
@@ -325,7 +345,7 @@ function useConnectionCardModel(item: Connection, dimmed: boolean, tick: number)
     ),
     riskA11yText,
     longWalkA11yText,
-    notice,
+    notice?.text,
   ]
     .filter(Boolean)
     .join('. ');
@@ -352,6 +372,7 @@ function useConnectionCardModel(item: Connection, dimmed: boolean, tick: number)
     departureText,
     showLiveOnTime,
     showDelayPill,
+    isEstimatedDelay,
     departureColor,
     contextRightText,
     accessibilityDesc,
@@ -390,9 +411,43 @@ function ConnectionCardBody({
     departureText,
     showLiveOnTime,
     showDelayPill,
+    isEstimatedDelay,
     departureColor,
     contextRightText,
   } = model;
+
+  const detourInfo = useMemo(() => {
+    const lines: string[] = [];
+    let allShortened = true;
+    let allTemporary = true;
+    let hasAny = false;
+    let firstEstimated = false;
+    let lastEstimated = false;
+    const transitLegs = item.legs.filter((l) => l.mode !== 'walk' && l.mode !== 'bike');
+    for (let i = 0; i < transitLegs.length; i++) {
+      const l = transitLegs[i];
+      if (!l.detour) continue;
+      hasAny = true;
+      if (l.line && !lines.includes(l.line)) lines.push(l.line);
+      if (l.detour.change !== 'shortened') allShortened = false;
+      if (l.detour.change !== 'temporary_line') allTemporary = false;
+      if (i === 0 && (l.detour.boardsOnDetour || l.detour.change === 'temporary_line')) {
+        firstEstimated = true;
+      }
+      if (i === transitLegs.length - 1 && l.detour.estimatedTimes) lastEstimated = true;
+    }
+    if (!hasAny || lines.length === 0) return null;
+    const joined = lines.join(', ');
+    return {
+      text: allTemporary
+        ? s.connection.temporaryLineInline(joined)
+        : allShortened
+          ? s.connection.detourShortenedInline(joined)
+          : s.connection.detourInline(joined),
+      firstEstimated,
+      lastEstimated,
+    };
+  }, [item.legs, s]);
 
   return (
     <>
@@ -417,19 +472,34 @@ function ConnectionCardBody({
             <View
               style={[
                 styles.delayPill,
-                item.delayMin > 0 ? styles.delayPillLate : styles.delayPillEarly,
+                isEstimatedDelay
+                  ? styles.delayPillEstimated
+                  : item.delayMin > 0
+                    ? styles.delayPillLate
+                    : styles.delayPillEarly,
               ]}
             >
+              {isEstimatedDelay && (
+                <Radar size={13} color={scheme.onWarningContainer} />
+              )}
               <Text
                 style={[
                   styles.delayPillText,
                   {
                     color:
-                      item.delayMin > 0 ? scheme.onErrorContainer : scheme.onWarningContainer,
+                      !isEstimatedDelay && item.delayMin > 0
+                        ? scheme.onErrorContainer
+                        : scheme.onWarningContainer,
                   },
                 ]}
               >
-                {item.delayMin > 0 ? `+${item.delayMin} min` : `${item.delayMin} min`}
+                {isEstimatedDelay
+                  ? item.delayMin > 0
+                    ? s.routeDetails.estimatedLate(item.delayMin)
+                    : s.routeDetails.estimatedEarly(-item.delayMin)
+                  : item.delayMin > 0
+                    ? `+${item.delayMin} min`
+                    : `${item.delayMin} min`}
               </Text>
             </View>
           )}
@@ -447,7 +517,9 @@ function ConnectionCardBody({
 
       <View style={[styles.timeRow, fontScale > 1.3 && styles.timeRowStacked]}>
         <View style={[styles.timeRange, verticalTimes && styles.timeRangeStacked]}>
-          <Text style={[styles.departClock, dimmed && styles.textDimmed]}>{departAt}</Text>
+          <Text style={[styles.departClock, dimmed && styles.textDimmed]}>
+            {detourInfo?.firstEstimated || isEstimatedDelay ? `~${departAt}` : departAt}
+          </Text>
           {verticalTimes ? (
             <M3SolidArrowDown
               size={15}
@@ -460,8 +532,10 @@ function ConnectionCardBody({
               color={dimmed ? scheme.onSurfaceVariant : scheme.primary}
             />
           )}
-          <Text style={[styles.arriveClock, dimmed && styles.textDimmed]}>{item.arriveAt}</Text>
-          {scheduledDeparture != null && item.live && item.delayMin !== 0 && (
+          <Text style={[styles.arriveClock, dimmed && styles.textDimmed]}>
+            {detourInfo?.lastEstimated ? `~${item.arriveAt}` : item.arriveAt}
+          </Text>
+          {scheduledDeparture != null && (item.live || isEstimatedDelay) && item.delayMin !== 0 && (
             <Text style={styles.plannedInline}>
               {s.connection.plannedShort(secondsToTimeString(scheduledDeparture))}
             </Text>
@@ -524,7 +598,32 @@ function ConnectionCardBody({
         )
       ) : null}
 
-      {!!notice && <Text style={styles.noticeText}>{notice}</Text>}
+      {detourInfo && (
+        <View style={styles.detourRow}>
+          <AltRoute size={13} color={scheme.onSurfaceVariant} />
+          <Text style={styles.detourRowText} numberOfLines={1}>
+            {detourInfo.text}
+          </Text>
+        </View>
+      )}
+
+      {notice && (
+        <Text
+          style={[
+            styles.noticeText,
+            {
+              color:
+                notice.tone === 'error'
+                  ? scheme.error
+                  : notice.tone === 'warning'
+                    ? scheme.warning
+                    : scheme.onSurfaceVariant,
+            },
+          ]}
+        >
+          {notice.text}
+        </Text>
+      )}
     </>
   );
 }
@@ -1021,6 +1120,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   delayPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: shape.full,
@@ -1030,6 +1132,11 @@ const styles = StyleSheet.create({
   },
   delayPillEarly: {
     backgroundColor: scheme.warningContainer,
+  },
+  delayPillEstimated: {
+    backgroundColor: scheme.warningContainer,
+    borderWidth: 1,
+    borderColor: scheme.warning,
   },
   delayPillText: {
     ...type.labelMedium,
@@ -1252,6 +1359,16 @@ const styles = StyleSheet.create({
   walkOnlyLabelLong: {
     color: scheme.onWarningContainer,
     fontWeight: '700',
+  },
+  detourRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  detourRowText: {
+    ...type.labelSmall,
+    color: scheme.onSurfaceVariant,
+    fontWeight: '600',
   },
   noticeText: {
     ...type.labelSmall,

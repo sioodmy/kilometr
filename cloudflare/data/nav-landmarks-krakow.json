@@ -1,0 +1,802 @@
+{
+  "schemaVersion": 1,
+  "city": "krakow",
+  "generatedAt": "2026-12-31T10:55:49.335Z",
+  "landmarks": {
+    "osm:way/781854753": {
+      "voice": true,
+      "salience": 90,
+      "street": "ulica Jagiellońska",
+      "at": "przy Collegium Maius",
+      "before": "za Collegium Maius",
+      "ahead": "do Collegium Maius"
+    },
+    "osm:way/1042023157": {
+      "voice": true,
+      "salience": 88,
+      "street": "Podgórska",
+      "at": "przy Galerii Kazimierz",
+      "before": "za Galerią Kazimierz",
+      "ahead": "do Galerii Kazimierz"
+    },
+    "osm:way/87527970": {
+      "voice": true,
+      "salience": 95,
+      "street": "Pawia",
+      "at": "przy Galerii Krakowskiej",
+      "before": "za Galerią Krakowską",
+      "ahead": "do Galerii Krakowskiej"
+    },
+    "osm:way/152127185": {
+      "voice": false
+    },
+    "osm:way/371465818": {
+      "voice": true,
+      "salience": 80,
+      "street": "Rakowicka",
+      "at": "przy Uniwersytecie Ekonomicznym",
+      "before": "za Uniwersytetem Ekonomicznym",
+      "ahead": "do Uniwersytetu Ekonomicznego"
+    },
+    "osm:way/653795425": {
+      "voice": false
+    },
+    "osm:node/6855893433": {
+      "voice": false
+    },
+    "osm:node/490986259": {
+      "voice": true,
+      "salience": 70,
+      "street": "Floriańska",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/4588934197": {
+      "voice": true,
+      "salience": 70,
+      "street": "Grodzka",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/488257828": {
+      "voice": false
+    },
+    "osm:way/766326062": {
+      "voice": false
+    },
+    "osm:node/6709318961": {
+      "voice": false
+    },
+    "osm:node/7154025299": {
+      "voice": false
+    },
+    "osm:node/2532951022": {
+      "voice": false
+    },
+    "osm:way/39357536": {
+      "voice": true,
+      "salience": 80,
+      "street": "Plac Jana Matejki",
+      "at": "przy Akademii Sztuk Pięknych",
+      "before": "za Akademią Sztuk Pięknych",
+      "ahead": "do Akademii Sztuk Pięknych"
+    },
+    "osm:node/10969397308": {
+      "voice": false
+    },
+    "osm:node/475387303": {
+      "voice": true,
+      "salience": 78,
+      "street": "Szczepańska",
+      "at": "przy Hotelu Starym",
+      "before": "za Hotelem Starym",
+      "ahead": "do Hotelu Starego"
+    },
+    "osm:node/10046244122": {
+      "voice": false
+    },
+    "osm:node/12944748601": {
+      "voice": false
+    },
+    "osm:node/13483303301": {
+      "voice": false
+    },
+    "osm:way/153033850": {
+      "voice": false
+    },
+    "osm:relation/2064031": {
+      "voice": true,
+      "salience": 84,
+      "street": "Floriana Straszewskiego",
+      "at": "przy hotelu Radisson Blu",
+      "before": "za hotelem Radisson Blu",
+      "ahead": "do hotelu Radisson Blu"
+    },
+    "wolt:68cab0666b12495a2589d482": {
+      "voice": false
+    },
+    "osm:way/60420328": {
+      "voice": true,
+      "salience": 82,
+      "street": "Powiśle",
+      "at": "przy hotelu Sheraton",
+      "before": "za hotelem Sheraton",
+      "ahead": "do hotelu Sheraton"
+    },
+    "osm:node/3944884368": {
+      "voice": false
+    },
+    "osm:node/10265742689": {
+      "voice": false
+    },
+    "osm:node/1332072201": {
+      "voice": false
+    },
+    "osm:node/4802175413": {
+      "voice": false
+    },
+    "osm:node/13437903201": {
+      "voice": false
+    },
+    "osm:node/3748209429": {
+      "voice": false
+    },
+    "osm:node/1937953240": {
+      "voice": false
+    },
+    "osm:node/3049390121": {
+      "voice": false
+    },
+    "osm:node/475613591": {
+      "voice": false
+    },
+    "osm:node/3977689061": {
+      "voice": false
+    },
+    "osm:node/10167807161": {
+      "voice": false
+    },
+    "osm:node/9995629771": {
+      "voice": false
+    },
+    "osm:way/1466813008": {
+      "voice": false
+    },
+    "osm:node/9639891087": {
+      "voice": false
+    },
+    "osm:node/5891539485": {
+      "voice": false
+    },
+    "osm:node/490986329": {
+      "voice": false
+    },
+    "osm:way/1284375894": {
+      "voice": true,
+      "salience": 90,
+      "street": "Aleja 3 Maja",
+      "at": "przy Muzeum Narodowym",
+      "before": "za Muzeum Narodowym",
+      "ahead": "do Muzeum Narodowego"
+    },
+    "osm:node/2451994368": {
+      "voice": false
+    },
+    "osm:node/5670564303": {
+      "voice": false
+    },
+    "osm:node/4329105372": {
+      "voice": false
+    },
+    "osm:way/163994044": {
+      "voice": false
+    },
+    "osm:node/5061092172": {
+      "voice": true,
+      "salience": 76,
+      "street": "Pawia",
+      "at": "przy hotelu Mercure",
+      "before": "za hotelem Mercure",
+      "ahead": "do hotelu Mercure"
+    },
+    "osm:node/2000514300": {
+      "voice": false
+    },
+    "osm:node/11105792833": {
+      "voice": true,
+      "salience": 78,
+      "street": "Floriańska",
+      "at": "przy hotelu Wyndham Grand",
+      "before": "za hotelem Wyndham Grand",
+      "ahead": "do hotelu Wyndham Grand"
+    },
+    "osm:node/11635710273": {
+      "voice": false
+    },
+    "osm:node/486819097": {
+      "voice": false
+    },
+    "osm:node/9049540538": {
+      "voice": false
+    },
+    "osm:way/237988646": {
+      "voice": true,
+      "salience": 78,
+      "street": "Ogrodowa",
+      "at": "przy hotelu Puro",
+      "before": "za hotelem Puro",
+      "ahead": "do hotelu Puro"
+    },
+    "osm:node/8750977922": {
+      "voice": false
+    },
+    "osm:node/490986390": {
+      "voice": true,
+      "salience": 78,
+      "street": "Floriańska",
+      "at": "przy Hotelu Pod Różą",
+      "before": "za Hotelem Pod Różą",
+      "ahead": "do Hotelu Pod Różą"
+    },
+    "osm:node/3990802127": {
+      "voice": false
+    },
+    "osm:node/3049001992": {
+      "voice": false
+    },
+    "osm:node/3784468376": {
+      "voice": false
+    },
+    "osm:node/3801887724": {
+      "voice": false
+    },
+    "osm:way/987796958": {
+      "voice": false
+    },
+    "osm:node/1516840255": {
+      "voice": true,
+      "salience": 76,
+      "street": "Kanonicza",
+      "at": "przy Hotelu Copernicus",
+      "before": "za Hotelem Copernicus",
+      "ahead": "do Hotelu Copernicus"
+    },
+    "osm:node/9643895147": {
+      "voice": false
+    },
+    "osm:node/6534780985": {
+      "voice": false
+    },
+    "osm:node/3441032963": {
+      "voice": false
+    },
+    "osm:node/9784173880": {
+      "voice": false
+    },
+    "osm:node/6299539816": {
+      "voice": false
+    },
+    "osm:node/699690064": {
+      "voice": false
+    },
+    "osm:way/138326588": {
+      "voice": false
+    },
+    "osm:node/4745690466": {
+      "voice": false
+    },
+    "osm:way/139442256": {
+      "voice": false
+    },
+    "osm:node/6442698993": {
+      "voice": false
+    },
+    "osm:way/152721006": {
+      "voice": false
+    },
+    "osm:node/10279421909": {
+      "voice": false
+    },
+    "osm:relation/13562708": {
+      "voice": true,
+      "salience": 92,
+      "street": "ulica Basztowa",
+      "at": "przy Barbakanie",
+      "before": "za Barbakanem",
+      "ahead": "do Barbakanu"
+    },
+    "osm:way/154364122": {
+      "voice": false
+    },
+    "osm:way/118608439": {
+      "voice": false
+    },
+    "osm:node/12757493708": {
+      "voice": false
+    },
+    "osm:way/85676236": {
+      "voice": false
+    },
+    "osm:node/9692024827": {
+      "voice": false
+    },
+    "osm:node/5859904387": {
+      "voice": false
+    },
+    "osm:node/12919417106": {
+      "voice": false
+    },
+    "osm:node/2638505708": {
+      "voice": false
+    },
+    "osm:node/3284727025": {
+      "voice": false
+    },
+    "osm:way/124791298": {
+      "voice": false
+    },
+    "osm:node/10134130258": {
+      "voice": false
+    },
+    "osm:node/1387769462": {
+      "voice": false
+    },
+    "osm:node/3786352664": {
+      "voice": false
+    },
+    "osm:node/2611470235": {
+      "voice": false
+    },
+    "osm:node/6011187691": {
+      "voice": false
+    },
+    "osm:node/11193214535": {
+      "voice": false
+    },
+    "osm:node/2217193956": {
+      "voice": true,
+      "salience": 74,
+      "street": "Władysława Syrokomli",
+      "at": "przy hotelu Ibis",
+      "before": "za hotelem Ibis",
+      "ahead": "do hotelu Ibis"
+    },
+    "osm:node/2348490955": {
+      "voice": false
+    },
+    "osm:node/11230772979": {
+      "voice": false
+    },
+    "osm:way/152334102": {
+      "voice": false
+    },
+    "osm:node/1918052558": {
+      "voice": false
+    },
+    "osm:node/2678736640": {
+      "voice": false
+    },
+    "osm:node/6649561952": {
+      "voice": false
+    },
+    "osm:node/5274182623": {
+      "voice": false
+    },
+    "osm:node/11643019251": {
+      "voice": false
+    },
+    "osm:node/4729007982": {
+      "voice": false
+    },
+    "osm:node/699690067": {
+      "voice": false
+    },
+    "osm:node/1938966609": {
+      "voice": false
+    },
+    "osm:node/12315798356": {
+      "voice": false
+    },
+    "osm:node/10736115110": {
+      "voice": false
+    },
+    "osm:node/11474477308": {
+      "voice": false
+    },
+    "osm:node/11067571906": {
+      "voice": false
+    },
+    "osm:node/11067700808": {
+      "voice": false
+    },
+    "osm:relation/215787": {
+      "voice": false
+    },
+    "osm:node/773107379": {
+      "voice": false
+    },
+    "osm:node/4281228580": {
+      "voice": false
+    },
+    "osm:node/1979745708": {
+      "voice": false
+    },
+    "osm:relation/17130190": {
+      "voice": false
+    },
+    "osm:node/2976666782": {
+      "voice": false
+    },
+    "osm:node/6637917898": {
+      "voice": false
+    },
+    "osm:node/2429651484": {
+      "voice": false
+    },
+    "osm:node/1918096821": {
+      "voice": false
+    },
+    "osm:node/6854705718": {
+      "voice": false
+    },
+    "osm:way/175155704": {
+      "voice": false
+    },
+    "osm:node/490986166": {
+      "voice": false
+    },
+    "osm:node/1513451174": {
+      "voice": false
+    },
+    "osm:node/9052054745": {
+      "voice": false
+    },
+    "osm:relation/214262": {
+      "voice": true,
+      "salience": 90,
+      "street": "Gołębia",
+      "at": "przy Collegium Novum",
+      "before": "za Collegium Novum",
+      "ahead": "do Collegium Novum"
+    },
+    "osm:node/7983143983": {
+      "voice": false
+    },
+    "osm:way/498091446": {
+      "voice": false
+    },
+    "osm:node/6335532987": {
+      "voice": false
+    },
+    "osm:node/3626499184": {
+      "voice": false
+    },
+    "osm:node/5904950286": {
+      "voice": false
+    },
+    "osm:node/10090985150": {
+      "voice": false
+    },
+    "osm:way/138245530": {
+      "voice": false
+    },
+    "osm:way/153158166": {
+      "voice": false
+    },
+    "osm:node/11565272663": {
+      "voice": false
+    },
+    "osm:way/138245533": {
+      "voice": false
+    },
+    "osm:way/151901706": {
+      "voice": false
+    },
+    "osm:node/472147202": {
+      "voice": true,
+      "salience": 82,
+      "street": "Plac Wolnica",
+      "at": "przy Muzeum Etnograficznym",
+      "before": "za Muzeum Etnograficznym",
+      "ahead": "do Muzeum Etnograficznego"
+    },
+    "osm:node/5054951460": {
+      "voice": false
+    },
+    "osm:node/752177385": {
+      "voice": false
+    },
+    "osm:way/63454999": {
+      "voice": false
+    },
+    "osm:node/6501633843": {
+      "voice": false
+    },
+    "osm:way/385045135": {
+      "voice": false
+    },
+    "osm:node/6572376089": {
+      "voice": false
+    },
+    "osm:way/158346901": {
+      "voice": false
+    },
+    "osm:node/6445497295": {
+      "voice": false
+    },
+    "osm:node/2429663428": {
+      "voice": false
+    },
+    "osm:node/12323704409": {
+      "voice": false
+    },
+    "osm:node/3012787770": {
+      "voice": false
+    },
+    "osm:way/766326006": {
+      "voice": false
+    },
+    "osm:node/2144930397": {
+      "voice": false
+    },
+    "osm:way/179186264": {
+      "voice": false
+    },
+    "osm:node/13681964293": {
+      "voice": false
+    },
+    "osm:node/1514597730": {
+      "voice": false
+    },
+    "osm:way/202294898": {
+      "voice": false
+    },
+    "osm:relation/15028663": {
+      "voice": false
+    },
+    "osm:way/23256528": {
+      "voice": true,
+      "salience": 97,
+      "street": "Rynek Główny",
+      "at": "przy Sukiennicach",
+      "before": "za Sukiennicami",
+      "ahead": "do Sukiennic"
+    },
+    "osm:node/2144930404": {
+      "voice": false
+    },
+    "osm:node/2459882718": {
+      "voice": true,
+      "salience": 78,
+      "street": "Lubicz",
+      "at": "przy Hotelu Europejskim",
+      "before": "za Hotelem Europejskim",
+      "ahead": "do Hotelu Europejskiego"
+    },
+    "osm:node/2429663250": {
+      "voice": false
+    },
+    "osm:node/1918052658": {
+      "voice": false
+    },
+    "osm:node/6502590671": {
+      "voice": false
+    },
+    "osm:way/152106517": {
+      "voice": false
+    },
+    "osm:node/12893490958": {
+      "voice": false
+    },
+    "osm:way/151901695": {
+      "voice": false
+    },
+    "osm:way/151765809": {
+      "voice": false
+    },
+    "osm:node/10577723309": {
+      "voice": false
+    },
+    "osm:way/138367370": {
+      "voice": false
+    },
+    "osm:node/2519989667": {
+      "voice": false
+    },
+    "osm:node/5627217621": {
+      "voice": false
+    },
+    "osm:node/4745690442": {
+      "voice": false
+    },
+    "osm:node/1940976070": {
+      "voice": false
+    },
+    "osm:node/12368285127": {
+      "voice": false
+    },
+    "osm:way/153942974": {
+      "voice": true,
+      "salience": 90,
+      "street": "Plac Świętego Ducha",
+      "at": "przy Teatrze im. Juliusza Słowackiego",
+      "before": "za Teatrem im. Juliusza Słowackiego",
+      "ahead": "do Teatru im. Juliusza Słowackiego"
+    },
+    "osm:node/11635681309": {
+      "voice": false
+    },
+    "osm:node/9180194124": {
+      "voice": false
+    },
+    "osm:node/5476555481": {
+      "voice": false
+    },
+    "osm:node/4144026838": {
+      "voice": false
+    },
+    "osm:way/233372308": {
+      "voice": false
+    },
+    "osm:node/7911256510": {
+      "voice": false
+    },
+    "osm:node/2060861343": {
+      "voice": false
+    },
+    "osm:node/14297436400": {
+      "voice": false
+    },
+    "osm:node/1892999920": {
+      "voice": false
+    },
+    "osm:node/11635710272": {
+      "voice": false
+    },
+    "osm:way/203940381": {
+      "voice": true,
+      "salience": 70,
+      "street": "Pawia",
+      "at": "przy hotelu ibis budget",
+      "before": "za hotelem ibis budget",
+      "ahead": "do hotelu ibis budget"
+    },
+    "osm:way/179162231": {
+      "voice": false
+    },
+    "osm:way/167349141": {
+      "voice": false
+    },
+    "osm:node/2217193962": {
+      "voice": true,
+      "salience": 78,
+      "street": "Kościuszki",
+      "at": "przy hotelu Novotel",
+      "before": "za hotelem Novotel",
+      "ahead": "do hotelu Novotel"
+    },
+    "osm:node/9313098982": {
+      "voice": false
+    },
+    "osm:node/4808080345": {
+      "voice": false
+    },
+    "osm:node/11194030633": {
+      "voice": false
+    },
+    "osm:node/472147189": {
+      "voice": true,
+      "salience": 80,
+      "street": "Dajwór",
+      "at": "przy Muzeum Galicja",
+      "before": "za Muzeum Galicja",
+      "ahead": "do Muzeum Galicja"
+    },
+    "osm:node/11510416769": {
+      "voice": false
+    },
+    "osm:way/152104729": {
+      "voice": false
+    },
+    "osm:node/5528275921": {
+      "voice": false
+    },
+    "osm:node/11649947745": {
+      "voice": false
+    },
+    "osm:node/13014920001": {
+      "voice": false
+    },
+    "osm:way/152104731": {
+      "voice": false
+    },
+    "osm:way/152104774": {
+      "voice": false
+    },
+    "osm:node/10579988241": {
+      "voice": false
+    },
+    "osm:node/4958278720": {
+      "voice": false
+    },
+    "osm:node/13390843114": {
+      "voice": false
+    },
+    "osm:node/4745690460": {
+      "voice": false
+    },
+    "osm:node/4281228583": {
+      "voice": false
+    },
+    "osm:node/13541588785": {
+      "voice": false
+    },
+    "osm:way/122728147": {
+      "voice": false
+    },
+    "osm:node/12155877031": {
+      "voice": false
+    },
+    "osm:node/12979273441": {
+      "voice": false
+    },
+    "osm:node/5172613921": {
+      "voice": false
+    },
+    "osm:node/1499199594": {
+      "voice": false
+    },
+    "osm:node/10110253057": {
+      "voice": false
+    },
+    "osm:node/3373613939": {
+      "voice": false
+    },
+    "osm:way/929760911": {
+      "voice": true,
+      "salience": 80,
+      "street": "Marszałka Józefa Piłsudskiego",
+      "at": "przy Muzeum im. Emeryka Hutten-Czapskiego",
+      "before": "za Muzeum im. Emeryka Hutten-Czapskiego",
+      "ahead": "do Muzeum im. Emeryka Hutten-Czapskiego"
+    },
+    "osm:node/10748906616": {
+      "voice": false
+    },
+    "osm:node/9358511686": {
+      "voice": false
+    },
+    "osm:node/3675434064": {
+      "voice": false
+    },
+    "osm:way/1452563102": {
+      "voice": false
+    },
+    "osm:node/11367387029": {
+      "voice": false
+    },
+    "osm:node/6328413923": {
+      "voice": false
+    },
+    "osm:node/14138467601": {
+      "voice": false
+    },
+    "osm:way/154353474": {
+      "voice": false
+    },
+    "osm:node/5126196386": {
+      "voice": false
+    },
+    "osm:node/9557555989": {
+      "voice": false
+    },
+    "osm:node/11393095770": {
+      "voice": false
+    },
+    "osm:way/692535859": {
+      "voice": false
+    }
+  }
+}

@@ -22,6 +22,47 @@ private final class MapBridge: NSObject, WKScriptMessageHandler, WKNavigationDel
   }
 }
 
+private final class MapScrollPriority: NSObject, UIGestureRecognizerDelegate {
+  let pan = UIPanGestureRecognizer()
+  private let holdDuration = 0.3
+  private var touchStartedAt: TimeInterval = 0
+
+  override init() {
+    super.init()
+    pan.delegate = self
+    pan.cancelsTouchesInView = false
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    if pan.numberOfTouches == 0 { touchStartedAt = touch.timestamp }
+    return true
+  }
+
+  func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    guard let parent = pan.view?.superview,
+      sequence(first: parent, next: { $0.superview }).contains(where: { $0 is UIScrollView }) else { return false }
+    let direction = pan.translation(in: pan.view)
+    let held = ProcessInfo.processInfo.systemUptime - touchStartedAt >= holdDuration
+    return pan.numberOfTouches > 1 || held || direction.y >= -abs(direction.x)
+  }
+
+  private func isAncestorScrollPan(_ other: UIGestureRecognizer) -> Bool {
+    guard let scroll = other.view as? UIScrollView, let map = pan.view else { return false }
+    return scroll.panGestureRecognizer === other && map.isDescendant(of: scroll)
+  }
+
+  // Gest mapy dostaje pierwszeństwo, a WebKit nadal dostaje zdarzenia dotyku.
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+    shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+    isAncestorScrollPan(otherGestureRecognizer)
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+    shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+    !isAncestorScrollPan(otherGestureRecognizer)
+  }
+}
+
 final class HybridTransitMap: HybridTransitMapSpec {
   typealias AllowedChildrenType = Never
   private static let server = KilometrTileServer()
@@ -31,6 +72,7 @@ final class HybridTransitMap: HybridTransitMapSpec {
   var parentReference: (any HybridViewSpec)?
   var gestureRecognizers: [any HybridGestureRecognizerSpec] = []
   private let bridge = MapBridge()
+  private let scrollPriority = MapScrollPriority()
 
   var onMessage: (any Callback<String, Void>)? {
     get { bridge.onMessage }
@@ -50,6 +92,7 @@ final class HybridTransitMap: HybridTransitMapSpec {
     view.backgroundColor = .clear
     view.scrollView.backgroundColor = .clear
     view.scrollView.isScrollEnabled = false
+    view.addGestureRecognizer(scrollPriority.pan)
     try super.init()
   }
 

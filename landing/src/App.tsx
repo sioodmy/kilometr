@@ -6,7 +6,9 @@ import { ReleaseShowcase } from './components/ReleaseShowcase';
 import { DonateSection } from './components/DonateSection';
 import { PromiseSection } from './components/Promise';
 import { ClosingSection } from './components/ClosingSection';
+import { LiveNetworkStatus } from './components/LiveNetworkStatus';
 import { GITHUB_URL, OBTAINIUM_URL } from './data';
+import { useReleaseCopy } from './landingCopy';
 
 const loadCoverageSection = () => import('./components/CoverageSection');
 
@@ -44,7 +46,11 @@ function DisplaySettings() {
   );
 }
 
-function Landing() {
+function Landing({
+  onNetworkStatusChange,
+}: {
+  onNetworkStatusChange: (available: boolean) => void;
+}) {
   return (
     <main id="main" tabIndex={-1}>
       <Hero />
@@ -64,13 +70,17 @@ function Landing() {
       <DonateSection />
       <PromiseSection />
       <ClosingSection />
+      <LiveNetworkStatus onAvailabilityChange={onNetworkStatusChange} />
     </main>
   );
 }
 
 export default function App() {
   const s = useStrings();
+  const locale = useWebLocale();
+  const releaseCopy = useReleaseCopy(locale);
   const [hash, setHash] = useState(window.location.hash);
+  const [hasNetworkStatus, setHasNetworkStatus] = useState(false);
   const shared = hash.startsWith('#t=') || hash.startsWith('#trip');
   const page =
     hash === '#polityka'
@@ -197,7 +207,7 @@ export default function App() {
           <InstallPage />
         </Suspense>
       ) : (
-        <Landing />
+        <Landing onNetworkStatusChange={setHasNetworkStatus} />
       )}
       {!shared && (
         <footer className="footer section-shell">
@@ -208,6 +218,9 @@ export default function App() {
             </a>
             <p>{s.footer.tagline}</p>
             <nav aria-label={s.nav.label}>
+              {!page && hasNetworkStatus && (
+                <a href="#status">{releaseCopy.networkStatus.footerLink}</a>
+              )}
               <a href="#polityka">{s.footer.privacy}</a>
               <a href={GITHUB_URL}>
                 {s.footer.github}

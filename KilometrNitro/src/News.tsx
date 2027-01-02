@@ -2,8 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'reac
 import { List, ListDataSource, ScrollView, ScrollViewContent, Text, View, useSafeAreaInsets, type ListRenderers } from 'nitro-ui-renderer';
 import { Linking } from 'nitro-links';
 import type { CityId } from '../../src/cities';
+import type { LegMode } from '../../src/types/models';
 import { getLocaleSync } from '../../src/i18n';
 import { useActiveCityId } from '../../src/services/cityStore';
+import type { CityDelaySummary } from '../../src/services/delayTelemetry';
 import { inferDisruptionScope } from '../../src/services/disruptionMatching';
 import { buildLiveMapDisruptions } from '../../src/services/liveMapDisruptions';
 import {
@@ -14,19 +16,55 @@ import { loadRecentRouteLines, newsTouchesLines } from '../../src/services/recen
 import { gtfsStore } from '../../src/services/routing/store';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
+import { useThemeSetting } from '../../src/theme/personalization';
 import { Button, Divider } from './Controls';
+import { CityDelayHeroCard, useCityDelaySummary } from './DelaySummary';
 import { Icon, type IconName } from './icons';
 import { IconButton, Page, Pressable } from './layout';
 import { RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
 import { useStrings } from './locale';
-import { AnimatedSegment, DisclosureIcon, SkeletonPulse, useEntrance } from './Motion';
+import { AnimatedSegment, DisclosureIcon, KineticRail, SkeletonPulse, useEntrance } from './Motion';
 import { useKilometrNavigation, useKilometrRoute } from './navigation';
 import { formatStopTitle } from './textFormat';
 
 type Strings = ReturnType<typeof useStrings>;
 type NoticeSection = 'urgent' | 'changes' | 'planned' | 'city' | 'ended';
 type Notice = { item: MpkNewsItem; section: NoticeSection };
-type Feed = { heading: string; notice: Notice & { last: boolean } };
+type Feed = { hero: CityDelaySummary; heading: string; notice: Notice & { last: boolean; muted: boolean } };
+
+const OLD_NOTICE_MS = 30 * 24 * 3600 * 1000;
+
+function normalizeWords(value: string): string[] {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length >= 3);
+}
+
+/** Zwraca true tylko gdy opis wnosi nowe słowa względem nagłówka (wycina powtórzenia z RSS). */
+function summaryAddsInfo(title: string, summary: string): boolean {
+  const cleanTitle = title.trim();
+  const cleanSummary = summary.trim();
+  if (!cleanSummary || cleanSummary === cleanTitle) return false;
+  const titleSet = new Set(normalizeWords(cleanTitle));
+  const summaryWords = normalizeWords(cleanSummary);
+  if (!summaryWords.length) return false;
+  let shared = 0;
+  for (const word of summaryWords) {
+    if (titleSet.has(word)) shared += 1;
+  }
+  return shared / summaryWords.length < 0.6;
+}
+
+function isOlderNotice(item: MpkNewsItem, section: NoticeSection, now: number): boolean {
+  if (section === 'ended') return true;
+  if (section === 'urgent' || section === 'planned') return false;
+  return typeof item.pubDate === 'number' && Number.isFinite(item.pubDate) && now - item.pubDate > OLD_NOTICE_MS;
+}
 
 function noticeSection(item: MpkNewsItem, now: number): NoticeSection {
   const alert = item.disruption;
@@ -63,13 +101,33 @@ function noticeDate({ item, section }: Notice) {
   return item.pubDate ? formatNewsDate(item.pubDate) : item.dateLabel;
 }
 
-function NoticeLines({ lines, limit = lines.length }: { lines: string[]; limit?: number }) {
-  const city = useActiveCityId();
+function parseBadgeMode(raw: string | undefined): LegMode {
+  const m = (raw ?? '').trim().toLowerCase();
+  if (m === 'tram') return 'tram';
+  if (m === 'train' || m === 'rail') return 'train';
+  if (m === 'subway') return 'subway';
+  if (m === 'trolleybus') return 'trolleybus';
+  return 'bus';
+}
+
+function NoticeLines({ lines, limit = lines.length, cityId, lineModes }: {
+  lines: string[];
+  limit?: number;
+  cityId?: CityId;
+  lineModes?: Record<string, string>;
+}) {
+  const activeCity = useActiveCityId();
+  const resolvedCity = cityId ?? activeCity;
   if (!lines.length) return null;
   return (
     <View layout={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}>
       {lines.slice(0, limit).map((line) => (
-        <RouteLineBadge key={line} leg={{ mode: 'bus', line }} cityId={city} compact />
+        <RouteLineBadge
+          key={line}
+          leg={{ mode: parseBadgeMode(lineModes?.[line.trim().toUpperCase()]), line }}
+          cityId={resolvedCity}
+          compact
+        />
       ))}
       {lines.length > limit && (
         <Text fontSize={12} color={scheme.onSurfaceVariant}>{`+${lines.length - limit}`}</Text>
@@ -78,43 +136,88 @@ function NoticeLines({ lines, limit = lines.length }: { lines: string[]; limit?:
   );
 }
 
-function NoticeRow({ notice, city, onOpen }: {
-  notice: Feed['notice']; city: CityId; onOpen: (item: MpkNewsItem) => void;
+function NoticeRow({ notice, city, lineModes, onOpen }: {
+  notice: Feed['notice']; city: CityId; lineModes?: Record<string, string>; onOpen: (item: MpkNewsItem) => void;
 }) {
   const strings = useStrings();
-  const { item, section, last } = notice;
+  const { item, section, last, muted } = notice;
   const s = strings.news;
   const urgent = section === 'urgent';
-  const resolved = item.disruption?.is_resolved;
+  const resolved = Boolean(item.disruption?.is_resolved);
   const title = item.title.trim();
   const summary = (item.disruption?.glance?.problem || item.description).trim();
+  const showSummary = section !== 'ended' && (urgent ? summary !== title : summaryAddsInfo(title, summary));
   const date = noticeDate(notice);
-  const source = resolved ? s.resolved : noticeSource(item, city, strings);
-  const meta = [source, date].filter(Boolean).join(' · ');
-  const icon = urgent ? 'warning' : resolved ? 'check-circle' : section === 'planned' ? 'event' : 'announcement';
-  const tone = urgent ? scheme.onWarningContainer : resolved ? scheme.success : scheme.onSecondaryContainer;
+  // Nie powtarzamy domyślnego przewoźnika na każdym wierszu; pokazujemy tylko wyjątki (GPS, miasto, status).
+  const sourceBadge = resolved
+    ? s.resolved
+    : item.source !== 'mpk'
+      ? noticeSource(item, city, strings)
+      : '';
+  const dotColor = urgent
+    ? scheme.error
+    : resolved
+      ? scheme.success
+      : !muted && section === 'changes'
+        ? scheme.warning
+        : scheme.outlineVariant;
+
   return (
-    <View>
-      <Pressable label={[title, meta, ...item.lines].filter(Boolean).join(', ')} onPress={() => onOpen(item)}
-        layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 12, minHeight: 64, paddingVertical: 13,
-          paddingHorizontal: urgent ? 12 : 2, marginBottom: urgent && !last ? 6 : 0 }}
-        style={urgent ? { background: scheme.surfaceContainer, cornerRadius: shape.large } : undefined}>
-        <View layout={{ width: 36, height: 36, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-          style={{ background: urgent ? scheme.warningContainer : scheme.surfaceContainerHigh, cornerRadius: 12 }}>
-          <Icon name={icon} size={19} color={tone} />
+    <View style={muted ? { opacity: 0.72 } : undefined}>
+      <Pressable
+        label={[title, sourceBadge, date, ...item.lines].filter(Boolean).join(', ')}
+        onPress={() => onOpen(item)}
+        layout={{
+          flexDirection: 'row',
+          alignItems: 'flex-start',
+          gap: 10,
+          minHeight: 54,
+          paddingVertical: 12,
+          paddingHorizontal: urgent ? 13 : 2,
+          marginBottom: urgent && !last ? 6 : 0,
+        }}
+        style={urgent ? { background: scheme.surfaceContainer, cornerRadius: shape.large } : undefined}
+      >
+        <View layout={{ width: 8, paddingTop: 7, alignItems: 'center', flexShrink: 0 }}>
+          <View layout={{ width: 6, height: 6 }} style={{ background: dotColor, cornerRadius: 3 }} />
         </View>
-        <View layout={{ flex: 1, minWidth: 0, gap: 5 }}>
-          <Text fontSize={urgent ? 17 : 15.5} lineHeight={22} fontWeight="bold" numberOfLines={3}
-            color={scheme.onSurface}>{title}</Text>
-          {!!meta && <Text fontSize={12} lineHeight={17} color={scheme.onSurfaceVariant}>{meta}</Text>}
-          {section !== 'ended' && summary && summary !== title ? (
-            <Text fontSize={13.5} lineHeight={19} numberOfLines={2} color={scheme.onSurfaceVariant}>{summary}</Text>
-          ) : null}
-          <NoticeLines lines={item.lines} limit={5} />
+        <View layout={{ flex: 1, minWidth: 0, gap: 6 }}>
+          <View layout={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10 }}>
+            <Text
+              fontSize={urgent ? 16 : 15}
+              lineHeight={20}
+              fontWeight={urgent ? 'bold' : 'semibold'}
+              numberOfLines={2}
+              color={scheme.onSurface}
+              layout={{ flex: 1, minWidth: 0 }}
+            >
+              {title}
+            </Text>
+            {!!date && (
+              <Text fontSize={12} lineHeight={19} color={scheme.onSurfaceVariant} numberOfLines={1} layout={{ flexShrink: 0 }}>
+                {date}
+              </Text>
+            )}
+          </View>
+          {!!sourceBadge && (
+            <Text
+              fontSize={12}
+              lineHeight={16}
+              fontWeight={resolved ? 'semibold' : 'medium'}
+              color={resolved ? scheme.success : scheme.onSurfaceVariant}
+            >
+              {sourceBadge}
+            </Text>
+          )}
+          {showSummary && (
+            <Text fontSize={13} lineHeight={18} numberOfLines={2} color={scheme.onSurfaceVariant}>
+              {summary}
+            </Text>
+          )}
+          <NoticeLines lines={item.lines} cityId={city} lineModes={lineModes} limit={4} />
         </View>
-        <Icon name="chevron-right" size={18} color={scheme.onSurfaceVariant} />
       </Pressable>
-      {!urgent && !last && <View layout={{ marginLeft: 50 }}><Divider /></View>}
+      {!urgent && !last && <View layout={{ marginLeft: 18 }}><Divider /></View>}
     </View>
   );
 }
@@ -123,7 +226,7 @@ function NewsState({ icon, title, body, action }: {
   icon: IconName; title: string; body: string; action?: { label: string; onPress: () => void };
 }) {
   return (
-    <View layout={{ alignItems: 'flex-start', gap: 11, padding: 18, marginTop: 16 }}
+    <View layout={{ alignItems: 'flex-start', gap: 11, padding: 18, marginTop: 12 }}
       style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.extraLarge }}>
       <View layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
         style={{ background: scheme.secondaryContainer, cornerRadius: 14 }}>
@@ -137,12 +240,12 @@ function NewsState({ icon, title, body, action }: {
 }
 
 export function News() {
-  const { params } = useKilometrRoute<'News'>();
+  useThemeSetting();
   const s = useStrings();
   const city = useActiveCityId();
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
-  const feedEntrance = useEntrance(0, 0, 1, 0.34, Boolean(params?.sharedId), true);
+  const feedEntrance = useEntrance(0, 10, 1, 0, true, true);
   const [feed] = useState(() => new ListDataSource<Feed>());
   const [items, setItems] = useState(() => getCachedNews() ?? []);
   const [lines, setLines] = useState<string[] | null>(null);
@@ -152,6 +255,7 @@ export function News() {
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(true);
+  const delaySummary = useCityDelaySummary(city, revision);
   const refresh = () => setRevision((value) => value + 1);
 
   useEffect(() => {
@@ -197,26 +301,53 @@ export function News() {
       urgent: s.news.sectionUrgent, changes: s.news.sectionChanges, planned: s.news.sectionPlanned,
       city: s.news.sectionCity, ended: s.news.sectionEnded,
     };
-    feed.replaceData((Object.keys(groups) as NoticeSection[]).flatMap((section) => {
+    const rows: Array<
+      | { type: 'hero'; key: string; data: CityDelaySummary }
+      | { type: 'heading'; key: string; data: string }
+      | { type: 'notice'; key: string; data: Feed['notice'] }
+    > = [];
+    if (delaySummary) {
+      rows.push({ type: 'hero', key: 'city-delay-hero', data: delaySummary });
+    }
+    const hasUrgent = groups.urgent.length > 0;
+    for (const section of Object.keys(groups) as NoticeSection[]) {
       const group = groups[section];
-      if (!group.length) return [];
-      return [
-        { type: 'heading' as const, key: `head:${section}`, data: titles[section] },
-        ...group.map((item, index) => ({
-          type: 'notice' as const, key: item.id, data: { item, section, last: index === group.length - 1 },
-        })),
-      ];
-    }));
-  }, [feed, s, visible]);
+      if (!group.length) continue;
+      // Pomijamy zbędny nagłówek sekcji zmian, gdy lista startuje od razu pod kaflem opóźnień.
+      if (section !== 'changes' || hasUrgent) {
+        rows.push({ type: 'heading', key: `head:${section}`, data: titles[section] });
+      }
+      group.forEach((item, index) => {
+        rows.push({
+          type: 'notice',
+          key: item.id,
+          data: {
+            item,
+            section,
+            last: index === group.length - 1,
+            muted: isOlderNotice(item, section, now),
+          },
+        });
+      });
+    }
+    feed.replaceData(rows);
+  }, [delaySummary, feed, s, visible]);
 
   const onOpen = useCallback((item: MpkNewsItem) => nav.push('Article', { item }), [nav]);
+  const openSummary = useCallback(() => nav.push('DelaySummary'), [nav]);
+  const openMap = useCallback(() => nav.push('LiveMap'), [nav]);
+
+  const lineModes = delaySummary?.lineModes;
   const renderers: ListRenderers<Feed> = useMemo(() => ({
-    heading: ({ item }) => (
-      <Text fontSize={16} fontWeight="bold" color={scheme.onSurface}
-        layout={{ paddingTop: 17, paddingBottom: 8, paddingHorizontal: 2 }}>{item.data}</Text>
+    hero: ({ item }) => (
+      <CityDelayHeroCard summary={item.data} onOpenSummary={openSummary} onOpenMap={openMap} />
     ),
-    notice: ({ item }) => <NoticeRow notice={item.data as Feed['notice']} city={city} onOpen={onOpen} />,
-  }), [city, onOpen]);
+    heading: ({ item }) => (
+      <Text fontSize={12.5} fontWeight="semibold" color={scheme.onSurfaceVariant}
+        layout={{ paddingTop: 14, paddingBottom: 4, paddingHorizontal: 2 }}>{item.data}</Text>
+    ),
+    notice: ({ item }) => <NoticeRow notice={item.data} city={city} lineModes={lineModes} onOpen={onOpen} />,
+  }), [city, lineModes, onOpen, openMap, openSummary]);
 
   const selectScope = (next: 'all' | 'mine') => {
     setScope(next);
@@ -229,74 +360,199 @@ export function News() {
   };
   const search = () => nav.popTo('Planner', { openSearch: Date.now() });
   const waiting = (loading && !items.length) || (scope === 'mine' && lines === null);
+
+  // Stały kontener bez SharedElement eliminuje skok i ucinanie nagłówka ponad krawędzią ekranu.
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <ScreenHeader plain title={s.news.title} subtitle={s.city.name(city)} back={nav.goBack}
-        sharedId={params?.sharedId} loading={loading && !visible.length}>
-        <IconButton icon="map" label={s.home.liveMapA11y} onPress={() => nav.push('LiveMap')} />
-        <IconButton icon="refresh" label={s.news.refreshA11y} onPress={refresh} />
-      </ScreenHeader>
-      <View ref={feedEntrance} layout={{ flex: 1, paddingLeft: insets.left + 16, paddingRight: insets.right + 16,
-        paddingBottom: insets.bottom, paddingTop: 4 }}>
-        <AnimatedSegment<'all' | 'mine'> value={scope} onChange={selectScope} options={[
-          { value: 'all', label: s.news.filterAll },
-          { value: 'mine', label: s.news.filterMyLines },
-        ]} />
-        {filterLines.length > 0 && (
-          <View layout={{ marginTop: 6 }}>
-            <Pressable label={effectiveFilter ? s.news.forLine(effectiveFilter) : s.news.allLinesChip}
-              selected={showLines} onPress={() => setShowLines(!showLines)}
-              layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingHorizontal: 6 }}>
-              <Icon name="filter-list" size={19} color={effectiveFilter ? scheme.primary : scheme.onSurfaceVariant} />
-              <Text fontSize={13.5} fontWeight="semibold" layout={{ flex: 1 }}
-                color={effectiveFilter ? scheme.primary : scheme.onSurfaceVariant}>
-                {effectiveFilter ? s.news.forLine(effectiveFilter) : s.news.allLinesChip}
-              </Text>
-              <DisclosureIcon expanded={showLines} size={18} />
-            </Pressable>
-            {showLines && (
-              <ScrollView layout={{ height: 48, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
-                <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                  {[null, ...filterLines].map((line) => (
-                    <LineChoice key={line ?? ''} label={line ?? s.news.allLinesChip}
-                      selected={line === effectiveFilter} onPress={() => selectFilter(line)} />
-                  ))}
-                </ScrollViewContent>
-              </ScrollView>
-            )}
-          </View>
-        )}
+      <View layout={{ flexShrink: 0 }} style={{ background: scheme.surface }}>
+        <View
+          layout={{
+            flexDirection: 'row',
+            alignItems: 'baseline',
+            justifyContent: 'space-between',
+            gap: 12,
+            paddingTop: insets.top + 10,
+            paddingBottom: 10,
+            paddingLeft: insets.left + 18,
+            paddingRight: insets.right + 18,
+            minHeight: insets.top + 54,
+          }}
+        >
+          <Text fontSize={28} lineHeight={33} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>
+            {s.news.title}
+          </Text>
+          <Text fontSize={13.5} fontWeight="medium" color={scheme.onSurfaceVariant} numberOfLines={1}>
+            {s.city.name(city)}
+          </Text>
+        </View>
+        <KineticRail active={loading && !visible.length} height={2.5} />
+      </View>
+
+      <View
+        ref={feedEntrance}
+        layout={{ flex: 1, paddingLeft: insets.left + 16, paddingRight: insets.right + 16 }}
+      >
         {error && items.length > 0 && (
           <Pressable label={s.news.refreshA11y} onPress={refresh}
-            layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, minHeight: 44, marginTop: 8 }}
+            layout={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, minHeight: 44, marginBottom: 6 }}
             style={{ background: scheme.surfaceContainerLow, cornerRadius: shape.medium }}>
             <Text fontSize={13} layout={{ flex: 1 }} color={scheme.onSurfaceVariant}>{s.news.cachedNotices}</Text>
             <Icon name="refresh" size={19} color={scheme.primary} />
           </Pressable>
         )}
+
         {visible.length > 0 ? (
-          <List key={`${scope}:${effectiveFilter ?? ''}`} layout={{ flex: 1 }} dataSource={feed} renderers={renderers}
-            estimatedItemSize={118} showsVerticalScrollIndicator={false} contentPadding={{ bottom: 18 }}
-            refreshControl={{ refreshing: loading, onRefresh: refresh, tintColor: scheme.primary }} />
-        ) : waiting ? (
-          <View layout={{ gap: 12, paddingTop: 18 }}>
-            <Text fontSize={13} color={scheme.onSurfaceVariant}>{s.news.loading}</Text>
-            {[0, 1, 2].map((index) => <SkeletonPulse key={index} delay={index * 100}
-              layout={{ height: 68 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }} />)}
-          </View>
-        ) : error && items.length === 0 ? (
-          <NewsState icon="cloud-off" title={s.news.unavailableTitle} body={s.news.fetchFail}
-            action={{ label: s.common.retry, onPress: refresh }} />
-        ) : scope === 'mine' && !lines?.length ? (
-          <NewsState icon="commute" title={s.news.filterNoHistoryTitle} body={s.news.filterNoHistoryBody}
-            action={{ label: s.news.searchConnection, onPress: search }} />
-        ) : scope === 'mine' ? (
-          <NewsState icon="check-circle" title={s.news.filterEmptyTitle} body={s.news.filterEmptyBody}
-            action={{ label: s.news.showAllNotices, onPress: () => selectScope('all') }} />
+          <List
+            key={`${scope}:${effectiveFilter ?? ''}`}
+            layout={{ flex: 1 }}
+            dataSource={feed}
+            renderers={renderers}
+            estimatedItemSize={96}
+            showsVerticalScrollIndicator={false}
+            contentPadding={{ bottom: 16 }}
+            refreshControl={{ refreshing: loading, onRefresh: refresh, tintColor: scheme.primary }}
+          />
         ) : (
-          <NewsState icon="announcement" title={s.news.emptyTitle} body={s.news.emptyCity(s.city.name(city))}
-            action={{ label: s.news.refreshA11y, onPress: refresh }} />
+          <ScrollView layout={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+            <ScrollViewContent layout={{ paddingBottom: 16 }}>
+              {delaySummary && (
+                <CityDelayHeroCard summary={delaySummary} onOpenSummary={openSummary} onOpenMap={openMap} />
+              )}
+              {waiting ? (
+                <View layout={{ gap: 12, paddingTop: 12 }}>
+                  <Text fontSize={13} color={scheme.onSurfaceVariant}>{s.news.loading}</Text>
+                  {[0, 1, 2].map((index) => (
+                    <SkeletonPulse key={index} delay={index * 100}
+                      layout={{ height: 64 }} style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }} />
+                  ))}
+                </View>
+              ) : error && items.length === 0 ? (
+                <NewsState icon="cloud-off" title={s.news.unavailableTitle} body={s.news.fetchFail}
+                  action={{ label: s.common.retry, onPress: refresh }} />
+              ) : scope === 'mine' && !lines?.length ? (
+                <NewsState icon="commute" title={s.news.filterNoHistoryTitle} body={s.news.filterNoHistoryBody}
+                  action={{ label: s.news.searchConnection, onPress: search }} />
+              ) : scope === 'mine' ? (
+                <NewsState icon="check-circle" title={s.news.filterEmptyTitle} body={s.news.filterEmptyBody}
+                  action={{ label: s.news.showAllNotices, onPress: () => selectScope('all') }} />
+              ) : (
+                <NewsState icon="announcement" title={s.news.emptyTitle} body={s.news.emptyCity(s.city.name(city))}
+                  action={{ label: s.news.refreshA11y, onPress: refresh }} />
+              )}
+            </ScrollViewContent>
+          </ScrollView>
         )}
+      </View>
+
+      {/* Dolny dock pod kciuk: opcjonalny pasek linii + Wróć / Wszystkie|Moje / Filtr */}
+      <View
+        layout={{
+          flexShrink: 0,
+          gap: 8,
+          paddingTop: 8,
+          paddingBottom: Math.max(insets.bottom, 10) + 6,
+          paddingLeft: insets.left + 16,
+          paddingRight: insets.right + 16,
+        }}
+        style={{ background: scheme.surface }}
+      >
+        {showLines && filterLines.length > 0 && (
+          <ScrollView layout={{ height: 46, flexGrow: 0 }} showsHorizontalScrollIndicator={false}>
+            <ScrollViewContent layout={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              {[null, ...filterLines].map((line) => (
+                <LineChoice
+                  key={line ?? ''}
+                  label={line ?? s.news.allLinesChip}
+                  selected={line === effectiveFilter}
+                  onPress={() => selectFilter(line)}
+                />
+              ))}
+            </ScrollViewContent>
+          </ScrollView>
+        )}
+
+        {!showLines && effectiveFilter && (
+          <View
+            layout={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingHorizontal: 14,
+              minHeight: 36,
+            }}
+            style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}
+          >
+            <Text fontSize={12.5} fontWeight="semibold" color={scheme.primary}>
+              {s.news.forLine(effectiveFilter)}
+            </Text>
+            <Pressable
+              label={s.news.delay.clearFilter}
+              onPress={() => selectFilter(null)}
+              layout={{ minHeight: 36, paddingHorizontal: 6, justifyContent: 'center' }}
+            >
+              <Text fontSize={12.5} fontWeight="semibold" color={scheme.onSurfaceVariant}>
+                {s.news.delay.clearFilter}
+              </Text>
+            </Pressable>
+          </View>
+        )}
+
+        <View layout={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Pressable
+            label={s.map.backA11y}
+            onPress={nav.goBack}
+            layout={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderWidth: 0.5, flexShrink: 0 }}
+            style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}
+          >
+            <Icon name="chevron-left" size={22} color={scheme.onSurface} />
+          </Pressable>
+
+          <View layout={{ flex: 1 }}>
+            <AnimatedSegment<'all' | 'mine'>
+              value={scope}
+              onChange={selectScope}
+              options={[
+                { value: 'all', label: s.news.filterAll },
+                { value: 'mine', label: s.news.delay.filterMineShort },
+              ]}
+            />
+          </View>
+
+          {filterLines.length > 0 ? (
+            <Pressable
+              label={effectiveFilter ? s.news.forLine(effectiveFilter) : s.news.delay.filterLinesA11y}
+              selected={showLines || Boolean(effectiveFilter)}
+              onPress={() => setShowLines((prev) => !prev)}
+              layout={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderWidth: 0.5, flexShrink: 0 }}
+              style={{
+                background: showLines || effectiveFilter ? scheme.primaryContainer : scheme.surfaceContainer,
+                borderColor: showLines || effectiveFilter ? scheme.primary : scheme.outlineVariant,
+                cornerRadius: shape.full,
+              }}
+            >
+              <Icon
+                name="filter-list"
+                size={20}
+                color={showLines || effectiveFilter ? scheme.onPrimaryContainer : scheme.onSurface}
+              />
+              {effectiveFilter && (
+                <View
+                  layout={{ position: 'absolute', top: 9, right: 9, width: 7, height: 7 }}
+                  style={{ background: scheme.primary, cornerRadius: 4 }}
+                />
+              )}
+            </Pressable>
+          ) : (
+            <Pressable
+              label={s.home.liveMapA11y}
+              onPress={openMap}
+              layout={{ width: 46, height: 46, alignItems: 'center', justifyContent: 'center', borderWidth: 0.5, flexShrink: 0 }}
+              style={{ background: scheme.surfaceContainer, borderColor: scheme.outlineVariant, cornerRadius: shape.full }}
+            >
+              <Icon name="map" size={20} color={scheme.onSurface} />
+            </Pressable>
+          )}
+        </View>
       </View>
     </View>
   );

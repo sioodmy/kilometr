@@ -220,7 +220,85 @@ html, body {
     for (var i = 0; i < len; i++) arr[i] = bin.charCodeAt(i);
     return arr;
   }
+  var guideSegs = { tram: [], road: [], plat: [] };
+
+  function pushGuideSegs(bucket, pos, idx, minLen) {
+    var count = idx ? idx.length : pos.length / 3;
+    for (var t = 0; t + 2 < count; t += 3) {
+      var i0 = idx ? idx[t] : t;
+      var i1 = idx ? idx[t + 1] : t + 1;
+      var i2 = idx ? idx[t + 2] : t + 2;
+      var verts = [i0, i1, i2];
+      for (var e = 0; e < 3; e++) {
+        var a = verts[e] * 3;
+        var b = verts[(e + 1) % 3] * 3;
+        var ax = pos[a], az = pos[a + 2];
+        var bx = pos[b], bz = pos[b + 2];
+        var len = Math.hypot(bx - ax, bz - az);
+        if (len < minLen) continue;
+        bucket.push(ax, az, bx, bz, (bx - ax) / len, (bz - az) / len);
+      }
+    }
+  }
+
+  // Wyrównuje wektor kierunku do krawędzi torowiska/peronu/jezdni z modelu GLB,
+  // a dla przybliżonych wektorów z manifestu ukrywa strzałki niemal prostopadłe.
+  function alignStopDir(stop, rawDir, exact) {
+    if (!stop || !rawDir || rawDir.length !== 2) return null;
+    var rLen = Math.hypot(rawDir[0], rawDir[1]);
+    if (!rLen || !isFinite(rLen)) return null;
+    var rx = rawDir[0] / rLen, rz = rawDir[1] / rLen;
+
+    var isTram = false;
+    if (stop.modes) {
+      for (var m = 0; m < stop.modes.length; m++) {
+        if (stop.modes[m] === 'tram') { isTram = true; break; }
+      }
+    }
+    var pools = isTram
+      ? [guideSegs.tram.concat(guideSegs.plat), guideSegs.road]
+      : [guideSegs.plat.concat(guideSegs.road), guideSegs.tram];
+    var pool = pools[0].length ? pools[0] : pools[1];
+    if (!pool.length) return [rx, rz];
+
+    var near = [];
+    var minD = Infinity;
+    for (var i = 0; i < pool.length; i += 6) {
+      var ax = pool[i], az = pool[i + 1], bx = pool[i + 2], bz = pool[i + 3];
+      var vx = bx - ax, vz = bz - az;
+      var len2 = vx * vx + vz * vz;
+      var t = len2 > 1e-6 ? Math.max(0, Math.min(1, ((stop.x - ax) * vx + (stop.z - az) * vz) / len2)) : 0;
+      var d = Math.hypot(stop.x - (ax + t * vx), stop.z - (az + t * vz));
+      if (d <= 14) {
+        if (d < minD) minD = d;
+        near.push(d, pool[i + 4], pool[i + 5]);
+      }
+    }
+    if (!near.length) return [rx, rz];
+
+    var band = Math.min(14, minD + 5);
+    var bestAbs = -1, bestDot = 0, bestDx = 0, bestDz = 0;
+    for (var j = 0; j < near.length; j += 3) {
+      if (near[j] > band) continue;
+      var dx = near[j + 1], dz = near[j + 2];
+      var dot = rx * dx + rz * dz;
+      var absDot = Math.abs(dot);
+      if (absDot > bestAbs) {
+        bestAbs = absDot; bestDot = dot; bestDx = dx; bestDz = dz;
+      }
+    }
+    if (exact) {
+      if (bestAbs < 0.76) return [rx, rz];
+      var sExact = bestDot >= 0 ? 1 : -1;
+      return [sExact * bestDx, sExact * bestDz];
+    }
+    if (bestAbs < 0.45) return null;
+    var sign = bestDot >= 0 ? 1 : -1;
+    return [sign * bestDx, sign * bestDz];
+  }
+
   function parseGlb(bytes) {
+    guideSegs = { tram: [], road: [], plat: [] };
     var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     if (dv.getUint32(0, true) !== 0x46546C67) throw new Error('Invalid GLB header');
     var jsonLen = dv.getUint32(12, true);
@@ -268,6 +346,9 @@ html, body {
         var pos = readAcc(prim.attributes.POSITION);
         var norm = prim.attributes.NORMAL !== undefined ? readAcc(prim.attributes.NORMAL) : null;
         var idx = prim.indices !== undefined ? readAcc(prim.indices) : null;
+        if (name === 'TramTrack') pushGuideSegs(guideSegs.tram, pos, idx, 8);
+        else if (name === 'RoadMajor' || name === 'RoadMinor') pushGuideSegs(guideSegs.road, pos, idx, 8);
+        else if (name === 'Platform') pushGuideSegs(guideSegs.plat, pos, idx, 12);
         parts.push({ name: name, pos: pos, norm: norm, idx: idx, col: col, isGlass: isGlass });
       }
     }
@@ -1150,6 +1231,15 @@ html, body {
       selectedStopKey = targetStopKey;
       var parts = parseGlb(b64ToBytes(payload.glbBase64));
       uploadGlParts(parts);
+      if (hub && hub.stops) {
+        for (var si = 0; si < hub.stops.length; si++) {
+          var stItem = hub.stops[si];
+          var isTargetOverride = stItem.key === targetStopKey && payload.targetDir;
+          stItem.dir = isTargetOverride
+            ? alignStopDir(stItem, payload.targetDir, true)
+            : alignStopDir(stItem, stItem.dir, false);
+        }
+      }
       buildDomLabels();
       var tgt = hub.stops && hub.stops.find(function(s) { return s.key === targetStopKey; });
       if (tgt) focusOnStop(tgt, true);
@@ -1171,6 +1261,17 @@ html, body {
   window.__hub3dHeading = function(deg) {
     compassDeg = typeof deg === 'number' && isFinite(deg) ? deg : null;
     if (compassFollow) dirty = true;
+  };
+
+  window.__hub3dSetDir = function(stopKey, dir) {
+    if (!hub || !hub.stops || !stopKey || !dir) return;
+    for (var i = 0; i < hub.stops.length; i++) {
+      if (hub.stops[i].key === stopKey) {
+        hub.stops[i].dir = alignStopDir(hub.stops[i], dir, true);
+        dirty = true;
+        break;
+      }
+    }
   };
 
   window.__hub3dControl = function(cmd) {

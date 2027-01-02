@@ -5,11 +5,13 @@ import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MaterialIcons } from '@expo/vector-icons';
 import { describeRequestStop } from '../gtfs/requestStop';
 import {
+  AltRoute,
   ArrowRight,
   BusFront,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock3,
   DirectionsBike,
   Footprints,
   MapPin,
@@ -66,7 +68,7 @@ import { motion } from '../theme/motion';
 import { isFareBoundary, parseFareBoundary } from '../gtfs/fareBoundary';
 import { secondsToTimeString, timeStringToSeconds } from '../gtfs/geo';
 import { legDurationMin, scheduledLegTimes } from '../services/routing/connectionTimes';
-import { reliabilityNotice } from './reliabilityNotice';
+import { reliabilityNoticeDetail } from './reliabilityNotice';
 import {
   inferRailAgency,
   isIntercityTrain,
@@ -228,10 +230,14 @@ const IntermediateStopRow = memo(function IntermediateStopRow({
   const boundary = parseFareBoundary(stop.name);
   const stopDescription = describeRequestStop(stop.name, stop.requestStop);
 
-  const arrClock =
-    stop.arriveSec != null ? secondsToTimeString(stop.arriveSec + delayShiftSec) : null;
-  const depClock =
-    stop.departSec != null ? secondsToTimeString(stop.departSec + delayShiftSec) : null;
+  const formatClock = (raw: string | null) =>
+    raw ? (stop.isEstimatedTime ? `~${raw}` : raw) : null;
+  const arrClock = formatClock(
+    stop.arriveSec != null ? secondsToTimeString(stop.arriveSec + delayShiftSec) : null,
+  );
+  const depClock = formatClock(
+    stop.departSec != null ? secondsToTimeString(stop.departSec + delayShiftSec) : null,
+  );
   const dwellMin =
     stop.arriveSec != null && stop.departSec != null
       ? Math.floor((stop.departSec - stop.arriveSec) / 60)
@@ -240,7 +246,11 @@ const IntermediateStopRow = memo(function IntermediateStopRow({
     !showStationArrivals && (stop.platform || stop.track)
       ? formatPlatformLabel(t, stop.platform, vehicleMode, stop.name, stop.track)
       : null;
-  const subMeta = [stationPlatform, dwellMin >= 2 ? t.leg.dwellMin(dwellMin) : null]
+  const subMeta = [
+    stop.isDetour ? t.leg.detourStopMeta : null,
+    stationPlatform,
+    dwellMin >= 2 ? t.leg.dwellMin(dwellMin) : null,
+  ]
     .filter(Boolean)
     .join(' \u00b7 ');
 
@@ -299,7 +309,14 @@ const IntermediateStopRow = memo(function IntermediateStopRow({
       </View>
 
       <View style={s.railCol}>
-        <View style={[s.railHalfTop, { backgroundColor: topColor }]} />
+        <View
+          style={[
+            s.railHalfTop,
+            stop.isDetour
+              ? { borderLeftWidth: SPINE_W, borderStyle: 'dashed', borderColor: topColor, backgroundColor: 'transparent' }
+              : { backgroundColor: topColor },
+          ]}
+        />
         {isAtStop ? (
           <View
             accessible
@@ -314,7 +331,14 @@ const IntermediateStopRow = memo(function IntermediateStopRow({
         ) : (
           <View style={[s.upcomingStopRing, { borderColor: railStroke }]} />
         )}
-        <View style={[s.railHalfBottom, { backgroundColor: bottomColor }]} />
+        <View
+          style={[
+            s.railHalfBottom,
+            stop.isDetour
+              ? { borderLeftWidth: SPINE_W, borderStyle: 'dashed', borderColor: bottomColor, backgroundColor: 'transparent' }
+              : { backgroundColor: bottomColor },
+          ]}
+        />
       </View>
 
       <View style={s.stopContentCol}>
@@ -831,9 +855,26 @@ const TransitLegCard = memo(function TransitLegCard({
       : 0;
   const delayShiftSec =
     leg.live || leg.delayConfidence === 'estimated' ? (leg.delaySec ?? 0) : 0;
-  const notice = reliabilityNotice([leg], t);
+  const notice = reliabilityNoticeDetail([leg], t);
 
   const isTrain = isTrainLeg(leg);
+  const trainTypicalNotice =
+    !notice &&
+    !leg.live &&
+    leg.delayConfidence !== 'estimated' &&
+    isTrain &&
+    leg.typicalDelaySec != null &&
+    Number.isFinite(leg.typicalDelaySec) &&
+    leg.typicalDelaySec >= 120
+      ? (() => {
+          const typicalMin = Math.round(leg.typicalDelaySec / 60);
+          return {
+            text: t.routeDetails.typicalDelay(typicalMin),
+            tone: typicalMin >= 4 ? ('warning' as const) : ('muted' as const),
+          };
+        })()
+      : undefined;
+  const effectiveNotice = notice ?? trainTypicalNotice;
   const isBike = leg.mode === 'bike';
   const legCityId = useMemo(() => {
     if (isTrain || isBike) return null;
@@ -878,12 +919,15 @@ const TransitLegCard = memo(function TransitLegCard({
     [isTrain, leg.platformCode, leg.trackCode],
   );
 
-  const cacheKey = leg.tripId || leg.id;
+  const cacheKey = leg.detour
+    ? `${leg.tripId || leg.id}:detour:${leg.detour.id}`
+    : leg.tripId || leg.id;
   const [stops, setStops] = useState<LegStop[]>(
     () => stopsCache.get(cacheKey) ?? buildFallbackStops(leg),
   );
   const [loading, setLoading] = useState(
     () =>
+      !leg.detour &&
       !stopsCache.has(cacheKey) &&
       !!leg.tripId &&
       !(leg.intermediateStops && leg.intermediateStops.length >= 2),
@@ -897,6 +941,13 @@ const TransitLegCard = memo(function TransitLegCard({
   useEffect(() => {
     let mounted = true;
     const currentLeg = legRef.current;
+    // Odcinek ze zweryfikowanym objazdem ma już przeliczoną sekwencję przystanków
+    // z RAPTOR-a: nie nadpisujemy jej statycznym kursem ze SQLite.
+    if (currentLeg.detour && hasInlineStops) {
+      setStops(buildFallbackStops(currentLeg));
+      setLoading(false);
+      return;
+    }
     const cached = stopsCache.get(cacheKey);
     if (cached) {
       setStops(cached);
@@ -1203,7 +1254,10 @@ const TransitLegCard = memo(function TransitLegCard({
     Boolean(leg.tripId?.startsWith('pl:')) ||
     Boolean(leg.routeId?.startsWith('pl:')) ||
     Boolean(leg.fromStopId?.startsWith('pl:') || leg.fromStopId?.startsWith('stop-pl:'));
-  const canOpenLine = !isBike && Boolean(leg.routeId || leg.line || leg.tripId);
+  const canOpenLine =
+    !isBike &&
+    leg.detour?.change !== 'temporary_line' &&
+    Boolean(leg.routeId || leg.line || leg.tripId);
   const lineCardBaseA11y = directionLabel
     ? `${t.lineTimetable.open(leg.line ?? '')}, ${t.lineTimetable.direction}: ${directionLabel}`
     : t.lineTimetable.open(leg.line ?? '');
@@ -1278,28 +1332,42 @@ const TransitLegCard = memo(function TransitLegCard({
       : railStroke;
 
   const showLiveBanner = Boolean(
-    leg.live || notice || (delayMin !== 0 && (isBoardedLeg || scheduledDeparture != null)),
+    leg.live || effectiveNotice || (delayMin !== 0 && (isBoardedLeg || scheduledDeparture != null)),
   );
+  const isHistoricalNotice =
+    !leg.live &&
+    delayMin === 0 &&
+    Boolean(trainTypicalNotice || (leg.delayConfidence === 'historical' && notice));
 
   const liveStatusColor =
-    delayMin > 0
-      ? scheme.error
-      : delayMin < 0 || leg.delayConfidence === 'estimated'
-        ? scheme.warning
-        : leg.live
-          ? scheme.success
-          : scheme.onSurfaceVariant;
+    leg.delayConfidence === 'estimated'
+      ? scheme.warning
+      : delayMin > 0
+        ? scheme.error
+        : delayMin < 0
+          ? scheme.warning
+          : leg.live
+            ? effectiveNotice?.tone === 'error'
+              ? scheme.error
+              : scheme.success
+            : effectiveNotice?.tone === 'error'
+              ? scheme.error
+              : effectiveNotice?.tone === 'warning'
+                ? scheme.warning
+                : scheme.onSurfaceVariant;
 
   const liveLeadText =
     delayMin !== 0 && (isBoardedLeg || scheduledDeparture != null)
       ? leg.delayConfidence === 'estimated'
-        ? t.routeDetails.estimatedDelay(delayMin)
+        ? delayMin > 0
+          ? t.routeDetails.estimatedLate(delayMin)
+          : t.routeDetails.estimatedEarly(-delayMin)
         : delayMin > 0
           ? t.routeDetails.late(delayMin)
           : t.routeDetails.early(-delayMin)
       : leg.live
-        ? notice || t.routeDetails.onTime
-        : notice;
+        ? effectiveNotice?.text || t.routeDetails.onTime
+        : effectiveNotice?.text;
 
   const collapsedVehicleLabel =
     livePosition?.marker?.placement === 'between' &&
@@ -1321,7 +1389,9 @@ const TransitLegCard = memo(function TransitLegCard({
       <View style={s.gridRow}>
         <View style={s.endpointTimeCol}>
           <Text style={s.endpointTime} numberOfLines={1}>
-            {boardedDepartAt ?? leg.departAt}
+            {leg.detour?.boardsOnDetour && !isBoardedLeg
+              ? `~${boardedDepartAt ?? leg.departAt}`
+              : (boardedDepartAt ?? leg.departAt)}
           </Text>
           {delayMin !== 0 && !isBoardedLeg && scheduledDeparture != null ? (
             <Text style={s.scheduledStrike} numberOfLines={1}>
@@ -1531,6 +1601,28 @@ const TransitLegCard = memo(function TransitLegCard({
             </View>
           )}
 
+          {/* Dyskretna informacja o aktywnym objeździe uwzględnionym w trasie */}
+          {leg.detour ? (
+            <View style={s.detourBanner}>
+              <AltRoute size={14} color={scheme.tertiary} />
+              <Text style={s.detourBannerText}>
+                {leg.detour.change === 'temporary_line'
+                  ? leg.detour.headwaySec
+                    ? t.leg.temporaryLineHeadway(
+                        Math.max(1, Math.round(leg.detour.headwaySec / 60)),
+                      )
+                    : t.leg.temporaryLine
+                  : leg.detour.change === 'shortened'
+                    ? t.leg.detourShortened
+                    : leg.detour.change === 'stops_skipped'
+                      ? t.leg.detourSkippedStops
+                      : leg.detour.source === 'gps_detected'
+                        ? t.leg.detourGpsDetected
+                        : t.leg.detourEstimated}
+              </Text>
+            </View>
+          ) : null}
+
           {/* Baner statusu na żywo / opóźnienia / wiarygodności lub jego lekki skeleton podczas ładowania live kolei */}
           {showLiveBanner ? (
             <View style={s.liveBanner}>
@@ -1542,6 +1634,8 @@ const TransitLegCard = memo(function TransitLegCard({
                     pulse={!deferSecondaryWork}
                     pingKey={pingKey}
                   />
+                ) : isHistoricalNotice ? (
+                  <Clock3 size={15} color={liveStatusColor} />
                 ) : (
                   <TriangleAlert size={15} color={liveStatusColor} />
                 )}
@@ -1577,7 +1671,7 @@ const TransitLegCard = memo(function TransitLegCard({
                 isTrain
                   ? t.leg.expandStationsA11y(leg.line ?? '', leg.direction ?? '', expanded)
                   : t.leg.expandA11y(leg.line ?? '', leg.direction ?? '', expanded),
-                notice,
+                effectiveNotice?.text,
               ]
                 .filter(Boolean)
                 .join('. ')}
@@ -1638,7 +1732,7 @@ const TransitLegCard = memo(function TransitLegCard({
       <View style={s.gridRow}>
         <View style={s.endpointTimeCol}>
           <Text style={s.endpointTime} numberOfLines={1}>
-            {leg.arriveAt}
+            {leg.detour?.estimatedTimes ? `~${leg.arriveAt}` : leg.arriveAt}
           </Text>
           {arrivalDelayMin !== 0 && arrivalDelayMin !== delayMin ? (
             <Text
@@ -2092,9 +2186,25 @@ export const LegTimeline = memo(function LegTimeline({
           ? timeStringToSeconds(nextVehicle.departAt) - timeStringToSeconds(leg.arriveAt)
           : Infinity;
         if (transferGap < -43200) transferGap += 86400;
-        const uncertainTransfer =
-          (leg.delayConfidence === 'estimated' || leg.delayConfidence === 'untracked') &&
-          transferGap < 360;
+        const p90DelaySec =
+          leg.p90DelaySec != null && Number.isFinite(leg.p90DelaySec) ? leg.p90DelaySec : 0;
+        const p90Buf =
+          leg.recommendedTransferBufferSec != null && leg.recommendedTransferBufferSec >= 240
+            ? leg.recommendedTransferBufferSec
+            : p90DelaySec >= 180
+              ? p90DelaySec + 60
+              : 0;
+        const transferWarningText =
+          nextVehicle && leg.line && p90Buf > 0 && transferGap >= 0 && transferGap < p90Buf
+            ? t.routeDetails.tightTransferByHistory(
+                leg.line,
+                Math.max(1, Math.round((p90DelaySec || p90Buf) / 60)),
+              )
+            : (leg.delayConfidence === 'estimated' || leg.delayConfidence === 'untracked') &&
+                transferGap >= 0 &&
+                transferGap < 360
+              ? t.routeDetails.uncertainTransfer
+              : undefined;
         const hasNextLeg = i < displayLegs.length - 1;
         const nextLeg = hasNextLeg ? displayLegs[i + 1] : null;
         const nextLegIsTransit = nextLeg != null && nextLeg.mode !== 'walk';
@@ -2145,10 +2255,10 @@ export const LegTimeline = memo(function LegTimeline({
               )}
             />
 
-            {uncertainTransfer ? (
+            {transferWarningText ? (
               <View style={s.uncertainBanner}>
                 <TriangleAlert size={16} color={scheme.onWarningContainer} />
-                <Text style={s.uncertainText}>{t.routeDetails.uncertainTransfer}</Text>
+                <Text style={s.uncertainText}>{transferWarningText}</Text>
               </View>
             ) : null}
 
@@ -2800,6 +2910,18 @@ const s = StyleSheet.create({
   guardPillText: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  detourBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
+  },
+  detourBannerText: {
+    ...type.labelMedium,
+    color: scheme.onSurfaceVariant,
+    fontWeight: '600',
+    flexShrink: 1,
   },
   connectorContentCol: {
     flex: 1,

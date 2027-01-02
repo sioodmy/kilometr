@@ -22,6 +22,7 @@ export function profileWalkSpeedMps(pace: WalkPaceProfile): number {
 }
 
 export interface RoutingSettings {
+  wheelchairMode?: boolean;
   /** 0–3, default 2 */
   maxTransfers: number;
   /** sekundy, default 120 */
@@ -67,6 +68,7 @@ const DEFAULT_ALLOWED_MODES: AllowedTransferModes = {
 };
 
 const DEFAULT_SETTINGS: RoutingSettings = {
+  wheelchairMode: false,
   maxTransfers: 2,
   minTransferSec: 120,
   maxWalkM: 800,
@@ -88,7 +90,7 @@ export const SETTINGS_LIMITS = {
   trainMinTransferSec: { min: 120, max: 1200, step: 60 },
 } as const;
 
-const STORAGE_KEY = 'kilometr.routingSettings.v1';
+export const ROUTING_SETTINGS_STORAGE_KEY = 'kilometr.routingSettings.v1';
 
 function clampInt(value: unknown, def: number, min: number, max: number): number {
   const n = Number(value);
@@ -147,6 +149,7 @@ function clampSettings(s: StoredSettings): RoutingSettings {
     typeof s.cableEnabled === 'boolean' ? s.cableEnabled : DEFAULT_SETTINGS.cableEnabled;
   const allowedModes = clampAllowedModes(s.allowedModes, trainsEnabled, cableEnabled);
   return {
+    wheelchairMode: s.wheelchairMode === true,
     maxTransfers: clampInt(s.maxTransfers, DEFAULT_SETTINGS.maxTransfers, SETTINGS_LIMITS.maxTransfers.min, SETTINGS_LIMITS.maxTransfers.max),
     minTransferSec: clampInt(s.minTransferSec, DEFAULT_SETTINGS.minTransferSec, SETTINGS_LIMITS.minTransferSec.min, SETTINGS_LIMITS.minTransferSec.max),
     maxWalkM: clampInt(s.maxWalkM, DEFAULT_SETTINGS.maxWalkM, SETTINGS_LIMITS.maxWalkM.min, SETTINGS_LIMITS.maxWalkM.max),
@@ -171,7 +174,7 @@ function notify() {
 export async function loadSettings(): Promise<RoutingSettings> {
   if (loaded) return { ...cached };
   try {
-    const raw = await kvGet(STORAGE_KEY);
+    const raw = await kvGet(ROUTING_SETTINGS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as StoredSettings;
       cached = clampSettings(parsed);
@@ -203,7 +206,7 @@ export async function saveSettings(next: Partial<RoutingSettings>): Promise<Rout
   cached = clampSettings(merged);
   notify();
   try {
-    await kvSet(STORAGE_KEY, JSON.stringify(cached));
+    await kvSet(ROUTING_SETTINGS_STORAGE_KEY, JSON.stringify(cached));
   } catch {
     // ignoruj błąd zapisu
   }

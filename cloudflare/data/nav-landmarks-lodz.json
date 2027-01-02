@@ -1,0 +1,967 @@
+{
+  "schemaVersion": 1,
+  "city": "lodz",
+  "generatedAt": "2026-12-31T10:57:09.617Z",
+  "landmarks": {
+    "osm:way/36894066": {
+      "voice": true,
+      "salience": 80,
+      "street": "Ogrodowa",
+      "at": "przy hotelu andel's",
+      "before": "za hotelem andel's",
+      "ahead": "do hotelu andel's"
+    },
+    "osm:way/39524935": {
+      "voice": true,
+      "salience": 95,
+      "street": "Aleja Marszałka Józefa Piłsudskiego",
+      "at": "przy Galerii Łódzkiej",
+      "before": "za Galerią Łódzką",
+      "ahead": "do Galerii Łódzkiej"
+    },
+    "osm:relation/2649868": {
+      "voice": true,
+      "salience": 82,
+      "street": "Piotrkowska",
+      "at": "przy Hotelu Grand",
+      "before": "za Hotelem Grand",
+      "ahead": "do Hotelu Grand"
+    },
+    "osm:way/104290998": {
+      "voice": true,
+      "salience": 75,
+      "street": "Aleja Tadeusza Kościuszki",
+      "at": "przy Rektoracie UMED",
+      "before": "za Rektoratem UMED",
+      "ahead": "do Rektoratu UMED"
+    },
+    "osm:way/104719632": {
+      "voice": false
+    },
+    "osm:way/105310030": {
+      "voice": true,
+      "salience": 78,
+      "street": "Aleja Adama Mickiewicza",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/3176842862": {
+      "voice": true,
+      "salience": 78,
+      "street": "Piotrkowska",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/6172746103": {
+      "voice": false
+    },
+    "osm:node/9468231183": {
+      "voice": true,
+      "salience": 62,
+      "street": "Piotrkowska",
+      "at": "przy Starbucks",
+      "before": "za Starbucks",
+      "ahead": "do Starbucks"
+    },
+    "osm:node/6176556558": {
+      "voice": false
+    },
+    "osm:node/4909588955": {
+      "voice": false
+    },
+    "osm:way/194187447": {
+      "voice": true,
+      "salience": 68,
+      "street": "Łąkowa",
+      "at": "przy hotelu Focus",
+      "before": "za hotelem Focus",
+      "ahead": "do hotelu Focus"
+    },
+    "osm:node/9135419918": {
+      "voice": false
+    },
+    "osm:node/3782110659": {
+      "voice": false
+    },
+    "osm:node/5752716195": {
+      "voice": false
+    },
+    "osm:node/1821342777": {
+      "voice": false
+    },
+    "osm:node/11780487989": {
+      "voice": false
+    },
+    "osm:way/175927646": {
+      "voice": true,
+      "salience": 78,
+      "street": "Piotrkowska",
+      "at": "przy hotelu Holiday Inn",
+      "before": "za hotelem Holiday Inn",
+      "ahead": "do hotelu Holiday Inn"
+    },
+    "osm:way/119455955": {
+      "voice": true,
+      "salience": 80,
+      "street": "Aleja Marszałka Józefa Piłsudskiego",
+      "at": "przy hotelu Ambasador",
+      "before": "za hotelem Ambasador",
+      "ahead": "do hotelu Ambasador"
+    },
+    "osm:node/3201867058": {
+      "voice": false
+    },
+    "osm:node/6189970511": {
+      "voice": false
+    },
+    "osm:way/104665091": {
+      "voice": true,
+      "salience": 72,
+      "street": "Piotrkowska",
+      "at": "przy hotelu Pietryna",
+      "before": "za hotelem Pietryna",
+      "ahead": "do hotelu Pietryna"
+    },
+    "osm:way/39525057": {
+      "voice": true,
+      "salience": 76,
+      "street": "Aleja Adama Mickiewicza",
+      "at": "przy Qubus Hotel",
+      "before": "za Qubus Hotel",
+      "ahead": "do Qubus Hotel"
+    },
+    "osm:way/180392743": {
+      "voice": true,
+      "salience": 72,
+      "street": "Drewnowska",
+      "at": "przy Burger King",
+      "before": "za Burger King",
+      "ahead": "do Burger King"
+    },
+    "osm:node/6172753607": {
+      "voice": false
+    },
+    "osm:way/111549074": {
+      "voice": true,
+      "salience": 70,
+      "street": "Aleja Marszałka Józefa Piłsudskiego",
+      "at": "przy hotelu Campanile",
+      "before": "za hotelem Campanile",
+      "ahead": "do hotelu Campanile"
+    },
+    "osm:node/12754559467": {
+      "voice": false
+    },
+    "osm:node/5743600966": {
+      "voice": false
+    },
+    "osm:node/1820217350": {
+      "voice": false
+    },
+    "osm:node/3450992524": {
+      "voice": true,
+      "salience": 76,
+      "street": "Drewnowska",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:way/194189143": {
+      "voice": true,
+      "salience": 66,
+      "street": "Mikołaja Kopernika",
+      "at": "przy Tobaco Hotel",
+      "before": "za Tobaco Hotel",
+      "ahead": "do Tobaco Hotel"
+    },
+    "osm:node/1821342775": {
+      "voice": false
+    },
+    "osm:way/147534720": {
+      "voice": false
+    },
+    "osm:node/3723703490": {
+      "voice": false
+    },
+    "osm:node/1892235487": {
+      "voice": false
+    },
+    "osm:node/12140316101": {
+      "voice": false
+    },
+    "osm:node/10599901627": {
+      "voice": false
+    },
+    "osm:way/104244848": {
+      "voice": true,
+      "salience": 64,
+      "street": "28 Pułku Strzelców Kaniowskich",
+      "at": "przy Hotelu Mazowieckim",
+      "before": "za Hotelem Mazowieckim",
+      "ahead": "do Hotelu Mazowieckiego"
+    },
+    "osm:node/5752716201": {
+      "voice": false
+    },
+    "osm:way/173343604": {
+      "voice": true,
+      "salience": 96,
+      "street": "Aleja Księdza Biskupa Władysława Bandurskiego",
+      "at": "przy Atlas Arenie",
+      "before": "za Atlas Areną",
+      "ahead": "do Atlas Areny"
+    },
+    "osm:node/12402531782": {
+      "voice": false
+    },
+    "osm:node/6564869685": {
+      "voice": false
+    },
+    "osm:node/12061250667": {
+      "voice": false
+    },
+    "osm:node/2881426582": {
+      "voice": false
+    },
+    "osm:node/13596582917": {
+      "voice": true,
+      "salience": 72,
+      "street": "Jana Kilińskiego",
+      "at": "przy Auchan",
+      "before": "za Auchan",
+      "ahead": "do Auchan"
+    },
+    "osm:node/13200796076": {
+      "voice": false
+    },
+    "osm:node/12382924307": {
+      "voice": false
+    },
+    "osm:node/11691105265": {
+      "voice": false
+    },
+    "osm:node/3005484233": {
+      "voice": false
+    },
+    "osm:node/4304797718": {
+      "voice": true,
+      "salience": 98,
+      "street": "Plac Bronisława Sałacińskiego",
+      "at": "przy Łodzi Fabrycznej",
+      "before": "za Łodzią Fabryczną",
+      "ahead": "do Łodzi Fabrycznej"
+    },
+    "osm:node/564843422": {
+      "voice": false
+    },
+    "osm:node/4305829227": {
+      "voice": false
+    },
+    "osm:node/11691016049": {
+      "voice": false
+    },
+    "osm:way/104292250": {
+      "voice": true,
+      "salience": 84,
+      "street": "Pułkownika Doktora Stanisława Więckowskiego",
+      "at": "przy Muzeum Sztuki MS1",
+      "before": "za Muzeum Sztuki MS1",
+      "ahead": "do Muzeum Sztuki MS1"
+    },
+    "osm:node/11554205798": {
+      "voice": false
+    },
+    "osm:node/12063484650": {
+      "voice": false
+    },
+    "osm:node/12497994083": {
+      "voice": false
+    },
+    "osm:node/12060796946": {
+      "voice": false
+    },
+    "osm:node/5202026428": {
+      "voice": false
+    },
+    "osm:node/5579795821": {
+      "voice": false
+    },
+    "osm:way/989322661": {
+      "voice": true,
+      "salience": 74,
+      "street": "Jana Kilińskiego",
+      "at": "przy Muzeum Przyrodniczym UŁ",
+      "before": "za Muzeum Przyrodniczym UŁ",
+      "ahead": "do Muzeum Przyrodniczego UŁ"
+    },
+    "osm:node/4145046089": {
+      "voice": false
+    },
+    "osm:way/1435911158": {
+      "voice": false
+    },
+    "osm:node/12573454901": {
+      "voice": false
+    },
+    "osm:way/174858696": {
+      "voice": false
+    },
+    "osm:way/103645945": {
+      "voice": true,
+      "salience": 92,
+      "street": "Plac Generała Jana Henryka Dąbrowskiego",
+      "at": "przy Teatrze Wielkim",
+      "before": "za Teatrem Wielkim",
+      "ahead": "do Teatru Wielkiego"
+    },
+    "osm:way/659696993": {
+      "voice": false
+    },
+    "osm:node/3782110673": {
+      "voice": false
+    },
+    "osm:node/6172753610": {
+      "voice": false
+    },
+    "osm:node/3618398448": {
+      "voice": false
+    },
+    "osm:node/10856178869": {
+      "voice": false
+    },
+    "osm:node/11503158057": {
+      "voice": false
+    },
+    "wolt:681c63a9123633357a5eeb2a": {
+      "voice": false
+    },
+    "osm:node/432504799": {
+      "voice": true,
+      "salience": 84,
+      "street": "Ogrodowa",
+      "at": "przy Muzeum Miasta Łodzi",
+      "before": "za Muzeum Miasta Łodzi",
+      "ahead": "do Muzeum Miasta Łodzi"
+    },
+    "osm:node/9260727198": {
+      "voice": true,
+      "salience": 74,
+      "street": "Aleja 1 Maja",
+      "at": "przy Teatrze Arlekin",
+      "before": "za Teatrem Arlekin",
+      "ahead": "do Teatru Arlekin"
+    },
+    "osm:node/11691105264": {
+      "voice": false
+    },
+    "osm:node/11691105268": {
+      "voice": false
+    },
+    "osm:node/1820217367": {
+      "voice": false
+    },
+    "osm:way/177652420": {
+      "voice": true,
+      "salience": 66,
+      "street": "Mikołaja Kopernika",
+      "at": "przy Teatrze Studyjnym",
+      "before": "za Teatrem Studyjnym",
+      "ahead": "do Teatru Studyjnego"
+    },
+    "osm:way/174195288": {
+      "voice": true,
+      "salience": 86,
+      "street": "Plac Zwycięstwa",
+      "at": "przy Muzeum Kinematografii",
+      "before": "za Muzeum Kinematografii",
+      "ahead": "do Muzeum Kinematografii"
+    },
+    "osm:node/8760605230": {
+      "voice": false
+    },
+    "osm:node/11573661850": {
+      "voice": false
+    },
+    "wolt:64ba839f992b7429830b892c": {
+      "voice": false
+    },
+    "osm:node/11257428539": {
+      "voice": false
+    },
+    "osm:node/432504801": {
+      "voice": true,
+      "salience": 78,
+      "street": "ulica Drewnowska",
+      "at": "przy Muzeum Fabryki",
+      "before": "za Muzeum Fabryki",
+      "ahead": "do Muzeum Fabryki"
+    },
+    "wolt:6745bd358a43777430802a63": {
+      "voice": false
+    },
+    "wolt:5fd736bf4054135e475f1072": {
+      "voice": false
+    },
+    "osm:node/11270506976": {
+      "voice": true,
+      "salience": 82,
+      "street": "Targowa",
+      "at": "przy Narodowym Centrum Kultury Filmowej",
+      "before": "za Narodowym Centrum Kultury Filmowej",
+      "ahead": "do Narodowego Centrum Kultury Filmowej"
+    },
+    "osm:way/437251361": {
+      "voice": false
+    },
+    "wolt:655f2e2ebf6f7a26acc8d33a": {
+      "voice": false
+    },
+    "wolt:5ffeb1cf700ffc0a5b6b0141": {
+      "voice": false
+    },
+    "wolt:678e5e5e0c8bbf222715ce23": {
+      "voice": false
+    },
+    "osm:relation/22133421": {
+      "voice": false
+    },
+    "wolt:69d8f68cb4cf9b3f44fbf5c3": {
+      "voice": false
+    },
+    "wolt:686b9cdbab4fe879a1adb16d": {
+      "voice": false
+    },
+    "osm:node/4961894423": {
+      "voice": false
+    },
+    "wolt:63ca8c1d905dd7b125e9f1ce": {
+      "voice": false
+    },
+    "wolt:68de5580ef2cb08cd6a3335e": {
+      "voice": false
+    },
+    "wolt:6899c55e56092657c19a55d8": {
+      "voice": false
+    },
+    "osm:node/11270506977": {
+      "voice": true,
+      "salience": 74,
+      "street": "Targowa",
+      "at": "przy Centrum Komiksu EC1",
+      "before": "za Centrum Komiksu EC1",
+      "ahead": "do Centrum Komiksu EC1"
+    },
+    "osm:way/174858706": {
+      "voice": false
+    },
+    "osm:way/244714117": {
+      "voice": false
+    },
+    "osm:way/194922845": {
+      "voice": false
+    },
+    "wolt:696a571a8acf7beaec791dc5": {
+      "voice": false
+    },
+    "osm:way/173348997": {
+      "voice": true,
+      "salience": 90,
+      "street": "Aleja Jana Pawła II",
+      "at": "przy Pasażu Łódzkim",
+      "before": "za Pasażem Łódzkim",
+      "ahead": "do Pasażu Łódzkiego"
+    },
+    "osm:way/103647577": {
+      "voice": false
+    },
+    "osm:node/9937871212": {
+      "voice": false
+    },
+    "wolt:673f134bfe03de71a61f7650": {
+      "voice": false
+    },
+    "osm:way/439650453": {
+      "voice": true,
+      "salience": 88,
+      "street": "Aleje Politechniki",
+      "at": "przy Nowej Sukcesji",
+      "before": "za Nową Sukcesją",
+      "ahead": "do Nowej Sukcesji"
+    },
+    "wolt:6548c7d07b693b4d58452128": {
+      "voice": false
+    },
+    "osm:node/12445918496": {
+      "voice": false
+    },
+    "osm:way/175909144": {
+      "voice": false
+    },
+    "cwoh:b1f0812a-cf3b-4aba-b9fc-c5153aa350d6": {
+      "voice": false
+    },
+    "wolt:684bdae9069972ae41752e10": {
+      "voice": false
+    },
+    "wolt:697a5bcc98605342033206cf": {
+      "voice": false
+    },
+    "osm:relation/16510680": {
+      "voice": true,
+      "salience": 92,
+      "street": "Targowa",
+      "at": "przy Centrum Nauki i Techniki EC1",
+      "before": "za Centrum Nauki i Techniki EC1",
+      "ahead": "do Centrum Nauki i Techniki EC1"
+    },
+    "osm:way/1547661908": {
+      "voice": false
+    },
+    "wolt:6a5a027e790bcc6b6c41f059": {
+      "voice": false
+    },
+    "wolt:65eaeee05267c548b11af131": {
+      "voice": false
+    },
+    "wolt:665d6ef028ff9626292f7a85": {
+      "voice": false
+    },
+    "wolt:654a3e7e0b658c1375c4640f": {
+      "voice": false
+    },
+    "wolt:6539290d88ff8e50cf135f58": {
+      "voice": false
+    },
+    "osm:way/104516156": {
+      "voice": true,
+      "salience": 78,
+      "street": "Stanisława Wigury",
+      "at": "przy Szpitalu św. Rodziny",
+      "before": "za Szpitalem św. Rodziny",
+      "ahead": "do Szpitala św. Rodziny"
+    },
+    "osm:way/181334756": {
+      "voice": true,
+      "salience": 82,
+      "street": "Łąkowa",
+      "at": "przy hotelu DoubleTree",
+      "before": "za hotelem DoubleTree",
+      "ahead": "do hotelu DoubleTree"
+    },
+    "wolt:65980d2cb72aa14d04574977": {
+      "voice": false
+    },
+    "wolt:67336edf5ca7d02a2756f8dd": {
+      "voice": false
+    },
+    "osm:node/3758079119": {
+      "voice": false
+    },
+    "wolt:6791177f0e2ea03dbc3163f0": {
+      "voice": false
+    },
+    "osm:way/104142220": {
+      "voice": true,
+      "salience": 68,
+      "street": "Piotrkowska",
+      "at": "przy Centralu",
+      "before": "za Centralem",
+      "ahead": "do Centralu"
+    },
+    "osm:node/8572595743": {
+      "voice": false
+    },
+    "osm:node/1835361845": {
+      "voice": false
+    },
+    "osm:node/13168203896": {
+      "voice": false
+    },
+    "osm:way/657207344": {
+      "voice": true,
+      "salience": 80,
+      "street": "Ogrodowa",
+      "at": "przy hotelu Puro",
+      "before": "za hotelem Puro",
+      "ahead": "do hotelu Puro"
+    },
+    "osm:way/1249270544": {
+      "voice": false
+    },
+    "osm:way/177278328": {
+      "voice": true,
+      "salience": 72,
+      "street": "ulica Piotrkowska",
+      "at": "przy OFF Piotrkowska",
+      "before": "za OFF Piotrkowska",
+      "ahead": "do OFF Piotrkowska"
+    },
+    "osm:way/174196794": {
+      "voice": true,
+      "salience": 86,
+      "street": "Aleja Harcerzy Legionistów",
+      "at": "przy Parku Sienkiewicza",
+      "before": "za Parkiem Sienkiewicza",
+      "ahead": "do Parku Sienkiewicza"
+    },
+    "osm:way/25994137": {
+      "voice": false
+    },
+    "osm:node/12478400910": {
+      "voice": true,
+      "salience": 66,
+      "street": "Piotrkowska",
+      "at": "przy Teatrze Komedii Impro",
+      "before": "za Teatrem Komedii Impro",
+      "ahead": "do Teatru Komedii Impro"
+    },
+    "wolt:6978ba4cd52feb512339e249": {
+      "voice": false
+    },
+    "osm:way/104142160": {
+      "voice": true,
+      "salience": 64,
+      "street": "Stefana Żeromskiego",
+      "at": "przy Teatrze V6",
+      "before": "za Teatrem V6",
+      "ahead": "do Teatru V6"
+    },
+    "osm:node/2606327543": {
+      "voice": true,
+      "salience": 76,
+      "street": "Piotrkowska",
+      "at": "przy Kinie Charlie",
+      "before": "za Kinem Charlie",
+      "ahead": "do Kina Charlie"
+    },
+    "osm:way/187475650": {
+      "voice": true,
+      "salience": 64,
+      "street": "Marii Skłodowskiej-Curie",
+      "at": "przy Teatrze Logos",
+      "before": "za Teatrem Logos",
+      "ahead": "do Teatru Logos"
+    },
+    "osm:way/455514019": {
+      "voice": true,
+      "salience": 70,
+      "street": "Wierzbowa",
+      "at": "przy Muzeum Komunikacji Miejskiej",
+      "before": "za Muzeum Komunikacji Miejskiej",
+      "ahead": "do Muzeum Komunikacji Miejskiej"
+    },
+    "osm:node/4312033452": {
+      "voice": false
+    },
+    "osm:node/1885231551": {
+      "voice": false
+    },
+    "wolt:6703b8db245b9e2c04fb1513": {
+      "voice": false
+    },
+    "osm:way/1513476967": {
+      "voice": true,
+      "salience": 88,
+      "street": "Zachodnia",
+      "at": "przy Teatrze Nowym",
+      "before": "za Teatrem Nowym",
+      "ahead": "do Teatru Nowego"
+    },
+    "osm:way/111682774": {
+      "voice": true,
+      "salience": 60,
+      "street": "Andrzeja Struga",
+      "at": "przy Teatrze Szwalnia",
+      "before": "za Teatrem Szwalnia",
+      "ahead": "do Teatru Szwalnia"
+    },
+    "osm:way/542224470": {
+      "voice": false
+    },
+    "osm:node/11270506978": {
+      "voice": true,
+      "salience": 74,
+      "street": "Targowa",
+      "at": "przy Ulicy Żywiołów EC1",
+      "before": "za Ulicą Żywiołów EC1",
+      "ahead": "do Ulicy Żywiołów EC1"
+    },
+    "osm:node/11293347330": {
+      "voice": false
+    },
+    "osm:way/429474194": {
+      "voice": true,
+      "salience": 78,
+      "street": "Sienkiewicza",
+      "at": "przy Stacji Ratownictwa Medycznego",
+      "before": "za Stacją Ratownictwa Medycznego",
+      "ahead": "do Stacji Ratownictwa Medycznego"
+    },
+    "wolt:6a86da217b70616148faae6d": {
+      "voice": false
+    },
+    "wolt:65040af5ed409e48f8604e84": {
+      "voice": false
+    },
+    "osm:way/152316255": {
+      "voice": true,
+      "salience": 85,
+      "street": "Aleja Tadeusza Kościuszki",
+      "at": "przy Biedronce",
+      "before": "za Biedronką",
+      "ahead": "do Biedronki"
+    },
+    "osm:node/9579357640": {
+      "voice": false
+    },
+    "osm:node/1205570976": {
+      "voice": false
+    },
+    "osm:way/1503369175": {
+      "voice": false
+    },
+    "osm:node/12735237561": {
+      "voice": false
+    },
+    "osm:way/175716830": {
+      "voice": true,
+      "salience": 80,
+      "street": "Gdańska",
+      "at": "przy Muzeum Tradycji Niepodległościowych",
+      "before": "za Muzeum Tradycji Niepodległościowych",
+      "ahead": "do Muzeum Tradycji Niepodległościowych"
+    },
+    "osm:way/107422365": {
+      "voice": true,
+      "salience": 84,
+      "street": "Grzegorza Piramowicza",
+      "at": "przy Cerkwi św. Olgi",
+      "before": "za Cerkwią św. Olgi",
+      "ahead": "do Cerkwi św. Olgi"
+    },
+    "osm:node/3678804209": {
+      "voice": false
+    },
+    "osm:way/440205711": {
+      "voice": false
+    },
+    "wolt:68ef7d347271fa1030c798aa": {
+      "voice": false
+    },
+    "osm:way/863605545": {
+      "voice": false
+    },
+    "osm:way/175927655": {
+      "voice": true,
+      "salience": 60,
+      "street": "Piotrkowska",
+      "at": "przy Teatrze D.O.M.",
+      "before": "za Teatrem D.O.M.",
+      "ahead": "do Teatru D.O.M."
+    },
+    "osm:node/4497457875": {
+      "voice": true,
+      "salience": 66,
+      "street": "Pasaż Łódzki, Aleja Jana Pawła II",
+      "at": "przy TK Maxx",
+      "before": "za TK Maxx",
+      "ahead": "do TK Maxx"
+    },
+    "osm:way/103397039": {
+      "voice": false
+    },
+    "osm:node/4347212438": {
+      "voice": false
+    },
+    "osm:node/2453072109": {
+      "voice": false
+    },
+    "osm:way/104651431": {
+      "voice": true,
+      "salience": 90,
+      "street": "Prezydenta Gabriela Narutowicza",
+      "at": "przy Filharmonii Łódzkiej",
+      "before": "za Filharmonią Łódzką",
+      "ahead": "do Filharmonii Łódzkiej"
+    },
+    "osm:node/3197057358": {
+      "voice": false
+    },
+    "osm:node/4332320121": {
+      "voice": false
+    },
+    "osm:node/12497994082": {
+      "voice": false
+    },
+    "osm:way/180392737": {
+      "voice": false
+    },
+    "osm:node/1659577137": {
+      "voice": true,
+      "salience": 82,
+      "street": "ulica Piotrkowska",
+      "at": "przy Pałacu Steinertów",
+      "before": "za Pałacem Steinertów",
+      "ahead": "do Pałacu Steinertów"
+    },
+    "osm:way/280799044": {
+      "voice": false
+    },
+    "osm:way/133390104": {
+      "voice": false
+    },
+    "osm:node/4289393126": {
+      "voice": false
+    },
+    "osm:node/3618398445": {
+      "voice": false
+    },
+    "osm:node/8612204594": {
+      "voice": false
+    },
+    "osm:node/1880188987": {
+      "voice": false
+    },
+    "osm:node/3618398439": {
+      "voice": false
+    },
+    "osm:node/12066788965": {
+      "voice": false
+    },
+    "osm:node/1880188103": {
+      "voice": false
+    },
+    "osm:node/7000671786": {
+      "voice": false
+    },
+    "wolt:67f3cf0e55bdd891594d9158": {
+      "voice": false
+    },
+    "osm:way/1148331820": {
+      "voice": false
+    },
+    "osm:way/372533559": {
+      "voice": false
+    },
+    "osm:node/3816105318": {
+      "voice": false
+    },
+    "wolt:67f53916401c6504687a367b": {
+      "voice": false
+    },
+    "osm:node/5752715791": {
+      "voice": true,
+      "salience": 64,
+      "street": "Manufaktura, Ogrodowa",
+      "at": "przy TK Maxx",
+      "before": "za TK Maxx",
+      "ahead": "do TK Maxx"
+    },
+    "osm:relation/7763327": {
+      "voice": false
+    },
+    "osm:node/475373798": {
+      "voice": false
+    },
+    "osm:node/6190127285": {
+      "voice": false
+    },
+    "osm:node/6744388585": {
+      "voice": false
+    },
+    "osm:node/783738142": {
+      "voice": false
+    },
+    "osm:node/1913413260": {
+      "voice": true,
+      "salience": 82,
+      "street": "Piotrkowska",
+      "at": "przy Kinie Polonia",
+      "before": "za Kinem Polonia",
+      "ahead": "do Kina Polonia"
+    },
+    "osm:node/6172687852": {
+      "voice": false
+    },
+    "osm:node/475373797": {
+      "voice": false
+    },
+    "osm:node/3149657615": {
+      "voice": true,
+      "salience": 72,
+      "street": "Księdza Biskupa Wincentego Tymienieckiego",
+      "at": "przy Fabryce Sztuki",
+      "before": "za Fabryką Sztuki",
+      "ahead": "do Fabryki Sztuki"
+    },
+    "osm:node/2881409357": {
+      "voice": false
+    },
+    "osm:way/175845216": {
+      "voice": false
+    },
+    "osm:node/9764306821": {
+      "voice": false
+    },
+    "osm:node/4163438723": {
+      "voice": false
+    },
+    "osm:node/7380545347": {
+      "voice": false
+    },
+    "osm:node/8612251772": {
+      "voice": false
+    },
+    "osm:node/5743600967": {
+      "voice": false
+    },
+    "osm:node/3782110664": {
+      "voice": false
+    },
+    "osm:node/7646392862": {
+      "voice": false
+    },
+    "osm:node/3774149125": {
+      "voice": false
+    },
+    "osm:way/180970817": {
+      "voice": false
+    },
+    "osm:node/475372905": {
+      "voice": false
+    },
+    "osm:node/1360232267": {
+      "voice": false
+    },
+    "osm:node/5752716222": {
+      "voice": false
+    },
+    "osm:way/37550645": {
+      "voice": true,
+      "salience": 78,
+      "street": "Ogrodowa",
+      "at": "przy hotelu The Loom",
+      "before": "za hotelem The Loom",
+      "ahead": "do hotelu The Loom"
+    },
+    "osm:way/36894056": {
+      "voice": true,
+      "salience": 84,
+      "street": "Drewnowska",
+      "at": "przy Kinie Cinema City",
+      "before": "za Kinem Cinema City",
+      "ahead": "do Kina Cinema City"
+    },
+    "osm:node/4289416730": {
+      "voice": false
+    },
+    "osm:node/3793370987": {
+      "voice": false
+    },
+    "osm:node/3782110660": {
+      "voice": false
+    }
+  }
+}

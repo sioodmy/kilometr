@@ -9,6 +9,8 @@
  * - GET /{miasto}/hubs3d/{hub}.glb.gz     → skompresowany model 3D GLB węzła z R2
  * - GET /{miasto}/pois.json.gz            → snapshot POI OSM z R2 (cache buildu i fallback)
  * - GET /{miasto}/pois-manifest.json      → manifest osobnej bazy POI z R2
+ * - GET /{miasto}/delay-profiles.json.gz  → profile opóźnień (Warstwa A) z R2
+ * - GET /{miasto}/live-delays.json        → live opóźnienia (Warstwa B) z R2
  * - GET /{miasto}/db/kilometr-pois.db.gz    → skompresowana baza POI SQLite z R2 (Range, ETag)
  * - GET /{miasto}/db/kilometr-gtfs.db.gz  → skompresowany prebuilt SQLite z R2 (Range, ETag)
  * - GET /maps/{miasto}-tiles.ktp          → pakiet kafli offline z R2
@@ -16,7 +18,12 @@
  * szczecin, kielce, olsztyn, bialystok, opole, rzeszow, lublin, radom (allowlista CITIES niżej).
  * Poza miastami: dataset `polska` (ogólnopolska baza kolejowa):
  * - GET /polska/manifest.json
+ * - GET /polska/rail-delay-profiles.json.gz
+ * - GET /polska/rail-live-delays.json
  * - GET /polska/db/kilometr-gtfs-polska.db.gz
+ * - GET /telemetry/health.json            → status kolektora telemetrii z R2
+ * - GET /telemetry/network-summary.json   → publiczne podsumowanie stanu sieci z R2
+ * - GET /telemetry/coverage.json          → pokrycie telemetrii z R2
  *
  * - GET /api/kd/departures     → PDP /operations (sekret po stronie serwera,
  *                                 wymaga nagłówka X-Proxy-Token, cache 120 s -
@@ -32,8 +39,31 @@
 
 import { handleRailDelays } from './railDelays';
 
+interface WorkerExecutionContext {
+  waitUntil(promise: Promise<unknown>): void;
+  passThroughOnException?(): void;
+}
+
+interface R2ObjectLike {
+  readonly size: number;
+  readonly etag?: string;
+  readonly httpEtag?: string;
+}
+
+interface R2ObjectBodyLike extends R2ObjectLike {
+  readonly body: ReadableStream;
+}
+
+interface R2BucketLike {
+  get(
+    key: string,
+    options?: { range?: { offset: number; length: number } },
+  ): Promise<R2ObjectBodyLike | null>;
+  head(key: string): Promise<R2ObjectLike | null>;
+}
+
 export interface Env {
-  TIMETABLE_BUCKET: R2Bucket;
+  TIMETABLE_BUCKET: R2BucketLike;
   /** Sekret Workera. Lokalnie: `wrangler dev --var PDP_API_KEY:...` albo .dev.vars (gitignore). */
   PDP_API_KEY?: string;
   /** Token wymagany przez /api/kd/*. Bez niego proxy PDP jest wyłączone. */
@@ -240,6 +270,177 @@ function json(data: unknown, status = 200, cacheSeconds = 0): Response {
   return new Response(JSON.stringify(data), { status, headers });
 }
 
+function emptyLiveDelaysJson(city: string) {
+  return {
+    schemaVersion: 1,
+    city,
+    updatedAtMs: 0,
+    ttlSec: 240,
+    dayType: 'weekday',
+    hour: 0,
+    activeVehicles: 0,
+    lines: [],
+    hubs: [],
+    anomalies: [],
+  };
+}
+
+function emptyRailLiveDelaysJson() {
+  return {
+    schemaVersion: 1,
+    updatedAtMs: 0,
+    ttlSec: 240,
+    dayType: 'weekday',
+    hour: 0,
+    source: 'none',
+    activeTrains: 0,
+    carriers: [],
+    trains: {},
+    disruptions: [],
+  };
+}
+
+function getDefaultCache(): Cache | null {
+  try {
+    if (typeof caches === 'undefined') return null;
+    const maybeDefault = (caches as unknown as { default?: Cache }).default;
+    return maybeDefault ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeEtag(raw: string): string {
+  const trimmed = raw.trim();
+  const withoutWeak = trimmed.startsWith('W/') ? trimmed.slice(2).trim() : trimmed;
+  if (withoutWeak.length >= 2 && withoutWeak.startsWith('"') && withoutWeak.endsWith('"')) {
+    return withoutWeak.slice(1, -1);
+  }
+  return withoutWeak;
+}
+
+function etagMatches(ifNoneMatch: string | null, etag: string | null | undefined): boolean {
+  if (!ifNoneMatch || !etag) return false;
+  const target = normalizeEtag(etag);
+  for (const part of ifNoneMatch.split(',')) {
+    const candidate = part.trim();
+    if (!candidate) continue;
+    if (candidate === '*' || normalizeEtag(candidate) === target) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function cancelStreamQuietly(
+  body: ReadableStream | null | undefined,
+  ctx?: WorkerExecutionContext,
+): void {
+  if (!body || typeof body.cancel !== 'function') return;
+  const promise = body.cancel().catch(() => {});
+  if (ctx?.waitUntil) {
+    ctx.waitUntil(promise);
+  }
+}
+
+/**
+ * Serwuje plik telemetrii z R2 z warstwą Cloudflare Cache API, obsługą ETag (304)
+ * i opcjonalnym JSON-em zastępczym zamiast 404. Dla .json.gz celowo nie ustawia
+ * Content-Encoding: gzip, bo klient sam dekompresuje dane przez fflate.
+ */
+async function serveCachedObject(
+  req: Request,
+  env: Env,
+  ctx: WorkerExecutionContext,
+  key: string,
+  contentType: string,
+  cacheSeconds: number,
+  fallbackJson?: unknown,
+): Promise<Response> {
+  const cacheControl = `public, max-age=${cacheSeconds}, s-maxage=${cacheSeconds}`;
+  const cache = getDefaultCache();
+  const cacheKey = new Request(req.url, { method: 'GET' });
+  const ifNoneMatch = req.headers.get('If-None-Match');
+
+  if (cache && (req.method === 'GET' || req.method === 'HEAD')) {
+    try {
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const cachedEtag = cached.headers.get('ETag');
+        if (etagMatches(ifNoneMatch, cachedEtag)) {
+          const headers = new Headers(CORS_HEADERS);
+          if (cachedEtag) headers.set('ETag', cachedEtag);
+          headers.set('Cache-Control', cached.headers.get('Cache-Control') ?? cacheControl);
+          return new Response(null, { status: 304, headers });
+        }
+        if (req.method === 'HEAD') {
+          const headers = new Headers(cached.headers);
+          for (const [k, v] of Object.entries(CORS_HEADERS)) {
+            if (!headers.has(k)) headers.set(k, v);
+          }
+          return new Response(null, { status: cached.status, headers });
+        }
+        return withCors(cached);
+      }
+    } catch {
+      // Lokalny runtime testowy może nie udostępniać działającego caches.default.
+    }
+  }
+
+  const obj = await env.TIMETABLE_BUCKET.get(key);
+  if (!obj) {
+    if (fallbackJson !== undefined) {
+      return new Response(JSON.stringify(fallbackJson), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=120, s-maxage=120',
+          ...CORS_HEADERS,
+        },
+      });
+    }
+    return json({ error: 'not-built-yet' }, 404, 60);
+  }
+
+  const etag = obj.httpEtag || obj.etag;
+  if (etagMatches(ifNoneMatch, etag)) {
+    cancelStreamQuietly(obj.body, ctx);
+    const headers = new Headers(CORS_HEADERS);
+    if (etag) headers.set('ETag', etag);
+    headers.set('Cache-Control', cacheControl);
+    return new Response(null, { status: 304, headers });
+  }
+
+  const headers = new Headers();
+  headers.set('Content-Type', contentType);
+  if (etag) headers.set('ETag', etag);
+  if (typeof obj.size === 'number') headers.set('Content-Length', String(obj.size));
+  headers.set('Cache-Control', cacheControl);
+  for (const [k, v] of Object.entries(CORS_HEADERS)) {
+    headers.set(k, v);
+  }
+
+  if (req.method === 'HEAD') {
+    cancelStreamQuietly(obj.body, ctx);
+    return new Response(null, { status: 200, headers });
+  }
+
+  const response = new Response(obj.body, { status: 200, headers });
+  if (cache && req.method === 'GET') {
+    try {
+      const putPromise = cache.put(cacheKey, response.clone());
+      if (ctx?.waitUntil) {
+        ctx.waitUntil(putPromise);
+      } else {
+        void putPromise.catch(() => {});
+      }
+    } catch {
+      // Błąd zapisu do Cache API nie przerywa zwrócenia poprawnej odpowiedzi.
+    }
+  }
+  return response;
+}
+
 /**
  * Strumieniuje obiekt z R2 z ETag i cache. Wspólne dla pakietu mapy i innych
  * dużych plików: telefon pobiera całość, ale ETag pozwala sprawdzić, czy nie
@@ -272,7 +473,7 @@ async function serveObject(
 }
 
 export default {
-  async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  async fetch(req: Request, env: Env, ctx: WorkerExecutionContext): Promise<Response> {
     if (req.method === 'OPTIONS') {
       return new Response(null, {
         status: 204,
@@ -288,12 +489,17 @@ export default {
   },
 };
 
-async function handleRequest(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+async function handleRequest(req: Request, env: Env, ctx: WorkerExecutionContext): Promise<Response> {
     const url = new URL(req.url);
 
     // HEAD działa jak GET (Runtime sam ucina body) - klient sprawdza rozmiar/ETag.
     if (req.method !== 'GET' && req.method !== 'HEAD')
       return json({ error: 'method-not-allowed' }, 405);
+
+    // Prefiks _private w R2 jest zastrzeżony na kopie zapasowe i nigdy nie jest publiczny.
+    if (url.pathname === '/_private' || url.pathname.startsWith('/_private/')) {
+      return json({ error: 'not-found' }, 404);
+    }
 
     if (url.pathname === '/health') {
       return json({
@@ -302,6 +508,39 @@ async function handleRequest(req: Request, env: Env, ctx: ExecutionContext): Pro
         ts: new Date().toISOString(),
         cities: [...CITIES],
       });
+    }
+
+    if (url.pathname === '/telemetry/health.json') {
+      return serveCachedObject(
+        req,
+        env,
+        ctx,
+        'telemetry/health.json',
+        'application/json; charset=utf-8',
+        60,
+      );
+    }
+
+    if (url.pathname === '/telemetry/network-summary.json') {
+      return serveCachedObject(
+        req,
+        env,
+        ctx,
+        'telemetry/network-summary.json',
+        'application/json; charset=utf-8',
+        60,
+      );
+    }
+
+    if (url.pathname === '/telemetry/coverage.json') {
+      return serveCachedObject(
+        req,
+        env,
+        ctx,
+        'telemetry/coverage.json',
+        'application/json; charset=utf-8',
+        300,
+      );
     }
 
     const voice = /^\/voices\/wilga-pl\/\d+\.\d+\.\d+\/(model\.onnx|wilga_pl\.wasm|LICENSE|NOTICE)$/.exec(url.pathname);
@@ -326,6 +565,48 @@ async function handleRequest(req: Request, env: Env, ctx: ExecutionContext): Pro
       }
       if (rest === '/disruptions.json') {
         return serveDisruptions(env, disruptionsKeyFor(city));
+      }
+      if (city !== POLSKA && rest === '/delay-profiles.json.gz') {
+        return serveCachedObject(
+          req,
+          env,
+          ctx,
+          `${city}/delay-profiles.json.gz`,
+          'application/gzip',
+          3600,
+        );
+      }
+      if (city !== POLSKA && rest === '/live-delays.json') {
+        return serveCachedObject(
+          req,
+          env,
+          ctx,
+          `${city}/live-delays.json`,
+          'application/json; charset=utf-8',
+          90,
+          emptyLiveDelaysJson(city),
+        );
+      }
+      if (city === POLSKA && rest === '/rail-delay-profiles.json.gz') {
+        return serveCachedObject(
+          req,
+          env,
+          ctx,
+          'polska/rail-delay-profiles.json.gz',
+          'application/gzip',
+          3600,
+        );
+      }
+      if (city === POLSKA && rest === '/rail-live-delays.json') {
+        return serveCachedObject(
+          req,
+          env,
+          ctx,
+          'polska/rail-live-delays.json',
+          'application/json; charset=utf-8',
+          90,
+          emptyRailLiveDelaysJson(),
+        );
       }
       if (rest === '/stop-hints.json') {
         return serveObject(
@@ -517,7 +798,7 @@ function parseRange(
 async function proxyPdp(
   req: Request,
   env: Env,
-  ctx: ExecutionContext,
+  ctx: WorkerExecutionContext,
   endpoint: 'operations' | 'schedules',
 ): Promise<Response> {
   // Publiczne proxy bez tokenu zużywałoby limit PDP i sekret Workera.
@@ -546,11 +827,13 @@ async function proxyPdp(
   const inUrl = new URL(req.url);
   const outUrl = new URL(`${PDP_BASE}/${endpoint}${inUrl.search}`);
 
-  // Cache API Cloudflare - redukuje ruch do PDP (limit rate'u).
+  // Cache API Cloudflare: redukuje ruch do PDP (limit rate'u).
   const cacheKey = new Request(outUrl.toString(), { headers: req.headers });
-  const cache = caches.default;
-  const cached = await cache.match(cacheKey);
-  if (cached) return cached;
+  const cache = getDefaultCache();
+  if (cache) {
+    const cached = await cache.match(cacheKey);
+    if (cached) return cached;
+  }
 
   const res = await fetch(outUrl.toString(), {
     headers: {
@@ -567,7 +850,7 @@ async function proxyPdp(
   headers.set('Cache-Control', `public, max-age=${ttl}`);
 
   const out = new Response(body, { status: res.status, headers });
-  if (res.ok) ctx.waitUntil(cache.put(cacheKey, out.clone()));
+  if (res.ok && cache) ctx.waitUntil(cache.put(cacheKey, out.clone()));
   return out;
 }
 

@@ -219,6 +219,31 @@ const INDECLINABLE_WORDS = new Set([
   'pge', 'fat', 'nospr', 'awf', 'agh', 'p+r', 'pr', 'capitol', 'jubilat', 'borek',
 ]);
 
+// Przymiotniki zenskie na -ka/-ga/-ra/-la/-na/-ta itp., ktore w zwyklym morfo
+// wpadlyby w rzeczowniki na -a (np. "Wielka" -> "Wielkiej", nie "Wielke").
+const KNOWN_FEM_ADJ = new Set([
+  'biała', 'boczna', 'bracka', 'bystra', 'chłodna', 'cicha', 'ciepła', 'czarna',
+  'czerwona', 'czysta', 'długa', 'dobra', 'dolna', 'dzika', 'głęboka', 'główna',
+  'górna', 'graniczna', 'jasna', 'kamienna', 'krótka', 'krzywa', 'leśna', 'mała',
+  'niska', 'nowa', 'okrężna', 'ostra', 'piękna', 'polna', 'poprzeczna', 'prosta',
+  'pusta', 'różana', 'szeroka', 'ślężna', 'słoneczna', 'spokojna', 'średnia',
+  'stara', 'sucha', 'wąska', 'wielka', 'wysoka', 'zielona', 'zimna', 'złota',
+]);
+
+// Naglowki typow miejsc, po ktorych nazwisko lub rzeczownik w dopelniaczu
+// (np. "Rondo Reagana", "Aleja Hallera") ma pozostac bez ponownej odmiany.
+const HEAD_NOUN_WORDS = new Set([
+  'rondo', 'plac', 'pl.', 'most', 'aleja', 'al.', 'ulica', 'ul.', 'park',
+  'skwer', 'dworzec', 'zajezdnia', 'pętla', 'osiedle', 'os.', 'metro',
+  'szpital', 'uniwersytet', 'galeria', 'hala', 'teatr', 'stadion',
+]);
+
+const TAIL_ADJECTIVE_RE =
+  /(?:ski|cki|(?<!s)zki|dzki|ński|wski|owy|ewy|ska|cka|zka|dzka|ńska|wska|owa|ewa|główny|główna|główne|mały|mała|małe|wielki|wielka|wielkie|nowy|nowa|nowe|stary|stara|stare|dolny|dolna|dolne|górny|górna|górne|północny|północna|południowy|południowa|wschodni|wschodnia|zachodni|zachodnia|środkowy|środkowa|centralny|centralna|fabryczna|kaliska|wojskowy|ekonomiczny|narodowy|narodowe|teatralny|wyżynna|żuławska|oliwska)$/i;
+
+const GENITIVE_TAIL_RE =
+  /(?:ego|ej|ów|ow|i|y|a)$/i;
+
 function applyCase(src: string, out: string): string {
   if (/^[A-ZĄĆĘŁŃÓŚŹŻ]{2,}$/.test(src)) return out.toUpperCase();
   if (/^[A-ZĄĆĘŁŃÓŚŹŻ]/.test(src)) return out[0].toUpperCase() + out.slice(1);
@@ -226,18 +251,22 @@ function applyCase(src: string, out: string): string {
 }
 
 function inflectWordMorph(word: string, target: InflectionCase): string {
+  if (!/^[a-ząćęłńóśźż]+$/i.test(word)) return word;
   const lower = word.toLowerCase();
   if (INDECLINABLE_WORDS.has(lower)) return word;
   const known = SINGLE_WORDS[lower];
   if (known) return applyCase(word, known[target]);
 
-  // Przymiotniki męskie i żeńskie
-  if (/(?:ski|cki|zki|dzki|ński|wski|owy|ewy|ny|wy|ly|ry|ty|dy|my|py|sy|zy|cy)$/i.test(word)) {
+  // Przymiotniki męskie i żeńskie (bez patronow na -szki, np. Kościuszki)
+  if (/(?:ski|cki|(?<!s)zki|dzki|ński|wski|owy|ewy|ny|wy|ly|ry|ty|dy|my|py|sy|zy|cy)$/i.test(word)) {
     if (target === 'gen') return /i$/i.test(word) ? `${word}ego` : `${word.slice(0, -1)}ego`;
     if (target === 'loc' || target === 'inst') return /i$/i.test(word) ? `${word}m` : `${word.slice(0, -1)}ym`;
     return word;
   }
-  if (/(?:ska|cka|zka|dzka|ńska|wska|owa|ewa|na|wa|la|ra|ta|da)$/i.test(word)) {
+  if (
+    KNOWN_FEM_ADJ.has(lower) ||
+    /(?:ska|cka|zka|dzka|ńska|wska|owa|ewa|na|wa|la|ra|ta|da)$/i.test(word)
+  ) {
     const stem = word.slice(0, -1);
     if (target === 'gen' || target === 'loc') return /[kg]a$/i.test(word) ? `${stem}iej` : `${stem}ej`;
     if (target === 'acc' || target === 'inst') return `${stem}ą`;
@@ -282,6 +311,22 @@ export function inflectStopName(raw: string, targetCase: InflectionCase): string
     if (EXACT_PHRASES[tail2]) {
       const head = inflectWordMorph(words[0], targetCase);
       return `${head} ${applyCase(words[1], EXACT_PHRASES[tail2][targetCase])}`;
+    }
+  }
+
+  // Naglowek typu "Rondo Reagana", "Aleja Hallera", "Rondo Powstancow Slaskich":
+  // jesli drugi wyraz nie jest przymiotnikiem (np. jest patronem w dopelniaczu),
+  // odmieniamy wylacznie naglowek, zeby uniknac form typu "Rondzie Reaganie".
+  if (words.length >= 2 && HEAD_NOUN_WORDS.has(words[0].toLowerCase())) {
+    const second = words[1];
+    const secondLower = second.toLowerCase();
+    const looksLikeModifier =
+      TAIL_ADJECTIVE_RE.test(secondLower) ||
+      KNOWN_FEM_ADJ.has(secondLower) ||
+      Boolean(SINGLE_WORDS[secondLower] && !/^(?:polska|warszawa|kraków)$/i.test(secondLower));
+    if (!looksLikeModifier && GENITIVE_TAIL_RE.test(secondLower)) {
+      const head = inflectWordMorph(words[0], targetCase);
+      return [head, ...words.slice(1)].join(' ');
     }
   }
 

@@ -1,15 +1,19 @@
 package com.margelo.nitro.app.transitmap
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Color
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
+import android.widget.ScrollView
 import android.widget.FrameLayout
 import android.webkit.WebChromeClient
 import android.webkit.ConsoleMessage
 import android.util.Log
 import android.net.Uri
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -24,7 +28,42 @@ import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private class MapTouchHost(context: Context) : FrameLayout(context) {
+  private val holdMillis = 300L
+  private val slop = ViewConfiguration.get(context).scaledTouchSlop
+  private var decidingDirection = false
+  private var startX = 0f
+  private var startY = 0f
+
+  override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+    if (!isEnabled) return false
+    var allowScroll = false
+    when (event.actionMasked) {
+      MotionEvent.ACTION_DOWN -> {
+        startX = event.x
+        startY = event.y
+        decidingDirection = generateSequence(parent) { it.parent }.any { it is ScrollView }
+        // Przewijanie musi poczekać na kierunek ruchu lub drugi palec.
+        if (decidingDirection) parent?.requestDisallowInterceptTouchEvent(true)
+      }
+      MotionEvent.ACTION_POINTER_DOWN -> decidingDirection = false
+      MotionEvent.ACTION_MOVE -> if (decidingDirection) {
+        val dx = abs(event.x - startX)
+        val dy = event.y - startY
+        if (maxOf(dx, abs(dy)) > slop) {
+          allowScroll = dy < -dx && event.eventTime - event.downTime < holdMillis
+          decidingDirection = false
+        }
+      }
+    }
+    val handled = super.dispatchTouchEvent(event)
+    if (allowScroll) parent?.requestDisallowInterceptTouchEvent(false)
+    return handled
+  }
+}
 
 class HybridTransitMap private constructor(
   private val webView: WebView,
@@ -34,8 +73,11 @@ class HybridTransitMap private constructor(
   override var onMessage: Callback<(String) -> Unit>? = null
   private var pending: Pair<String, String?>? = null
   private var version = 0
+  @Volatile
+  private var destroyed = false
 
   private fun loadWhenMeasured(preload: Boolean = false) {
+    if (destroyed) return
     val (html, origin) = pending ?: return
     if ((!preload && !webView.isAttachedToWindow) || webView.width == 0 || webView.height == 0) return
     pending = null
@@ -46,7 +88,16 @@ class HybridTransitMap private constructor(
     nativeState.bind(this)
     webView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> loadWhenMeasured() }
     webView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-      override fun onViewAttachedToWindow(view: View) { loadWhenMeasured() }
+      override fun onViewAttachedToWindow(view: View) {
+        if (destroyed) return
+        webView.onResume()
+        loadWhenMeasured()
+        webView.post {
+          if (!destroyed && webView.isAttachedToWindow) {
+            webView.evaluateJavascript("window.dispatchEvent(new Event('resize'));true", null)
+          }
+        }
+      }
       override fun onViewDetachedFromWindow(view: View) = Unit
     })
     webView.webChromeClient = object : WebChromeClient() {
@@ -61,6 +112,11 @@ class HybridTransitMap private constructor(
       }
     }
     webView.webViewClient = object : WebViewClient() {
+      override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        Log.w("KilometrMap", "WebView renderer terminated (didCrash=${detail.didCrash()})")
+        return true
+      }
+
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.isForMainFrame
 
       override fun onPageFinished(view: WebView, url: String?) {
@@ -112,9 +168,18 @@ class HybridTransitMap private constructor(
   override fun discardPreload() {
     onMessage = null
     pending = null
-    webView.stopLoading()
-    (webView.parent as? FrameLayout)?.removeView(webView)
-    webView.destroy()
+    // Opóźnienie pozwala zakończyć animację powrotu, zanim Chromium zwolni kontekst WebGL.
+    webView.postDelayed({
+      if (destroyed) return@postDelayed
+      destroyed = true
+      try {
+        webView.stopLoading()
+        (webView.parent as? FrameLayout)?.removeView(webView)
+        webView.destroy()
+      } catch (t: Throwable) {
+        Log.w("KilometrMap", "Nie udało się zwolnić WebView: ${t.message}")
+      }
+    }, 260L)
   }
 
   override fun evaluate(source: String) {
@@ -129,10 +194,7 @@ class HybridTransitMap private constructor(
     @SuppressLint("SetJavaScriptEnabled")
     override fun constructor(): HybridTransitMap {
       // Przed renderem dokumentu WebView odsłania powierzchnię ekranu Nitro.
-      val host = object : FrameLayout(AndroidHost.context) {
-        override fun onInterceptTouchEvent(event: MotionEvent): Boolean =
-          !isEnabled || super.onInterceptTouchEvent(event)
-      }
+      val host = MapTouchHost(AndroidHost.context)
       val view = WebView(AndroidHost.context)
       view.setBackgroundColor(Color.TRANSPARENT)
       host.addView(view, FrameLayout.LayoutParams(-1, -1))

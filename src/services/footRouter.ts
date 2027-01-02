@@ -6,11 +6,14 @@ import {
   routeWalkDetailedRawAsync,
   routeFootWaypointsAsync,
   type LocalRouteMode,
+  type FootCrossing,
 } from '../../modules/kilometr-raptor';
 import {
   getCachedOnlineTileTemplate,
   prefetchOnlineVectorSource,
 } from '../map/mapTileSource';
+
+import { openGtfsDbHandle, type GtfsDbHandle } from './gtfsDatabase';
 
 export type FootCoord = [number, number];
 export type TransitLocalMode = Exclude<LocalRouteMode, 'foot'>;
@@ -219,6 +222,52 @@ export async function routeFootLocal(
 }
 
 /** Wyznacza trasę rowerową po kafelkach MVT z14 (preferuje DDR i spokojne ulice). */
+const crossingSchema = new WeakMap<GtfsDbHandle, Promise<boolean>>();
+
+async function readCrossings(waypoints: readonly FootCoord[], cityId?: string): Promise<FootCrossing[]> {
+  const db = await openGtfsDbHandle(cityId);
+  let hasTable = crossingSchema.get(db);
+  if (!hasTable) {
+    hasTable = db.getFirstAsync("SELECT 1 FROM sqlite_master WHERE name = 'pedestrian_crossings'").then(Boolean);
+    crossingSchema.set(db, hasTable);
+    hasTable.catch(() => crossingSchema.delete(db));
+  }
+  if (!(await hasTable)) return [];
+  const lat = waypoints.map(([value]) => value);
+  const lon = waypoints.map(([, value]) => value);
+  const rows = await db.getAllAsync<{ lat1: number; lon1: number; lat2: number; lon2: number; kerb: number }>(
+    'SELECT lat1, lon1, lat2, lon2, kerb FROM pedestrian_crossings WHERE lat1 BETWEEN ? AND ? AND lon1 BETWEEN ? AND ?',
+    Math.min(...lat) - 0.012, Math.max(...lat) + 0.012,
+    Math.min(...lon) - 0.022, Math.max(...lon) + 0.022,
+  );
+  return rows.map(({ lat1, lon1, lat2, lon2, kerb }) => [lat1, lon1, lat2, lon2, kerb]);
+}
+
+export async function routeWheelchairLocal(
+  waypoints: readonly FootCoord[],
+  cityId?: string,
+  signal?: AbortSignal,
+  offline = false,
+): Promise<{ coords: FootCoord[] | null; blocked: boolean }> {
+  const unavailable = { coords: null, blocked: false };
+  if (waypoints.length !== 2 || signal?.aborted || approxDistMeters(waypoints[0], waypoints[1]) > 2200) return unavailable;
+  const tiles = tilesForWaypoints(waypoints);
+  if (!tiles.length) return unavailable;
+  const loaded = await Promise.all(tiles.map(([x, y]) => offline
+    ? hasFootTileSync(x, y) || ensureFootTileFromPackAsync(x, y)
+    : ensureSingleFootTile(x, y, signal)));
+  if (!loaded.some(Boolean) || signal?.aborted) return unavailable;
+  const crossings = await readCrossings(waypoints, cityId).catch(() => []);
+  const coords = await routeFootWaypointsAsync(waypoints, 'foot', crossings);
+  if (coords || !offline || !loaded.every(Boolean)) return { coords, blocked: false };
+
+  const regular = await routeFootWaypointsAsync(waypoints, 'foot');
+  const blocked = Boolean(regular &&
+    approxDistMeters(regular[0], waypoints[0]) <= 15 &&
+    approxDistMeters(regular[regular.length - 1], waypoints[1]) <= 15);
+  return { coords, blocked };
+}
+
 export async function routeBikeLocal(
   waypoints: ReadonlyArray<FootCoord>,
   signal?: AbortSignal,
@@ -282,6 +331,91 @@ export async function routeWalkDetailedJsonLocal(
   return routeWalkDetailedRawAsync(waypoints);
 }
 
+interface TransitChunkResult {
+  coords: FootCoord[];
+  routedHops: number;
+}
+
+function polylineDistMeters(coords: ReadonlyArray<FootCoord>): number {
+  let total = 0;
+  for (let i = 1; i < coords.length; i++) {
+    total += approxDistMeters(coords[i - 1], coords[i]);
+  }
+  return total;
+}
+
+function appendCoords(target: FootCoord[], part: ReadonlyArray<FootCoord>): void {
+  if (part.length === 0) return;
+  if (target.length === 0) {
+    target.push(...part);
+    return;
+  }
+  const prevEnd = target[target.length - 1];
+  const skipFirst = approxDistMeters(prevEnd, part[0]) < 2;
+  target.push(...(skipFirst ? part.slice(1) : part));
+}
+
+function isValidTramBusFallback(
+  routed: ReadonlyArray<FootCoord>,
+  from: FootCoord,
+  to: FootCoord,
+  straightM: number,
+): boolean {
+  if (routed.length < 2) return false;
+  if (approxDistMeters(routed[0], from) > 160) return false;
+  if (approxDistMeters(routed[routed.length - 1], to) > 160) return false;
+  const routedM = polylineDistMeters(routed);
+  if (routedM < straightM * 0.65) return false;
+  if (routedM > Math.max(straightM * 1.55, straightM + 180)) return false;
+  return true;
+}
+
+/**
+ * Odporny routing fragmentu trasy: najpierw próbuje pełny Viterbi dla wszystkich
+ * przystanków naraz, a przy luce w kafelkach (np. pętla lub wspólny pas TAT) dzieli
+ * rekurencyjnie, izolując wyłącznie brakujący odcinek zamiast zrywać całą linię.
+ */
+async function routeTransitChunkResilient(
+  waypoints: ReadonlyArray<FootCoord>,
+  mode: TransitLocalMode,
+  signal: AbortSignal | undefined,
+  routeFn: (pts: ReadonlyArray<FootCoord>, m: TransitLocalMode) => Promise<FootCoord[] | null>,
+): Promise<TransitChunkResult | null> {
+  if (waypoints.length < 2 || signal?.aborted) return null;
+  const hops = waypoints.length - 1;
+
+  const whole = await routeFn(waypoints, mode);
+  if (signal?.aborted) return null;
+  if (whole && whole.length >= 2) {
+    return { coords: whole, routedHops: hops };
+  }
+
+  if (waypoints.length === 2) {
+    const [from, to] = waypoints;
+    const straightM = approxDistMeters(from, to);
+    // Na wspólnych pasach tramwajowo-autobusowych OSM/MVT często ma tylko geometrię jezdni.
+    if (mode === 'tram' && straightM >= 20 && straightM <= 1600) {
+      const busFallback = await routeFn(waypoints, 'bus');
+      if (signal?.aborted) return null;
+      if (busFallback && isValidTramBusFallback(busFallback, from, to, straightM)) {
+        return { coords: busFallback, routedHops: 1 };
+      }
+    }
+    return { coords: [from, to], routedHops: 0 };
+  }
+
+  const mid = Math.floor((waypoints.length - 1) / 2);
+  const left = await routeTransitChunkResilient(waypoints.slice(0, mid + 1), mode, signal, routeFn);
+  if (!left || signal?.aborted) return null;
+  const right = await routeTransitChunkResilient(waypoints.slice(mid), mode, signal, routeFn);
+  if (!right || signal?.aborted) return null;
+
+  const merged: FootCoord[] = [];
+  appendCoords(merged, left.coords);
+  appendCoords(merged, right.coords);
+  return { coords: merged, routedHops: left.routedHops + right.routedHops };
+}
+
 /** Wyznacza przebieg linii (tramwaj, metro, kolej, autobus) po kafelkach wektorowych z14. */
 export async function routeTransitLocal(
   waypoints: ReadonlyArray<FootCoord>,
@@ -294,6 +428,8 @@ export async function routeTransitLocal(
   }
 
   const path: FootCoord[] = [];
+  let routedHops = 0;
+  const totalHops = waypoints.length - 1;
   let startIdx = 0;
 
   while (startIdx < waypoints.length - 1) {
@@ -327,23 +463,22 @@ export async function routeTransitLocal(
     if (!ok || signal?.aborted) return null;
 
     const chunkWaypoints: FootCoord[] = [anchorStart, ...waypoints.slice(startIdx + 1, endIdx + 1)];
-    const part = await routeFootWaypointsAsync(chunkWaypoints, mode);
-    if (!part || part.length < 2) return null;
+    const chunkRes = await routeTransitChunkResilient(
+      chunkWaypoints,
+      mode,
+      signal,
+      (pts, m) => routeFootWaypointsAsync(pts, m),
+    );
+    if (!chunkRes || chunkRes.coords.length < 2 || signal?.aborted) return null;
 
-    if (path.length > 0) {
-      const prevEnd = path[path.length - 1];
-      const nextStart = part[0];
-      if (approxDistMeters(prevEnd, nextStart) > 250) {
-        return null;
-      }
-      const skipFirst = approxDistMeters(prevEnd, nextStart) < 2;
-      path.push(...(skipFirst ? part.slice(1) : part));
-    } else {
-      path.push(...part);
-    }
-
+    routedHops += chunkRes.routedHops;
+    appendCoords(path, chunkRes.coords);
     startIdx = endIdx;
   }
 
-  return signal?.aborted || path.length < 2 ? null : path;
+  // Zwracamy wynik tylko wtedy, gdy przynajmniej połowa odcinków poszła po realnej sieci.
+  if (signal?.aborted || path.length < 2 || routedHops === 0 || routedHops * 2 < totalHops) {
+    return null;
+  }
+  return path;
 }

@@ -1,0 +1,947 @@
+{
+  "schemaVersion": 1,
+  "city": "trojmiasto",
+  "generatedAt": "2026-12-31T10:56:02.541Z",
+  "landmarks": {
+    "osm:way/569238861": {
+      "voice": true,
+      "salience": 97,
+      "street": "Targ Sienny",
+      "at": "przy Forum Gdańsk",
+      "before": "za Forum Gdańsk",
+      "ahead": "do Forum Gdańsk"
+    },
+    "osm:way/88196036": {
+      "voice": true,
+      "salience": 92,
+      "street": "Aleja Grunwaldzka",
+      "at": "przy Manhattanie",
+      "before": "za Manhattanem",
+      "ahead": "do Manhattanu"
+    },
+    "osm:node/2332689405": {
+      "voice": false
+    },
+    "osm:way/88201352": {
+      "voice": true,
+      "salience": 96,
+      "street": "Aleja Grunwaldzka",
+      "at": "przy Galerii Bałtyckiej",
+      "before": "za Galerią Bałtycką",
+      "ahead": "do Galerii Bałtyckiej"
+    },
+    "osm:way/755003740": {
+      "voice": true,
+      "salience": 72,
+      "street": "Targ Węglowy",
+      "at": "przy Akademii Sztuk Pięknych",
+      "before": "za Akademią Sztuk Pięknych",
+      "ahead": "do Akademii Sztuk Pięknych"
+    },
+    "osm:node/1818609327": {
+      "voice": false
+    },
+    "osm:node/4131570936": {
+      "voice": false
+    },
+    "osm:node/6216310179": {
+      "voice": false
+    },
+    "osm:node/6225061620": {
+      "voice": false
+    },
+    "osm:node/4341714604": {
+      "voice": false
+    },
+    "osm:node/6276553391": {
+      "voice": false
+    },
+    "osm:node/4343498918": {
+      "voice": false
+    },
+    "osm:node/9132236793": {
+      "voice": false
+    },
+    "osm:way/405799080": {
+      "voice": false
+    },
+    "osm:node/2339619755": {
+      "voice": false
+    },
+    "osm:node/9476265970": {
+      "voice": false
+    },
+    "osm:way/124704619": {
+      "voice": true,
+      "salience": 66,
+      "street": "Plac Konstytucji 3 Maja",
+      "at": "przy hotelu Rezydent",
+      "before": "za hotelem Rezydent",
+      "ahead": "do hotelu Rezydent"
+    },
+    "osm:node/7659061285": {
+      "voice": false
+    },
+    "osm:node/9407858312": {
+      "voice": false
+    },
+    "osm:node/1819192916": {
+      "voice": false
+    },
+    "osm:node/4960386505": {
+      "voice": false
+    },
+    "osm:way/1553036066": {
+      "voice": false
+    },
+    "osm:node/4939068441": {
+      "voice": false
+    },
+    "osm:node/9893331418": {
+      "voice": false
+    },
+    "osm:node/13980464827": {
+      "voice": false
+    },
+    "osm:node/7660401240": {
+      "voice": false
+    },
+    "osm:node/4064369274": {
+      "voice": false
+    },
+    "osm:node/11286127023": {
+      "voice": false
+    },
+    "osm:node/10300542656": {
+      "voice": false
+    },
+    "osm:node/2952400307": {
+      "voice": false
+    },
+    "osm:node/2401246203": {
+      "voice": false
+    },
+    "osm:node/11337940179": {
+      "voice": false
+    },
+    "osm:node/2945833772": {
+      "voice": false
+    },
+    "osm:node/5818315164": {
+      "voice": false
+    },
+    "osm:node/2349490598": {
+      "voice": false
+    },
+    "osm:node/6391965732": {
+      "voice": false
+    },
+    "osm:node/3390652166": {
+      "voice": false
+    },
+    "osm:node/1941670796": {
+      "voice": false
+    },
+    "osm:way/97379028": {
+      "voice": true,
+      "salience": 70,
+      "street": "Szafarnia",
+      "at": "przy Hotelu Gdańsk",
+      "before": "za Hotelem Gdańsk",
+      "ahead": "do Hotelu Gdańsk"
+    },
+    "osm:way/96661532": {
+      "voice": true,
+      "salience": 66,
+      "street": "Tokarska",
+      "at": "przy Hotelu Hanza",
+      "before": "za Hotelem Hanza",
+      "ahead": "do Hotelu Hanza"
+    },
+    "osm:node/2506767657": {
+      "voice": false
+    },
+    "osm:way/49869952": {
+      "voice": true,
+      "salience": 78,
+      "street": "Armii Krajowej",
+      "at": "przy hotelu Mercure",
+      "before": "za hotelem Mercure",
+      "ahead": "do hotelu Mercure"
+    },
+    "osm:way/562572798": {
+      "voice": true,
+      "salience": 76,
+      "street": "Stągiewna",
+      "at": "przy hotelu Puro",
+      "before": "za hotelem Puro",
+      "ahead": "do hotelu Puro"
+    },
+    "osm:node/6635437649": {
+      "voice": true,
+      "salience": 80,
+      "street": "Chmielna",
+      "at": "przy hotelu Radisson",
+      "before": "za hotelem Radisson",
+      "ahead": "do hotelu Radisson"
+    },
+    "osm:node/5194494534": {
+      "voice": false
+    },
+    "osm:node/2391323667": {
+      "voice": true,
+      "salience": 66,
+      "street": "Rycerska",
+      "at": "przy Grand Cru",
+      "before": "za Grand Cru",
+      "ahead": "do Grand Cru"
+    },
+    "osm:node/7820775350": {
+      "voice": false
+    },
+    "osm:node/5216823249": {
+      "voice": false
+    },
+    "osm:way/1553036065": {
+      "voice": false
+    },
+    "osm:node/2382716112": {
+      "voice": false
+    },
+    "osm:node/4347802761": {
+      "voice": false
+    },
+    "osm:node/3669844889": {
+      "voice": false
+    },
+    "cwoh:48b7fac4-bdb2-49c0-9371-77efd6d29948": {
+      "voice": true,
+      "salience": 74,
+      "street": "Długi Targ",
+      "at": "przy Ibb Hotel",
+      "before": "za Ibb Hotel",
+      "ahead": "do Ibb Hotel"
+    },
+    "osm:way/525186547": {
+      "voice": true,
+      "salience": 95,
+      "street": "Bohaterów Monte Cassino",
+      "at": "przy Krzywym Domku",
+      "before": "za Krzywym Domkiem",
+      "ahead": "do Krzywego Domku"
+    },
+    "osm:node/5687602925": {
+      "voice": false
+    },
+    "osm:way/179780270": {
+      "voice": true,
+      "salience": 92,
+      "street": "Plac Solidarności",
+      "at": "przy centrum Solidarności",
+      "before": "za centrum Solidarności",
+      "ahead": "do centrum Solidarności"
+    },
+    "osm:node/9779142317": {
+      "voice": false
+    },
+    "osm:node/10921599308": {
+      "voice": false
+    },
+    "osm:node/4086462962": {
+      "voice": false
+    },
+    "osm:way/61051818": {
+      "voice": true,
+      "salience": 78,
+      "street": "Tokarska",
+      "at": "przy Ośrodku Kultury Morskiej",
+      "before": "za Ośrodkiem Kultury Morskiej",
+      "ahead": "do Ośrodka Kultury Morskiej"
+    },
+    "osm:node/8990603517": {
+      "voice": false
+    },
+    "osm:node/10984333424": {
+      "voice": false
+    },
+    "osm:node/3999157026": {
+      "voice": false
+    },
+    "osm:node/1777255587": {
+      "voice": true,
+      "salience": 68,
+      "street": "Piwna",
+      "at": "przy Artus Hotel",
+      "before": "za Artus Hotel",
+      "ahead": "do Artus Hotel"
+    },
+    "osm:node/5077729472": {
+      "voice": true,
+      "salience": 60,
+      "street": "Piwna",
+      "at": "przy Stay inn",
+      "before": "za Stay inn",
+      "ahead": "do Stay inn"
+    },
+    "osm:node/10572663007": {
+      "voice": false
+    },
+    "osm:way/60064063": {
+      "voice": true,
+      "salience": 86,
+      "street": "Toruńska",
+      "at": "przy Muzeum Narodowym",
+      "before": "za Muzeum Narodowym",
+      "ahead": "do Muzeum Narodowego"
+    },
+    "osm:node/595656605": {
+      "voice": false
+    },
+    "osm:node/4526683590": {
+      "voice": false
+    },
+    "osm:way/1516249699": {
+      "voice": true,
+      "salience": 72,
+      "street": "Targ Sienny",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/4343498923": {
+      "voice": false
+    },
+    "osm:node/5933598205": {
+      "voice": false
+    },
+    "osm:node/4463516802": {
+      "voice": false
+    },
+    "osm:node/3784638270": {
+      "voice": true,
+      "salience": 98,
+      "street": "Podwale Grodzkie",
+      "at": "przy dworcu Gdańsk Główny",
+      "before": "za dworcem Gdańsk Główny",
+      "ahead": "do dworca Gdańsk Główny"
+    },
+    "osm:node/2336983243": {
+      "voice": false
+    },
+    "osm:node/10110035156": {
+      "voice": false
+    },
+    "osm:way/771941872": {
+      "voice": true,
+      "salience": 78,
+      "street": "Chmielna",
+      "at": "przy Holiday Inn",
+      "before": "za Holiday Inn",
+      "ahead": "do Holiday Inn"
+    },
+    "osm:node/11804846694": {
+      "voice": false
+    },
+    "osm:node/14099598601": {
+      "voice": false
+    },
+    "osm:node/8043910541": {
+      "voice": false
+    },
+    "osm:node/10572761210": {
+      "voice": false
+    },
+    "osm:node/12497750307": {
+      "voice": false
+    },
+    "osm:node/3785376596": {
+      "voice": false
+    },
+    "osm:node/4133781989": {
+      "voice": false
+    },
+    "osm:node/8465735772": {
+      "voice": false
+    },
+    "osm:way/1553036006": {
+      "voice": false
+    },
+    "osm:node/12444472201": {
+      "voice": false
+    },
+    "osm:node/3789392202": {
+      "voice": false
+    },
+    "osm:node/12495503471": {
+      "voice": false
+    },
+    "osm:node/12365536559": {
+      "voice": false
+    },
+    "osm:way/124669927": {
+      "voice": true,
+      "salience": 70,
+      "street": "Grodzka",
+      "at": "przy Hotelu Fahrenheit",
+      "before": "za Hotelem Fahrenheit",
+      "ahead": "do Hotelu Fahrenheit"
+    },
+    "osm:node/11348353315": {
+      "voice": false
+    },
+    "osm:node/11939680119": {
+      "voice": false
+    },
+    "osm:node/2339666818": {
+      "voice": false
+    },
+    "osm:node/5082104001": {
+      "voice": false
+    },
+    "osm:node/935798427": {
+      "voice": false
+    },
+    "osm:way/256594228": {
+      "voice": true,
+      "salience": 78,
+      "street": "Jana Heweliusza",
+      "at": "przy hotelu Mercure",
+      "before": "za hotelem Mercure",
+      "ahead": "do hotelu Mercure"
+    },
+    "osm:node/5665806306": {
+      "voice": false
+    },
+    "osm:way/96755207": {
+      "voice": true,
+      "salience": 72,
+      "street": "Długa",
+      "at": "przy Domu Uphagena",
+      "before": "za Domem Uphagena",
+      "ahead": "do Domu Uphagena"
+    },
+    "osm:node/10312747891": {
+      "voice": false
+    },
+    "osm:node/5042001823": {
+      "voice": false
+    },
+    "osm:node/3038627655": {
+      "voice": false
+    },
+    "osm:way/1233919336": {
+      "voice": false
+    },
+    "osm:way/96698224": {
+      "voice": true,
+      "salience": 60,
+      "street": "Sieroca",
+      "at": "przy hotelu Bonum",
+      "before": "za hotelem Bonum",
+      "ahead": "do hotelu Bonum"
+    },
+    "osm:way/480347749": {
+      "voice": true,
+      "salience": 74,
+      "street": "Jana Heweliusza",
+      "at": "przy hotelu Ibis",
+      "before": "za hotelem Ibis",
+      "ahead": "do hotelu Ibis"
+    },
+    "osm:node/5630829074": {
+      "voice": false
+    },
+    "osm:node/12542487563": {
+      "voice": false
+    },
+    "osm:node/11931098439": {
+      "voice": false
+    },
+    "osm:node/6635276778": {
+      "voice": false
+    },
+    "osm:node/5082103792": {
+      "voice": true,
+      "salience": 62,
+      "street": "Szafarnia",
+      "at": "przy Marina Club",
+      "before": "za Marina Club",
+      "ahead": "do Marina Club"
+    },
+    "osm:way/1108542619": {
+      "voice": true,
+      "salience": 76,
+      "street": "Przenna",
+      "at": "przy hotelu Novotel",
+      "before": "za hotelem Novotel",
+      "ahead": "do hotelu Novotel"
+    },
+    "osm:node/2286029621": {
+      "voice": true,
+      "salience": 62,
+      "street": "Świętego Ducha",
+      "at": "przy Hotelu Wolne Miasto",
+      "before": "za Hotelem Wolne Miasto",
+      "ahead": "do Hotelu Wolne Miasto"
+    },
+    "osm:node/6229439889": {
+      "voice": false
+    },
+    "osm:node/11348353310": {
+      "voice": false
+    },
+    "osm:node/9581441917": {
+      "voice": false
+    },
+    "osm:node/12040296270": {
+      "voice": false
+    },
+    "osm:node/2983787901": {
+      "voice": true,
+      "salience": 90,
+      "street": "Długa",
+      "at": "przy Ratuszu Głównego Miasta",
+      "before": "za Ratuszem Głównego Miasta",
+      "ahead": "do Ratusza Głównego Miasta"
+    },
+    "osm:node/1777255594": {
+      "voice": true,
+      "salience": 84,
+      "street": "Długi Targ",
+      "at": "przy Zielonej Bramie",
+      "before": "za Zieloną Bramą",
+      "ahead": "do Zielonej Bramy"
+    },
+    "osm:way/1097112871": {
+      "voice": false
+    },
+    "osm:node/5665806307": {
+      "voice": false
+    },
+    "osm:way/1149996537": {
+      "voice": false
+    },
+    "osm:way/60064071": {
+      "voice": true,
+      "salience": 85,
+      "street": "Długi Targ",
+      "at": "przy Dworze Artusa",
+      "before": "za Dworem Artusa",
+      "ahead": "do Dworu Artusa"
+    },
+    "osm:node/4586071894": {
+      "voice": false
+    },
+    "osm:node/3631091170": {
+      "voice": false
+    },
+    "osm:way/60142974": {
+      "voice": false
+    },
+    "osm:way/96702317": {
+      "voice": true,
+      "salience": 95,
+      "street": "Szeroka",
+      "at": "przy Żurawiu",
+      "before": "za Żurawiem",
+      "ahead": "do Żurawia"
+    },
+    "osm:node/11466240644": {
+      "voice": false
+    },
+    "osm:node/5036254515": {
+      "voice": false
+    },
+    "osm:node/746496001": {
+      "voice": false
+    },
+    "osm:node/14253736719": {
+      "voice": true,
+      "salience": 78,
+      "street": "plac Obrońców Poczty Polskiej",
+      "at": "przy Muzeum Poczty Polskiej",
+      "before": "za Muzeum Poczty Polskiej",
+      "ahead": "do Muzeum Poczty Polskiej"
+    },
+    "osm:node/4583024295": {
+      "voice": false
+    },
+    "osm:node/12149824207": {
+      "voice": false
+    },
+    "osm:node/10033276022": {
+      "voice": false
+    },
+    "osm:node/4346611241": {
+      "voice": false
+    },
+    "osm:node/5665806304": {
+      "voice": false
+    },
+    "osm:node/1805967442": {
+      "voice": false
+    },
+    "osm:way/144731963": {
+      "voice": true,
+      "salience": 92,
+      "street": "Wełniarska",
+      "at": "przy Złotej Bramie",
+      "before": "za Złotą Bramą",
+      "ahead": "do Złotej Bramy"
+    },
+    "osm:node/8960147971": {
+      "voice": false
+    },
+    "osm:node/737592222": {
+      "voice": false
+    },
+    "osm:node/5257569795": {
+      "voice": false
+    },
+    "osm:way/1552090965": {
+      "voice": false
+    },
+    "osm:way/125199669": {
+      "voice": true,
+      "salience": 85,
+      "street": "Ołowianka",
+      "at": "przy SS Sołdek",
+      "before": "za SS Sołdek",
+      "ahead": "do SS Sołdek"
+    },
+    "osm:node/6229439891": {
+      "voice": false
+    },
+    "osm:node/2812229599": {
+      "voice": false
+    },
+    "osm:way/1553036011": {
+      "voice": false
+    },
+    "osm:node/6635276781": {
+      "voice": false
+    },
+    "osm:node/3631091178": {
+      "voice": false
+    },
+    "osm:node/595656593": {
+      "voice": false
+    },
+    "osm:node/6711971513": {
+      "voice": false
+    },
+    "osm:node/4373274800": {
+      "voice": false
+    },
+    "osm:node/9812156817": {
+      "voice": false
+    },
+    "osm:node/6604738285": {
+      "voice": false
+    },
+    "osm:way/96209723": {
+      "voice": true,
+      "salience": 84,
+      "street": "Profesorska",
+      "at": "przy Bazylice Świętej Brygidy",
+      "before": "za Bazyliką Świętej Brygidy",
+      "ahead": "do Bazyliki Świętej Brygidy"
+    },
+    "osm:way/374156466": {
+      "voice": true,
+      "salience": 84,
+      "street": "Targ Węglowy",
+      "at": "przy Katowni",
+      "before": "za Katownią",
+      "ahead": "do Katowni"
+    },
+    "osm:node/2338338473": {
+      "voice": false
+    },
+    "cwoh:caa6f9af-ec73-46f7-8895-0262789b7d0f": {
+      "voice": true,
+      "salience": 67,
+      "street": "Podjazd",
+      "at": "przy hotelu Molo",
+      "before": "za hotelem Molo",
+      "ahead": "do hotelu Molo"
+    },
+    "osm:way/115791910": {
+      "voice": true,
+      "salience": 66,
+      "street": "Józefa Czyżewskiego",
+      "at": "przy Dworku Sierakowskich",
+      "before": "za Dworkiem Sierakowskich",
+      "ahead": "do Dworku Sierakowskich"
+    },
+    "wolt:61cb1e6dcef0eafce80103eb": {
+      "voice": false
+    },
+    "osm:node/4167873812": {
+      "voice": false
+    },
+    "wolt:65e98eb12ef96b47197e9e4e": {
+      "voice": false
+    },
+    "osm:way/240128505": {
+      "voice": true,
+      "salience": 88,
+      "street": "Świętojańska",
+      "at": "przy Bazylice Świętego Mikołaja",
+      "before": "za Bazyliką Świętego Mikołaja",
+      "ahead": "do Bazyliki Świętego Mikołaja"
+    },
+    "osm:way/39518679": {
+      "voice": true,
+      "salience": 92,
+      "street": "Wały Jagiellońskie",
+      "at": "przy Bramie Wyżynnej",
+      "before": "za Bramą Wyżynną",
+      "ahead": "do Bramy Wyżynnej"
+    },
+    "osm:node/6218218929": {
+      "voice": false
+    },
+    "osm:way/86749116": {
+      "voice": false
+    },
+    "wolt:5defa62cdb068094c8b2416f": {
+      "voice": false
+    },
+    "osm:way/96143656": {
+      "voice": true,
+      "salience": 78,
+      "street": "Korzenna",
+      "at": "przy Ratuszu Starego Miasta",
+      "before": "za Ratuszem Starego Miasta",
+      "ahead": "do Ratusza Starego Miasta"
+    },
+    "cwoh:8f2c7915-61ec-42fa-b781-1ea25a542f6a": {
+      "voice": true,
+      "salience": 64,
+      "street": "Toruńska",
+      "at": "przy Grano Hotel",
+      "before": "za Grano Hotel",
+      "ahead": "do Grano Hotel"
+    },
+    "osm:node/9966270851": {
+      "voice": false
+    },
+    "wolt:62330cbd33178f5ab1ac6ca5": {
+      "voice": false
+    },
+    "osm:node/6698906293": {
+      "voice": false
+    },
+    "osm:node/12809865580": {
+      "voice": false
+    },
+    "osm:node/13045168652": {
+      "voice": false
+    },
+    "wolt:60e6e6667d9a86375ed1f01e": {
+      "voice": false
+    },
+    "osm:node/5079159535": {
+      "voice": false
+    },
+    "wolt:60dc55386c88923c554b6940": {
+      "voice": false
+    },
+    "wolt:6937e53722d6d3834af90e16": {
+      "voice": false
+    },
+    "osm:node/6743590808": {
+      "voice": false
+    },
+    "osm:way/75778896": {
+      "voice": false
+    },
+    "osm:way/405799076": {
+      "voice": true,
+      "salience": 95,
+      "street": "Jana Kilińskiego",
+      "at": "przy Galerii Metropolia",
+      "before": "za Galerią Metropolia",
+      "ahead": "do Galerii Metropolia"
+    },
+    "wolt:61c08d04ae5a4adc59b32fe8": {
+      "voice": false
+    },
+    "wolt:655b4aab52a311422c64167a": {
+      "voice": false
+    },
+    "osm:node/9001278431": {
+      "voice": false
+    },
+    "osm:way/60145323": {
+      "voice": true,
+      "salience": 80,
+      "street": "Pańska",
+      "at": "przy Baszcie Jacek",
+      "before": "za Basztą Jacek",
+      "ahead": "do Baszty Jacek"
+    },
+    "osm:way/96749612": {
+      "voice": true,
+      "salience": 82,
+      "street": "Świętego Ducha",
+      "at": "przy Kaplicy Królewskiej",
+      "before": "za Kaplicą Królewską",
+      "ahead": "do Kaplicy Królewskiej"
+    },
+    "osm:node/2032341291": {
+      "voice": false
+    },
+    "wolt:69ef3e48a077195bf8390d12": {
+      "voice": false
+    },
+    "wolt:63d135f3b987953a6ef24ccb": {
+      "voice": false
+    },
+    "osm:node/13144903012": {
+      "voice": false
+    },
+    "osm:way/96143632": {
+      "voice": true,
+      "salience": 78,
+      "street": "Wały Jagiellońskie",
+      "at": "przy Nowym Ratuszu",
+      "before": "za Nowym Ratuszem",
+      "ahead": "do Nowego Ratusza"
+    },
+    "osm:relation/7581788": {
+      "voice": true,
+      "salience": 75,
+      "street": "Tadeusza Kościuszki",
+      "at": "przy Urzędzie Miasta",
+      "before": "za Urzędem Miasta",
+      "ahead": "do Urzędu Miasta"
+    },
+    "wolt:66cc4fddd4ad8f02a1a5359e": {
+      "voice": false
+    },
+    "wolt:637f6b6059fc29ffdff0dd9e": {
+      "voice": false
+    },
+    "osm:node/4060693268": {
+      "voice": false
+    },
+    "wolt:682f10f91028dd66138ce510": {
+      "voice": false
+    },
+    "wolt:675060b8ee7e4d2fb8fd2bfd": {
+      "voice": false
+    },
+    "wolt:60ad0c6a7142831800112cd1": {
+      "voice": false
+    },
+    "wolt:6245eb4df4d610cf223436ea": {
+      "voice": false
+    },
+    "osm:node/4346611273": {
+      "voice": false
+    },
+    "wolt:6644bfe60c091825f625ffc3": {
+      "voice": false
+    },
+    "wolt:64ae8465c246f47fc3ed7290": {
+      "voice": false
+    },
+    "osm:way/290027027": {
+      "voice": false
+    },
+    "osm:node/7169582844": {
+      "voice": false
+    },
+    "osm:node/6419514183": {
+      "voice": true,
+      "salience": 70,
+      "street": "1 Maja",
+      "at": "przy Focus Premium",
+      "before": "za Focus Premium",
+      "ahead": "do Focus Premium"
+    },
+    "osm:node/293144668": {
+      "voice": true,
+      "salience": 80,
+      "street": "80-001, Jana z Kolna",
+      "at": "przy stacji Gdańsk Stocznia",
+      "before": "za stacją Gdańsk Stocznia",
+      "ahead": "do stacji Gdańsk Stocznia"
+    },
+    "osm:way/88201353": {
+      "voice": false
+    },
+    "osm:way/124553345": {
+      "voice": true,
+      "salience": 85,
+      "street": "Targ Rybny",
+      "at": "przy Hilton Gdańsk",
+      "before": "za Hilton Gdańsk",
+      "ahead": "do Hilton Gdańsk"
+    },
+    "osm:way/70031664": {
+      "voice": true,
+      "salience": 78,
+      "street": "Księdza Józefa Zator-Przytockiego",
+      "at": "przy Kolegiacie",
+      "before": "za Kolegiatą",
+      "ahead": "do Kolegiaty"
+    },
+    "osm:way/124812372": {
+      "voice": true,
+      "salience": 70,
+      "street": "Księdza Jerzego Popiełuszki",
+      "at": "przy Sali BHP",
+      "before": "za Salą BHP",
+      "ahead": "do Sali BHP"
+    },
+    "osm:node/12239261342": {
+      "voice": false
+    },
+    "wolt:6672951233a53d33ea8a80ea": {
+      "voice": false
+    },
+    "wolt:64901846ac587c140b1511fc": {
+      "voice": false
+    },
+    "osm:node/10763100252": {
+      "voice": false
+    },
+    "wolt:66dada76dd589e47cd4ebdf4": {
+      "voice": false
+    },
+    "osm:way/158334336": {
+      "voice": true,
+      "salience": 85,
+      "street": "10 Lutego",
+      "at": "przy CH Batory",
+      "before": "za CH Batory",
+      "ahead": "do CH Batory"
+    },
+    "wolt:6527dff684ad9b1052623b68": {
+      "voice": false
+    },
+    "osm:way/292830619": {
+      "voice": true,
+      "salience": 82,
+      "street": "Świętej Trójcy",
+      "at": "przy Kościele Świętej Trójcy",
+      "before": "za Kościołem Świętej Trójcy",
+      "ahead": "do Kościoła Świętej Trójcy"
+    },
+    "osm:node/13041341092": {
+      "voice": false
+    },
+    "wolt:5cbf223eb86bc7000e101c04": {
+      "voice": false
+    },
+    "osm:node/8465735770": {
+      "voice": false
+    },
+    "osm:node/12445008731": {
+      "voice": false
+    }
+  }
+}

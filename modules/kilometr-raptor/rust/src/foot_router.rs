@@ -9,6 +9,7 @@ use crate::raptor::FxBuildHasher;
 type FxHashMap<K, V> = HashMap<K, V, FxBuildHasher>;
 
 pub const FOOT_QUERY_MAGIC: u32 = 0x464F_4F54; // "FOOT"
+const WHEELCHAIR_QUERY_MAGIC: u32 = 0x57434852;
 pub const RAIL_QUERY_MAGIC: u32 = 0x5241_494C; // "RAIL"
 pub const TRAM_QUERY_MAGIC: u32 = 0x5452_414D; // "TRAM"
 pub const SUBW_QUERY_MAGIC: u32 = 0x5355_4257; // "SUBW"
@@ -45,6 +46,7 @@ pub(crate) const ROAD_KIND_SERVICE: u8 = 9;
 pub(crate) const ROAD_KIND_TRACK: u8 = 10;
 pub(crate) const ROAD_KIND_STEPS: u8 = 11;
 pub(crate) const ROAD_KIND_CROSSING: u8 = 12;
+pub(crate) const ROAD_KIND_PLATFORM: u8 = 13;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RouteProfile {
@@ -502,8 +504,10 @@ fn road_kind_from_tags(class: &[u8], subclass: &[u8], bicycle: &[u8]) -> u8 {
             b"crossing" => ROAD_KIND_CROSSING,
             b"pedestrian" => ROAD_KIND_PEDESTRIAN,
             b"living_street" => ROAD_KIND_LIVING_STREET,
+            b"platform" => ROAD_KIND_PLATFORM,
             _ => ROAD_KIND_PATH,
         },
+        b"platform" => ROAD_KIND_PLATFORM,
         b"living_street" => ROAD_KIND_LIVING_STREET,
         b"pedestrian" | b"footway" => ROAD_KIND_PEDESTRIAN,
         b"minor" | b"residential" | b"unclassified" => ROAD_KIND_RESIDENTIAL,
@@ -1244,7 +1248,7 @@ fn parse_mvt_transportation_all(tx: i32, ty: i32, mvt_bytes: &[u8]) -> ParsedTil
                             br_code,
                             0,
                             0,
-                            ROAD_KIND_UNKNOWN,
+                            road_kind_from_tags(class, subclass, b""),
                             is_conn,
                             true,
                             &mut parsed.foot,
@@ -1693,10 +1697,53 @@ struct SnapEdge {
     py: f64,
 }
 
+#[derive(Clone, Copy)]
+struct Crossing {
+    a: (i32, i32),
+    b: (i32, i32),
+    kerb: u32,
+}
+
+fn wheelchair_weight(s: &SplitSeg, crossings: &[Crossing], max_dx: i32) -> Option<u16> {
+    if s.road_kind == ROAD_KIND_STEPS {
+        return None;
+    }
+    let sx = f64::from(s.x2 - s.x1);
+    let sy = f64::from(s.y2 - s.y1);
+    let x = f64::from(s.x1) + sx * 0.5;
+    let y = f64::from(s.y1) + sy * 0.5;
+    let start = crossings.partition_point(|c| c.a.0 < x as i32 - max_dx - 8);
+    let mut matched = None;
+    for c in &crossings[start..] {
+        if c.a.0 > x as i32 + 8 {
+            break;
+        }
+        let dx = f64::from(c.b.0 - c.a.0);
+        let dy = f64::from(c.b.1 - c.a.1);
+        let len_sq = dx * dx + dy * dy;
+        // Nie przypisujemy krawężnika do biegnącego obok chodnika ani do jezdni poprzecznej.
+        if len_sq == 0.0 || (dx * sx + dy * sy).abs() < 0.94 * len_sq.sqrt() * sx.hypot(sy) {
+            continue;
+        }
+        let ox = x - f64::from(c.a.0);
+        let oy = y - f64::from(c.a.1);
+        let t = (ox * dx + oy * dy) / len_sq;
+        if (0.0..=1.0).contains(&t) && (ox - t * dx).hypot(oy - t * dy) <= 7.0 {
+            if c.kerb == 2 {
+                return None;
+            }
+            matched = Some(matched.unwrap_or(0).max(c.kerb));
+        }
+    }
+    let unknown_kerb = matched == Some(0) || (matched.is_none() && s.road_kind == ROAD_KIND_CROSSING);
+    Some(if unknown_kerb { s.weight_milli.saturating_add(1600) } else { s.weight_milli })
+}
+
 fn try_route_foot_with_margin(
     tiles: &[CachedFootTile],
     g_waypoints: &[(i32, i32)],
     margin: i32,
+    crossings: Option<&[Crossing]>,
 ) -> Option<Vec<(f64, f64)>> {
     let mut min_x = i32::MAX;
     let mut max_x = i32::MIN;
@@ -1757,6 +1804,9 @@ fn try_route_foot_with_margin(
         id
     }
 
+    let max_crossing_dx = crossings
+        .and_then(|rows| rows.iter().map(|row| row.b.0 - row.a.0).max())
+        .unwrap_or(0);
     for tile in tiles {
         let tx_min = tile.tx * DEFAULT_EXTENT - 128;
         let tx_max = (tile.tx + 1) * DEFAULT_EXTENT + 128;
@@ -1773,6 +1823,13 @@ fn try_route_foot_with_margin(
             {
                 continue;
             }
+            let weight = match crossings {
+                Some(rows) => match wheelchair_weight(s, rows, max_crossing_dx) {
+                    Some(weight) => weight,
+                    None => continue,
+                },
+                None => s.weight_milli,
+            };
             let u = get_or_insert_node(s.x1, s.y1, &mut node_grid, &mut grid_next, &mut nodes, &mut adj);
             let v = get_or_insert_node(s.x2, s.y2, &mut node_grid, &mut grid_next, &mut nodes, &mut adj);
             if u == v {
@@ -1781,10 +1838,10 @@ fn try_route_foot_with_margin(
             let dx = f64::from(nodes[v].0 - nodes[u].0);
             let dy = f64::from(nodes[v].1 - nodes[u].1);
             let len = dx.hypot(dy);
-            let cost = len * (f64::from(s.weight_milli) * 0.001);
+            let cost = len * (f64::from(weight) * 0.001);
             adj[u].push((v, cost));
             adj[v].push((u, cost));
-            edges.push((u, v, s.weight_milli));
+            edges.push((u, v, weight));
         }
     }
 
@@ -1874,6 +1931,9 @@ fn try_route_foot_with_margin(
                 });
             }
         }
+        if crossings.is_some() && best_d2 > 55.0 * 55.0 {
+            return None;
+        }
         best
     };
 
@@ -1892,7 +1952,7 @@ fn try_route_foot_with_margin(
         let s2 = snap_to_comp(tx, ty, main_comp)?;
 
         let same_edge = (s1.u == s2.u && s1.v == s2.v) || (s1.u == s2.v && s1.v == s2.u);
-        if same_edge {
+        if same_edge && crossings.is_none() {
             if leg_idx == 0 {
                 full_grid_path.push((s1.px, s1.py));
             }
@@ -1940,14 +2000,31 @@ fn try_route_foot_with_margin(
             });
         }
 
-        while let Some(HeapItem {
-            g_cost, node: u, ..
-        }) = heap.pop()
+        let finish_u = (f64::from(nodes[s2.u].0) - s2.px).hypot(f64::from(nodes[s2.u].1) - s2.py) * w2;
+        let finish_v = (f64::from(nodes[s2.v].0) - s2.px).hypot(f64::from(nodes[s2.v].1) - s2.py) * w2;
+        let direct_cost = if same_edge {
+            (s1.px - s2.px).hypot(s1.py - s2.py) * w1
+        } else {
+            f64::INFINITY
+        };
+
+        while let Some(HeapItem { f_cost, g_cost, node: u, .. }) = heap.pop()
         {
             if seen_gen[u] != cur_gen || g_cost > dist[u] {
                 continue;
             }
-            if seen_gen[s2.u] == cur_gen && seen_gen[s2.v] == cur_gen {
+            if crossings.is_some() {
+                let mut bound = direct_cost;
+                if seen_gen[s2.u] == cur_gen {
+                    bound = bound.min(dist[s2.u] + finish_u);
+                }
+                if seen_gen[s2.v] == cur_gen {
+                    bound = bound.min(dist[s2.v] + finish_v);
+                }
+                if f_cost > bound {
+                    break;
+                }
+            } else if seen_gen[s2.u] == cur_gen && seen_gen[s2.v] == cur_gen {
                 let best_goal = dist[s2.u].min(dist[s2.v]);
                 if g_cost > best_goal + 64.0 {
                     break;
@@ -1991,10 +2068,16 @@ fn try_route_foot_with_margin(
 
         let du = if seen_gen[s2.u] == cur_gen { dist[s2.u] } else { f64::INFINITY };
         let dv = if seen_gen[s2.v] == cur_gen { dist[s2.v] } else { f64::INFINITY };
-        let cost_via_u = du
-            + (f64::from(nodes[s2.u].0) - s2.px).hypot(f64::from(nodes[s2.u].1) - s2.py) * w2;
-        let cost_via_v = dv
-            + (f64::from(nodes[s2.v].0) - s2.px).hypot(f64::from(nodes[s2.v].1) - s2.py) * w2;
+        let cost_via_u = du + finish_u;
+        let cost_via_v = dv + finish_v;
+
+        if same_edge && direct_cost <= cost_via_u.min(cost_via_v) {
+            if leg_idx == 0 {
+                full_grid_path.push((s1.px, s1.py));
+            }
+            full_grid_path.push((s2.px, s2.py));
+            continue;
+        }
 
         let mut cur = if cost_via_u <= cost_via_v { s2.u } else { s2.v };
         if seen_gen[cur] != cur_gen || !dist[cur].is_finite() {
@@ -2016,7 +2099,11 @@ fn try_route_foot_with_margin(
         full_grid_path.extend_from_slice(&leg_pts);
     }
 
-    let cleaned = smooth_micro_jogs(&full_grid_path, true);
+    let cleaned = if crossings.is_some() {
+        full_grid_path
+    } else {
+        smooth_micro_jogs(&full_grid_path, true)
+    };
     if cleaned.len() < 2 {
         return None;
     }
@@ -3019,6 +3106,14 @@ pub fn route_waypoints_with_profile(
     waypoints: &[(f64, f64)],
     profile: RouteProfile,
 ) -> Option<Vec<(f64, f64)>> {
+    route_waypoints_with_crossings(waypoints, profile, None)
+}
+
+fn route_waypoints_with_crossings(
+    waypoints: &[(f64, f64)],
+    profile: RouteProfile,
+    crossings: Option<&[Crossing]>,
+) -> Option<Vec<(f64, f64)>> {
     if waypoints.len() < 2 {
         return None;
     }
@@ -3036,10 +3131,10 @@ pub fn route_waypoints_with_profile(
 
     match profile {
         RouteProfile::Foot => {
-            if let Some(path) = try_route_foot_with_margin(&guard, &g_waypoints, 1400) {
+            if let Some(path) = try_route_foot_with_margin(&guard, &g_waypoints, 1400, crossings) {
                 return Some(path);
             }
-            try_route_foot_with_margin(&guard, &g_waypoints, 3200)
+            try_route_foot_with_margin(&guard, &g_waypoints, 3200, crossings)
         }
         _ => {
             if let Some(path) = try_route_transit_with_margin(&guard, &g_waypoints, 1600, profile) {
@@ -3056,7 +3151,7 @@ pub fn execute_foot_route_bytes(req: &[u8]) -> Vec<u8> {
     }
     let magic = u32::from_le_bytes([req[0], req[1], req[2], req[3]]);
     let profile = match magic {
-        FOOT_QUERY_MAGIC => RouteProfile::Foot,
+        FOOT_QUERY_MAGIC | WHEELCHAIR_QUERY_MAGIC => RouteProfile::Foot,
         RAIL_QUERY_MAGIC => RouteProfile::Rail,
         TRAM_QUERY_MAGIC => RouteProfile::Tram,
         SUBW_QUERY_MAGIC => RouteProfile::Subway,
@@ -3098,7 +3193,30 @@ pub fn execute_foot_route_bytes(req: &[u8]) -> Vec<u8> {
         waypoints.push((lat, lon));
     }
 
-    let Some(coords) = route_waypoints_with_profile(&waypoints, profile) else {
+    let mut crossings = Vec::new();
+    if magic == WHEELCHAIR_QUERY_MAGIC {
+        let rest = &req[offset..];
+        if rest.len() % 36 != 0 {
+            return encode_status(-2);
+        }
+        for row in rest.chunks_exact(36) {
+            let lat1 = f64::from_le_bytes(row[0..8].try_into().unwrap());
+            let lon1 = f64::from_le_bytes(row[8..16].try_into().unwrap());
+            let lat2 = f64::from_le_bytes(row[16..24].try_into().unwrap());
+            let lon2 = f64::from_le_bytes(row[24..32].try_into().unwrap());
+            let kerb = u32::from_le_bytes(row[32..36].try_into().unwrap());
+            if ![lat1, lon1, lat2, lon2].iter().all(|v| v.is_finite()) || kerb > 2 {
+                return encode_status(-2);
+            }
+            let a = lat_lon_to_global_grid(lat1, lon1);
+            let b = lat_lon_to_global_grid(lat2, lon2);
+            let (a, b) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+            crossings.push(Crossing { a, b, kerb });
+        }
+        crossings.sort_unstable_by_key(|row| row.a.0);
+    }
+    let restrictions = (magic == WHEELCHAIR_QUERY_MAGIC).then_some(crossings.as_slice());
+    let Some(coords) = route_waypoints_with_crossings(&waypoints, profile, restrictions) else {
         return encode_status(-1);
     };
 
@@ -3298,6 +3416,34 @@ mod tests {
             waters: parsed.waters,
             parks: parsed.parks,
         }
+    }
+
+    #[test]
+    fn wheelchair_profile_prefers_lowered_kerbs_and_avoids_raised_kerbs() {
+        let tx = 2000;
+        let ty = 2000;
+        let direct = [(1000, 1000), (1200, 1000)];
+        let detour = [(1000, 1000), (1000, 1080), (1200, 1080), (1200, 1000)];
+        let mvt = build_custom_mvt_tile(&[direct.as_slice(), detour.as_slice()].map(|pts| TestFeature {
+            class: b"path",
+            subclass: b"footway",
+            service: b"",
+            access: b"",
+            brunnel: b"",
+            layer: 0,
+            oneway: 0,
+            pts,
+        }));
+        let tiles = [make_tile(tx, ty, &mvt)];
+        let points = direct.map(|(x, y)| (tx * 4096 + x, ty * 4096 + y));
+        let with_kerb = |kerb| {
+            let crossing = Crossing { a: points[0], b: points[1], kerb };
+            try_route_foot_with_margin(&tiles, &points, 1400, Some(&[crossing])).unwrap()
+        };
+        let direct_lat = global_grid_to_lat_lon(f64::from(points[0].0), f64::from(points[0].1)).0;
+        assert!(with_kerb(1).iter().all(|(lat, _)| (lat - direct_lat).abs() < 1e-8));
+        assert!(with_kerb(0).iter().any(|(lat, _)| (lat - direct_lat).abs() > 1e-6));
+        assert!(with_kerb(2).iter().any(|(lat, _)| (lat - direct_lat).abs() > 1e-6));
     }
 
     #[test]

@@ -2,6 +2,7 @@ import { DayIndex, gtfsStore, polskaStore, LocalGtfsStore } from './store';
 import {
   classifyTransitMode,
   DEFAULT_COST,
+  WHEELCHAIR_COST,
   isPointlessShortRide,
   journeyCost,
   mergeDayIndexes,
@@ -12,17 +13,26 @@ import {
   warmupRaptorNet,
   type CostParams,
 } from './raptor';
-import { AllowedTransferModes, Connection, JourneySegment, Leg, LegMode, LegStop, RawJourney, TransitModePreference } from './types';
-import type { BoardedTripOrigin, DelayConfidence } from '../../types/models';
+import { AllowedTransferModes, JourneySegment, LegMode, LegStop, RawJourney, TransitModePreference } from './types';
+import type { BoardedTripOrigin, Connection, DelayConfidence, Leg } from '../../types/models';
 import { distanceMeters, secondsToTimeString, shiftWarsawDate, warsawNow } from '../../gtfs/geo';
+import { getActiveCityIdSync } from '../cityStore';
+import { getCachedRailTypicalDelay } from '../delayTelemetry';
+import { getCachedBackendDelayIntel } from '../kilometrApi';
 import { liveTracker } from '../liveTracker';
 import { MAX_DELAY_SEC } from '../liveQuality';
-import { emptyRoutingSnapshot, type RoutingSnapshot } from './reliability';
+import {
+  applyTelemetryToSnapshot,
+  emptyRoutingSnapshot,
+  type RoutingSnapshot,
+} from './reliability';
 import { deduplicateConnections, stableConnectionId } from './connectionIdentity';
 import { isFareBoundary } from '../../gtfs/fareBoundary';
-import { refreshConnectionTimes, scheduledLegTimes } from './connectionTimes';
+import { refreshConnectionTimes, scheduledLegTimes, type RefreshDelayMeta } from './connectionTimes';
 import { predictDelaySec } from './delays';
 import { projectRoutePoint } from '../routeGeometry';
+import { isLowFloorVehicle, wheelchairBoarding, wheelchairRidePenalty } from './accessibility';
+import { fitWheelchairPaths } from './wheelchairPaths';
 import {
   extractMetroStationId,
   findOptimalMetroEntrance,
@@ -396,6 +406,7 @@ export interface PlanOptions {
   maxWalkM?: number;
   /** metry po drodze, default 5000. Maksymalny dystans odcinka rowerem miejskim. */
   maxBikeM?: number;
+  wheelchairMode?: boolean;
   /** m/s, default 1.34. Tempo chodzenia użytkownika (dojścia i przesiadki). */
   walkSpeedMps?: number;
   /**
@@ -437,6 +448,9 @@ export interface MapCtx {
   dayOffsetSec: number;
   tripDelays: Map<string, number>;
   confidence: RoutingSnapshot['confidence'];
+  typicalDelays?: RoutingSnapshot['typicalDelays'];
+  p90Delays?: RoutingSnapshot['p90Delays'];
+  transferBuffers?: RoutingSnapshot['transferBuffers'];
   serviceDate?: string;
 }
 
@@ -491,6 +505,9 @@ export function sortConnectionsByCost(
         continue;
       }
       transitSeen++;
+      if (cost.wheelchairMode) {
+        uncertainty += wheelchairRidePenalty(leg.wheelchairAccessibility, isLowFloorVehicle(leg.vehicleModel, leg.mode));
+      }
       if (prevTransit !== null) {
         walkPen += walkPenaltySec(transferWalkSec, cost.walkReluctance, true);
         const prevArr =
@@ -562,6 +579,7 @@ export function snapMetroEntranceLegs(
     toLat?: number;
     toLon?: number;
     boardedTrip?: boolean;
+    wheelchairMode?: boolean;
   },
 ): void {
   for (let i = 0; i < legs.length; i++) {
@@ -578,7 +596,7 @@ export function snapMetroEntranceLegs(
       if (sameMetroStation) continue;
 
       if (next?.mode === 'subway' && leg.fromLat !== undefined && leg.fromLon !== undefined) {
-        const hit = findOptimalMetroEntrance(next.fromStopId, leg.fromLat, leg.fromLon);
+        const hit = findOptimalMetroEntrance(next.fromStopId, leg.fromLat, leg.fromLon, undefined, endpoints?.wheelchairMode);
         if (hit) {
           leg.toLat = hit.entrance.lat;
           leg.toLon = hit.entrance.lon;
@@ -589,7 +607,7 @@ export function snapMetroEntranceLegs(
         }
       }
       if (prev?.mode === 'subway' && leg.toLat !== undefined && leg.toLon !== undefined) {
-        const hit = findOptimalMetroEntrance(prev.toStopId, leg.toLat, leg.toLon);
+        const hit = findOptimalMetroEntrance(prev.toStopId, leg.toLat, leg.toLon, undefined, endpoints?.wheelchairMode);
         if (hit) {
           leg.fromLat = hit.entrance.lat;
           leg.fromLon = hit.entrance.lon;
@@ -605,19 +623,19 @@ export function snapMetroEntranceLegs(
     if (leg.mode === 'subway') {
       if (!leg.fromEntrance) {
         if (i === 0 && !endpoints?.boardedTrip && endpoints?.fromLat !== undefined && endpoints?.fromLon !== undefined) {
-          const hit = findOptimalMetroEntrance(leg.fromStopId, endpoints.fromLat, endpoints.fromLon);
+          const hit = findOptimalMetroEntrance(leg.fromStopId, endpoints.fromLat, endpoints.fromLon, undefined, endpoints?.wheelchairMode);
           if (hit) leg.fromEntrance = toMetroEntranceRef(hit.entrance);
         } else if (prev && prev.mode !== 'walk' && prev.mode !== 'subway' && prev.toLat !== undefined && prev.toLon !== undefined) {
-          const hit = findOptimalMetroEntrance(leg.fromStopId, prev.toLat, prev.toLon);
+          const hit = findOptimalMetroEntrance(leg.fromStopId, prev.toLat, prev.toLon, undefined, endpoints?.wheelchairMode);
           if (hit) leg.fromEntrance = toMetroEntranceRef(hit.entrance);
         }
       }
       if (!leg.toEntrance) {
         if (i === legs.length - 1 && endpoints?.toLat !== undefined && endpoints?.toLon !== undefined) {
-          const hit = findOptimalMetroEntrance(leg.toStopId, endpoints.toLat, endpoints.toLon);
+          const hit = findOptimalMetroEntrance(leg.toStopId, endpoints.toLat, endpoints.toLon, undefined, endpoints?.wheelchairMode);
           if (hit) leg.toEntrance = toMetroEntranceRef(hit.entrance);
         } else if (next && next.mode !== 'walk' && next.mode !== 'subway' && next.fromLat !== undefined && next.fromLon !== undefined) {
-          const hit = findOptimalMetroEntrance(leg.toStopId, next.fromLat, next.fromLon);
+          const hit = findOptimalMetroEntrance(leg.toStopId, next.fromLat, next.fromLon, undefined, endpoints?.wheelchairMode);
           if (hit) leg.toEntrance = toMetroEntranceRef(hit.entrance);
         }
       }
@@ -631,16 +649,19 @@ export function resolveNearbyAccessStops(
   maxWalkM: number,
   userWalkSpeed: number,
   store: LocalGtfsStore,
+  wheelchairMode = false,
 ): Array<{ stopId: string; walkM: number; walkSec: number }> {
   const nearby = store.findNearestStops(lat, lon, maxWalkM, MAX_ACCESS_STOPS);
   const seen = new Set<string>();
   const out: Array<{ stopId: string; walkM: number; walkSec: number }> = [];
 
   for (const n of nearby) {
+    if (wheelchairMode && n.stop.wheelchair_boarding === 2) continue;
     let distM = n.distanceM;
     if (isWarsawMetroStopId(n.stop.stop_id)) {
-      const hit = findOptimalMetroEntrance(n.stop.stop_id, lat, lon);
+      const hit = findOptimalMetroEntrance(n.stop.stop_id, lat, lon, undefined, wheelchairMode);
       if (hit) distM = hit.distanceM;
+      if (wheelchairMode && distM > maxWalkM) continue;
     }
     seen.add(n.stop.stop_id);
     out.push({
@@ -650,7 +671,7 @@ export function resolveNearbyAccessStops(
     });
   }
 
-  for (const reach of findReachableMetroStationsByEntrance(lat, lon, maxWalkM)) {
+  for (const reach of findReachableMetroStationsByEntrance(lat, lon, maxWalkM, undefined, wheelchairMode)) {
     for (const suffix of [':P1', ':P2']) {
       const platformId = `${reach.stationId}${suffix}`;
       if (seen.has(platformId) || !store.stops.has(platformId)) continue;
@@ -707,7 +728,7 @@ export function mapJourneysToConnections(
     const rj = journeys[idx];
     // Kotwica nie może wymuszać bezsensu: "wsiądź i wysiądź po 1 przystanku,
     // resztę idź z buta" odrzucamy niezależnie od preferencji startu.
-    if (!skipPointlessCheck && isPointlessShortRide(rj)) continue;
+    if (!options.wheelchairMode && !skipPointlessCheck && isPointlessShortRide(rj)) continue;
     // Przejazd w jedną stronę i z powrotem (ten sam przystanek dwa razy)
     // nic nie daje, a RAPTOR potrafi go zaproponować przy bliskim celu.
     if (revisitsStops(rj)) continue;
@@ -751,24 +772,50 @@ export function mapJourneysToConnections(
       const tripDelaySec =
         seg.type === 'transit' && seg.tripId ? ctx.tripDelays.get(seg.tripId) : undefined;
       const intermediateStops =
-        seg.type === 'transit' && seg.tripId && seg.fromStopId && seg.toStopId
-          ? buildLegStops(
-              seg.tripId,
-              seg.fromStopId,
-              seg.toStopId,
-              seg.departSec,
-              seg.arriveSec,
-              tripDelaySec,
-              ctx.currentSec,
-              seg.mode,
-              store,
-            )
-          : undefined;
+        seg.type === 'transit' && seg.detourStops && seg.detourStops.length >= 2
+          ? seg.detourStops
+          : seg.type === 'transit' && seg.tripId && seg.fromStopId && seg.toStopId
+            ? buildLegStops(
+                seg.tripId,
+                seg.fromStopId,
+                seg.toStopId,
+                seg.departSec,
+                seg.arriveSec,
+                tripDelaySec,
+                ctx.currentSec,
+                seg.mode,
+                store,
+              )
+            : undefined;
+
+      let legGeometry: [number, number][] | undefined;
+      if (
+        seg.type === 'transit' &&
+        seg.detourGeometry &&
+        seg.detourGeometry.length >= 2 &&
+        fromLat != null &&
+        fromLon != null &&
+        toLat != null &&
+        toLon != null
+      ) {
+        const first = seg.detourGeometry[0];
+        const last = seg.detourGeometry[seg.detourGeometry.length - 1];
+        if (
+          distanceMeters(first[0], first[1], fromLat, fromLon) <= 250 &&
+          distanceMeters(last[0], last[1], toLat, toLon) <= 250
+        ) {
+          legGeometry = seg.detourGeometry;
+        }
+      }
 
       const leg: Leg = {
         id: `c${idx + 1}l${lIdx + 1}`,
         cityId: store.cityId,
+        geometry: legGeometry,
         mode: seg.type === 'walk' ? 'walk' : seg.mode || 'bus',
+        wheelchairPath: seg.type === 'walk' && options.wheelchairMode ? true : undefined,
+        wheelchairAccessibility: seg.wheelchairAccessibility,
+        vehicleModel: seg.vehicleModel,
         line: seg.line,
         direction: seg.direction,
         fromStop: fromName,
@@ -789,14 +836,37 @@ export function mapJourneysToConnections(
         tripId: seg.type === 'transit' ? seg.tripId : undefined,
         routeId: seg.type === 'transit' ? seg.routeId : undefined,
         intermediateStops,
+        detour: seg.type === 'transit' ? seg.detour : undefined,
       };
       if (seg.type === 'transit') {
+        const tripKey = seg.tripId ?? '';
         const scheduled = scheduledLegTimes(leg, adjDepartSec + ctx.dayOffsetSec);
         leg.scheduledDepartureSec = scheduled.departure;
         leg.scheduledArrivalSec = scheduled.arrival;
         leg.delaySec = scheduled.departure == null ? undefined : adjDepartSec + ctx.dayOffsetSec - scheduled.departure;
         leg.arrivalDelaySec = scheduled.arrival == null ? undefined : adjArriveSec + ctx.dayOffsetSec - scheduled.arrival;
-        const delayMin = Math.round((leg.delaySec ?? ctx.tripDelays.get(seg.tripId ?? '') ?? 0) / 60);
+        const typicalDelay = ctx.typicalDelays?.get(tripKey);
+        const p90Delay = ctx.p90Delays?.get(tripKey);
+        const transferBuffer = ctx.transferBuffers?.get(tripKey);
+        if (typicalDelay !== undefined) leg.typicalDelaySec = typicalDelay;
+        if (p90Delay !== undefined) leg.p90DelaySec = p90Delay;
+        if (transferBuffer !== undefined) leg.recommendedTransferBufferSec = transferBuffer;
+        if (leg.mode === 'train' && !legLive && !ctx.tripDelays.has(tripKey) && leg.typicalDelaySec === undefined) {
+          const railTypical = getCachedRailTypicalDelay(
+            leg.railAgency,
+            leg.trainNumber ?? leg.line,
+            ctx.serviceDate,
+            scheduled.departure,
+          );
+          if (railTypical && railTypical.sampleCount >= 5 && railTypical.typicalDelaySec >= 120) {
+            leg.typicalDelaySec = railTypical.typicalDelaySec;
+            leg.p90DelaySec = railTypical.p90DelaySec;
+            if (leg.delayConfidence === 'scheduled') {
+              leg.delayConfidence = 'historical';
+            }
+          }
+        }
+        const delayMin = Math.round((leg.delaySec ?? ctx.tripDelays.get(tripKey) ?? 0) / 60);
         if (Math.abs(delayMin) > Math.abs(maxDelayMin)) maxDelayMin = delayMin;
       }
       legs.push(leg);
@@ -809,6 +879,7 @@ export function mapJourneysToConnections(
       toLat: options.toLat,
       toLon: options.toLon,
       boardedTrip: Boolean(options.boardedTrip),
+      wheelchairMode: options.wheelchairMode,
     });
     const transitLegs = mergedLegs.filter((l) => l.mode !== 'walk');
     if (transitLegs.length === 0) continue;
@@ -885,24 +956,36 @@ export function applyLiveDelays(
   }
 
   // Gdy wszystkie kursy z listy mają już bezpośrednie opóźnienie live (lub brak
-  // feedu), omijamy budowanie snapshotu estymacji dla całego miasta.
-  if (hasMissingTrips && tripDelays.size > 0) {
+  // feedu i brak profili R2), omijamy budowanie snapshotu dla całego miasta.
+  let meta: RefreshDelayMeta | undefined;
+  const hasCachedIntel = Boolean(getCachedBackendDelayIntel(getActiveCityIdSync()));
+  if (hasMissingTrips && (tripDelays.size > 0 || hasCachedIntel)) {
     const snapshot = liveTracker.getRoutingSnapshot(
       undefined,
       undefined,
       missingRouteIds.size > 0 ? missingRouteIds : undefined,
     );
+    const typicalDelays = new Map<string, number>();
+    const p90Delays = new Map<string, number>();
+    const transferBuffers = new Map<string, number>();
     for (const tripId of neededTripIds) {
+      const typical = snapshot.typicalDelays.get(tripId);
+      if (typical !== undefined) typicalDelays.set(tripId, typical);
+      const p90 = snapshot.p90Delays.get(tripId);
+      if (p90 !== undefined) p90Delays.set(tripId, p90);
+      const buffer = snapshot.transferBuffers.get(tripId);
+      if (buffer !== undefined) transferBuffers.set(tripId, buffer);
       if (delays.has(tripId)) continue;
       const snapDelay = snapshot.delays.get(tripId);
       if (snapDelay !== undefined) delays.set(tripId, snapDelay);
       const snapConfidence = snapshot.confidence.get(tripId);
       if (snapConfidence !== undefined) confidence.set(tripId, snapConfidence);
     }
+    meta = { typicalDelays, p90Delays, transferBuffers };
   }
   const now = new Date();
   const updated = connections.map((connection) =>
-    refreshConnectionTimes(connection, delays, now, confidence, arrivalDelays),
+    refreshConnectionTimes(connection, delays, now, confidence, arrivalDelays, meta),
   );
   return updated.every((connection, index) => connection === connections[index]) ? connections : updated;
 }
@@ -921,10 +1004,12 @@ export function resolveCandidateOrigins(
   userWalkSpeed: number,
   anchor?: { stopId?: string; lat?: number; lon?: number },
   store: LocalGtfsStore = gtfsStore,
+  wheelchairMode = false,
 ): Array<{ stopId: string; walkM: number; walkSec: number }> {
-  const origins = resolveNearbyAccessStops(fromLat, fromLon, maxWalkM, userWalkSpeed, store);
+  const origins = resolveNearbyAccessStops(fromLat, fromLon, maxWalkM, userWalkSpeed, store, wheelchairMode);
 
   if (
+    !wheelchairMode &&
     (anchor?.stopId || (anchor?.lat !== undefined && anchor?.lon !== undefined)) &&
     Number.isFinite(fromLat) && Number.isFinite(fromLon)
   ) {
@@ -1008,6 +1093,7 @@ function buildWalkOnlyConnection(
       {
         id: 'walk-only-l1',
         mode: 'walk',
+        wheelchairPath: options.wheelchairMode || undefined,
         fromStop: options.fromTitle,
         toStop: options.toTitle,
         fromStopId: 'origin',
@@ -1036,11 +1122,70 @@ interface BoardedStopFeed {
   readySec: number;
 }
 
+function resolveTelemetryCityId(store: LocalGtfsStore): string {
+  if (store === polskaStore) return 'polska';
+  return store.cityId ?? getActiveCityIdSync();
+}
+
+function buildPlanSnapshot(
+  store: LocalGtfsStore,
+  searchIndex: DayIndex,
+  patternOffsets: Map<string, number> | undefined,
+  dayOffsetSec: number,
+  targetIsoDate: string,
+  arriveBy: boolean,
+): RoutingSnapshot {
+  const base =
+    dayOffsetSec === 0 && !store.cityId && store !== polskaStore
+      ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets)
+      : emptyRoutingSnapshot();
+  return applyTelemetryToSnapshot(base, searchIndex, store, {
+    cityId: resolveTelemetryCityId(store),
+    targetIsoDate,
+    dayOffsetSec,
+    arriveBy,
+    patternOffsets,
+  });
+}
+
+function mergeRoutingSnapshots(prev: RoutingSnapshot, next: RoutingSnapshot): RoutingSnapshot {
+  const delays = new Map(prev.delays);
+  for (const [k, v] of next.delays) delays.set(k, v);
+  const confidence = new Map(prev.confidence);
+  for (const [k, v] of next.confidence) confidence.set(k, v);
+  const transferBuffers = new Map(prev.transferBuffers);
+  for (const [k, v] of next.transferBuffers) {
+    transferBuffers.set(k, Math.max(transferBuffers.get(k) ?? 0, v));
+  }
+  const typicalDelays = new Map(prev.typicalDelays);
+  for (const [k, v] of next.typicalDelays) typicalDelays.set(k, v);
+  const p90Delays = new Map(prev.p90Delays);
+  for (const [k, v] of next.p90Delays) {
+    p90Delays.set(k, Math.max(p90Delays.get(k) ?? 0, v));
+  }
+  const blockedTripIds = new Set(prev.blockedTripIds);
+  for (const id of next.blockedTripIds) blockedTripIds.add(id);
+  const tripPenalties = new Map(prev.tripPenalties);
+  for (const [k, v] of next.tripPenalties) {
+    tripPenalties.set(k, Math.max(tripPenalties.get(k) ?? 0, v));
+  }
+  return {
+    delays,
+    confidence,
+    transferBuffers,
+    typicalDelays,
+    p90Delays,
+    blockedTripIds,
+    tripPenalties,
+  };
+}
+
 function selectBoardedJourneys(
   journeys: RawJourney[],
   refSec: number,
   cost: CostParams,
   uncertaintyPenalty: ReadonlyMap<string, number>,
+  p90Delays?: ReadonlyMap<string, number>,
   limit = 12,
 ): RawJourney[] {
   const walkSecOf = (j: RawJourney) =>
@@ -1048,12 +1193,37 @@ function selectBoardedJourneys(
   const scored = journeys.map((j) => {
     const walk = walkSecOf(j);
     const transit = j.segments.filter((s) => s.type === "transit");
+    let transferP90Pen = 0;
+    if (p90Delays && p90Delays.size > 0) {
+      let prevTransit: JourneySegment | null = null;
+      let transferWalkSec = 0;
+      for (let i = 0; i < j.segments.length; i++) {
+        const s = j.segments[i];
+        if (s.type === "walk") {
+          if (prevTransit !== null) transferWalkSec += Math.max(0, s.arriveSec - s.departSec);
+          continue;
+        }
+        if (prevTransit !== null && prevTransit.tripId) {
+          const feederP90 = p90Delays.get(prevTransit.tripId) ?? 0;
+          if (feederP90 >= 180) {
+            const slack = s.departSec - prevTransit.arriveSec - transferWalkSec;
+            const effectiveSlack = slack - Math.round(feederP90 * 0.5);
+            const rawPen = transferComfortPenaltySec(slack, transferWalkSec, prevTransit.mode, s.mode);
+            const adjPen = transferComfortPenaltySec(effectiveSlack, transferWalkSec, prevTransit.mode, s.mode);
+            transferP90Pen += Math.max(0, adjPen - rawPen);
+          }
+        }
+        prevTransit = s;
+        transferWalkSec = 0;
+      }
+    }
     const c =
       j.arrivalSec -
       refSec +
       (Math.max(1, cost.walkReluctance) - 1) * walk +
       j.transfers * cost.transferPenaltySec +
-      transit.reduce((sum, s) => sum + (uncertaintyPenalty.get(s.tripId ?? "") ?? 0), 0);
+      transit.reduce((sum, s) => sum + (uncertaintyPenalty.get(s.tripId ?? "") ?? 0), 0) +
+      transferP90Pen;
     return {
       j,
       cost: c,
@@ -1151,13 +1321,20 @@ async function planFromBoardedTrip(
   const trainMinTransferSec = Math.max(0, Math.min(1200, Math.round(options.trainMinTransferSec ?? 300)));
   const maxWalkM = Math.max(100, Math.min(2000, Math.round(options.maxWalkM ?? 800)));
   const userWalkSpeed = Math.max(0.8, Math.min(2.0, options.walkSpeedMps ?? WALK_SPEED_MPS));
-  const cost = DEFAULT_COST;
+  const cost = options.wheelchairMode ? WHEELCHAIR_COST : DEFAULT_COST;
 
   await liveTracker.ensureFresh();
-  const snapshot =
-    dayOffsetSec === 0 && !store.cityId
-      ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets)
-      : emptyRoutingSnapshot();
+  const vehicleModels = options.wheelchairMode && dayOffsetSec === 0 && store === gtfsStore
+    ? currentVehicleModels()
+    : undefined;
+  const snapshot = buildPlanSnapshot(
+    store,
+    searchIndex,
+    patternOffsets,
+    dayOffsetSec,
+    targetWarsaw.isoDate,
+    options.arriveBySec !== undefined && Number.isFinite(options.arriveBySec),
+  );
 
   const tripStops = await buildTripStops(boarded.tripId, store);
   if (tripStops.length < 2) return [];
@@ -1324,6 +1501,10 @@ async function planFromBoardedTrip(
   const makeBoardedSeg = (alightStop: LegStop, arrSec: number, stopsCount: number): JourneySegment => ({
     type: "transit",
     tripId: boarded.tripId,
+    vehicleModel: vehicleModels?.get(boarded.tripId),
+    wheelchairAccessibility: options.wheelchairMode
+      ? wheelchairBoarding(store.trips.get(boarded.tripId)?.wheelchair_accessible, 1, store.stops.get(alightStop.stopId)?.wheelchair_boarding)
+      : undefined,
     routeId,
     line,
     mode,
@@ -1343,6 +1524,7 @@ async function planFromBoardedTrip(
   const destStopIdSet = options.destinationStopIds?.length ? new Set(options.destinationStopIds) : null;
   for (let i = minAlightIdx; i < tripStops.length; i++) {
     const s = tripStops[i];
+    if (options.wheelchairMode && store.stops.get(s.stopId)?.wheelchair_boarding === 2) continue;
     if (isFareBoundary(s.name) && s.stopId !== options.toId && !destStopIdSet?.has(s.stopId)) {
       continue;
     }
@@ -1393,7 +1575,7 @@ async function planFromBoardedTrip(
   if (maxTransfers >= 1) {
     const destinations = options.destinationStopIds?.length
       ? options.destinationStopIds.map((stopId) => ({ stopId, walkM: 0, walkSec: 0 }))
-      : resolveNearbyAccessStops(options.toLat, options.toLon, maxWalkM, userWalkSpeed, store);
+      : resolveNearbyAccessStops(options.toLat, options.toLon, maxWalkM, userWalkSpeed, store, options.wheelchairMode);
 
     if (destinations.length > 0) {
       const bestFeedByStop = new Map<string, BoardedStopFeed>();
@@ -1407,7 +1589,7 @@ async function planFromBoardedTrip(
       const transferWalkCap = Math.min(maxWalkM, 800);
       for (let i = minAlightIdx; i < tripStops.length; i++) {
         const s = tripStops[i];
-        if (isFareBoundary(s.name)) continue;
+        if (isFareBoundary(s.name) || (options.wheelchairMode && store.stops.get(s.stopId)?.wheelchair_boarding === 2)) continue;
         const arr = alightSec[i];
 
         registerFeed(s.stopId, {
@@ -1466,6 +1648,8 @@ async function planFromBoardedTrip(
 
       if (raptorOrigins.length > 0) {
         const batch = await runRaptorAsync(store, raptorOrigins, destinations, searchStartSec, {
+          wheelchairMode: options.wheelchairMode,
+          vehicleModels,
           maxTransfers: maxTransfers - 1,
           minTransferSec,
           trainsEnabled,
@@ -1474,6 +1658,8 @@ async function planFromBoardedTrip(
           dayIndex: searchIndex,
           tripDelays,
           transferBuffers: snapshot.transferBuffers,
+          blockedTripIds: snapshot.blockedTripIds,
+          tripPenalties: snapshot.tripPenalties,
           nowSec: currentSec,
           allowedModes: modes,
           patternTimeOffsets: patternOffsets,
@@ -1533,13 +1719,22 @@ async function planFromBoardedTrip(
 
   if (combinedJourneys.length === 0) return [];
 
-  const uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map((id) => [id, 120]));
-  const selected = selectBoardedJourneys(combinedJourneys, searchStartSec, cost, uncertaintyPenalty);
+  const uncertaintyPenalty = snapshot.tripPenalties;
+  const selected = selectBoardedJourneys(
+    combinedJourneys,
+    searchStartSec,
+    cost,
+    uncertaintyPenalty,
+    snapshot.p90Delays,
+  );
   const mapCtx: MapCtx = {
     currentSec,
     dayOffsetSec,
     tripDelays,
     confidence,
+    typicalDelays: snapshot.typicalDelays,
+    p90Delays: snapshot.p90Delays,
+    transferBuffers: snapshot.transferBuffers,
     serviceDate: targetWarsaw.isoDate,
   };
   const connections = mapJourneysToConnections(selected, options, mapCtx, store, true);
@@ -1552,10 +1747,12 @@ async function planFromBoardedTrip(
     c.durationMin = Math.max(1, Math.round(((c.arrivalSec ?? nowStartSec) - nowStartSec) / 60));
     c.id = stableConnectionId(c);
   }
-  const deduped = deduplicateConnections(connections);
-  sortConnectionsByCost(deduped, userWalkSpeed, undefined, cost);
-  // "Bądź na" obowiązuje też z pokładu: odrzuć przyjazdy po terminie.
   const arriveBySec = options.arriveBySec;
+  const fitted = options.wheelchairMode
+    ? await fitWheelchairPaths(connections, userWalkSpeed, nowStartSec, arriveBySec, maxWalkM)
+    : connections;
+  const deduped = sortConnectionsByCost(deduplicateConnections(fitted), userWalkSpeed, undefined, cost);
+  // "Bądź na" obowiązuje też z pokładu.
   const result =
     arriveBySec !== undefined && Number.isFinite(arriveBySec)
       ? deduped.filter((c) => (c.arrivalSec ?? Infinity) <= arriveBySec)
@@ -1564,6 +1761,16 @@ async function planFromBoardedTrip(
     options.onProgress(result);
   }
   return result;
+}
+
+function currentVehicleModels(): Map<string, string> {
+  const models = new Map<string, string>();
+  for (const vehicle of liveTracker.snapshot()) {
+    if (vehicle.matchedTripId && vehicle.model && isLowFloorVehicle(vehicle.model, vehicle.type)) {
+      models.set(vehicle.matchedTripId, vehicle.model);
+    }
+  }
+  return models;
 }
 
 export async function planConnections(
@@ -1628,7 +1835,7 @@ export async function planConnections(
   const trainMinTransferSec = Math.max(0, Math.min(1200, Math.round(options.trainMinTransferSec ?? 300)));
   const maxWalkM = Math.max(100, Math.min(2000, Math.round(options.maxWalkM ?? 800)));
   const userWalkSpeed = Math.max(0.8, Math.min(2.0, options.walkSpeedMps ?? WALK_SPEED_MPS));
-  const cost = DEFAULT_COST;
+  const cost = options.wheelchairMode ? WHEELCHAIR_COST : DEFAULT_COST;
 
   // Start i cel w tym samym miejscu: RAPTOR umie tu wymyślić przejazd w jedną
   // stronę i z powrotem, a to zwykły spacer. Jedna noga piesza i koniec.
@@ -1638,8 +1845,11 @@ export async function planConnections(
   const directWalkSec = Math.max(60, Math.round((directM * WALK_DETOUR_FACTOR) / userWalkSpeed));
   const walkArrSec = arrivalMode ? rawTarget : departureSec + dayOffsetSec + directWalkSec;
   const walkDepSec = walkArrSec - directWalkSec;
+  const confirmWalks = (list: Connection[]) => options.wheelchairMode
+    ? fitWheelchairPaths(list, userWalkSpeed, earliestDepartureSec + dayOffsetSec, arrivalTarget, maxWalkM)
+    : Promise.resolve(list);
   if (directM <= SAME_POINT_M) {
-    return [buildWalkOnlyConnection(options, directM, walkDepSec, walkArrSec, directWalkSec, currentSec, targetWarsaw.isoDate)];
+    return confirmWalks([buildWalkOnlyConnection(options, directM, walkDepSec, walkArrSec, directWalkSec, currentSec, targetWarsaw.isoDate)]);
   }
 
   // 1. Resolve candidate boarding stops near origin. Jawne id (intercity:
@@ -1657,24 +1867,37 @@ export async function planConnections(
           lon: options.anchorStopLon,
         },
         store,
+        options.wheelchairMode,
       );
 
   // 2. Resolve candidate alighting stops near destination
   const destinations = options.destinationStopIds?.length
     ? options.destinationStopIds.map((stopId) => ({ stopId, walkM: 0, walkSec: 0 }))
-    : resolveNearbyAccessStops(options.toLat, options.toLon, maxWalkM, userWalkSpeed, store);
+    : resolveNearbyAccessStops(options.toLat, options.toLon, maxWalkM, userWalkSpeed, store, options.wheelchairMode);
 
   if (!origins.length || !destinations.length) {
-    return [];
+    return options.wheelchairMode && directM <= maxWalkM
+      ? confirmWalks([buildWalkOnlyConnection(options, directM, walkDepSec, walkArrSec, directWalkSec, currentSec, targetWarsaw.isoDate)])
+      : [];
   }
 
   // 3. Range RAPTOR (z limitami z ustawień, na rozkładzie właściwego dnia).
   // Opóźnienia GPS tylko dla dzisiejszych kursów: ten sam trip_id jutro to
   // inny kurs. Tracker odświeża się w tle; planowanie nigdy nie czeka na sieć.
   await liveTracker.ensureFresh();
-  let snapshot = dayOffsetSec === 0 && !store.cityId ? liveTracker.getRoutingSnapshot(searchIndex, patternOffsets) : emptyRoutingSnapshot();
+  const vehicleModels = options.wheelchairMode && dayOffsetSec === 0 && store === gtfsStore
+    ? currentVehicleModels()
+    : undefined;
+  let snapshot = buildPlanSnapshot(
+    store,
+    searchIndex,
+    patternOffsets,
+    dayOffsetSec,
+    targetWarsaw.isoDate,
+    arrivalMode,
+  );
   let tripDelays = snapshot.delays;
-  let uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map(id => [id, 120]));
+  let uncertaintyPenalty = snapshot.tripPenalties;
   const rawJourneys: RawJourney[] = [];
   // Jedno okno 1h daje w Ruście ~8 ms (szybciej niż podwójny split [0,900]+[900,2700]
   // i re-render), a przy pełnym cache bez onProgress liczymy cały horyzont jednym przebiegiem.
@@ -1729,15 +1952,34 @@ export async function planConnections(
     }
     return out;
   };
-  const mapCtx: MapCtx = { currentSec, dayOffsetSec, tripDelays, confidence: snapshot.confidence, serviceDate: targetWarsaw.isoDate };
+  const mapCtx: MapCtx = {
+    currentSec,
+    dayOffsetSec,
+    tripDelays,
+    confidence: snapshot.confidence,
+    typicalDelays: snapshot.typicalDelays,
+    p90Delays: snapshot.p90Delays,
+    transferBuffers: snapshot.transferBuffers,
+    serviceDate: targetWarsaw.isoDate,
+  };
   const sortPartial = (list: Connection[]) =>
     sortConnectionsByCost(list, userWalkSpeed, arrivalMode ? rawTarget : undefined, cost);
-  const select = (list: RawJourney[]) =>
-    selectJourneys(applyModeFilter(list), searchStartSec, {
+  const select = (list: RawJourney[]) => {
+    const allowed = applyModeFilter(list);
+    const selection = {
       cost,
       uncertaintyPenalty,
+      p90Delays: snapshot.p90Delays,
       arriveBySec: arrivalMode ? departureSec : undefined,
-    });
+    };
+    const primary = selectJourneys(allowed, searchStartSec, selection);
+    if (!options.wheelchairMode || !vehicleModels?.size) return primary;
+    // Zachowaj rozwiązania dla filtra, gdy szybszy kurs ma podnośnik.
+    const allLow = allowed.filter((journey) => journey.segments.every((segment) =>
+      segment.type === 'walk' || isLowFloorVehicle(segment.vehicleModel, segment.mode)));
+    const lowFloor = selectJourneys(allLow, searchStartSec, { ...selection, limit: 4 });
+    return [...new Set([...primary, ...lowFloor])];
+  };
 
   // Brak górnego limitu wsiadania w RAPTOR-ze: „pierwszy kurs po przybyciu"
   // bywa wiele godzin później (np. zapytanie 07:20 → wsiadanie 23:29, bo to
@@ -1746,7 +1988,7 @@ export async function planConnections(
   // żeby takie kursy nie psuły listy wariantów (też częściowej w onProgress).
   // Kolej (searchAheadSec) sięga dalej: pociągi dalekobieżne jeżdżą rzadko.
   const MAX_BOARD_AHEAD_SEC = Math.max(7200, horizonSec);
-  const costOpts = { cost, uncertaintyPenalty };
+  const costOpts = { cost, uncertaintyPenalty, p90Delays: snapshot.p90Delays };
   let finalSelected: RawJourney[] | null = null;
 
   for (let wi = 0; wi < timeWindows.length; wi++) {
@@ -1772,33 +2014,37 @@ export async function planConnections(
         patternOffsets = fullSlices.patternOffsets;
       }
       loadedHorizonSec = horizonSec;
-      if (dayOffsetSec === 0 && !store.cityId) {
-        const nextSnap = liveTracker.getRoutingSnapshot(searchIndex, patternOffsets);
-        if (usedTail) {
-          // Zachowujemy opóźnienia i pewność z pierwszego okna (10:00..11:00), żeby
-          // końcowe mapowanie podróży sprzed granicy ogona nie traciło flag live.
-          const mergedDelays = new Map(tripDelays);
-          for (const [k, v] of nextSnap.delays) mergedDelays.set(k, v);
-          const mergedConfidence = new Map(mapCtx.confidence);
-          for (const [k, v] of nextSnap.confidence) mergedConfidence.set(k, v);
-          const mergedBuffers = new Map(snapshot.transferBuffers);
-          for (const [k, v] of nextSnap.transferBuffers) mergedBuffers.set(k, v);
-          const mergedPenalty = new Map(uncertaintyPenalty);
-          for (const id of nextSnap.transferBuffers.keys()) mergedPenalty.set(id, 120);
-          snapshot = { delays: mergedDelays, confidence: mergedConfidence, transferBuffers: mergedBuffers };
-          tripDelays = mergedDelays;
-          uncertaintyPenalty = mergedPenalty;
-        } else {
-          snapshot = nextSnap;
-          tripDelays = snapshot.delays;
-          uncertaintyPenalty = new Map([...snapshot.transferBuffers.keys()].map((id) => [id, 120]));
-        }
-        mapCtx.tripDelays = tripDelays;
-        mapCtx.confidence = snapshot.confidence;
-        costOpts.uncertaintyPenalty = uncertaintyPenalty;
+      const tailDayShift = Math.round(dayOffsetSec / 86400);
+      const tailTargetIso =
+        tailDayShift === 0 ? nowWarsaw.isoDate : shiftWarsawDate(nowWarsaw, tailDayShift).isoDate;
+      const nextSnap = buildPlanSnapshot(
+        store,
+        searchIndex,
+        patternOffsets,
+        dayOffsetSec,
+        tailTargetIso,
+        arrivalMode,
+      );
+      if (usedTail) {
+        // Zachowujemy opóźnienia i pewność z pierwszego okna, żeby
+        // końcowe mapowanie podróży sprzed granicy ogona nie traciło flag live.
+        snapshot = mergeRoutingSnapshots(snapshot, nextSnap);
+      } else {
+        snapshot = nextSnap;
       }
+      tripDelays = snapshot.delays;
+      uncertaintyPenalty = snapshot.tripPenalties;
+      mapCtx.tripDelays = tripDelays;
+      mapCtx.confidence = snapshot.confidence;
+      mapCtx.typicalDelays = snapshot.typicalDelays;
+      mapCtx.p90Delays = snapshot.p90Delays;
+      mapCtx.transferBuffers = snapshot.transferBuffers;
+      costOpts.uncertaintyPenalty = uncertaintyPenalty;
+      costOpts.p90Delays = snapshot.p90Delays;
     }
     const batch = await runRaptorAsync(store, origins, destinations, (arrivalMode ? departureSec : searchStartSec) + offsetSec, {
+      wheelchairMode: options.wheelchairMode,
+      vehicleModels,
       maxTransfers,
       minTransferSec,
       trainsEnabled,
@@ -1807,6 +2053,8 @@ export async function planConnections(
       dayIndex: searchIndex,
       tripDelays,
       transferBuffers: snapshot.transferBuffers,
+      blockedTripIds: snapshot.blockedTripIds,
+      tripPenalties: snapshot.tripPenalties,
       nowSec: currentSec,
       allowedModes: modes,
       patternTimeOffsets: patternOffsets,
@@ -1855,7 +2103,7 @@ export async function planConnections(
     // zwracamy wynik finalny, bez powtarzania selekcji, mapowania i setTimeout(0).
     if (options.onProgress && rawJourneys.length > 0 && hasNextWindow && !stopEarly) {
       const partial = sortPartial(
-        mapJourneysToConnections(selectedNow ?? select(rawJourneys), options, mapCtx, store),
+        await confirmWalks(mapJourneysToConnections(selectedNow ?? select(rawJourneys), options, mapCtx, store)),
       );
       if (partial.length > 0) {
         options.onProgress(partial);
@@ -1886,7 +2134,7 @@ export async function planConnections(
   // cel o jeden przystanek, a RAPTOR proponuje jazdę tam i z powrotem).
   // Tylko dla krótkich spacerów, żeby nie wycinać kursów, które ktoś woła
   // wybrać zamiast 20 minut na nogach.
-  if (walkAdded && directWalkSec <= WALK_BEATS_TRANSIT_MAX_SEC) {
+  if (!options.wheelchairMode && walkAdded && directWalkSec <= WALK_BEATS_TRANSIT_MAX_SEC) {
     for (let i = connections.length - 1; i >= 0; i--) {
       const c = connections[i];
       if (c.id.startsWith('walk-only-') || c.transfers === 0) continue;
@@ -1896,9 +2144,9 @@ export async function planConnections(
     }
   }
 
-  sortPartial(connections);
-  for (const connection of connections) {
+  const finalConnections = sortPartial(await confirmWalks(connections));
+  for (const connection of finalConnections) {
     connection.id = stableConnectionId(connection);
   }
-  return deduplicateConnections(connections);
+  return deduplicateConnections(finalConnections);
 }

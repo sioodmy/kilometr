@@ -77,7 +77,9 @@ export function buildLiveNavGuidance(params: {
   const step = snap.nextStep;
   const { distanceText, shortChip } = snap.arrived
     ? { distanceText: '', shortChip: '' }
-    : formatNavStepDistance(snap.distanceToNextStepM, s.bike.navWalkNow);
+    : snap.shortcut && snap.shortcutDistanceM != null
+      ? formatNavStepDistance(snap.shortcutDistanceM, s.bike.navWalkNow)
+      : formatNavStepDistance(snap.distanceToNextStepM, s.bike.navWalkNow);
 
   const instruction = snap.arrived
     ? isWalk
@@ -87,7 +89,11 @@ export function buildLiveNavGuidance(params: {
       : s.bike.navArrived
     : snap.offRoute
       ? s.bike.navOffRoute
-      : maneuverShortTitle(step, mode, s);
+      : snap.shortcut
+        ? step.streetName
+          ? s.bike.navShortcutTo(step.streetName)
+          : s.bike.navShortcut
+        : maneuverShortTitle(step, mode, s);
 
   const hintParts = [
     step.landmark?.name,
@@ -96,7 +102,7 @@ export function buildLiveNavGuidance(params: {
   ].filter(Boolean);
   const hint = hintParts.length > 0 ? hintParts.join(' · ') : undefined;
 
-  const after = !snap.arrived && !snap.offRoute ? snap.afterNextStep : undefined;
+  const after = !snap.arrived && !snap.offRoute && !snap.shortcut ? snap.afterNextStep : undefined;
   const nextManeuver = after?.kind;
   const nextText = after ? s.bike.navThen(maneuverShortTitle(after, mode, s)) : undefined;
 
@@ -276,6 +282,7 @@ export class PassiveWalkNavController {
         from: [fix.lat, fix.lon],
         to: [destLat, destLon],
         cityId: leg.cityId,
+        wheelchairMode: leg.wheelchairPath,
         walkMeta: {
           fromName: leg.fromStop,
           toName: nextTransit?.fromStop ?? leg.toStop,
@@ -283,6 +290,9 @@ export class PassiveWalkNavController {
           nextTransitLine: nextTransit?.line,
           nextTransitDirection: nextTransit?.direction || nextTransit?.toStop,
           nextDepartureAt: nextTransit?.departAt,
+          entranceNum: nextTransit?.fromEntrance?.num,
+          entranceWheelchair: nextTransit?.fromEntrance?.wheelchair,
+          entranceHint: nextTransit?.fromEntrance?.hint,
         },
       })
         .then((rebuilt) => {
@@ -322,6 +332,8 @@ export class PassiveWalkNavController {
       from: [leg.fromLat, leg.fromLon],
       to: [leg.toLat, leg.toLon],
       cityId: leg.cityId,
+      wheelchairMode: leg.wheelchairPath,
+      geometry: leg.geometry,
       walkMeta: {
         fromName: leg.fromStop,
         toName: nextTransit?.fromStop ?? leg.toStop,
@@ -329,6 +341,9 @@ export class PassiveWalkNavController {
         nextTransitLine: nextTransit?.line,
         nextTransitDirection: nextTransit?.direction || nextTransit?.toStop,
         nextDepartureAt: nextTransit?.departAt,
+        entranceNum: nextTransit?.fromEntrance?.num,
+        entranceWheelchair: nextTransit?.fromEntrance?.wheelchair,
+        entranceHint: nextTransit?.fromEntrance?.hint,
       },
     })
       .then((built) => {
@@ -365,6 +380,7 @@ function initialSnapForPlan(plan: BikeNavigationPlan, firstStep: BikeNavStep): B
     snappedPoint: plan.coords[0],
     segmentBearingDeg: 0,
     offsetM: 0,
+    shortcut: false,
     offRoute: false,
     needsReroute: false,
     arrived: false,

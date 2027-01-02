@@ -92,7 +92,7 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
 
   const hasChartData = Boolean(
     insights?.ready &&
-      insights.hourlyProfile.some((p) => p.sampleCount > 0 && p.avgDelaySec > 0),
+      insights.hourlyProfile.some((p) => p.sampleCount > 0 && p.avgDelaySec >= 60),
   );
   const chartReady = useDeferredReveal(hasChartData, 2);
 
@@ -102,6 +102,15 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
   const tone = riskTone(insights.riskLevel);
   const expectedMin = Math.max(0, Math.round(insights.expectedDelaySec / 60));
   const p90Min = Math.max(expectedMin, Math.round(insights.p90DelaySec / 60));
+  if (
+    expectedMin < 2 &&
+    p90Min < 4 &&
+    !insights.activeAnomaly &&
+    !insights.hotspot &&
+    insights.transferRisks.length === 0
+  ) {
+    return null;
+  }
   const dayLabel =
     insights.dayType === 'saturday'
       ? t.daySaturday
@@ -124,6 +133,21 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
 
   const slotW = profile.length > 0 ? chartWidth / profile.length : chartWidth;
   const barW = Math.min(44, Math.max(20, Math.round(slotW * 0.44)));
+  const departureIdx = profile.findIndex((point) => point.isDepartureHour);
+  const currentPoint = departureIdx >= 0 ? profile[departureIdx] : undefined;
+  const nextPoint = departureIdx >= 0 ? profile[departureIdx + 1] : undefined;
+  const betterLater =
+    currentPoint &&
+    nextPoint &&
+    nextPoint.hour === ((currentPoint.hour + 1) % 24 + 24) % 24 &&
+    currentPoint.avgDelaySec >= 240 &&
+    nextPoint.sampleCount >= 5 &&
+    currentPoint.avgDelaySec - nextPoint.avgDelaySec >= 180
+      ? {
+          hour: formatHour(nextPoint.hour),
+          savingMin: Math.round((currentPoint.avgDelaySec - nextPoint.avgDelaySec) / 60),
+        }
+      : null;
 
   return (
     <View style={styles.card} accessible={false}>
@@ -148,7 +172,7 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
         {expectedMin >= 1 ? (
           <View style={[styles.metricPill, { backgroundColor: tone.container }]}>
             <Text style={[styles.metricValue, { color: tone.onContainer }]}>
-              {`+${expectedMin} min`}
+              {`~${expectedMin} min`}
             </Text>
             {p90Min > expectedMin ? (
               <Text style={[styles.metricSub, { color: tone.onContainer }]}>
@@ -158,6 +182,7 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
           </View>
         ) : null}
       </View>
+      <Text style={styles.subtitle}>{t.historicalEstimateNote}</Text>
 
       {hasChartData && profile.length > 0 && (
         <View style={styles.chartBox}>
@@ -286,7 +311,7 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
               <Clock3 size={15} color={scheme.warning} />
               <Text style={styles.factorTextNeutral}>
                 {insights.hotspot.deltaVsTypicalSec != null &&
-                Math.round(insights.hotspot.deltaVsTypicalSec / 60) >= 2
+                insights.hotspot.deltaVsTypicalSec >= 120
                   ? t.hotspotWithDelta(
                       insights.hotspot.name,
                       Math.max(1, Math.round(insights.hotspot.avgDelaySec / 60)),
@@ -338,6 +363,11 @@ export const RouteReliabilityCard = memo(function RouteReliabilityCard({
             </View>
           ))}
         </View>
+      )}
+      {betterLater && (
+        <Text style={styles.betterLaterHint}>
+          {t.betterLaterHour(betterLater.hour, betterLater.savingMin)}
+        </Text>
       )}
     </View>
   );
@@ -473,5 +503,9 @@ const styles = StyleSheet.create({
     ...type.bodySmall,
     color: scheme.onSurface,
     fontWeight: '500',
+  },
+  betterLaterHint: {
+    ...type.bodySmall,
+    color: scheme.onSurfaceVariant,
   },
 });

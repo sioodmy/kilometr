@@ -1,9 +1,8 @@
-import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
-import { SystemPreferences } from 'app-systempreferences';
-import { Keyboard, ScrollView, ScrollViewContent, Text, TextInput, View, useRootContext, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentRef } from 'react';
+import { Keyboard, ScrollView, ScrollViewContent, Text, TextInput, View, useSafeAreaInsets, type ViewRef } from 'nitro-ui-renderer';
 import { type CityId } from '../../src/cities';
 import { defaultLocationForCity } from '../../src/config';
-import { secondsToTimeString } from '../../src/gtfs/geo';
+import { secondsToTimeString, warsawNow } from '../../src/gtfs/geo';
 import { useLegAlternatives, type LegSwapSlotState, type SwapDirection } from '../../src/hooks/useLegAlternatives';
 import { useActiveCityId } from '../../src/services/cityStore';
 import { isLegNearUserForNav } from '../../src/services/bikeNavigation/eligibility';
@@ -40,7 +39,7 @@ import { liveTracker } from '../../src/services/liveTracker';
 import { fetchCityNews, getCachedNews, loadNewsCache, subscribeNewsCache, type MpkNewsItem } from '../../src/services/mpkNews';
 import { ONBOARD_MIN_SPEED_MPS, detectBoardedVehicles } from '../../src/services/onboardDetector';
 import { ensureNotificationPermission, openNotificationSettings } from '../../src/services/notifications/permissions';
-import { getTrackedTripSync, stopTracking, updateTrackedConnection } from '../../src/services/notifications/tripMonitor';
+import { stopTracking, updateTrackedConnection } from '../../src/services/notifications/tripMonitor';
 import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip';
 import { isTrainLeg } from '../../src/services/railIdentity';
 import { getSmartDestinationsForLocation, loadCachedSmartDestinations, recordTripSearch, saveCachedSmartDestinations } from '../../src/services/smartRanker';
@@ -54,7 +53,7 @@ import { isOutsideServiceArea } from '../../src/services/serviceArea';
 import { useRoutingSettings, useTransferThresholds, useWalkSpeedMps } from '../../src/services/settings';
 import { useRailLiveConnections } from '../../src/services/useRailLiveConnections';
 import { buildRoutesLink, mergeWidgetSnapshot } from '../../src/services/widgetSnapshot';
-import { FavoritesService, LocationService, RoutingService, SearchService, isIntercityRouteQuery, rememberPlannedConnection, subscribeSavedRoutes } from '../../src/services/api';
+import { FavoritesService, LocationService, RoutingService, SearchService, isIntercityRouteQuery, rememberPlannedConnection } from '../../src/services/api';
 import type { SavedPlace, SavedRoute, SmartDestination } from '../../src/types/models';
 import type { BoardedTripOrigin, Connection, RouteQuery, Suggestion } from '../../src/types/models';
 import { scheme } from '../../src/theme/scheme';
@@ -74,17 +73,21 @@ import { startConnectionTracking, TripTracking } from './TripTracking';
 import { routeQuery } from './routeQuery';
 import { departurePreview, getDeparturePreviews, refreshDeparturePreview, rememberDeparturePreviews, subscribeDepartureClock } from './departurePreview';
 import { boardingDepartureMs } from '../../src/services/routing/connectionTimes';
+import { isLowFloorConnection } from '../../src/services/routing/accessibility';
 import { availableTransitModes, filterConnections, type ModeFilter, type TransferFilter } from '../../src/services/routing/routeFilters';
 import { RouteSheet } from './RouteSheet';
 import { TripTime } from './TripTime';
 import { RouteReliability } from './RouteReliability';
 import { ConnectionCard, ConnectionSkeletonList, ConnectionSummary, ConnectionVariants, LegCard, RouteControls, RouteLineBadge, ScreenHeader } from './ConnectionVisuals';
-import { discardMapPreloads, preloadLiveMap, preloadRouteMap, ROUTE_MAP_HERO_HEIGHT, RouteMapHero } from './Maps';
+import { createConnectionDeck, findDeckItemIndex, getConnectionDeck, loadDeckEdge, type ConnectionDeckState } from './connectionDeck';
+import { applyDetailsMotion, ConnectionSwipeDeck, type DeckMotionPhase } from './ConnectionSwipeDeck';
+import { buildMapRoute, preloadRouteGeometry } from '../../src/services/routeGeometry';
+import { discardMapPreloads, HomeLiveMapSurface, preloadRouteMap, RouteDetailsMapLayout } from './Maps';
 import { ConnectionPeek } from './ConnectionPeek';
 import { ConnectionPagination } from './ConnectionPagination';
-import { HomePull } from './HomePull';
 import { AnimatedSegment, DisclosureIcon, haptic, Reveal } from './Motion';
-import { HOME_SAVED_PLACE_LIMIT, HomeDownloadStatus, HomePlanner, HomeTabs, HomeTopBar, HomeTrackedTrip, RecentPlacesList, SavedPlacesStrip } from './HomeVisuals';
+import { HomeDeparturesBoard, HomeDownloadStatus, HomePlanner, HomeTabs, HomeTopBar, HomeTrackedTrip, RecentPlacesList, SavedPlacesStrip, type HomeTab } from './HomeVisuals';
+import { buildNearbyDepartureHubs, loadLiveMapSchedule, type DepartureHub } from '../../src/services/liveMapBoard';
 import { SearchSheet } from './SearchSheet';
 import { CityTimetableDownload, searchCityScope, useSearchCityReady } from './CityTimetableDownload';
 import { scopedRouteCities } from '../../src/services/routing/query';
@@ -245,24 +248,29 @@ export function Planner() {
   const { params } = useKilometrRoute<'Planner'>();
   const s = useStrings();
   const navigation = useKilometrNavigation();
-  const root = useRootContext();
   const city = useActiveCityId();
   const [from, setFrom] = useState<Suggestion & { source: 'manual' | 'gps' }>();
   const [boarded, setBoarded] = useState<BoardedTripOrigin>();
   const [to, setTo] = useState<Suggestion>();
   const [places, setPlaces] = useState<SavedPlace[]>([]);
   const [savedRoutes, setSavedRoutes] = useState<SavedRoute[]>([]);
+  const tabTouchedRef = useRef(false);
+  const [selectedTab, setSelectedTab] = useState<HomeTab>('recent');
   const openImportedTicket = useCallback((ticket: AttachedRailTicket) => {
-    setSavedTab(true);
+    tabTouchedRef.current = true;
+    setSelectedTab('saved');
     navigation.push('TicketJourney', { ticket });
   }, [navigation]);
   const railTickets = useStandaloneTickets(openImportedTicket);
-  const [savedTab, setSavedTab] = useState(false);
   const [departureClockActive, setDepartureClockActive] = useState(false);
   const [smart, setSmart] = useState<SmartDestination[]>([]);
   const { trip, progress } = useTrackedTrip();
   const [gps, setGps] = useState<'idle' | 'locating' | 'failed'>('idle');
   const [sheet, setSheet] = useState<'from' | 'to' | null>(null);
+  const [searchLaunchY, setSearchLaunchY] = useState<number | undefined>();
+  const searchCtaRef = useRef<ViewRef>(null);
+  const [tripTime, setTripTime] = useState<{ mode: 'departure' | 'arrival'; seconds?: number } | undefined>();
+  const [choosingTime, setChoosingTime] = useState(false);
   const [query, setQuery] = useState('');
   const search = useSheetSearch('nitro-home-sheet', sheet, query, city, from?.lat, from?.lon);
   const [history, setHistory] = useState<Suggestion[]>([]);
@@ -278,13 +286,18 @@ export function Planner() {
   const searchHandoff = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const sharedHeaderId = 'planner-search-header';
 
-  const closeSearch = useCallback(() => {
+  const clearSearchHandoff = useCallback(() => {
     clearTimeout(searchHandoff.current);
     searchHandoff.current = undefined;
+  }, []);
+
+  const closeSearch = useCallback(() => {
+    clearSearchHandoff();
     destinationDraft.current = undefined;
     setSheet(null);
+    setSearchLaunchY(undefined);
     setQuery('');
-  }, []);
+  }, [clearSearchHandoff]);
 
   const dismissSearch = useCallback(() => {
     const draft = destinationDraft.current;
@@ -305,24 +318,6 @@ export function Planner() {
   }, [closeSearch]));
   useEffect(() => () => clearTimeout(searchHandoff.current), []);
 
-  useFocusEffect(useCallback(() => {
-    if (sheet) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const prepare = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => {
-        if (AppState.currentState === 'background') return;
-        const { width, height } = root.view.getFrame();
-        preloadLiveMap(city, width, height);
-      }, 700);
-    };
-    prepare();
-    const listener = AppState.addEventListener('change', (state) => {
-      if (state === 'active') prepare();
-      if (state === 'background') clearTimeout(timer);
-    });
-    return () => { clearTimeout(timer); listener.remove(); };
-  }, [city, root, sheet]));
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => {
       if (state === 'background') discardMapPreloads();
@@ -346,9 +341,10 @@ export function Planner() {
   useEffect(() => {
     if (!params?.openSearch || consumedOpenSearch.current === params.openSearch) return;
     consumedOpenSearch.current = params.openSearch;
+    clearSearchHandoff();
     setQuery('');
     setSheet('to');
-  }, [params?.openSearch]);
+  }, [clearSearchHandoff, params?.openSearch]);
 
   const isCustomOrigin = from?.source === 'manual';
   const { location: motionLocation } = useCurrentLocation(
@@ -401,6 +397,7 @@ export function Planner() {
         setGps('idle');
         setBoarded(origin);
         if (pending?.openDestination) {
+          clearSearchHandoff();
           setQuery('');
           setSheet('to');
         }
@@ -412,7 +409,7 @@ export function Planner() {
     };
     refresh();
     return navigation.addListener('focus', refresh);
-  }, [city, navigation, refreshRailTickets, s]);
+  }, [city, clearSearchHandoff, navigation, refreshRailTickets, s]);
 
   useEffect(() => {
     let active = true;
@@ -466,8 +463,12 @@ export function Planner() {
   }, [sheet, city]);
 
   useEffect(() => {
-    navigation.setOptions({ onAndroidBackPress: sheet ? dismissSearch : undefined });
-  }, [dismissSearch, navigation, sheet]);
+    if (!sheet && !choosingTime) return;
+    navigation.setOptions({
+      onAndroidBackPress: sheet ? dismissSearch : () => setChoosingTime(false),
+    });
+    return () => navigation.setOptions({ onAndroidBackPress: undefined });
+  }, [choosingTime, dismissSearch, navigation, sheet]);
 
   useEffect(() => {
     if (from?.source === 'manual' || boarded) return;
@@ -519,19 +520,19 @@ export function Planner() {
 
   const { settings } = useRoutingSettings();
   const planFrom = useCallback((origin: Suggestion, destination: Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>, gpsOrigin: boolean) => {
-    const query = routeQuery(origin, destination);
+    const query = routeQuery(origin, destination, tripTime);
     const anchor = gpsOrigin
       ? findAnchorForLocation(origin.lat, origin.lon, origin.title, places, settings.anchorRadiusM)
       : null;
     return anchor ? { ...query, anchorStopId: anchor.stopId, anchorStopLat: anchor.lat, anchorStopLon: anchor.lon } : query;
-  }, [places, settings.anchorRadiusM]);
+  }, [places, settings.anchorRadiusM, tripTime]);
 
   function openRoutes(origin: Suggestion, destination: Suggestion, gpsOrigin = false, fromSearch = false) {
     if (searchHandoff.current !== undefined) return;
     const query = planFrom(origin, destination, gpsOrigin);
     if (fromSearch) {
       // Nagłówek pozostaje dostępny do końca natywnego przejścia między ekranami.
-      searchHandoff.current = setTimeout(closeSearch, 420);
+      searchHandoff.current = setTimeout(closeSearch, 260);
       void Keyboard.dismiss().catch(() => undefined);
     }
     navigation.push('Connections', {
@@ -552,7 +553,12 @@ export function Planner() {
   }
 
   function openSheet(field: 'from' | 'to', draft?: string) {
+    clearSearchHandoff();
     destinationDraft.current = draft;
+    if (sheet === null) {
+      const frame = searchCtaRef.current?.getFrameInWindow();
+      setSearchLaunchY(frame && frame.height > 0 ? frame.y : undefined);
+    }
     setTo(undefined);
     setQuery('');
     setSheet(field);
@@ -576,11 +582,73 @@ export function Planner() {
   }, [params, from, to]);
 
   const recent = useMemo(() => smart.filter((item) => !places.some((place) => place.placeId === item.id)), [places, smart]);
+  const activeTab: HomeTab = tabTouchedRef.current
+    ? selectedTab
+    : (recent.length === 0 && Boolean(from) && data.state === 'ready' ? 'departures' : 'recent');
+
+  const handleTabChange = useCallback((next: HomeTab) => {
+    tabTouchedRef.current = true;
+    setSelectedTab(next);
+  }, []);
+
+  const [homeSchedule, setHomeSchedule] = useState<Awaited<ReturnType<typeof loadLiveMapSchedule>>>(null);
+  const [departureNowSec, setDepartureNowSec] = useState(() => warsawNow().sec);
+  const [departureLiveTick, setDepartureLiveTick] = useState(0);
+  const [selectedHubId, setSelectedHubId] = useState<string>('');
+  const [selectedDirId, setSelectedDirId] = useState<string>('all');
+  useEffect(() => {
+    if (!departureClockActive || sheet || !from || data.state !== 'ready') return;
+    let active = true;
+    const refreshSchedule = () => {
+      void loadLiveMapSchedule().then((value) => { if (active) setHomeSchedule(value); }).catch(() => undefined);
+    };
+    refreshSchedule();
+    const clock = setInterval(() => setDepartureNowSec(warsawNow().sec), 30_000);
+    const unsub = activeTab === 'departures'
+      ? liveTracker.subscribe(() => setDepartureLiveTick((v) => v + 1))
+      : undefined;
+    return () => { active = false; clearInterval(clock); unsub?.(); };
+  }, [activeTab, city, data.state, departureClockActive, from, sheet]);
+
+  const departureHubs = useMemo<DepartureHub[]>(() => {
+    if (!homeSchedule || !from) return [];
+    return buildNearbyDepartureHubs(
+      from.lat, from.lon, gtfsStore, homeSchedule.dayIndex, homeSchedule.offsets,
+      liveTracker.snapshot(), liveTracker.getTripDelays(), departureNowSec, city,
+      4, 500, liveTracker.getRoutingSnapshot(homeSchedule.dayIndex, homeSchedule.offsets),
+    );
+  }, [city, departureLiveTick, departureNowSec, from, homeSchedule]);
+
+  const departureStopIds = useMemo(
+    () => departureHubs.flatMap((hub) => hub.stopIds),
+    [departureHubs],
+  );
+
+  // Jeśli user wybrał konkretny słupek jako Start, domyślnie zaznaczamy jego węzeł i kierunek.
+  useEffect(() => {
+    if (!from?.id.startsWith('stop-') || !departureHubs.length) return;
+    const sid = from.id.slice(5);
+    const hub = departureHubs.find((item) => item.stopIds.includes(sid));
+    if (!hub) return;
+    setSelectedHubId(hub.id);
+    const dir = hub.directions.find((entry) => entry.stopIds.includes(sid));
+    setSelectedDirId(dir?.id ?? 'all');
+  }, [departureHubs, from?.id]);
+
+  const handlePickDepartureStopFromMap = useCallback((stopId: string) => {
+    const hub = departureHubs.find((item) => item.stopIds.includes(stopId));
+    if (!hub) return;
+    tabTouchedRef.current = true;
+    setSelectedTab('departures');
+    setSelectedHubId(hub.id);
+    const dir = hub.directions.find((entry) => entry.stopIds.includes(stopId));
+    setSelectedDirId(dir?.id ?? 'all');
+  }, [departureHubs]);
+
   const [, updatePreviews] = useState(0);
   useEffect(() => {
-    if (!departureClockActive || sheet || boarded || !from || data.state !== 'ready') return;
-    const destinations = [...places.slice(0, HOME_SAVED_PLACE_LIMIT).map((place) => ({ ...place, title: place.name })),
-      ...(savedTab ? [] : recent.slice(0, 3))];
+    if (!departureClockActive || sheet || boarded || !from || data.state !== 'ready' || activeTab !== 'recent') return;
+    const destinations = recent.slice(0, 3);
     if (!destinations.length) return;
     let active = true;
     let running = false;
@@ -603,7 +671,7 @@ export function Planner() {
     const periodic = setInterval(() => { void refresh(); }, 180_000);
     const foreground = AppState.addEventListener('change', (state) => { if (state === 'active') void refresh(); });
     return () => { active = false; clearTimeout(start); clearInterval(periodic); foreground.remove(); };
-  }, [boarded, city, data.state, departureClockActive, from, places, planFrom, recent, savedTab, settings, sheet]);
+  }, [activeTab, boarded, city, data.state, departureClockActive, from, planFrom, recent, settings, sheet]);
   const placeDepartures = {
     active: departureClockActive,
     previews: (item: Pick<Suggestion, 'id' | 'title' | 'lat' | 'lon'>) =>
@@ -612,32 +680,91 @@ export function Planner() {
   const timetableBusy = data.state === 'downloading' || data.state === 'importing';
   const voice = useSyncExternalStore(subscribeWilgaState, getWilgaState);
   const cityTimetable = s.settings.dataTitle(s.city.operatorShort(city));
+  const timeLabel = tripTime?.seconds === undefined
+    ? s.common.now
+    : tripTime.mode === 'arrival'
+      ? s.routesBar.arrivalShort(secondsToTimeString(tripTime.seconds))
+      : secondsToTimeString(tripTime.seconds);
+
+  const handleBoardedFromMap = useCallback((origin: BoardedTripOrigin) => {
+    if (origin.currentLat == null || origin.currentLon == null) return;
+    customStart.current = true;
+    setGps('idle');
+    setBoarded(origin);
+    setFrom({
+      id: origin.tripId,
+      title: s.routes.boardedOriginLabel(origin.line, origin.direction ?? ''),
+      address: '',
+      kind: 'place',
+      source: 'manual',
+      lat: origin.currentLat,
+      lon: origin.currentLon,
+    });
+    clearSearchHandoff();
+    setTo(undefined);
+    setQuery('');
+    setSearchLaunchY(undefined);
+    setSheet('to');
+  }, [clearSearchHandoff, s.routes]);
+
+  const handleOriginFromMap = useCallback((place: Suggestion) => {
+    customStart.current = true;
+    setBoarded(undefined);
+    setFrom({ ...place, source: 'manual' });
+    setGps('idle');
+  }, []);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <HomePull enabled={!sheet} extraBottom={trip ? 72 : 0} header={
-        <>
-          <HomeTopBar city={city} onCity={() => navigation.push('City', { onboarding: false })}
-            onMap={(sharedId) => navigation.push('LiveMap', { sharedId })}
-            onNews={(sharedId) => navigation.push('News', { sharedId })} hasUrgentNews={hasUrgentNews}
-            onSettings={() => navigation.push('Settings')} />
-          <HomePlanner origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
-            customOrigin={from?.source === 'manual'} originRequestStop={from?.requestStop}
-            needsOrigin={!from && gps !== 'locating'}
-            sharedHeaderId={sheet ? 'home-search-header' : sharedHeaderId}
-            onSearch={() => openSheet('to')} onOrigin={() => openSheet('from')}
-            onReset={() => { void setStartFromGps(); }} />
-          {timetableBusy && (
-            <HomeDownloadStatus icon="train" title={cityTimetable}
-              detail={data.state === 'importing' ? data.step : s.home.timetableDownloading}
-              progress={data.progress} />
-          )}
-          {voice.phase === 'downloading' && (
-            <HomeDownloadStatus icon="volume-up" title={s.bike.navVoiceOfflineTitle}
-              progress={voice.progress} />
-          )}
-        </>
-      }>
+      <HomeLiveMapSurface
+        userLocation={from ? { lat: from.lat, lon: from.lon } : undefined}
+        savedPlaces={places}
+        departureStopIds={departureStopIds}
+        onPickDepartureStop={handlePickDepartureStopFromMap}
+        paused={Boolean(sheet) || choosingTime}
+        extraBottom={trip ? 84 : 0}
+        onSelectDestination={selectDestination}
+        onSelectOrigin={handleOriginFromMap}
+        onBoardedVehicle={handleBoardedFromMap}
+        header={
+          <HomeTopBar
+            city={city}
+            onCity={() => navigation.push('City', { onboarding: false })}
+            onNews={(sharedId) => navigation.push('News', { sharedId })}
+            hasUrgentNews={hasUrgentNews}
+            onSettings={() => navigation.push('Settings')}
+          />
+        }
+        bottomBar={trip ? (
+          <HomeTrackedTrip trip={trip} progress={progress}
+            onOpen={() => navigation.push('Connection', { connection: trip.connection })}
+            onProtection={trip.protectionEnabled ? () => navigation.push('TransferProtection') : undefined} />
+        ) : undefined}
+      >
+        <HomePlanner
+          origin={from?.title ?? (gps === 'locating' ? s.onboarding.cityLocating : s.home.locationFallback)}
+          customOrigin={from?.source === 'manual'}
+          originRequestStop={from?.requestStop}
+          needsOrigin={!from && gps !== 'locating'}
+          timeLabel={timeLabel}
+          customTime={tripTime?.seconds !== undefined}
+          // Osobny identyfikator zapobiega rozciąganiu niebieskiego pilla do wysokiej karty RouteControls przy powrocie.
+          sharedHeaderId="home-search-header"
+          ctaRef={searchCtaRef}
+          onSearch={() => openSheet('to')}
+          onOrigin={() => openSheet('from')}
+          onReset={() => { void setStartFromGps(); }}
+          onTime={() => setChoosingTime(true)}
+        />
+        {timetableBusy && (
+          <HomeDownloadStatus icon="train" title={cityTimetable}
+            detail={data.state === 'importing' ? data.step : s.home.timetableDownloading}
+            progress={data.progress} />
+        )}
+        {voice.phase === 'downloading' && (
+          <HomeDownloadStatus icon="volume-up" title={s.bike.navVoiceOfflineTitle}
+            progress={voice.progress} />
+        )}
         {data.state !== 'ready' && !timetableBusy && <TimetableStatus />}
         {onboardCandidates.length > 0 && !boarded && (
           <View layout={{ padding: 14, gap: 10, borderWidth: 0.5 }}
@@ -689,10 +816,15 @@ export function Planner() {
             </ScrollView>
           </View>
         )}
-        <SavedPlacesStrip places={places} onManage={() => navigation.push('Places')} departures={placeDepartures}
-          onAdd={() => navigation.push('Place', {})} onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })} />
-        <HomeTabs saved={savedTab} count={savedRoutes.length + railTickets.tickets.length} onChange={setSavedTab} />
-        {savedTab ? (
+        <SavedPlacesStrip
+          places={places}
+          onManage={() => navigation.push('Places')}
+          onAdd={() => navigation.push('Place', {})}
+          onEdit={(place) => navigation.push('Place', { id: place.id })}
+          onOpen={(place) => selectDestination({ ...place, title: place.name, kind: 'place' })}
+        />
+        <HomeTabs tab={activeTab} count={savedRoutes.length + railTickets.tickets.length} onChange={handleTabChange} />
+        {activeTab === 'saved' ? (
           <View layout={{ gap: 10 }}>
             <Reveal key="add-rail-ticket" y={8}>
               <AddRailTicketButton
@@ -721,6 +853,25 @@ export function Planner() {
               </Reveal>
             )}
           </View>
+        ) : activeTab === 'departures' ? (
+          departureHubs.length > 0 ? (
+            <HomeDeparturesBoard
+              hubs={departureHubs}
+              activeHubId={selectedHubId}
+              activeDirectionId={selectedDirId}
+              nowSec={departureNowSec}
+              onSelectHub={(hubId) => {
+                setSelectedHubId(hubId);
+                setSelectedDirId('all');
+              }}
+              onSelectDirection={setSelectedDirId}
+              onSelectDeparture={(item) => navigation.push('Line', { routeId: item.routeId, line: item.line })}
+            />
+          ) : (
+            <Reveal key="departures-empty" y={10}>
+              <HomeEmpty icon="directions-bus" title={s.home.departuresEmptyTitle} body={s.home.departuresEmptyBody} />
+            </Reveal>
+          )
         ) : (
           recent.length ? <RecentPlacesList items={recent} history={history} departures={placeDepartures}
             onSelect={(item) => selectDestination({ ...item, kind: 'place' })} />
@@ -728,15 +879,21 @@ export function Planner() {
               <HomeEmpty icon="history" title={s.home.historyEmptyTitle} body={s.home.historyEmptyBody} />
             </Reveal>
         )}
-      </HomePull>
-      {trip && (
-        <HomeTrackedTrip trip={trip} progress={progress}
-          onOpen={() => navigation.push('Connection', { connection: trip.connection })}
-          onProtection={trip.protectionEnabled ? () => navigation.push('TransferProtection') : undefined} />
+      </HomeLiveMapSurface>
+      {choosingTime && (
+        <TripTime
+          selected={tripTime}
+          onConfirm={(value) => {
+            setTripTime(value.seconds === undefined ? undefined : value);
+            setChoosingTime(false);
+          }}
+          onCancel={() => setChoosingTime(false)}
+        />
       )}
       {sheet && (
         <SearchSheet key={sheet}
           sharedHeaderId={sharedHeaderId}
+          launchFromY={sheet === 'to' || destinationDraft.current === undefined ? searchLaunchY : undefined}
           query={query}
           {...search}
           recent={sheet === 'from'
@@ -882,7 +1039,8 @@ export function Connections() {
   const [bikeLoading, setBikeLoading] = useState(false);
   const [bikeNotice, setBikeNotice] = useState<'none' | 'offline' | 'limit' | null>(null);
   const { settings: routingSettings } = useRoutingSettings();
-  const maxBikeM = routingSettings.maxBikeM;
+  const { maxBikeM, wheelchairMode } = routingSettings;
+  const [lowFloorOnly, setLowFloorOnly] = useState(false);
   const revision = useRef(0);
   const paginationInFlight = useRef<number | undefined>(undefined);
   const recorded = useRef(false);
@@ -907,7 +1065,7 @@ export function Connections() {
     revision.current++;
     setMore('idle');
     setOlder('idle');
-    const query = route.current;
+    const query = route.current = { ...route.current, wheelchairMode };
     const update = (value: ResultState) => {
       if (active) startTransition(() => setResult(value));
     };
@@ -964,7 +1122,7 @@ export function Connections() {
       }
     })().catch(() => update({ connections: [], loading: false, issue: 'failed' }));
     return () => { active = false; revision.current++; };
-  }, [retry, cityTimetableReady]);
+  }, [retry, wheelchairMode, cityTimetableReady]);
 
   async function selectGpsOrigin() {
     const ticket = ++gpsTicket.current;
@@ -1013,7 +1171,9 @@ export function Connections() {
           RoutingService.getConnections({ ...query, departureTimeSec, searchAheadSec }), () => revision.current !== ticket)
         : mergeConnections(connections, await RoutingService.getConnections({
           ...query,
-          departureTimeSec: query.arriveBySec === undefined ? connections.at(-1)!.departureSec + 60 : undefined,
+          departureTimeSec: query.arriveBySec === undefined
+            ? Math.max(...connections.map((connection) => connection.departureSec)) + 60
+            : undefined,
           arriveBySec: query.arriveBySec === undefined ? undefined
             : Math.min(...connections.map((connection) => connection.arrivalSec ?? connection.departureSec + connection.durationMin * 60)) - 1,
         }));
@@ -1068,7 +1228,7 @@ export function Connections() {
   }, [query.arriveBySec, query.departureTimeSec]);
   const citywideNotices = useMemo(() => extractCitywideNotices(news, queryTimeMs), [news, queryTimeMs]);
   const topCitywideNotice = citywideNotices[0];
-  const bikeEligible = !query.boardedTrip;
+  const bikeEligible = !wheelchairMode && !query.boardedTrip;
   const bikeBaselineKey = result.connections.length > 0 ? `${result.connections.length}:${result.connections[0].id}` : '0';
   const transitConnectionsRef = useRef(result.connections);
   transitConnectionsRef.current = result.connections;
@@ -1123,8 +1283,11 @@ export function Connections() {
     if (modeFilter !== 'all' && modes.length && !modes.includes(modeFilter)) setModeFilter('all');
   }, [modes, modeFilter]);
   const groups = useMemo(() => groupConnections(
-    filterConnections(liveConnections, transferFilter, liveOnly, modeFilter), walkMps, thresholds,
-  ), [liveConnections, transferFilter, liveOnly, modeFilter, walkMps, thresholds]);
+    filterConnections(
+      wheelchairMode && lowFloorOnly ? liveConnections.filter(isLowFloorConnection) : liveConnections,
+      transferFilter, liveOnly, modeFilter,
+    ), walkMps, thresholds, wheelchairMode,
+  ), [liveConnections, transferFilter, liveOnly, modeFilter, walkMps, thresholds, wheelchairMode, lowFloorOnly]);
   const [departureNow, setDepartureNow] = useState(Date.now);
   const notifiedDepartures = useRef(new Set<string>());
   const resultsScrollY = useRef(0);
@@ -1164,21 +1327,48 @@ export function Connections() {
   nextPreviewRef.current = nextPreview;
   const nextPreviewId = nextPreview?.id;
   const warmPreview = useCallback((connection: Connection) => {
-    const width = resultsView.current?.getFrame().width ?? 0;
-    preloadRouteMap(connection, city, width, ROUTE_MAP_HERO_HEIGHT + insets.top, insets.top, true);
+    const frame = resultsView.current?.getFrame();
+    if (!frame) return;
+    preloadRouteMap(connection, city, frame.width, frame.height, insets.top, true);
   }, [city, insets.top]);
   useEffect(() => {
     if (!focused || !nextPreviewId) return;
+    // Odroczenie preloading WebView chroni animację powrotu ze szczegółów przed zacięciem.
     const timer = setTimeout(() => {
       const first = nextPreviewRef.current;
       if (first) warmPreview(first);
-    }, 120);
+    }, 360);
     return () => clearTimeout(timer);
   }, [focused, nextPreviewId, warmPreview]);
 
   function openConnection(group: ConnectionGroup, connection: Connection) {
     rememberPlannedConnection(connection);
-    navigation.push('Connection', { connection, options: group.options, sharedId: `conn:${group.key}` });
+    const deckId = result.connections.length > 0 && groups.length > 0
+      ? createConnectionDeck({
+          city,
+          query: route.current,
+          rawConnections: result.connections,
+          items: groups.map((item) => ({
+            key: item.key,
+            connection: item.key === group.key ? connection : item.primary,
+            options: item.options,
+          })),
+          canLoadEarlier: route.current.arriveBySec === undefined && older !== 'empty',
+          canLoadLater: more !== 'empty',
+          filters: {
+            modeFilter,
+            transferFilter,
+            liveOnly,
+            wheelchairMode: Boolean(wheelchairMode),
+            lowFloorOnly,
+            bikeMode,
+            bikeConnections,
+            walkMps,
+            thresholds,
+          },
+        })
+      : undefined;
+    navigation.push('Connection', { connection, options: group.options, sharedId: `conn:${group.key}`, deckId });
   }
 
   const railReady = useCallback(() => setRetry((value) => value + 1), []);
@@ -1204,6 +1394,8 @@ export function Connections() {
           loading={result.loading}
           directOnly={transferFilter === 'direct'}
           onToggleDirect={() => setTransferFilter((prev) => prev === 'direct' ? 'all' : 'direct')}
+          lowFloorOnly={wheelchairMode && lowFloorOnly}
+          onToggleLowFloor={wheelchairMode ? () => setLowFloorOnly((prev) => !prev) : undefined}
           bikeMode={bikeMode}
           bikeLoading={bikeLoading}
           onToggleBike={bikeEligible ? () => setBikeMode((prev) => !prev) : undefined}
@@ -1259,14 +1451,16 @@ export function Connections() {
             </Pressable>
           );
         })()}
-        {result.loading && (result.connections.length > 0 || showSkeleton) && (
-          <View layout={{ minHeight: 44, justifyContent: 'center', alignItems: 'center' }}>
-            <Text fontSize={12.5} fontWeight="medium" color={scheme.onSurfaceVariant}>
-              {s.routes.loadingConnections}
-            </Text>
+        {result.loading && !result.connections.length && showSkeleton && (
+          <View layout={{ gap: 8 }}>
+            <View layout={{ minHeight: 36, justifyContent: 'center', alignItems: 'center' }}>
+              <Text fontSize={12.5} fontWeight="medium" color={scheme.onSurfaceVariant}>
+                {s.routes.loadingConnections}
+              </Text>
+            </View>
+            <ConnectionSkeletonList />
           </View>
         )}
-        {result.loading && !result.connections.length && showSkeleton && <ConnectionSkeletonList />}
         {result.issue === 'failed' && <Action title={s.common.retry} detail={s.routes.calcFail} onPress={() => setRetry(retry + 1)} />}
         {result.issue === 'rail' && <RailDownload onReady={railReady} />}
         {result.issue === 'trains' && <Caption text={s.settings.cityTrainsRequired} />}
@@ -1288,7 +1482,13 @@ export function Connections() {
         {!result.loading && !result.issue && !combinedConnections.length && (isIntercityRouteQuery(query)
           ? <Action icon="train" title={s.intercity.noTrainsTitle} detail={s.intercity.noTrainsHint} onPress={() => setChoosingTime(true)} />
           : <Caption text={s.routes.emptyNone} />)}
-        {filterCount > 0 && combinedConnections.length > 0 && !groups.length && <Caption text={s.routes.emptyFiltered} />}
+        {wheelchairMode && combinedConnections.length > 0 && <Caption text={s.routesBar.wheelchairCoverage} />}
+        {wheelchairMode && lowFloorOnly && !result.loading && !result.issue &&
+          combinedConnections.length > 0 && !liveConnections.some(isLowFloorConnection) &&
+          <Caption text={s.routesBar.lowFloorEmpty} />}
+        {filterCount > 0 && combinedConnections.length > 0 && !groups.length &&
+          (!wheelchairMode || !lowFloorOnly || liveConnections.some(isLowFloorConnection)) &&
+          <Caption text={s.routes.emptyFiltered} />}
         {groups.map((group, index) => {
           const isTracked = Boolean(trip && normalizeConnectionId(trip.id) === normalizeConnectionId(group.primary.id));
           return (
@@ -1452,14 +1652,88 @@ export function ConnectionDetails() {
   const [ticketConnection, setTicketConnection] = useState<Connection>();
   const closeTicket = useCallback(() => setTicketConnection(undefined), []);
   const [selected, setSelected] = useState(params.connection);
+  const [deck, setDeck] = useState<ConnectionDeckState | undefined>(() => getConnectionDeck(params.deckId));
+  const deckAliveRef = useRef(true);
+  const detailsMotionRef = useRef<ViewRef>(null);
+  const detailsAnimsRef = useRef<{ stopAnimation: (immediately?: boolean) => void }[]>([]);
   const [swapped, setSwapped] = useState<Connection>();
   const [appliedAccess, setAppliedAccess] = useState<StationAccessOption | null>(null);
   const [delays, setDelays] = useState(() => liveTracker.getTripDelays());
   const [focused, setFocused] = useState(false);
   const [settled, setSettled] = useState(false);
+  const [departureNow, setDepartureNow] = useState(Date.now);
   const city = useActiveCityId();
   const scrollIdleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pendingLiveRefresh = useRef(false);
+  const activeDeckIndex = useMemo(
+    () => (deck ? Math.max(0, findDeckItemIndex(deck.items, selected.id)) : -1),
+    [deck, selected.id],
+  );
+  const activeDeckItem = deck && activeDeckIndex >= 0 ? deck.items[activeDeckIndex] : undefined;
+  const activeOptions = activeDeckItem?.options ?? params.options;
+  const deckSwipeEnabled = Boolean(
+    deck && (deck.items.length > 1 || deck.canLoadEarlier || deck.canLoadLater),
+  );
+  useEffect(() => {
+    deckAliveRef.current = true;
+    return () => {
+      deckAliveRef.current = false;
+      for (const anim of detailsAnimsRef.current) anim.stopAnimation(true);
+      detailsAnimsRef.current = [];
+    };
+  }, []);
+  const requestLoadDeckEdge = useCallback((edge: 'earlier' | 'later') => {
+    if (!deck) return;
+    if (edge === 'earlier' && (!deck.canLoadEarlier || deck.query.arriveBySec !== undefined)) return;
+    if (edge === 'later' && !deck.canLoadLater) return;
+    void loadDeckEdge(deck.id, edge, () => !deckAliveRef.current)
+      .then((updated) => {
+        if (!deckAliveRef.current) return;
+        if (updated) setDeck(updated);
+      });
+  }, [deck]);
+  const selectDeckConnection = useCallback((targetConnection: Connection) => {
+    if (normalizeConnectionId(targetConnection.id) === normalizeConnectionId(selected.id)) return;
+    rememberPlannedConnection(targetConnection);
+    setAppliedAccess(null);
+    setSwapped(undefined);
+    setExpandLineAlerts(false);
+    setPinError(undefined);
+    setSelected(targetConnection);
+  }, [selected.id]);
+  const handleDeckMotion = useCallback((dx: number, progress: number, phase: DeckMotionPhase) => {
+    applyDetailsMotion(detailsMotionRef, detailsAnimsRef, dx, progress, phase);
+  }, []);
+  useEffect(() => {
+    if (!focused || !settled || !deck || activeDeckIndex < 0) return;
+    // Wcześniejsze dociąganie przy krawędziach eliminuje pusty stop podczas przewijania talii.
+    if (activeDeckIndex <= 1 && deck.canLoadEarlier && deck.query.arriveBySec === undefined) {
+      requestLoadDeckEdge('earlier');
+    } else if (activeDeckIndex >= deck.items.length - 2 && deck.canLoadLater) {
+      requestLoadDeckEdge('later');
+    }
+  }, [focused, settled, deck, activeDeckIndex, requestLoadDeckEdge]);
+  useEffect(() => {
+    if (!focused || !settled || !deck || activeDeckIndex < 0) return;
+    const order = [activeDeckIndex + 1, activeDeckIndex - 1, activeDeckIndex + 2, activeDeckIndex - 2]
+      .filter((idx) => idx >= 0 && idx < deck.items.length);
+    if (!order.length) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void (async () => {
+        for (const idx of order) {
+          if (controller.signal.aborted) return;
+          const neighbor = deck.items[idx]?.connection;
+          if (!neighbor) continue;
+          await preloadRouteGeometry(buildMapRoute(neighbor), controller.signal).catch(() => undefined);
+        }
+      })();
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [focused, settled, deck, activeDeckIndex]);
   const base = useMemo(() => [swapped ?? selected], [selected, swapped]);
   const [live] = useRailLiveConnections(base, delays, focused);
   const liveOrSelected = live ?? base[0];
@@ -1513,9 +1787,8 @@ export function ConnectionDetails() {
   const s = useStrings();
   const nav = useKilometrNavigation();
   const insets = useSafeAreaInsets();
-  const [saved, setSaved] = useState(false);
   const [pinBusy, setPinBusy] = useState(false);
-  const [pinError, setPinError] = useState<'storage' | 'notification' | 'tracking'>();
+  const [pinError, setPinError] = useState<'notification' | 'tracking'>();
   const [expandLineAlerts, setExpandLineAlerts] = useState(false);
   const news = useCachedCityNews(city);
   const tripStartMs = useMemo(() => boardingDepartureMs(connection), [connection]);
@@ -1537,28 +1810,8 @@ export function ConnectionDetails() {
     [matchedDisruptions],
   );
   const pinInFlight = useRef(false);
-  const pinButton = useRef<ViewRef>(null);
-  const pinned = saved || Boolean(isTracked);
-  const previousPinned = useRef(pinned);
-  useLayoutEffect(() => {
-    const changed = previousPinned.current !== pinned;
-    previousPinned.current = pinned;
-    const view = pinButton.current;
-    if (!changed || !view || !SystemPreferences.motionEnabled()) return;
-    view.setScale(pinned ? 1.18 : 0.88, pinned ? 1.18 : 0.88, 1);
-    view.setRotation(pinned ? -24 : 14);
-    const animation = view.animateSpring(0.28, 0.65, () => {
-      view.setScale(1, 1, 1);
-      view.setRotation(0);
-    });
-    animation.startAnimation();
-    return () => animation.stopAnimation(false);
-  }, [pinned]);
   const alarm = useDepartureAlarm();
   const currentAlarm = alarm?.connectionId === connection.id ? alarm : null;
-  const openMap = useCallback((stageId?: string) => nav.push('TripMap', {
-    connection, stageId, sharedId: 'connection-map',
-  }), [connection, nav]);
   const stopScrolling = useCallback(() => {
     if (scrollIdleTimer.current === undefined) return;
     clearTimeout(scrollIdleTimer.current);
@@ -1592,65 +1845,31 @@ export function ConnectionDetails() {
     };
     const unsubscribe = liveTracker.subscribe(refresh);
     refresh();
+    const refreshClock = () => setDepartureNow(Date.now());
+    refreshClock();
+    const unsubscribeClock = subscribeDepartureClock(refreshClock);
     return () => {
       clearTimeout(timer);
       setFocused(false);
       stopScrolling();
       pendingLiveRefresh.current = false;
       unsubscribe();
+      unsubscribeClock();
       liveTracker.release();
     };
   }, [stopScrolling]));
   useEffect(() => {
-    let active = true;
-    setSaved(false);
-    const refresh = () => {
-      void RoutingService.isRouteSaved(connection.id).then((value) => {
-        if (active) setSaved(value);
-      }).catch(() => undefined);
-    };
-    refresh();
-    const unsubscribe = subscribeSavedRoutes(refresh);
-    return () => { active = false; unsubscribe(); };
-  }, [connection.id]);
+    if (!focused || connection.boarded || connection.departureSec < 0 ||
+      !connection.legs.some((leg) => leg.mode !== 'walk' && leg.mode !== 'bike')) return;
+    const left = boardingDepartureMs(connection) - Date.now();
+    if (left <= 0 || left > 75_000) return;
+    const timer = setTimeout(() => setDepartureNow(Date.now()), left >= 60_000 ? left - 59_999 : left);
+    return () => clearTimeout(timer);
+  }, [connection, departureNow, focused]);
 
-  async function togglePin() {
-    if (pinInFlight.current) return;
-    pinInFlight.current = true;
-    setPinBusy(true);
-    setPinError(undefined);
-    try {
-      try {
-        if (pinned) await RoutingService.deleteSavedRoute(connection.id);
-        else await RoutingService.saveRoute(connection);
-      } catch {
-        setPinError('storage');
-        haptic('error');
-        return;
-      }
-      if (pinned) {
-        if (isTracked && normalizeConnectionId(getTrackedTripSync()?.id ?? '') === normalizeConnectionId(trip?.id ?? '')) {
-          await stopTracking();
-        }
-        haptic('light');
-      } else if (await ensureNotificationPermission()) {
-        await startConnectionTracking(connection);
-        trackedAlias.current = connection.id;
-        haptic('success');
-      } else {
-        setPinError('notification');
-        haptic('warning');
-      }
-    } catch {
-      setPinError('tracking');
-      haptic('error');
-    } finally {
-      pinInFlight.current = false;
-      setPinBusy(false);
-    }
-  }
-
-  const hasShared = Boolean(params.sharedId);
+  const matchesInitialConnection = normalizeConnectionId(selected.id) === normalizeConnectionId(params.connection.id);
+  const activeSharedId = matchesInitialConnection ? params.sharedId : undefined;
+  const hasShared = Boolean(activeSharedId);
   const sectionDelay = hasShared ? 0.055 : 0.015;
   const hasTransit = connection.legs.some((leg) => leg.mode !== 'walk');
   const hasStops = connection.legs.some((leg) => (leg.intermediateStops?.length ?? 0) > 0 || leg.fromLat != null);
@@ -1681,246 +1900,285 @@ export function ConnectionDetails() {
     }
   }
 
-  const heroActions = (
-    <>
-      <IconButton grouped icon="share" label={s.share.title} onPress={() => {
-        try { setSharing(createSharedConnection(connection, city)); }
-        catch { nav.push('LinkError', { title: s.share.title, message: s.share.error }); }
-      }} />
-      {connection.legs.length > 0 && (
-        <View ref={pinButton}>
-          <IconButton grouped icon="push-pin" haptic="none"
-            label={pinned ? s.home.unpinRouteA11y(formatStopTitle(connection.toTitle)) : s.home.pinRouteA11y(formatStopTitle(connection.toTitle))}
-            selected={pinned} disabled={pinBusy} onPress={() => { void togglePin(); }} />
-        </View>
+  function openShare() {
+    try { setSharing(createSharedConnection(connection, city)); }
+    catch { nav.push('LinkError', { title: s.share.title, message: s.share.error }); }
+  }
+
+  const summaryCard = deckSwipeEnabled && deck && activeDeckIndex >= 0 ? (
+    <ConnectionSwipeDeck
+      items={deck.items}
+      activeIndex={activeDeckIndex}
+      activeConnection={connection}
+      sharedId={activeSharedId}
+      now={departureNow}
+      canLoadEarlier={deck.canLoadEarlier && deck.query.arriveBySec === undefined}
+      canLoadLater={deck.canLoadLater}
+      onSelectConnection={selectDeckConnection}
+      onRequestLoadEdge={requestLoadDeckEdge}
+      onMotion={handleDeckMotion}
+    />
+  ) : hasShared
+    ? <ConnectionSummary connection={connection} sharedId={activeSharedId} now={departureNow} />
+    : <Reveal key={selected.id} y={8}><ConnectionSummary connection={connection} now={departureNow} /></Reveal>;
+  const morphSummaryCard = <ConnectionSummary connection={connection} now={departureNow} suppressPop />;
+
+  const detailsBody = (
+    <View ref={detailsMotionRef} layout={{ gap: 12 }}>
+      {pinError === 'notification' &&
+        <Action icon="notifications" title={s.routes.notifOffTitle} detail={s.compass.openSettingsA11y}
+          onPress={() => { void openNotificationSettings(); }} />}
+      {pinError === 'tracking' && <Caption text={s.routes.trackFailTitle} />}
+      {currentAlarm && <Action icon="alarm" title={s.alarm.title} detail={s.alarm.ringsAt(currentAlarm.time)} selected
+        onPress={() => nav.push('DepartureAlarm', { connection })} />}
+      {priorityDisruptions.length > 0 && (
+        <Reveal key="priority-disruptions" y={8} delay={sectionDelay}>
+          <View layout={{ gap: 8 }}>
+            {priorityDisruptions.slice(0, 3).map((m: MatchedConnectionDisruption) => {
+              const urgent = m.isEmergency;
+              const bg = urgent ? scheme.warningContainer : scheme.surfaceContainer;
+              const fg = urgent ? scheme.onWarningContainer : scheme.onSurface;
+              const subFg = urgent ? scheme.onWarningContainer : scheme.onSurfaceVariant;
+              const stopAction = m.directStopAction;
+              const heading = stopAction
+                ? [
+                    formatStopTitle(stopAction.stopName),
+                    stopAction.platformCode ? s.news.stopPlatformBadge(stopAction.platformCode) : undefined,
+                  ].filter(Boolean).join(' · ')
+                : m.level === 'corridor'
+                  ? s.news.corridorImpact
+                  : m.item.disruption?.headline || m.item.title;
+              const actionText = stopAction
+                ? stopAction.action === 'replaced_by' && stopAction.replacedBy
+                  ? s.news.stopActionReplacedBy(formatStopTitle(stopAction.replacedBy))
+                  : stopActionLabel(stopAction.action, s.news)
+                : undefined;
+              const detail = stopAction?.details || m.item.disruption?.glance?.problem || m.item.disruption?.headline || m.item.title;
+              const replacement = stopAction?.replacedBy && stopAction.action !== 'replaced_by'
+                ? stopAction.replacedBy
+                : m.replacementLine || m.item.disruption?.glance?.solution;
+              return (
+                <Pressable
+                  key={m.item.id}
+                  label={[heading, actionText, detail, replacement].filter(Boolean).join('. ')}
+                  onPress={() => nav.push('Article', { item: m.item })}
+                  layout={{ flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 52, paddingHorizontal: 14, paddingVertical: 11 }}
+                  style={{ background: bg, cornerRadius: shape.large }}
+                >
+                  <Icon name={urgent ? 'warning' : 'info'} size={20} color={fg} />
+                  <View layout={{ flex: 1, minWidth: 0, gap: 3 }}>
+                    <Text fontSize={14} fontWeight="bold" color={fg} numberOfLines={2}>{heading}</Text>
+                    {!!actionText && <Text fontSize={12.5} fontWeight="semibold" color={fg} numberOfLines={1}>{actionText}</Text>}
+                    {!!detail && detail !== heading && (
+                      <Text fontSize={13} lineHeight={18} color={subFg} numberOfLines={3}>{detail}</Text>
+                    )}
+                    {!!replacement && (
+                      <Text fontSize={12.5} fontWeight="semibold" color={fg} numberOfLines={2}>
+                        {s.news.stopActionReplacedBy(replacement)}
+                      </Text>
+                    )}
+                  </View>
+                  <Icon name="chevron-right" size={18} color={subFg} />
+                </Pressable>
+              );
+            })}
+          </View>
+        </Reveal>
       )}
-    </>
+      {priorityDisruptions.length === 0 && lineDisruptions.length > 0 && (
+        <Reveal key="line-disruptions" y={8} delay={sectionDelay}>
+          <View style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}
+            layout={{ paddingHorizontal: 12, paddingVertical: 4 }}>
+            <Pressable
+              label={s.routeDetails.lineAlertsCount(lineDisruptions.length)}
+              selected={expandLineAlerts}
+              onPress={() => setExpandLineAlerts((prev) => !prev)}
+              layout={{ flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 48 }}
+            >
+              <Icon name="info" size={18} color={scheme.primary} />
+              <Text fontSize={13.5} fontWeight="semibold" color={scheme.onSurface} layout={{ flex: 1, minWidth: 0 }} numberOfLines={1}>
+                {s.routeDetails.lineAlertsCount(lineDisruptions.length)}
+              </Text>
+              <DisclosureIcon expanded={expandLineAlerts} size={18} />
+            </Pressable>
+            {expandLineAlerts && (
+              <View layout={{ gap: 4, paddingBottom: 8 }}>
+                {lineDisruptions.slice(0, 4).map((m) => (
+                  <Pressable
+                    key={m.item.id}
+                    label={m.item.disruption?.headline || m.item.title}
+                    onPress={() => nav.push('Article', { item: m.item })}
+                    layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 6, paddingHorizontal: 4 }}
+                  >
+                    <View layout={{ flexDirection: 'row', gap: 4, flexShrink: 0 }}>
+                      {m.matchedLines.slice(0, 2).map((l) => (
+                        <RouteLineBadge key={l} leg={{ mode: 'bus', line: l }} cityId={city} compact />
+                      ))}
+                    </View>
+                    <Text fontSize={13} lineHeight={18} color={scheme.onSurface} layout={{ flex: 1, minWidth: 0 }} numberOfLines={2}>
+                      {m.item.disruption?.headline || m.item.title}
+                    </Text>
+                    <Icon name="chevron-right" size={16} color={scheme.onSurfaceVariant} />
+                  </Pressable>
+                ))}
+              </View>
+            )}
+          </View>
+        </Reveal>
+      )}
+      {activeOptions && activeOptions.length > 1 && (
+        <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
+          <ConnectionVariants options={activeOptions} selectedId={selected.id}
+            onSelect={(next) => {
+              if (normalizeConnectionId(next.id) === normalizeConnectionId(selected.id)) return;
+              rememberPlannedConnection(next);
+              setAppliedAccess(null);
+              setSwapped(undefined);
+              setSelected(next);
+            }} />
+        </Reveal>
+      )}
+      {smartAccessTarget && location && (
+        <Reveal key="smart-station-access" y={8} delay={sectionDelay}>
+          <SmartStationAccessCard
+            target={smartAccessTarget}
+            origin={{
+              title: s.home.gpsTitle,
+              lat: location.lat,
+              lon: location.lon,
+            }}
+            appliedOption={appliedAccess}
+            onApply={(option) => {
+              setAppliedAccess(option);
+              rememberPlannedConnection(prependStationAccessToConnection(baseConnection, option.connection));
+            }}
+            onClear={() => setAppliedAccess(null)}
+          />
+        </Reveal>
+      )}
+      <View>
+        {connection.legs.map((leg, index) => {
+          const navParams = gpsState === 'ok' && isLegNearUserForNav(leg, location)
+            ? buildLegNavParams(connection, index) : null;
+          return (
+            <Reveal key={leg.id + (leg.tripId ?? '')} y={8} delay={sectionDelay + 0.04 * Math.min(index, 9)}>
+              <LegCard leg={leg} legs={connection.legs} index={index}
+                onHeaderPress={leg.mode !== 'bike' && leg.line && leg.routeId
+                  ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}
+                onStartBikeNav={navParams?.mode === 'bike'
+                  ? () => nav.push('BikeNav', navParams)
+                  : undefined}
+                onStartWalkNav={navParams?.mode === 'walk'
+                  ? () => nav.push('BikeNav', navParams)
+                  : undefined}>
+                <LegAlternatives slot={isSwappableUrbanLeg(connection, index) ? swapStates.get(leg.id) : undefined}
+                  onSwap={(direction) => swapLeg(leg.id, direction)}
+                  retry={() => retryLeg(leg.id)} />
+              </LegCard>
+            </Reveal>
+          );
+        })}
+      </View>
+      {(showTicket || showProtection) && (
+        <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
+          <View layout={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
+            {showTicket && <View layout={{ flex: 1, minWidth: 0 }}>
+              <TicketTile connection={connection} ticket={railTicket.ticket} onPress={() => setTicketConnection(connection)} />
+            </View>}
+            {showProtection && <View layout={{ flex: 1, minWidth: 0 }}>
+              <TripTracking guard connection={connection} trackedId={isTracked ? trip?.id : undefined} />
+            </View>}
+          </View>
+        </Reveal>
+      )}
+      {settled && <RouteReliability connection={connection} city={city} />}
+    </View>
+  );
+
+  const actionBar = (
+    <View layout={{
+      paddingTop: 10, paddingBottom: Math.max(insets.bottom, 12),
+      paddingLeft: insets.left + 12, paddingRight: insets.right + 12,
+      flexDirection: 'row', alignItems: 'center', gap: 8,
+    }}
+      style={{ background: scheme.surface }}>
+      <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 0.5 }}
+        style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
+      <Pressable label={isTracked ? s.routes.stopTrackingTripA11y : s.routes.trackTripA11y}
+        disabled={pinBusy} selected={Boolean(isTracked)}
+        onPress={() => { void toggleTracking(); }}
+        layout={{ flex: 1, minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 14 }}
+        style={{
+          background: isTracked ? scheme.secondaryContainer : scheme.primary,
+          cornerRadius: shape.full,
+          opacity: pinBusy ? 0.65 : 1,
+        }}>
+        <Icon name={isTracked ? 'notifications-off' : 'notifications-active'} size={20}
+          color={isTracked ? scheme.onSecondaryContainer : scheme.onPrimary} />
+        <Text fontSize={15} fontWeight="bold" numberOfLines={1}
+          color={isTracked ? scheme.onSecondaryContainer : scheme.onPrimary}>
+          {isTracked ? s.share.followActiveTitle : s.routes.trackTripA11y}
+        </Text>
+      </Pressable>
+      <Pressable label={s.share.title}
+        onPress={openShare}
+        layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+        style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+        <Icon name="share" size={20} color={scheme.onSurface} />
+      </Pressable>
+      {isDepartureAlarmSupported() && hasTransit && (
+        <Pressable label={currentAlarm ? s.alarm.edit : s.alarm.set}
+          onPress={() => nav.push('DepartureAlarm', { connection })}
+          layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          style={{ background: currentAlarm ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+          <Icon name="alarm" size={21} color={currentAlarm ? scheme.onPrimaryContainer : scheme.onSurface} />
+        </Pressable>
+      )}
+      {hasStops && (
+        <Pressable label={s.map.title}
+          onPress={() => nav.push('Guide', { connection })}
+          layout={{ width: 48, height: 48, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
+          style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
+          <Icon name="explore" size={21} color={scheme.onSurface} />
+        </Pressable>
+      )}
+    </View>
   );
 
   return (
     <View layout={{ flex: 1 }} style={{ background: scheme.surface }}>
-      <Page onScroll={focused ? onDetailsScroll : undefined} showsVerticalScrollIndicator={false}
-        horizontal={0} gap={0} top={0} bottom={88 + insets.bottom}>
-        {connection.legs.length > 0 ? (
-          <RouteMapHero connection={connection} onBack={nav.goBack} onOpenMap={openMap}
-            sharedId="connection-map" actions={heroActions} />
-        ) : (
-          <ScreenHeader title={s.routeDetails.title} back={nav.goBack}>{heroActions}</ScreenHeader>
-        )}
-        <View layout={{ paddingHorizontal: 14, paddingTop: 12, gap: 12 }}>
-          {hasShared
-            ? <ConnectionSummary connection={connection} sharedId={params.sharedId} />
-            : <Reveal key={selected.id} y={8}><ConnectionSummary connection={connection} /></Reveal>}
-          {pinError === 'notification' &&
-            <Action icon="notifications" title={s.routes.notifOffTitle} detail={s.compass.openSettingsA11y}
-              onPress={() => { void openNotificationSettings(); }} />}
-          {pinError === 'storage' && <Caption text={s.common.storageFailTitle} />}
-          {pinError === 'tracking' && <Caption text={s.routes.trackFailTitle} />}
-          {currentAlarm && <Action icon="alarm" title={s.alarm.title} detail={s.alarm.ringsAt(currentAlarm.time)} selected
-            onPress={() => nav.push('DepartureAlarm', { connection })} />}
-          {priorityDisruptions.length > 0 && (
-            <Reveal key="priority-disruptions" y={8} delay={sectionDelay}>
-              <View layout={{ gap: 8 }}>
-                {priorityDisruptions.slice(0, 3).map((m: MatchedConnectionDisruption) => {
-                  const urgent = m.isEmergency;
-                  const bg = urgent ? scheme.warningContainer : scheme.surfaceContainer;
-                  const fg = urgent ? scheme.onWarningContainer : scheme.onSurface;
-                  const subFg = urgent ? scheme.onWarningContainer : scheme.onSurfaceVariant;
-                  const stopAction = m.directStopAction;
-                  const heading = stopAction
-                    ? [
-                        formatStopTitle(stopAction.stopName),
-                        stopAction.platformCode ? s.news.stopPlatformBadge(stopAction.platformCode) : undefined,
-                      ].filter(Boolean).join(' · ')
-                    : m.level === 'corridor'
-                      ? s.news.corridorImpact
-                      : m.item.disruption?.headline || m.item.title;
-                  const actionText = stopAction
-                    ? stopAction.action === 'replaced_by' && stopAction.replacedBy
-                      ? s.news.stopActionReplacedBy(formatStopTitle(stopAction.replacedBy))
-                      : stopActionLabel(stopAction.action, s.news)
-                    : undefined;
-                  const detail = stopAction?.details || m.item.disruption?.glance?.problem || m.item.disruption?.headline || m.item.title;
-                  const replacement = stopAction?.replacedBy && stopAction.action !== 'replaced_by'
-                    ? stopAction.replacedBy
-                    : m.replacementLine || m.item.disruption?.glance?.solution;
-                  return (
-                    <Pressable
-                      key={m.item.id}
-                      label={[heading, actionText, detail, replacement].filter(Boolean).join('. ')}
-                      onPress={() => nav.push('Article', { item: m.item })}
-                      layout={{ flexDirection: 'row', alignItems: 'center', gap: 11, minHeight: 52, paddingHorizontal: 14, paddingVertical: 11 }}
-                      style={{ background: bg, cornerRadius: shape.large }}
-                    >
-                      <Icon name={urgent ? 'warning' : 'info'} size={20} color={fg} />
-                      <View layout={{ flex: 1, minWidth: 0, gap: 3 }}>
-                        <Text fontSize={14} fontWeight="bold" color={fg} numberOfLines={2}>{heading}</Text>
-                        {!!actionText && <Text fontSize={12.5} fontWeight="semibold" color={fg} numberOfLines={1}>{actionText}</Text>}
-                        {!!detail && detail !== heading && (
-                          <Text fontSize={13} lineHeight={18} color={subFg} numberOfLines={3}>{detail}</Text>
-                        )}
-                        {!!replacement && (
-                          <Text fontSize={12.5} fontWeight="semibold" color={fg} numberOfLines={2}>
-                            {s.news.stopActionReplacedBy(replacement)}
-                          </Text>
-                        )}
-                      </View>
-                      <Icon name="chevron-right" size={18} color={subFg} />
-                    </Pressable>
-                  );
-                })}
+      {connection.legs.length > 0 ? (
+        <RouteDetailsMapLayout
+          connection={connection}
+          onBack={nav.goBack}
+          onScroll={focused ? onDetailsScroll : undefined}
+          bottomInset={88 + insets.bottom}
+          bottomBar={actionBar}
+          summaryCard={summaryCard}
+          summaryFullBleed={deckSwipeEnabled}
+          morphSummaryCard={morphSummaryCard}
+        >
+          {detailsBody}
+        </RouteDetailsMapLayout>
+      ) : (
+        <>
+          <Page onScroll={focused ? onDetailsScroll : undefined} showsVerticalScrollIndicator={false}
+            horizontal={0} gap={0} top={0} bottom={88 + insets.bottom}>
+            <ScreenHeader title={s.routeDetails.title} back={nav.goBack} />
+            <View layout={{ paddingTop: 12, gap: 12 }}>
+              <View layout={deckSwipeEnabled ? { gap: 4 } : { paddingHorizontal: 14, gap: 4 }}>
+                {summaryCard}
               </View>
-            </Reveal>
-          )}
-          {priorityDisruptions.length === 0 && lineDisruptions.length > 0 && (
-            <Reveal key="line-disruptions" y={8} delay={sectionDelay}>
-              <View style={{ background: scheme.surfaceContainer, cornerRadius: shape.large }}
-                layout={{ paddingHorizontal: 12, paddingVertical: 4 }}>
-                <Pressable
-                  label={s.routeDetails.lineAlertsCount(lineDisruptions.length)}
-                  selected={expandLineAlerts}
-                  onPress={() => setExpandLineAlerts((prev) => !prev)}
-                  layout={{ flexDirection: 'row', alignItems: 'center', gap: 9, minHeight: 48 }}
-                >
-                  <Icon name="info" size={18} color={scheme.primary} />
-                  <Text fontSize={13.5} fontWeight="semibold" color={scheme.onSurface} layout={{ flex: 1, minWidth: 0 }} numberOfLines={1}>
-                    {s.routeDetails.lineAlertsCount(lineDisruptions.length)}
-                  </Text>
-                  <DisclosureIcon expanded={expandLineAlerts} size={18} />
-                </Pressable>
-                {expandLineAlerts && (
-                  <View layout={{ gap: 4, paddingBottom: 8 }}>
-                    {lineDisruptions.slice(0, 4).map((m) => (
-                      <Pressable
-                        key={m.item.id}
-                        label={m.item.disruption?.headline || m.item.title}
-                        onPress={() => nav.push('Article', { item: m.item })}
-                        layout={{ flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, paddingVertical: 6, paddingHorizontal: 4 }}
-                      >
-                        <View layout={{ flexDirection: 'row', gap: 4, flexShrink: 0 }}>
-                          {m.matchedLines.slice(0, 2).map((l) => (
-                            <RouteLineBadge key={l} leg={{ mode: 'bus', line: l }} cityId={city} compact />
-                          ))}
-                        </View>
-                        <Text fontSize={13} lineHeight={18} color={scheme.onSurface} layout={{ flex: 1, minWidth: 0 }} numberOfLines={2}>
-                          {m.item.disruption?.headline || m.item.title}
-                        </Text>
-                        <Icon name="chevron-right" size={16} color={scheme.onSurfaceVariant} />
-                      </Pressable>
-                    ))}
-                  </View>
-                )}
+              <View layout={{ paddingHorizontal: 14, gap: 12 }}>
+                {detailsBody}
               </View>
-            </Reveal>
-          )}
-          {params.options && params.options.length > 1 && (
-            <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
-              <ConnectionVariants options={params.options} selectedId={selected.id}
-                onSelect={(next) => {
-                  if (normalizeConnectionId(next.id) === normalizeConnectionId(selected.id)) return;
-                  rememberPlannedConnection(next);
-                  setAppliedAccess(null);
-                  setSwapped(undefined);
-                  setSelected(next);
-                }} />
-            </Reveal>
-          )}
-          {smartAccessTarget && location && (
-            <Reveal key="smart-station-access" y={8} delay={sectionDelay}>
-              <SmartStationAccessCard
-                target={smartAccessTarget}
-                origin={{
-                  title: s.home.gpsTitle,
-                  lat: location.lat,
-                  lon: location.lon,
-                }}
-                appliedOption={appliedAccess}
-                onApply={(option) => {
-                  setAppliedAccess(option);
-                  rememberPlannedConnection(prependStationAccessToConnection(baseConnection, option.connection));
-                }}
-                onClear={() => setAppliedAccess(null)}
-              />
-            </Reveal>
-          )}
-          <View>
-            {connection.legs.map((leg, index) => {
-              const navParams = gpsState === 'ok' && isLegNearUserForNav(leg, location)
-                ? buildLegNavParams(connection, index) : null;
-              return (
-                <Reveal key={leg.id + (leg.tripId ?? '')} y={8} delay={sectionDelay + 0.04 * Math.min(index, 9)}>
-                  <LegCard leg={leg} legs={connection.legs} index={index}
-                    onHeaderPress={leg.mode !== 'bike' && leg.line && leg.routeId
-                      ? () => nav.push('Line', { routeId: leg.routeId!, line: leg.line!, leg }) : undefined}
-                    onStartBikeNav={navParams?.mode === 'bike'
-                      ? () => nav.push('BikeNav', navParams)
-                      : undefined}
-                    onStartWalkNav={navParams?.mode === 'walk'
-                      ? () => nav.push('BikeNav', navParams)
-                      : undefined}>
-                    <LegAlternatives slot={isSwappableUrbanLeg(connection, index) ? swapStates.get(leg.id) : undefined}
-                      onSwap={(direction) => swapLeg(leg.id, direction)}
-                      retry={() => retryLeg(leg.id)} />
-                  </LegCard>
-                </Reveal>
-              );
-            })}
+            </View>
+          </Page>
+          <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0 }}>
+            {actionBar}
           </View>
-          {(showTicket || showProtection) && (
-            <Reveal index={revealSlot++} y={10} delay={sectionDelay}>
-              <View layout={{ flexDirection: 'row', alignItems: 'stretch', gap: 8 }}>
-                {showTicket && <View layout={{ flex: 1, minWidth: 0 }}>
-                  <TicketTile connection={connection} ticket={railTicket.ticket} onPress={() => setTicketConnection(connection)} />
-                </View>}
-                {showProtection && <View layout={{ flex: 1, minWidth: 0 }}>
-                  <TripTracking guard connection={connection} trackedId={isTracked ? trip?.id : undefined} />
-                </View>}
-              </View>
-            </Reveal>
-          )}
-          {settled && <RouteReliability connection={connection} city={city} />}
-        </View>
-      </Page>
-      <View layout={{ position: 'absolute', left: 0, right: 0, bottom: 0,
-        paddingTop: 10, paddingBottom: Math.max(insets.bottom, 12),
-        paddingLeft: insets.left + 16, paddingRight: insets.right + 16,
-        flexDirection: 'row', alignItems: 'center', gap: 10 }}
-        style={{ background: scheme.surface }}>
-        <View layout={{ position: 'absolute', top: 0, left: 0, right: 0, height: 0.5 }}
-          style={{ background: scheme.outlineVariant, opacity: 0.45 }} />
-        <Pressable label={isTracked ? s.routes.stopTrackingTripA11y : s.routes.trackTripA11y}
-          disabled={pinBusy} selected={Boolean(isTracked)}
-          onPress={() => { void toggleTracking(); }}
-          layout={{ flex: 1, minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16 }}
-          style={{
-            background: isTracked ? scheme.secondaryContainer : scheme.primary,
-            cornerRadius: shape.full,
-            opacity: pinBusy ? 0.65 : 1,
-          }}>
-          <Icon name={isTracked ? 'notifications-off' : 'notifications-active'} size={20}
-            color={isTracked ? scheme.onSecondaryContainer : scheme.onPrimary} />
-          <Text fontSize={15} fontWeight="bold" numberOfLines={1}
-            color={isTracked ? scheme.onSecondaryContainer : scheme.onPrimary}>
-            {isTracked ? s.share.followActiveTitle : s.routes.trackTripA11y}
-          </Text>
-        </Pressable>
-        {isDepartureAlarmSupported() && hasTransit && (
-          <Pressable label={currentAlarm ? s.alarm.edit : s.alarm.set}
-            onPress={() => nav.push('DepartureAlarm', { connection })}
-            layout={{ width: 52, height: 52, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-            style={{ background: currentAlarm ? scheme.primaryContainer : scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-            <Icon name="alarm" size={22} color={currentAlarm ? scheme.onPrimaryContainer : scheme.onSurface} />
-          </Pressable>
-        )}
-        {hasStops && (
-          <Pressable label={s.map.title}
-            onPress={() => nav.push('Guide', { connection })}
-            layout={{ width: 52, height: 52, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
-            style={{ background: scheme.surfaceContainerHigh, cornerRadius: shape.full }}>
-            <Icon name="explore" size={22} color={scheme.onSurface} />
-          </Pressable>
-        )}
-      </View>
+        </>
+      )}
       {sharing && <ShareSheet journey={sharing} onClose={() => setSharing(undefined)} />}
       {ticketConnection && <RailTicketPanel connection={ticketConnection} {...railTicket} onClose={closeTicket} sheet />}
     </View>

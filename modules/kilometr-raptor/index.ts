@@ -1,4 +1,5 @@
 const STATUS_NET_MISSING = -1;
+const WHEELCHAIR_QUERY_MAGIC = 0x57434852;
 const FOOT_QUERY_MAGIC = 0x464f4f54; // "FOOT"
 const RAIL_QUERY_MAGIC = 0x5241494c; // "RAIL"
 const TRAM_QUERY_MAGIC = 0x5452414d; // "TRAM"
@@ -481,19 +482,32 @@ function loadFootTileSync(
   }
 }
 
+export type FootCrossing = [lat1: number, lon1: number, lat2: number, lon2: number, kerb: number];
+
 function packFootWaypoints(
   waypoints: ReadonlyArray<readonly [number, number]>,
   mode: boolean | LocalRouteMode = "foot",
+  crossings?: readonly FootCrossing[],
 ): Uint8Array {
-  const buf = new ArrayBuffer(8 + waypoints.length * 16);
+  const buf = new ArrayBuffer(8 + waypoints.length * 16 + (crossings?.length ?? 0) * 36);
   const view = new DataView(buf);
-  view.setUint32(0, magicForRouteMode(mode), true);
+  view.setUint32(0, crossings ? WHEELCHAIR_QUERY_MAGIC : magicForRouteMode(mode), true);
   view.setUint32(4, waypoints.length, true);
   let offset = 8;
   for (let i = 0; i < waypoints.length; i++) {
     view.setFloat64(offset, waypoints[i][0], true);
     view.setFloat64(offset + 8, waypoints[i][1], true);
     offset += 16;
+  }
+  if (crossings) {
+    for (const [lat1, lon1, lat2, lon2, kerb] of crossings) {
+      view.setFloat64(offset, lat1, true);
+      view.setFloat64(offset + 8, lon1, true);
+      view.setFloat64(offset + 16, lat2, true);
+      view.setFloat64(offset + 24, lon2, true);
+      view.setUint32(offset + 32, kerb, true);
+      offset += 36;
+    }
   }
   return new Uint8Array(buf);
 }
@@ -520,9 +534,10 @@ function unpackFootRoute(bytes: Uint8Array | null): [number, number][] | null {
 function routeFootWaypointsSync(
   waypoints: ReadonlyArray<readonly [number, number]>,
   mode: boolean | LocalRouteMode = "foot",
+  crossings?: readonly FootCrossing[],
 ): [number, number][] | null {
   if (waypoints.length < 2) return null;
-  const packed = packFootWaypoints(waypoints, mode);
+  const packed = packFootWaypoints(waypoints, mode, crossings);
   const nativeMod = getNativeModule();
   if (nativeMod) {
     return unpackFootRoute(nativeMod.routeFootSync(packed));
@@ -545,16 +560,17 @@ function routeFootWaypointsSync(
 export async function routeFootWaypointsAsync(
   waypoints: ReadonlyArray<readonly [number, number]>,
   mode: boolean | LocalRouteMode = "foot",
+  crossings?: readonly FootCrossing[],
 ): Promise<[number, number][] | null> {
   if (waypoints.length < 2) return null;
-  const packed = packFootWaypoints(waypoints, mode);
+  const packed = packFootWaypoints(waypoints, mode, crossings);
   const nativeMod = getNativeModule();
   if (nativeMod) {
     const res = await nativeMod.routeFoot(packed);
     return unpackFootRoute(res);
   }
   if (!cachedWasm) await initRaptorWasmAsync();
-  return routeFootWaypointsSync(waypoints, mode);
+  return routeFootWaypointsSync(waypoints, mode, crossings);
 }
 
 export const CMD_FUZZY = 10;

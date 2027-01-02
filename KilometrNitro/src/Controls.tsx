@@ -41,13 +41,20 @@ export function CardTitle({ children }: { children: string }) {
 
 type ButtonVariant = 'filled' | 'tonal' | 'outlined' | 'ghost' | 'error';
 
-const buttonColors: Record<ButtonVariant, { bg: string; fg: string; border?: string }> = {
-  filled: { bg: scheme.primary, fg: scheme.onPrimary },
-  tonal: { bg: scheme.secondaryContainer, fg: scheme.onSecondaryContainer },
-  outlined: { bg: scheme.surfaceContainer, fg: scheme.onSurface, border: scheme.outlineVariant },
-  ghost: { bg: scheme.surfaceContainerHighest, fg: scheme.onSurfaceVariant },
-  error: { bg: scheme.errorContainer, fg: scheme.onErrorContainer },
-};
+function getButtonColors(variant: ButtonVariant): { bg: string; fg: string; border?: string } {
+  switch (variant) {
+    case 'filled':
+      return { bg: scheme.primary, fg: scheme.onPrimary };
+    case 'tonal':
+      return { bg: scheme.secondaryContainer, fg: scheme.onSecondaryContainer };
+    case 'outlined':
+      return { bg: scheme.surfaceContainer, fg: scheme.onSurface, border: scheme.outlineVariant };
+    case 'ghost':
+      return { bg: scheme.surfaceContainerHighest, fg: scheme.onSurfaceVariant };
+    case 'error':
+      return { bg: scheme.errorContainer, fg: scheme.onErrorContainer };
+  }
+}
 
 export function Button({ title, icon, onPress, variant = 'tonal', disabled = false, label, haptic }: {
   title: string;
@@ -58,7 +65,7 @@ export function Button({ title, icon, onPress, variant = 'tonal', disabled = fal
   label?: string;
   haptic?: HapticStyle;
 }) {
-  const colors = buttonColors[variant];
+  const colors = getButtonColors(variant);
   return (
     <Pressable label={label ?? title} onPress={onPress} disabled={disabled}
       haptic={haptic ?? (variant === 'filled' ? 'medium' : 'light')}

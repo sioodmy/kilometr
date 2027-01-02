@@ -199,13 +199,29 @@ test('buildPoiSqlite zapisuje tabele, siatkę i indeks termów bez FTS5/RTree', 
     assert.ok(terms.includes('galeriakatowicka'));
     assert.ok(terms.includes('katowice'));
 
-    const stats = buildPoiSqlite(dbPath, pois, { city: 'gzm', schema_version: '1' });
+    const stats = buildPoiSqlite(dbPath, pois, { city: 'gzm', schema_version: '1' }, {
+      [pois[0].ext_id]: {
+        voice: true,
+        salience: 92,
+        street: 'plac Marii i Lecha Kaczyńskich',
+        at: 'przy Galerii Katowickiej',
+        before: 'za Galerią Katowicką',
+        ahead: 'do Galerii Katowickiej',
+      },
+    });
     assert.equal(stats.total, 1);
 
     const db = new DatabaseSync(dbPath);
     try {
       const check = db.prepare('PRAGMA integrity_check').get();
       assert.equal(check.integrity_check, 'ok');
+
+      const navRow = db
+        .prepare('SELECT nav_voice, nav_salience, nav_street, nav_at, nav_before, nav_ahead FROM pois WHERE id = 1')
+        .get();
+      assert.equal(navRow.nav_voice, 1);
+      assert.equal(navRow.nav_salience, 92);
+      assert.equal(navRow.nav_at, 'przy Galerii Katowickiej');
 
       const hit = db
         .prepare(

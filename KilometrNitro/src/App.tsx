@@ -10,14 +10,27 @@ import {
 } from 'nitro-ui-navigation';
 import { Text, View } from 'nitro-ui-renderer';
 import { PRIVACY_CONTACT_URL, PRIVACY_SECTIONS } from '../../src/privacy';
-import { loadActiveCity, useActiveCityId } from '../../src/services/cityStore';
+import { MAP_SOURCE_URL } from '../../src/config';
+import { LOCALE_STORE_KEY } from '../../src/i18n/locale';
+import { loadBundledMapLibreHead } from '../../src/map/bundledMapLibre';
+import {
+  hydrateOnlineVectorSource,
+  MAP_TILE_SOURCE_STORAGE_KEY,
+  prefetchOnlineVectorSource,
+} from '../../src/map/mapTileSource';
+import { ACTIVE_CITY_KEY, loadActiveCity, useActiveCityId } from '../../src/services/cityStore';
 import { getDataStatus, subscribeDataStatus } from '../../src/services/dataManager';
-import { hasSeenOnboarding } from '../../src/services/onboarding';
+import { hasSeenOnboarding, ONBOARDING_SEEN_KEY } from '../../src/services/onboarding';
 import { ensureNationalTimetable, getNationalTimetableState, subscribeNationalTimetable, type NationalTimetableState } from '../../src/services/nationalTimetable';
 import { getOfflineMapState, type OfflineMapState } from '../../src/services/offlineMap';
+import { kvGet, kvPreload } from '../../src/services/storage';
 import { AppState } from './platform/runtime';
-import { loadSettings, useRoutingSettings } from '../../src/services/settings';
-import { loadNotificationPreferences, useNotificationPreferences } from '../../src/services/notifications/preferences';
+import { loadSettings, ROUTING_SETTINGS_STORAGE_KEY, useRoutingSettings } from '../../src/services/settings';
+import {
+  loadNotificationPreferences,
+  NOTIFICATION_PREFS_STORAGE_KEY,
+  useNotificationPreferences,
+} from '../../src/services/notifications/preferences';
 import {
   canShowLiveUpdates,
   ensureNotificationPermission,
@@ -35,12 +48,13 @@ import { useTrackedTrip } from '../../src/services/notifications/useTrackedTrip'
 import { setupNotifications } from '../../src/services/notifications/setup';
 import { restoreTrackedTrip, startTrackedTripListener, stopTracking } from '../../src/services/notifications/tripMonitor';
 import { ensureWilgaDownloaded, hasDownloadedWilga } from '../../src/services/bikeNavigation/wilgaVoiceEngine';
-import { initTheme, useThemeSetting } from '../../src/theme/personalization';
+import { initTheme, THEME_STORAGE_KEY, useThemeSetting } from '../../src/theme/personalization';
 import { sharedTripPath } from '../../src/sharing/links';
 import { scheme } from '../../src/theme/scheme';
 import { shape, type } from '../../src/theme/material';
 import { DataSources } from './DataSources';
 import { Card, CardTitle, Divider, IconWell, ToggleRow } from './Controls';
+import { CityIcon } from './CityIcon';
 import { Icon } from './icons';
 import { Action, Page, Pressable } from './layout';
 import { initializeLocale, useStrings } from './locale';
@@ -52,6 +66,7 @@ import { TransferAlert, TransferProtection } from './TransferProtection';
 import { Departures, Lines, LineTimetable } from './Timetables';
 import { DepartureAlarm } from './DepartureAlarm';
 import { Article, News } from './News';
+import { DelaySummary } from './DelaySummary';
 import { EditPlace, Places } from './Places';
 import { TripMap, LiveMap, Guide } from './Maps';
 import { BikeNav } from './BikeNav';
@@ -135,7 +150,7 @@ function Settings() {
             layout={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 14, minHeight: 68 }}>
             <View layout={{ width: 42, height: 42, alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}
               style={{ background: scheme.primaryContainer, cornerRadius: 14, cornerCurve: 'continuous' }}>
-              <Icon name="location-on" size={21} color={scheme.onPrimaryContainer} />
+              <CityIcon cityId={city} color={scheme.onPrimaryContainer} />
             </View>
             <View layout={{ flex: 1, minWidth: 0, gap: 1 }}>
               <Text fontSize={20} fontWeight="bold" color={scheme.onSurface} numberOfLines={1}>{s.city.name(city)}</Text>
@@ -408,6 +423,16 @@ function LinkErrorScreen() {
   );
 }
 
+const STARTUP_KV_KEYS = [
+  ONBOARDING_SEEN_KEY,
+  ACTIVE_CITY_KEY,
+  LOCALE_STORE_KEY,
+  ROUTING_SETTINGS_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+  NOTIFICATION_PREFS_STORAGE_KEY,
+  MAP_TILE_SOURCE_STORAGE_KEY,
+] as const;
+
 export function App() {
   const [initialRoute, setInitialRoute] = useState<'Welcome' | 'Planner'>();
   const [navigatorReady, setNavigatorReady] = useState(false);
@@ -415,25 +440,23 @@ export function App() {
   const s = useStrings();
 
   useEffect(() => {
-    void ensureNationalTimetable();
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void ensureNationalTimetable();
-    });
-    return () => subscription.remove();
-  }, []);
-
-  useEffect(() => {
     let active = true;
-    void Promise.allSettled([
-      hasSeenOnboarding(),
-      loadActiveCity({ skipStoreSwap: true }),
-      initializeLocale(),
-      loadSettings(),
-      initTheme({ initialPalette: 'brand' }),
-      loadNotificationPreferences(),
-    ]).then(([onboarding]) => {
+    // Wczytujemy silnik MapLibre równolegle z jednorazowym preloadem kluczy KV.
+    void loadBundledMapLibreHead().catch(() => undefined);
+    void (async () => {
+      await kvPreload(STARTUP_KV_KEYS).catch(() => undefined);
+      const cachedTileSource = await kvGet(MAP_TILE_SOURCE_STORAGE_KEY).catch(() => null);
+      if (cachedTileSource) hydrateOnlineVectorSource(cachedTileSource, MAP_SOURCE_URL);
+      void prefetchOnlineVectorSource(MAP_SOURCE_URL).catch(() => undefined);
+      const [onboarding] = await Promise.allSettled([
+        hasSeenOnboarding(),
+        loadActiveCity({ skipStoreSwap: true }),
+        initializeLocale(),
+        loadSettings(),
+        initTheme({ initialPalette: 'brand' }),
+      ]);
       if (active) setInitialRoute(onboarding.status === 'fulfilled' && onboarding.value ? 'Planner' : 'Welcome');
-    });
+    })();
     return () => {
       active = false;
     };
@@ -443,18 +466,27 @@ export function App() {
     if (!initialRoute) return;
     registerTrackedTripCleanup(stopTracking);
     startTrackedTripListener();
+    void loadNotificationPreferences().catch(() => undefined);
     void setupNotifications().catch(console.error);
     void restoreTrackedTrip().catch(console.error);
+    // Odkładamy sync bazy kolejowej, aby nie konkurował z pierwszym renderem mapy.
+    const railTimer = setTimeout(() => {
+      void ensureNationalTimetable();
+    }, 1500);
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') void ensureNationalTimetable();
+    });
     // Automatyczne pobranie głosu nawigacji Marta w tle po ustabilizowaniu startu aplikacji.
-    if (initialRoute === 'Planner') {
-      const timer = setTimeout(() => {
-        void hasDownloadedWilga()
-          .then((cached) => { if (!cached) return ensureWilgaDownloaded(); return null; })
-          .catch(() => undefined);
-      }, 2500);
-      return () => clearTimeout(timer);
-    }
-    return undefined;
+    const wilgaTimer = initialRoute === 'Planner' ? setTimeout(() => {
+      void hasDownloadedWilga()
+        .then((cached) => { if (!cached) return ensureWilgaDownloaded(); return null; })
+        .catch(() => undefined);
+    }, 2500) : undefined;
+    return () => {
+      clearTimeout(railTimer);
+      if (wilgaTimer !== undefined) clearTimeout(wilgaTimer);
+      subscription.remove();
+    };
   }, [initialRoute]);
 
   useEffect(() => {
@@ -520,9 +552,11 @@ export function App() {
           headerShown: false, presentation: 'modal', sheetAllowedDetents: [route.params.fullscreen ? 1 : 0.77],
           sheetGrabberVisible: false, sheetCornerRadius: route.params.fullscreen ? 0 : 28,
         })} />
-        <Stack.Screen name="News" component={News} options={({ route }) => ({
-          headerShown: false, sharedElementId: route.params?.sharedId,
-        })} />
+        <Stack.Screen name="News" component={News} options={{ headerShown: false }} />
+        <Stack.Screen name="DelaySummary" component={DelaySummary} options={{
+          headerShown: false, presentation: 'modal', sheetAllowedDetents: [0.88],
+          sheetGrabberVisible: true, sheetCornerRadius: 28,
+        }} />
         <Stack.Screen name="Article" component={Article} options={{ headerShown: false }} />
         <Stack.Screen name="TripMap" component={TripMap} options={({ route }) => ({
           headerShown: false, sharedElementId: route.params.sharedId,

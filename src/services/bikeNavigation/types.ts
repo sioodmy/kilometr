@@ -15,6 +15,7 @@ export type BikeRoadKind =
   | 'track'
   | 'steps'
   | 'crossing'
+  | 'platform'
   | 'unknown';
 
 export type BikeBrunnel = 'surface' | 'bridge' | 'tunnel';
@@ -22,6 +23,7 @@ export type BikeBrunnel = 'surface' | 'bridge' | 'tunnel';
 export interface BikeRouteSegment {
   roadKind: BikeRoadKind;
   brunnel: BikeBrunnel;
+  layer?: number;
   unpaved: boolean;
   oneway: number;
   dismount: boolean;
@@ -40,6 +42,15 @@ export interface BikeLandmarkPoi {
   rank: number;
   lat: number;
   lon: number;
+  source?: 'mvt' | 'db';
+  street?: string | null;
+  extId?: string;
+  navVoice?: boolean | null;
+  navSalience?: number | null;
+  navStreet?: string | null;
+  navAt?: string | null;
+  navBefore?: string | null;
+  navAhead?: string | null;
 }
 
 interface BikeNamedSpot {
@@ -70,11 +81,16 @@ export interface WalkDestinationMeta {
   toName: string;
   isTransitStop?: boolean;
   stopHint?: string;
+  entranceNum?: string;
+  entranceWheelchair?: boolean;
+  entranceHint?: string;
   nextTransitLine?: string;
   nextTransitDirection?: string;
   nextDepartureAt?: string;
   targetDepartureMs?: number;
 }
+
+export type NavInfraKind = 'steps' | 'tunnel' | 'bridge' | 'platform';
 
 export type BikeManeuverKind =
   | 'depart'
@@ -94,6 +110,7 @@ export type BikeManeuverKind =
   | 'bridge'
   | 'tunnel'
   | 'steps'
+  | 'platform'
   | 'surfaceWarn'
   | 'arrive';
 
@@ -149,6 +166,9 @@ export interface BikeNavStep {
   waterName?: string;
   parkName?: string;
   landmark?: LandmarkAnchor;
+  infraAfter?: NavInfraKind;
+  stairsDirection?: 'up' | 'down';
+  crossingStreetName?: string;
   tramCrossing: boolean;
   majorCrossing: boolean;
   unpaved: boolean;

@@ -4,6 +4,17 @@ import type { DayIndex, LocalGtfsStore } from './store';
 import { getActiveCityIdSync } from '../cityStore';
 import { isFareBoundary } from '../../gtfs/fareBoundary';
 import { BUS_ONLY_NO_TRAM } from '../lineIdentity';
+import {
+  getCachedVerifiedDetours,
+  getCachedVerifiedTemporaryLines,
+  getVerifiedDetoursSignature,
+} from '../delayTelemetry';
+import {
+  applyVerifiedDetoursToPattern,
+  buildTemporaryLinePatterns,
+  resolveVerifiedDetoursForStore,
+  type PatternDetourMeta,
+} from './verifiedDetours';
 import { getUiYieldBudgetMs, yieldToUiFrame } from './yieldFrame';
 
 export type TransitKind = 'tram' | 'bus' | 'train' | 'cable' | 'trolleybus' | 'subway';
@@ -111,6 +122,11 @@ interface CompiledPattern {
   dep: Int32Array;
   arr: Int32Array;
   offset: number;
+  /** Metadane zweryfikowanego objazdu (gdy wzorzec został zmodyfikowany na żywo). */
+  detour?: PatternDetourMeta;
+  /** Dane linii dla syntetycznych wzorców linii zastępczych spoza GTFS. */
+  syntheticLine?: string;
+  syntheticDirection?: string;
 }
 
 export interface RaptorNet {
@@ -297,6 +313,11 @@ function* compileSteps(
   const base = getRaptorBase(store);
   const fareBoundary = base.fareBoundary;
   const fbLen = fareBoundary.length;
+  const activeDetours = getCachedVerifiedDetours(store.cityId ?? getActiveCityIdSync());
+  const detoursByLine =
+    activeDetours.length > 0
+      ? resolveVerifiedDetoursForStore(activeDetours, store, base.stopIndex, base.stopIds)
+      : null;
   const patterns: CompiledPattern[] = [];
   const routeKeyMap = new Map<string, number>();
   let nextRouteKey = 1;
@@ -407,7 +428,7 @@ function* compileSteps(
           }
         }
       }
-      patterns.push({
+      const compiledPat: CompiledPattern = {
         id: gi === 0 ? pid : `${pid}#${gi}`,
         routeId: pat.routeId,
         routeKey,
@@ -419,9 +440,41 @@ function* compileSteps(
         dep,
         arr,
         offset,
-      });
+      };
+      if (detoursByLine && detoursByLine.size > 0) {
+        const transformed = applyVerifiedDetoursToPattern(
+          compiledPat,
+          route?.route_short_name,
+          detoursByLine,
+          store,
+          base.stopIds,
+        );
+        for (const tp of transformed) patterns.push(tp);
+      } else {
+        patterns.push(compiledPat);
+      }
     }
     if ((patternIdx++ & 31) === 31) yield;
+  }
+
+  // Syntetyczne linie zastępcze wstrzykujemy tylko w bieżącym dniu serwisowym,
+  // żeby nie pojawiały się jako widma w planowaniu na kolejne dni.
+  if (defaultOffset === 0) {
+    const activeTempLines = getCachedVerifiedTemporaryLines(store.cityId ?? getActiveCityIdSync());
+    if (activeTempLines.length > 0) {
+      const now = new Date();
+      const nowSecOfDay = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+      const tempPatterns = buildTemporaryLinePatterns(
+        activeTempLines,
+        store,
+        base,
+        nextRouteKey,
+        nowSecOfDay,
+      );
+      for (const tp of tempPatterns) {
+        patterns.push(tp);
+      }
+    }
   }
 
   const spCount = base.stopIds.length;
@@ -683,9 +736,11 @@ export function getRaptorNet(
   defaultOffset = 0,
 ): RaptorNet {
   const base = getRaptorBase(store);
-  const key = `${defaultOffset}|${offsets ? offsets.size : -1}`;
+  const detourSig = getVerifiedDetoursSignature(store.cityId ?? getActiveCityIdSync());
+  const key = `${defaultOffset}|${offsets ? offsets.size : -1}|${detourSig}`;
   const hit = netCache.get(idx);
   if (hit && hit.base === base && hit.key === key) return hit.net;
+  if (hit) dropRaptorNetwork(hit.net.id);
   const net = compile(store, idx, offsets, defaultOffset);
   netCache.set(idx, { net, base, key });
   return net;
@@ -702,7 +757,8 @@ export async function getRaptorNetAsync(
   defaultOffset = 0,
 ): Promise<RaptorNet> {
   const base = await getRaptorBaseAsync(store);
-  const key = `${defaultOffset}|${offsets ? offsets.size : -1}`;
+  const detourSig = getVerifiedDetoursSignature(store.cityId ?? getActiveCityIdSync());
+  const key = `${defaultOffset}|${offsets ? offsets.size : -1}|${detourSig}`;
   const hit = netCache.get(idx);
   if (hit && hit.base === base && hit.key === key) return hit.net;
 
@@ -716,6 +772,8 @@ export async function getRaptorNetAsync(
 
   const promise = compileAsync(store, idx, offsets, defaultOffset)
     .then((net) => {
+      const prev = netCache.get(idx);
+      if (prev && prev.net.id !== net.id) dropRaptorNetwork(prev.net.id);
       netCache.set(idx, { net, base, key });
       return net;
     })

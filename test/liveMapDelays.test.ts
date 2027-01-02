@@ -2,10 +2,13 @@ import '../scripts/stub-expo.cjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildHistoricalDelayHeatmapPoints,
   buildLiveMapDelayCorridors,
   polylineMidpointLonLat,
   validateRoadGeometry,
 } from '../src/services/liveMapDelays';
+import { buildLiveVehiclesMapDocument } from '../src/map/liveVehiclesMapDocument';
+import { splitPolylineAtPoint } from '../src/services/routeGeometry';
 import type { TrackedVehicle } from '../src/services/liveTracker';
 import { LocalGtfsStore, type DayIndex } from '../src/services/routing/store';
 
@@ -254,4 +257,103 @@ test('polylineMidpointLonLat wylicza punkt w polowie dlugosci trasy', () => {
   ]);
   assert.ok(Math.abs(mid.lon - 17.05) < 1e-4);
   assert.ok(Math.abs(mid.lat - 51.10) < 1e-4);
+});
+
+test('splitPolylineAtPoint dzieli trase na odcinek przejechany i nadchodzacy oraz respektuje progressHint na petli', () => {
+  const straight: [number, number][] = [
+    [51.100, 17.030],
+    [51.105, 17.030],
+    [51.110, 17.030],
+  ];
+  const split = splitPolylineAtPoint(straight, 51.105, 17.0301);
+  assert.ok(split.passed.length >= 2);
+  assert.ok(split.upcoming.length >= 2);
+  assert.ok(Math.abs(split.passed[split.passed.length - 1][0] - 51.105) < 1e-4);
+  assert.ok(Math.abs(split.upcoming[0][0] - 51.105) < 1e-4);
+
+  // Punkt poza dopuszczalnym dystansem zwraca cala trase jako nadchodzaca.
+  const far = splitPolylineAtPoint(straight, 51.150, 17.080);
+  assert.equal(far.passed.length, 0);
+  assert.equal(far.upcoming.length, straight.length);
+
+  // Linia powrotna ta sama ulica: progressHint rozstrzyga kierunek.
+  const outAndBack: [number, number][] = [
+    [51.100, 17.030],
+    [51.105, 17.030],
+    [51.110, 17.030],
+    [51.105, 17.030],
+    [51.100, 17.030],
+  ];
+  const returning = splitPolylineAtPoint(outAndBack, 51.105, 17.030, 0.75);
+  assert.equal(returning.passed.length, 4);
+  assert.equal(returning.upcoming.length, 2);
+});
+
+test('buildHistoricalDelayHeatmapPoints odfiltrowuje punktualne wezly i deduplikuje dane z backendu', () => {
+  const points = buildHistoricalDelayHeatmapPoints('nonexistent-city', [
+    {
+      id: 'h-calm',
+      name: 'Spokojna',
+      lat: 51.10,
+      lon: 17.03,
+      avgDelaySec: 10,
+      p90DelaySec: 40,
+      maxDelaySec: 50,
+      vehicleCount: 4,
+      delayedCount: 0,
+      severity: 'normal',
+      topLines: [],
+      typicalDelaySec: 25,
+    },
+    {
+      id: 'h-busy-1',
+      name: 'Rondo Reagana',
+      lat: 51.1112,
+      lon: 17.0615,
+      avgDelaySec: 240,
+      p90DelaySec: 420,
+      maxDelaySec: 480,
+      vehicleCount: 8,
+      delayedCount: 5,
+      severity: 'heavy',
+      topLines: ['4', '10'],
+      typicalDelaySec: 210,
+    },
+    {
+      id: 'h-busy-dup',
+      name: 'rondo reagana',
+      lat: 51.1113,
+      lon: 17.0616,
+      avgDelaySec: 360,
+      p90DelaySec: 540,
+      maxDelaySec: 600,
+      vehicleCount: 8,
+      delayedCount: 6,
+      severity: 'severe',
+      topLines: ['4'],
+      typicalDelaySec: 360,
+    },
+  ]);
+
+  assert.equal(points.length, 1);
+  assert.ok(points[0].weight > 0.7 && points[0].weight <= 1);
+});
+
+test('buildLiveVehiclesMapDocument zawiera warstwy heatmapy opoznien, rozdzielonej trasy i atrybucje po lewej', () => {
+  const html = buildLiveVehiclesMapDocument({
+    center: [17.0385, 51.1079],
+    vehicles: [],
+    stops: [],
+    selectedId: null,
+    selectedStopId: null,
+    userPos: null,
+    showDelays: true,
+    delayHeatmap: [{ lat: 51.1112, lon: 17.0615, weight: 0.6 }],
+  });
+
+  assert.ok(html.includes('live-delay-heat'));
+  assert.ok(html.includes('live-selected-route-passed-line'));
+  assert.ok(html.includes('live-selected-route-approx'));
+  assert.ok(html.includes('msg.t === "delayHeatmap"'));
+  assert.ok(html.includes('"bottom-left"'));
 });

@@ -16,6 +16,9 @@ import {
   type RaptorNet,
 } from './network';
 
+import { distanceMeters } from '../../gtfs/geo';
+import { isLowFloorVehicle, wheelchairBoarding, wheelchairRidePenalty } from './accessibility';
+
 export { classifyTransitMode };
 
 const INF = 0x3fffffff;
@@ -44,6 +47,7 @@ export interface CostParams {
   walkReluctance: number;
   /** Kara za każdą przesiadkę. */
   transferPenaltySec: number;
+  wheelchairMode?: boolean;
 }
 
 /** Domyślny koszt uogólniony: zrównoważony spacer i przesiadki. */
@@ -52,7 +56,11 @@ export const DEFAULT_COST: CostParams = {
   transferPenaltySec: 300,
 };
 
+export const WHEELCHAIR_COST: CostParams = { ...DEFAULT_COST, transferPenaltySec: 720, wheelchairMode: true };
+
 export interface RaptorOptions {
+  wheelchairMode?: boolean;
+  vehicleModels?: ReadonlyMap<string, string>;
   /** maksymalna liczba przesiadek (0 = tylko bezpośrednie). Default 2. */
   maxTransfers?: number;
   /** Minimalny odstęp między przyjazdem a kolejnym odjazdem, domyślnie 120 s. */
@@ -62,6 +70,10 @@ export interface RaptorOptions {
   /** znane opóźnienia kursów (GPS): tripId -> sekundy, zmierzone teraz. */
   tripDelays?: Map<string, number>;
   transferBuffers?: Map<string, number>;
+  /** Zablokowane kursy (np. odwołane pociągi z PKP PLK PDP). */
+  blockedTripIds?: ReadonlySet<string>;
+  /** Miękkie kary niezawodności (sekundy, 0..1800) przekazywane do Rust RAPTOR-a. */
+  tripPenalties?: ReadonlyMap<string, number>;
   /**
    * Teraz (sekundy od północy, zegar zapytania). Z nim opóźnienia są
    * prognozowane per przystanek (pojazd nadrabia, patrz delays.ts); bez niego
@@ -188,11 +200,13 @@ function allowedModeToCode(mode: TransitModePreference | undefined): number {
 }
 
 function packRaptorQuery(
+  store: GtfsStore,
   net: RaptorNet,
   origins: BoardingStop[],
   destinations: AlightingStop[],
   departureTimeSec: number,
   options: RaptorOptions,
+  requireAccessible?: 'wheelchair' | 'low-floor',
 ): Uint8Array | null {
   const stopIdx = net.base.stopIndex;
 
@@ -268,9 +282,81 @@ function packRaptorQuery(
   const nDelays = delayEntries.length / 3;
   const nBuffers = bufferEntries.length / 3;
 
+  const blockedStops: number[] = [];
+  const blockedTrips: number[] = [];
+  const blockedTripLocs = options.blockedTripIds?.size ? new Set<number>() : null;
+  if (options.wheelchairMode) {
+    let allowedTrips = 0;
+    let rejectedTrips = 0;
+    for (let p = 0; p < net.patterns.length; p++) {
+      const pattern = net.patterns[p];
+      const route = store.routes.get(pattern.routeId);
+      const mode = classifyTransitMode(route?.route_type, route?.route_short_name);
+      for (let j = 0; j < pattern.tripIds.length; j++) {
+        const id = pattern.tripIds[j];
+        if (options.blockedTripIds?.has(id)) {
+          blockedTrips.push(p, j);
+          blockedTripLocs?.add(p * TRIP_LOC_STRIDE + j);
+          continue;
+        }
+        const accessible = store.trips.get(id)?.wheelchair_accessible;
+        const lowFloor = pattern.offset === 0 && isLowFloorVehicle(options.vehicleModels?.get(id), mode);
+        if (accessible === 2 || (requireAccessible === 'low-floor' && !lowFloor) ||
+          (requireAccessible === 'wheelchair' && accessible !== 1 && !lowFloor)) {
+          blockedTrips.push(p, j);
+          blockedTripLocs?.add(p * TRIP_LOC_STRIDE + j);
+          rejectedTrips++;
+        } else {
+          allowedTrips++;
+        }
+      }
+    }
+    // Bez danych dodatkowy przebieg zwróciłby te same wyniki albo pustą listę.
+    if (!allowedTrips || (requireAccessible && !rejectedTrips)) return null;
+    for (let i = 0; i < net.base.stopIds.length; i++) {
+      if (store.stops.get(net.base.stopIds[i])?.wheelchair_boarding === 2) blockedStops.push(i);
+    }
+  }
+  if (options.blockedTripIds && options.blockedTripIds.size > 0) {
+    for (const id of options.blockedTripIds) {
+      const loc = net.tripLoc.get(id);
+      if (loc === undefined || blockedTripLocs?.has(loc)) continue;
+      blockedTripLocs?.add(loc);
+      const pi = Math.floor(loc / TRIP_LOC_STRIDE);
+      blockedTrips.push(pi, loc - pi * TRIP_LOC_STRIDE);
+    }
+  }
+
+  const penaltyEntries: number[] = [];
+  if (options.tripPenalties && options.tripPenalties.size > 0) {
+    for (const [id, rawPen] of options.tripPenalties) {
+      const pen = Math.min(1800, Math.max(0, Math.round(rawPen)));
+      if (pen <= 0) continue;
+      const loc = net.tripLoc.get(id);
+      if (loc !== undefined) {
+        const pi = Math.floor(loc / TRIP_LOC_STRIDE);
+        penaltyEntries.push(pi, loc - pi * TRIP_LOC_STRIDE, pen);
+      }
+    }
+  }
+
+  const hasBlockedSection =
+    Boolean(options.wheelchairMode) ||
+    blockedStops.length > 0 ||
+    blockedTrips.length > 0 ||
+    penaltyEntries.length > 0;
+  const hasPenaltySection = penaltyEntries.length > 0;
+
   const headerWords = 22;
   const totalWords =
-    headerWords + validOrigins.length + validDests.length + delayEntries.length + 1 + bufferEntries.length;
+    headerWords +
+    validOrigins.length +
+    validDests.length +
+    delayEntries.length +
+    1 +
+    bufferEntries.length +
+    (hasBlockedSection ? 2 + blockedStops.length + blockedTrips.length : 0) +
+    (hasPenaltySection ? 1 + penaltyEntries.length : 0);
   const buf = new ArrayBuffer(totalWords * 4);
   const i32 = new Int32Array(buf);
   const view = new DataView(buf);
@@ -305,6 +391,22 @@ function packRaptorQuery(
   i32[w++] = nBuffers;
   for (let i = 0; i < bufferEntries.length; i++) i32[w++] = bufferEntries[i];
 
+  if (hasBlockedSection) {
+    i32[w++] = blockedStops.length;
+    if (blockedStops.length > 0) {
+      i32.set(blockedStops, w);
+      w += blockedStops.length;
+    }
+    i32[w++] = blockedTrips.length / 2;
+    if (blockedTrips.length > 0) {
+      i32.set(blockedTrips, w);
+      w += blockedTrips.length;
+    }
+  }
+  if (hasPenaltySection) {
+    i32[w++] = penaltyEntries.length / 3;
+    i32.set(penaltyEntries, w);
+  }
   return new Uint8Array(buf);
 }
 
@@ -325,12 +427,45 @@ export function mergeConsecutiveWalks(segments: JourneySegment[]): JourneySegmen
   return out;
 }
 
+function sliceDetourGeometry(
+  geometry: [number, number][],
+  fromLat: number,
+  fromLon: number,
+  toLat: number,
+  toLon: number,
+): [number, number][] | undefined {
+  if (geometry.length < 2) return undefined;
+  let iFrom = 0;
+  let bestFrom = Infinity;
+  let iTo = 0;
+  let bestTo = Infinity;
+  for (let i = 0; i < geometry.length; i++) {
+    const pt = geometry[i];
+    const df = distanceMeters(pt[0], pt[1], fromLat, fromLon);
+    if (df < bestFrom) {
+      bestFrom = df;
+      iFrom = i;
+    }
+    const dt = distanceMeters(pt[0], pt[1], toLat, toLon);
+    if (dt < bestTo) {
+      bestTo = dt;
+      iTo = i;
+    }
+  }
+  if (!Number.isFinite(bestFrom) || !Number.isFinite(bestTo) || iFrom === iTo) return undefined;
+  const sliced =
+    iFrom < iTo
+      ? geometry.slice(iFrom, iTo + 1)
+      : geometry.slice(iTo, iFrom + 1).reverse();
+  return sliced.length >= 2 ? sliced : undefined;
+}
+
 function unpackJourneys(
   store: GtfsStore,
   net: RaptorNet,
   t0: number,
   bytes: Uint8Array | null,
-  arriveBy = false,
+  options: RaptorOptions,
 ): RawJourney[] {
   if (!bytes || bytes.byteLength < 4) return [];
   const words =
@@ -341,6 +476,7 @@ function unpackJourneys(
   let w = 0;
 
   const count = words[w++];
+  const { arriveBy } = options;
   if (count <= 0) return [];
 
   const P = net.patterns;
@@ -407,17 +543,95 @@ function unpackJourneys(
         });
       }
 
+      const isTemporaryLine = pat.detour?.info.change === 'temporary_line';
       const tripId = pat.tripIds[jIdx];
-      const trip = store.trips.get(tripId);
-      const route = store.routes.get(trip?.route_id ?? pat.routeId);
-      const line = route?.route_short_name || 'MPK';
+      const trip = isTemporaryLine ? undefined : store.trips.get(tripId);
+      const route = isTemporaryLine ? undefined : store.routes.get(trip?.route_id ?? pat.routeId);
+      const line = isTemporaryLine
+        ? pat.syntheticLine || pat.detour?.info.headline || 'Z'
+        : route?.route_short_name || 'MPK';
+      const mode = isTemporaryLine
+        ? pat.kind
+        : classifyTransitMode(route?.route_type, line);
+      const direction = isTemporaryLine ? pat.syntheticDirection || '' : trip?.trip_headsign || '';
+
+      let segDetour: JourneySegment['detour'];
+      let segDetourStops: JourneySegment['detourStops'];
+      let segDetourGeometry: JourneySegment['detourGeometry'];
+      const patDetour = pat.detour;
+      if (patDetour) {
+        const touchesDetour =
+          patDetour.info.change !== 'detour' ||
+          aPos > patDetour.changeStartPos;
+        if (touchesDetour) {
+          const boardsOnDetour = patDetour.temporaryMask[bPos] === 1;
+          const alightsOnDetour = patDetour.temporaryMask[aPos] === 1;
+          const estimatedTimes =
+            patDetour.info.estimatedTimes &&
+            (bPos >= patDetour.estimatedFromPos || aPos >= patDetour.estimatedFromPos);
+          segDetour = {
+            ...patDetour.info,
+            estimatedTimes,
+            boardsOnDetour: boardsOnDetour || undefined,
+            alightsOnDetour: alightsOnDetour || undefined,
+          };
+          const baseOff = jIdx * pat.n;
+          const stopsOut: NonNullable<JourneySegment['detourStops']> = [];
+          for (let pos = bPos; pos <= aPos; pos++) {
+            const sId = ids[pat.stops[pos]];
+            const st = store.stops.get(sId);
+            stopsOut.push({
+              stopId: sId,
+              name: st?.stop_name || sId,
+              lat: st?.stop_lat,
+              lon: st?.stop_lon,
+              seq: pos - bPos + 1,
+              arriveSec: pat.arr[baseOff + pos] - pat.offset,
+              departSec: pat.dep[baseOff + pos] - pat.offset,
+              isDetour: patDetour.temporaryMask[pos] === 1 || undefined,
+              isEstimatedTime:
+                (patDetour.info.estimatedTimes && pos >= patDetour.estimatedFromPos) || undefined,
+            });
+          }
+          segDetourStops = stopsOut;
+
+          const overlapsDetour =
+            isTemporaryLine ||
+            (bPos < patDetour.changeEndPos && aPos > patDetour.changeStartPos);
+          if (overlapsDetour && patDetour.info.geometry && patDetour.info.geometry.length >= 2) {
+            const fromSt = store.stops.get(ids[from]);
+            const toSt = store.stops.get(ids[to]);
+            if (fromSt && toSt) {
+              segDetourGeometry = sliceDetourGeometry(
+                patDetour.info.geometry,
+                fromSt.stop_lat,
+                fromSt.stop_lon,
+                toSt.stop_lat,
+                toSt.stop_lon,
+              );
+            }
+          }
+        }
+      }
+
       segments.push({
         type: 'transit',
         tripId,
-        routeId: route?.route_id ?? pat.routeId,
+        vehicleModel:
+          !isTemporaryLine && pat.offset === 0 && tripId
+            ? options.vehicleModels?.get(tripId)
+            : undefined,
+        wheelchairAccessibility: options.wheelchairMode
+          ? wheelchairBoarding(
+              trip?.wheelchair_accessible,
+              store.stops.get(ids[from])?.wheelchair_boarding,
+              store.stops.get(ids[to])?.wheelchair_boarding,
+            )
+          : undefined,
+        routeId: isTemporaryLine ? pat.routeId : route?.route_id ?? pat.routeId,
         line,
-        mode: classifyTransitMode(route?.route_type, line),
-        direction: trip?.trip_headsign || '',
+        mode,
+        direction,
         fromStopId: ids[from],
         fromStopName: stopName(from),
         toStopId: ids[to],
@@ -425,6 +639,9 @@ function unpackJourneys(
         departSec: depSec,
         arriveSec: arrSec,
         stopsCount: aPos - bPos,
+        detour: segDetour,
+        detourStops: segDetourStops,
+        detourGeometry: segDetourGeometry,
       });
 
       prevStop = to;
@@ -522,10 +739,21 @@ export async function runRaptorAsync(
   if (!isRaptorNetworkLoaded(net.id)) {
     await packRaptorNetAsync(net);
   }
-  const packedQuery = packRaptorQuery(net, origins, destinations, departureTimeSec, options);
+  const packedQuery = packRaptorQuery(store, net, origins, destinations, departureTimeSec, options);
   if (!packedQuery) return [];
   const res = await runRaptorQueryAsync(net.id, () => packRaptorNet(net), packedQuery);
-  return unpackJourneys(store, net, Math.round(departureTimeSec), res, options.arriveBy);
+  const journeys = unpackJourneys(store, net, Math.round(departureTimeSec), res, options);
+  if (options.wheelchairMode) {
+    for (const requireAccessible of ['wheelchair', 'low-floor'] as const) {
+      if (requireAccessible === 'low-floor' && !options.vehicleModels?.size) continue;
+      const preferred = packRaptorQuery(store, net, origins, destinations, departureTimeSec, options, requireAccessible);
+      if (preferred) {
+        const data = await runRaptorQueryAsync(net.id, () => packRaptorNet(net), preferred);
+        journeys.push(...unpackJourneys(store, net, Math.round(departureTimeSec), data, options));
+      }
+    }
+  }
+  return journeys;
 }
 
 export function runRaptor(
@@ -544,10 +772,10 @@ export function runRaptor(
     options.patternTimeOffsets,
     Math.round(options.timeOffsetSec ?? 0),
   );
-  const packedQuery = packRaptorQuery(net, origins, destinations, departureTimeSec, options);
+  const packedQuery = packRaptorQuery(store, net, origins, destinations, departureTimeSec, options);
   if (!packedQuery) return [];
   const res = runRaptorQuerySync(net.id, () => packRaptorNet(net), packedQuery);
-  return unpackJourneys(store, net, Math.round(departureTimeSec), res, options.arriveBy);
+  return unpackJourneys(store, net, Math.round(departureTimeSec), res, options);
 }
 
 export interface SelectOptions {
@@ -556,6 +784,7 @@ export interface SelectOptions {
   arriveBySec?: number;
   limit?: number;
   uncertaintyPenalty?: ReadonlyMap<string, number>;
+  p90Delays?: ReadonlyMap<string, number>;
 }
 
 export function walkPenaltySec(walkSec: number, walkReluctance: number, isTransfer: boolean): number {
@@ -608,6 +837,7 @@ export function journeyCost(j: RawJourney, refSec: number, opts: SelectOptions =
   let microLegPen = 0;
   let uncertainty = 0;
   const penalty = opts.uncertaintyPenalty;
+  const p90Delays = opts.p90Delays;
   const segs = j.segments;
 
   let prevTransit: JourneySegment | null = null;
@@ -631,13 +861,18 @@ export function journeyCost(j: RawJourney, refSec: number, opts: SelectOptions =
       continue;
     }
     transitSeen++;
+    if (cost.wheelchairMode) {
+      uncertainty += wheelchairRidePenalty(s.wheelchairAccessibility, isLowFloorVehicle(s.vehicleModel, s.mode));
+    }
     if (penalty && s.tripId) {
       uncertainty += penalty.get(s.tripId) ?? 0;
     }
     if (prevTransit !== null) {
       walkPen += walkPenaltySec(transferWalkSec, cost.walkReluctance, true);
       const slack = s.departSec - prevTransit.arriveSec - transferWalkSec;
-      comfortPen += transferComfortPenaltySec(slack, transferWalkSec, prevTransit.mode, s.mode);
+      const feederP90 = prevTransit.tripId ? (p90Delays?.get(prevTransit.tripId) ?? 0) : 0;
+      const effectiveSlack = feederP90 >= 180 ? slack - Math.round(feederP90 * 0.5) : slack;
+      comfortPen += transferComfortPenaltySec(effectiveSlack, transferWalkSec, prevTransit.mode, s.mode);
       if (
         prevTransit.mode === s.mode &&
         prevTransit.line &&
@@ -721,7 +956,12 @@ export function selectJourneys(
     }
     scored.push({
       j,
-      cost: journeyCost(j, refSec, { cost, arriveBySec, uncertaintyPenalty: opts.uncertaintyPenalty }),
+      cost: journeyCost(j, refSec, {
+        cost,
+        arriveBySec,
+        uncertaintyPenalty: opts.uncertaintyPenalty,
+        p90Delays: opts.p90Delays,
+      }),
       walk,
       chain,
       combo,

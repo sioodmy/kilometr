@@ -95,6 +95,13 @@ describe('Polska odmiana przystanków (inflectStopName)', () => {
     assert.equal(inflectStopName('Dworzec Główny', 'loc'), 'Dworcu Głównym');
     assert.equal(inflectStopName('Plac Grunwaldzki', 'loc'), 'Placu Grunwaldzkim');
     assert.equal(inflectStopName('Rondo ONZ', 'loc'), 'Rondzie ONZ');
+    assert.equal(inflectStopName('Rondo Reagana', 'loc'), 'Rondzie Reagana');
+    assert.equal(inflectStopName('Aleja Hallera', 'loc'), 'Alei Hallera');
+    assert.equal(inflectStopName('Plac Kościuszki', 'loc'), 'Placu Kościuszki');
+    assert.equal(inflectStopName('Rondo Powstańców Śląskich', 'loc'), 'Rondzie Powstańców Śląskich');
+    assert.equal(inflectStopName('Wielka', 'loc'), 'Wielkiej');
+    assert.equal(inflectStopName('Długa', 'loc'), 'Długiej');
+    assert.equal(inflectStopName('Ślężna', 'loc'), 'Ślężnej');
     assert.equal(inflectStopName('Spodek', 'loc'), 'Spodku');
     assert.equal(inflectStopName('Hala Stulecia', 'inst'), 'Halą Stulecia');
     assert.equal(inflectStopName('Stadion Śląski', 'inst'), 'Stadionem Śląskim');
@@ -144,8 +151,38 @@ describe('Rozszerzony słownik polskich POI w evaluateLandmarkPoi', () => {
     ['Politechnika Wrocławska', 'before', 'za Politechniką Wrocławską'],
     ['Uniwersytet Jagielloński', 'ahead', 'do Uniwersytetu Jagiellońskiego'],
     ['Media Expert', 'before', 'za Media Expert'],
-    ['Action', 'ahead', 'do sklepu Action'],
   ];
+
+  it('odrzuca ukryte sieci lokalowe (Action, Pepco, Hebe, TEDi, Dealz) bez weryfikacji DeepSeek', () => {
+    for (const name of ['Action', 'Pepco', 'Hebe', 'TEDi', 'Dealz']) {
+      assert.equal(
+        evaluateLandmarkPoi({
+          name,
+          class: 'shop',
+          subclass: 'convenience',
+          rank: 10,
+          lat: 51.1,
+          lon: 17.0,
+        }),
+        null,
+        `${name} powinien zostać odrzucony bez weryfikacji`,
+      );
+      const verified = evaluateLandmarkPoi({
+        name,
+        class: 'shop',
+        subclass: 'convenience',
+        rank: 10,
+        lat: 51.1,
+        lon: 17.0,
+        navVoice: true,
+        navSalience: 80,
+        navAt: `przy sklepie ${name}`,
+        navBefore: `za sklepem ${name}`,
+        navAhead: `do sklepu ${name}`,
+      });
+      assert.equal(verified?.phraseFor('ahead', 'right'), `do sklepu ${name}`);
+    }
+  });
 
   it('rozpoznaje i odmienia popularne polskie POI', () => {
     for (const [name, rel, expected] of poiCases) {

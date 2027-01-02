@@ -55,12 +55,21 @@ export const ConnectionSummary = memo(function ConnectionSummary({
   const departureSec = boardingDepartureSec(item);
   const departure =
     item.boarded || !firstVehicle ? item.departAt : secondsToTimeString(departureSec);
+  const departureEstimated =
+    !item.boarded &&
+    !offline &&
+    !firstVehicle?.live &&
+    firstVehicle?.delayConfidence === 'estimated';
   const departureDelay =
-    !item.boarded && firstVehicle?.live && !offline
-      ? Math.round((firstVehicle.delaySec ?? 0) / 60)
+    !item.boarded && !offline && (firstVehicle?.live || departureEstimated)
+      ? Math.round((firstVehicle?.delaySec ?? 0) / 60)
       : 0;
+  const arrivalEstimated =
+    !offline && !lastVehicle?.live && lastVehicle?.delayConfidence === 'estimated';
   const arrivalDelaySec =
-    lastVehicle?.live && !offline ? (lastVehicle.arrivalDelaySec ?? lastVehicle.delaySec ?? 0) : 0;
+    !offline && (lastVehicle?.live || arrivalEstimated)
+      ? (lastVehicle?.arrivalDelaySec ?? lastVehicle?.delaySec ?? 0)
+      : 0;
   const arrivalDelay = Math.round(arrivalDelaySec / 60);
 
   // Odliczanie czasu do odjazdu pierwszego pojazdu (lub wyjścia)
@@ -194,12 +203,16 @@ export const ConnectionSummary = memo(function ConnectionSummary({
               </Text>
             </View>
             <View style={styles.stackedTimeRow}>
-              <RollingTime value={departure} style={styles.time} />
+              <RollingTime value={departureEstimated && departureDelay !== 0 ? `~${departure}` : departure} style={styles.time} />
               {departureDelay !== 0 ? (
                 <View
                   style={[
                     styles.delayBadge,
-                    departureDelay > 0 ? styles.delayBadgeLate : styles.delayBadgeEarly,
+                    departureEstimated
+                      ? styles.delayBadgeEstimated
+                      : departureDelay > 0
+                        ? styles.delayBadgeLate
+                        : styles.delayBadgeEarly,
                   ]}
                   accessibilityLiveRegion="polite"
                 >
@@ -208,16 +221,20 @@ export const ConnectionSummary = memo(function ConnectionSummary({
                       styles.delayBadgeText,
                       {
                         color:
-                          departureDelay > 0
+                          !departureEstimated && departureDelay > 0
                             ? scheme.onErrorContainer
                             : scheme.onWarningContainer,
                       },
                     ]}
                     numberOfLines={1}
                   >
-                    {departureDelay > 0
-                      ? s.routeDetails.late(departureDelay)
-                      : s.routeDetails.early(-departureDelay)}
+                    {departureEstimated
+                      ? departureDelay > 0
+                        ? s.routeDetails.estimatedLate(departureDelay)
+                        : s.routeDetails.estimatedEarly(-departureDelay)
+                      : departureDelay > 0
+                        ? s.routeDetails.late(departureDelay)
+                        : s.routeDetails.early(-departureDelay)}
                   </Text>
                 </View>
               ) : null}
@@ -244,12 +261,16 @@ export const ConnectionSummary = memo(function ConnectionSummary({
               </Text>
             </View>
             <View style={styles.stackedTimeRow}>
-              <RollingTime value={item.arriveAt} style={styles.time} />
+              <RollingTime value={arrivalEstimated && arrivalDelay !== 0 ? `~${item.arriveAt}` : item.arriveAt} style={styles.time} />
               {showArrivalDelay ? (
                 <View
                   style={[
                     styles.delayBadge,
-                    arrivalDelay > 0 ? styles.delayBadgeLate : styles.delayBadgeEarly,
+                    arrivalEstimated
+                      ? styles.delayBadgeEstimated
+                      : arrivalDelay > 0
+                        ? styles.delayBadgeLate
+                        : styles.delayBadgeEarly,
                   ]}
                   accessibilityLiveRegion="polite"
                 >
@@ -258,16 +279,20 @@ export const ConnectionSummary = memo(function ConnectionSummary({
                       styles.delayBadgeText,
                       {
                         color:
-                          arrivalDelay > 0
+                          !arrivalEstimated && arrivalDelay > 0
                             ? scheme.onErrorContainer
                             : scheme.onWarningContainer,
                       },
                     ]}
                     numberOfLines={1}
                   >
-                    {arrivalDelay > 0
-                      ? s.routeDetails.late(arrivalDelay)
-                      : s.routeDetails.early(-arrivalDelay)}
+                    {arrivalEstimated
+                      ? arrivalDelay > 0
+                        ? s.routeDetails.estimatedLate(arrivalDelay)
+                        : s.routeDetails.estimatedEarly(-arrivalDelay)
+                      : arrivalDelay > 0
+                        ? s.routeDetails.late(arrivalDelay)
+                        : s.routeDetails.early(-arrivalDelay)}
                   </Text>
                 </View>
               ) : null}
@@ -313,7 +338,11 @@ export const ConnectionSummary = memo(function ConnectionSummary({
                   <View
                     style={[
                       styles.delayBadge,
-                      departureDelay > 0 ? styles.delayBadgeLate : styles.delayBadgeEarly,
+                      departureEstimated
+                        ? styles.delayBadgeEstimated
+                        : departureDelay > 0
+                          ? styles.delayBadgeLate
+                          : styles.delayBadgeEarly,
                     ]}
                     accessibilityLiveRegion="polite"
                   >
@@ -322,16 +351,20 @@ export const ConnectionSummary = memo(function ConnectionSummary({
                         styles.delayBadgeText,
                         {
                           color:
-                            departureDelay > 0
+                            !departureEstimated && departureDelay > 0
                               ? scheme.onErrorContainer
                               : scheme.onWarningContainer,
                         },
                       ]}
                       numberOfLines={1}
                     >
-                      {departureDelay > 0
-                        ? s.routeDetails.late(departureDelay)
-                        : s.routeDetails.early(-departureDelay)}
+                      {departureEstimated
+                        ? departureDelay > 0
+                          ? s.routeDetails.estimatedLate(departureDelay)
+                          : s.routeDetails.estimatedEarly(-departureDelay)
+                        : departureDelay > 0
+                          ? s.routeDetails.late(departureDelay)
+                          : s.routeDetails.early(-departureDelay)}
                     </Text>
                   </View>
                 ) : null}
@@ -342,7 +375,11 @@ export const ConnectionSummary = memo(function ConnectionSummary({
                   <View
                     style={[
                       styles.delayBadge,
-                      arrivalDelay > 0 ? styles.delayBadgeLate : styles.delayBadgeEarly,
+                      arrivalEstimated
+                        ? styles.delayBadgeEstimated
+                        : arrivalDelay > 0
+                          ? styles.delayBadgeLate
+                          : styles.delayBadgeEarly,
                     ]}
                     accessibilityLiveRegion="polite"
                   >
@@ -351,16 +388,20 @@ export const ConnectionSummary = memo(function ConnectionSummary({
                         styles.delayBadgeText,
                         {
                           color:
-                            arrivalDelay > 0
+                            !arrivalEstimated && arrivalDelay > 0
                               ? scheme.onErrorContainer
                               : scheme.onWarningContainer,
                         },
                       ]}
                       numberOfLines={1}
                     >
-                      {arrivalDelay > 0
-                        ? s.routeDetails.late(arrivalDelay)
-                        : s.routeDetails.early(-arrivalDelay)}
+                      {arrivalEstimated
+                        ? arrivalDelay > 0
+                          ? s.routeDetails.estimatedLate(arrivalDelay)
+                          : s.routeDetails.estimatedEarly(-arrivalDelay)
+                        : arrivalDelay > 0
+                          ? s.routeDetails.late(arrivalDelay)
+                          : s.routeDetails.early(-arrivalDelay)}
                     </Text>
                   </View>
                 ) : null}
@@ -585,6 +626,11 @@ const styles = StyleSheet.create({
   },
   delayBadgeEarly: {
     backgroundColor: scheme.warningContainer,
+  },
+  delayBadgeEstimated: {
+    backgroundColor: scheme.warningContainer,
+    borderWidth: 1,
+    borderColor: scheme.warning,
   },
   delayBadgeText: {
     fontSize: 11,

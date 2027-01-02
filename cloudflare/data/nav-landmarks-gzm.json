@@ -1,0 +1,1142 @@
+{
+  "schemaVersion": 1,
+  "city": "gzm",
+  "generatedAt": "2026-12-31T10:54:35.839Z",
+  "landmarks": {
+    "osm:relation/20660236": {
+      "voice": true,
+      "salience": 62,
+      "street": "Zacisze",
+      "at": "przy Akademii Muzycznej",
+      "before": "za Akademią Muzyczną",
+      "ahead": "do Akademii Muzycznej"
+    },
+    "osm:node/3235010303": {
+      "voice": false
+    },
+    "osm:way/233262149": {
+      "voice": true,
+      "salience": 78,
+      "street": "Księdza Piotra Skargi",
+      "at": "przy galerii Supersam",
+      "before": "za galerią Supersam",
+      "ahead": "do galerii Supersam"
+    },
+    "osm:node/2682496985": {
+      "voice": false
+    },
+    "osm:node/2122344666": {
+      "voice": false
+    },
+    "osm:node/1776247795": {
+      "voice": true,
+      "salience": 75,
+      "street": "Dworcowa",
+      "at": "przy Hotelu Monopol",
+      "before": "za Hotelem Monopol",
+      "ahead": "do Hotelu Monopol"
+    },
+    "osm:node/3095119505": {
+      "voice": false
+    },
+    "osm:node/2614368383": {
+      "voice": false
+    },
+    "osm:node/1679804982": {
+      "voice": true,
+      "salience": 72,
+      "street": "Zwycięstwa",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/12696293480": {
+      "voice": true,
+      "salience": 72,
+      "street": "Rynek",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:node/3920519772": {
+      "voice": false
+    },
+    "osm:node/11975740203": {
+      "voice": false
+    },
+    "osm:node/940715740": {
+      "voice": false
+    },
+    "osm:node/1776247793": {
+      "voice": true,
+      "salience": 68,
+      "street": "Dworcowa",
+      "at": "przy Hotelu Diament Plaza",
+      "before": "za Hotelem Diament Plaza",
+      "ahead": "do Hotelu Diament Plaza"
+    },
+    "osm:way/857627882": {
+      "voice": true,
+      "salience": 65,
+      "street": "Młyńska",
+      "at": "przy hotelu Mercure",
+      "before": "za hotelem Mercure",
+      "ahead": "do hotelu Mercure"
+    },
+    "osm:node/8844266674": {
+      "voice": false
+    },
+    "osm:node/2122344642": {
+      "voice": true,
+      "salience": 70,
+      "street": "Aleja Walentego Roździeńskiego",
+      "at": "przy hotelu Novotel",
+      "before": "za hotelem Novotel",
+      "ahead": "do hotelu Novotel"
+    },
+    "osm:node/11933947901": {
+      "voice": false
+    },
+    "osm:way/202259420": {
+      "voice": true,
+      "salience": 55,
+      "street": "Aleja Wojciecha Korfantego",
+      "at": "przy Pizza Hut",
+      "before": "za Pizza Hut",
+      "ahead": "do Pizza Hut"
+    },
+    "osm:node/4600549063": {
+      "voice": false
+    },
+    "osm:node/6329443111": {
+      "voice": false
+    },
+    "osm:way/954229797": {
+      "voice": false
+    },
+    "osm:node/11933947902": {
+      "voice": false
+    },
+    "osm:node/10692741637": {
+      "voice": false
+    },
+    "osm:way/107997315": {
+      "voice": false
+    },
+    "osm:node/6220988579": {
+      "voice": false
+    },
+    "osm:node/3920520415": {
+      "voice": false
+    },
+    "osm:node/1886727296": {
+      "voice": false
+    },
+    "osm:node/9431970576": {
+      "voice": true,
+      "salience": 55,
+      "street": "Warszawska",
+      "at": "przy Pizza Hut",
+      "before": "za Pizza Hut",
+      "ahead": "do Pizza Hut"
+    },
+    "osm:way/1184962806": {
+      "voice": true,
+      "salience": 62,
+      "street": "Stanisława Moniuszki",
+      "at": "przy hotelu Qubus",
+      "before": "za hotelem Qubus",
+      "ahead": "do hotelu Qubus"
+    },
+    "osm:node/12377131524": {
+      "voice": false
+    },
+    "osm:node/10899998332": {
+      "voice": false
+    },
+    "osm:node/1675112787": {
+      "voice": false
+    },
+    "osm:node/2688357930": {
+      "voice": false
+    },
+    "osm:node/1817058978": {
+      "voice": false
+    },
+    "osm:way/185574937": {
+      "voice": true,
+      "salience": 62,
+      "street": "Dworcowa",
+      "at": "przy hotelu Qubus",
+      "before": "za hotelem Qubus",
+      "ahead": "do hotelu Qubus"
+    },
+    "osm:node/1897338287": {
+      "voice": false
+    },
+    "osm:node/1900566434": {
+      "voice": false
+    },
+    "osm:node/5229922330": {
+      "voice": false
+    },
+    "osm:node/4399989406": {
+      "voice": false
+    },
+    "osm:node/2429216852": {
+      "voice": false
+    },
+    "osm:node/4068451986": {
+      "voice": false
+    },
+    "osm:node/12324218983": {
+      "voice": false
+    },
+    "osm:way/202153076": {
+      "voice": true,
+      "salience": 60,
+      "street": "Księcia Józefa Poniatowskiego",
+      "at": "przy Śląskim Uniwersytecie Medycznym",
+      "before": "za Śląskim Uniwersytetem Medycznym",
+      "ahead": "do Śląskiego Uniwersytetu Medycznego"
+    },
+    "osm:node/3920520453": {
+      "voice": false
+    },
+    "osm:node/4190615119": {
+      "voice": false
+    },
+    "osm:node/3920520748": {
+      "voice": false
+    },
+    "osm:way/202128258": {
+      "voice": false
+    },
+    "osm:way/306149015": {
+      "voice": true,
+      "salience": 80,
+      "street": "ulica Tadeusza Dobrowolskiego",
+      "at": "przy Muzeum Śląskim",
+      "before": "za Muzeum Śląskim",
+      "ahead": "do Muzeum Śląskiego"
+    },
+    "osm:node/3229424733": {
+      "voice": false
+    },
+    "osm:node/12087471292": {
+      "voice": false
+    },
+    "osm:node/935803388": {
+      "voice": false
+    },
+    "osm:node/13268660774": {
+      "voice": false
+    },
+    "osm:node/1940652754": {
+      "voice": false
+    },
+    "osm:node/6109929786": {
+      "voice": false
+    },
+    "osm:node/13860040084": {
+      "voice": false
+    },
+    "osm:node/12574494361": {
+      "voice": false
+    },
+    "osm:way/182403091": {
+      "voice": true,
+      "salience": 52,
+      "street": "Henryka Jordana",
+      "at": "przy Wydziale Teologicznym UŚ",
+      "before": "za Wydziałem Teologicznym UŚ",
+      "ahead": "do Wydziału Teologicznego UŚ"
+    },
+    "osm:node/2017345093": {
+      "voice": false
+    },
+    "osm:way/1324408670": {
+      "voice": true,
+      "salience": 50,
+      "street": "Wita Stwosza",
+      "at": "przy Seminarium Duchownym",
+      "before": "za Seminarium Duchownym",
+      "ahead": "do Seminarium Duchownego"
+    },
+    "osm:node/5715179851": {
+      "voice": false
+    },
+    "osm:node/12587724334": {
+      "voice": false
+    },
+    "wolt:61cb2c86302dae28dcc2dbeb": {
+      "voice": false
+    },
+    "osm:way/885684122": {
+      "voice": true,
+      "salience": 50,
+      "street": "ulica Jana Kilińskiego",
+      "at": "przy Akademii Humanitas",
+      "before": "za Akademią Humanitas",
+      "ahead": "do Akademii Humanitas"
+    },
+    "osm:node/4849415226": {
+      "voice": false
+    },
+    "osm:node/5973344086": {
+      "voice": false
+    },
+    "osm:node/11910127324": {
+      "voice": false
+    },
+    "osm:node/5839872085": {
+      "voice": false
+    },
+    "osm:node/13331490737": {
+      "voice": false
+    },
+    "osm:node/12105843759": {
+      "voice": false
+    },
+    "osm:node/1892776848": {
+      "voice": false
+    },
+    "osm:node/4417869676": {
+      "voice": true,
+      "salience": 55,
+      "street": "Sokolska",
+      "at": "przy hotelu B&B",
+      "before": "za hotelem B&B",
+      "ahead": "do hotelu B&B"
+    },
+    "osm:node/6345629186": {
+      "voice": false
+    },
+    "osm:way/202159016": {
+      "voice": true,
+      "salience": 68,
+      "street": "Księdza Józefa Szafranka",
+      "at": "przy Muzeum Historii Katowic",
+      "before": "za Muzeum Historii Katowic",
+      "ahead": "do Muzeum Historii Katowic"
+    },
+    "osm:node/13146745957": {
+      "voice": false
+    },
+    "osm:way/46842985": {
+      "voice": true,
+      "salience": 72,
+      "street": "Kolejowa",
+      "at": "przy Auchan",
+      "before": "za Auchan",
+      "ahead": "do Auchan"
+    },
+    "osm:node/13355562722": {
+      "voice": false
+    },
+    "osm:way/256088585": {
+      "voice": true,
+      "salience": 78,
+      "street": "Stanisława Moniuszki",
+      "at": "przy Operze Śląskiej",
+      "before": "za Operą Śląską",
+      "ahead": "do Opery Śląskiej"
+    },
+    "osm:node/2326211027": {
+      "voice": false
+    },
+    "osm:node/1927559935": {
+      "voice": true,
+      "salience": 62,
+      "street": "Henryka Jordana",
+      "at": "przy Muzeum Archidiecezjalnym",
+      "before": "za Muzeum Archidiecezjalnym",
+      "ahead": "do Muzeum Archidiecezjalnego"
+    },
+    "osm:node/4975626921": {
+      "voice": false
+    },
+    "osm:node/8622818461": {
+      "voice": false
+    },
+    "osm:node/6002813690": {
+      "voice": false
+    },
+    "osm:way/106374380": {
+      "voice": false
+    },
+    "osm:way/993447417": {
+      "voice": false
+    },
+    "osm:node/4312330574": {
+      "voice": false
+    },
+    "osm:node/8736532775": {
+      "voice": false
+    },
+    "osm:node/2558172313": {
+      "voice": false
+    },
+    "osm:way/184414688": {
+      "voice": true,
+      "salience": 62,
+      "street": "Dolnych Wałów",
+      "at": "przy Muzeum w Gliwicach",
+      "before": "za Muzeum w Gliwicach",
+      "ahead": "do Muzeum w Gliwicach"
+    },
+    "osm:node/5801008313": {
+      "voice": false
+    },
+    "osm:node/940715735": {
+      "voice": false
+    },
+    "osm:way/195762478": {
+      "voice": true,
+      "salience": 88,
+      "street": "3 Maja",
+      "at": "przy Galerii Katowickiej",
+      "before": "za Galerią Katowicką",
+      "ahead": "do Galerii Katowickiej"
+    },
+    "osm:node/4293990189": {
+      "voice": false
+    },
+    "osm:way/1497090074": {
+      "voice": false
+    },
+    "wolt:65783ab72e76054f78d75d2c": {
+      "voice": false
+    },
+    "osm:node/12336583893": {
+      "voice": false
+    },
+    "osm:way/404219056": {
+      "voice": true,
+      "salience": 76,
+      "street": "ulica Aleksandra Fredry",
+      "at": "przy Palmiarni Miejskiej",
+      "before": "za Palmiarnią Miejską",
+      "ahead": "do Palmiarni Miejskiej"
+    },
+    "osm:node/11760829775": {
+      "voice": false
+    },
+    "wolt:64381d8eb84ff66a2e0ae624": {
+      "voice": false
+    },
+    "wolt:5db96f4e4853a299c9d2c6d7": {
+      "voice": false
+    },
+    "osm:way/292093930": {
+      "voice": true,
+      "salience": 72,
+      "street": "pl. Wojciecha Kilara",
+      "at": "przy NOSPR",
+      "before": "za NOSPR",
+      "ahead": "do NOSPR"
+    },
+    "wolt:66992cb6bab1fd3a7cdddea8": {
+      "voice": false
+    },
+    "osm:node/2383155282": {
+      "voice": false
+    },
+    "osm:node/4823025733": {
+      "voice": false
+    },
+    "osm:node/449641809": {
+      "voice": true,
+      "salience": 68,
+      "street": "Pl. Kosciuszki",
+      "at": "przy KFC",
+      "before": "za KFC",
+      "ahead": "do KFC"
+    },
+    "osm:node/645583315": {
+      "voice": false
+    },
+    "wolt:6287453467a8cf4227b29f1d": {
+      "voice": false
+    },
+    "osm:node/3455731172": {
+      "voice": true,
+      "salience": 90,
+      "street": "ulica 3 Maja",
+      "at": "przy dworcu Sosnowiec Główny",
+      "before": "za dworcem Sosnowiec Główny",
+      "ahead": "do dworca Sosnowiec Główny"
+    },
+    "cwoh:8d694fc4-cb51-483b-af27-b79658f990ee": {
+      "voice": true,
+      "salience": 50,
+      "street": "Mariacka",
+      "at": "przy Hotelu M23",
+      "before": "za Hotelem M23",
+      "ahead": "do Hotelu M23"
+    },
+    "wolt:67a5eff0052fde74ab7b280c": {
+      "voice": false
+    },
+    "osm:relation/3657374": {
+      "voice": true,
+      "salience": 70,
+      "street": "Bankowa",
+      "at": "przy Uniwersytecie Śląskim",
+      "before": "za Uniwersytetem Śląskim",
+      "ahead": "do Uniwersytetu Śląskiego"
+    },
+    "wolt:6a02f818b31b7b3ff078d89d": {
+      "voice": false
+    },
+    "osm:node/11734501258": {
+      "voice": false
+    },
+    "osm:node/11618078814": {
+      "voice": false
+    },
+    "wolt:67a9dfbd48a9b377ae9d5b58": {
+      "voice": false
+    },
+    "osm:way/202259461": {
+      "voice": true,
+      "salience": 62,
+      "street": "Bankowa",
+      "at": "przy Wydziale Nauk Społecznych UŚ",
+      "before": "za Wydziałem Nauk Społecznych UŚ",
+      "ahead": "do Wydziału Nauk Społecznych UŚ"
+    },
+    "osm:way/607970238": {
+      "voice": true,
+      "salience": 78,
+      "street": "al. Walentego Roździeńskiego",
+      "at": "przy biurowcach .KTW",
+      "before": "za biurowcami .KTW",
+      "ahead": "do biurowców .KTW"
+    },
+    "wolt:65e5c611ed90d65c0c6e8012": {
+      "voice": false
+    },
+    "wolt:6aa28808cb74b438cb52342d": {
+      "voice": false
+    },
+    "osm:way/954229783": {
+      "voice": false
+    },
+    "wolt:5d667d23676cac356818432b": {
+      "voice": false
+    },
+    "cwoh:8dc0eb6a-0cd5-4b1c-82ce-cf6fbbf2fd34": {
+      "voice": true,
+      "salience": 52,
+      "street": "Warszawska 18 /Modrzejowska",
+      "at": "przy Hotelu Centrum",
+      "before": "za Hotelem Centrum",
+      "ahead": "do Hotelu Centrum"
+    },
+    "osm:node/3920519832": {
+      "voice": false
+    },
+    "osm:way/192389725": {
+      "voice": false
+    },
+    "wolt:62c40a7b20b7ecc8828d746b": {
+      "voice": false
+    },
+    "wolt:65df272c220b01038977a7c7": {
+      "voice": false
+    },
+    "osm:way/87825452": {
+      "voice": true,
+      "salience": 65,
+      "street": "Kaszubska",
+      "at": "przy Bibliotece Głównej Politechniki Śląskiej",
+      "before": "za Biblioteką Główną Politechniki Śląskiej",
+      "ahead": "do Biblioteki Głównej Politechniki Śląskiej"
+    },
+    "osm:node/11229888925": {
+      "voice": false
+    },
+    "osm:node/14417636675": {
+      "voice": false
+    },
+    "osm:way/202044164": {
+      "voice": true,
+      "salience": 68,
+      "street": "plac Rady Europy",
+      "at": "przy Bibliotece Śląskiej",
+      "before": "za Biblioteką Śląską",
+      "ahead": "do Biblioteki Śląskiej"
+    },
+    "wolt:690b627202e850e2cecbbca6": {
+      "voice": false
+    },
+    "osm:way/187038655": {
+      "voice": true,
+      "salience": 80,
+      "street": "Mikołowska",
+      "at": "przy kościele Trójcy Świętej",
+      "before": "za kościołem Trójcy Świętej",
+      "ahead": "do kościoła Trójcy Świętej"
+    },
+    "wolt:693c19c656145bae846fb4c8": {
+      "voice": false
+    },
+    "wolt:695fbc86076a34eb62ef4599": {
+      "voice": false
+    },
+    "osm:way/202162268": {
+      "voice": true,
+      "salience": 85,
+      "street": "Mikołowska",
+      "at": "przy kościele Piotra i Pawła",
+      "before": "za kościołem Piotra i Pawła",
+      "ahead": "do kościoła Piotra i Pawła"
+    },
+    "wolt:64f5a6b2ebef6c3e7ce1ca89": {
+      "voice": false
+    },
+    "osm:node/1076148697": {
+      "voice": true,
+      "salience": 75,
+      "street": "Katowice",
+      "at": "przy McDonald's",
+      "before": "za McDonald's",
+      "ahead": "do McDonald's"
+    },
+    "osm:way/198207143": {
+      "voice": true,
+      "salience": 90,
+      "street": "Stefana Batorego",
+      "at": "przy Szpitalu Specjalistycznym nr 2",
+      "before": "za Szpitalem Specjalistycznym nr 2",
+      "ahead": "do Szpitala Specjalistycznego nr 2"
+    },
+    "osm:node/3103264444": {
+      "voice": false
+    },
+    "osm:relation/4105352": {
+      "voice": true,
+      "salience": 85,
+      "street": "Akademicka",
+      "at": "przy Politechnice Śląskiej",
+      "before": "za Politechniką Śląską",
+      "ahead": "do Politechniki Śląskiej"
+    },
+    "osm:node/7795602532": {
+      "voice": false
+    },
+    "osm:node/10899754302": {
+      "voice": false
+    },
+    "osm:way/202209404": {
+      "voice": true,
+      "salience": 70,
+      "street": "Młyńska",
+      "at": "przy Urzędzie Miasta Katowice",
+      "before": "za Urzędem Miasta Katowice",
+      "ahead": "do Urzędu Miasta Katowice"
+    },
+    "osm:node/9633879256": {
+      "voice": true,
+      "salience": 70,
+      "street": "Zwycięstwa",
+      "at": "przy Urzędzie Miejskim w Gliwicach",
+      "before": "za Urzędem Miejskim w Gliwicach",
+      "ahead": "do Urzędu Miejskiego w Gliwicach"
+    },
+    "osm:way/202158910": {
+      "voice": true,
+      "salience": 80,
+      "street": "Świętego Jana",
+      "at": "przy Kinoteatrze Rialto",
+      "before": "za Kinoteatrem Rialto",
+      "ahead": "do Kinoteatru Rialto"
+    },
+    "wolt:66449c7c6ebf190f7b65f0be": {
+      "voice": false
+    },
+    "osm:node/2120185979": {
+      "voice": true,
+      "salience": 80,
+      "street": "Sokolska",
+      "at": "przy Kinie Kosmos",
+      "before": "za Kinem Kosmos",
+      "ahead": "do Kina Kosmos"
+    },
+    "osm:way/38918769": {
+      "voice": true,
+      "salience": 85,
+      "street": "Plac Tadeusza Kościuszki",
+      "at": "przy Galerii Agora",
+      "before": "za Galerią Agora",
+      "ahead": "do Galerii Agora"
+    },
+    "osm:way/158058194": {
+      "voice": true,
+      "salience": 85,
+      "street": "Rynek",
+      "at": "przy Ratuszu",
+      "before": "za Ratuszem",
+      "ahead": "do Ratusza"
+    },
+    "wolt:69c142c61fb079c6c16008a2": {
+      "voice": false
+    },
+    "ov:6decb503-6415-45ae-8262-817e459983c8": {
+      "voice": true,
+      "salience": 95,
+      "street": "aleja Wojciecha Korfantego",
+      "at": "przy Spodku",
+      "before": "za Spodkiem",
+      "ahead": "do Spodka"
+    },
+    "osm:way/97876849": {
+      "voice": true,
+      "salience": 80,
+      "street": "Zwycięstwa",
+      "at": "przy Gliwickim Centrum Handlowym",
+      "before": "za Gliwickim Centrum Handlowym",
+      "ahead": "do Gliwickiego Centrum Handlowego"
+    },
+    "osm:way/954229796": {
+      "voice": false
+    },
+    "osm:node/1925798109": {
+      "voice": false
+    },
+    "osm:node/13483949526": {
+      "voice": false
+    },
+    "osm:node/1934309019": {
+      "voice": true,
+      "salience": 70,
+      "street": "Aleja Wojciecha Korfantego",
+      "at": "przy hotelu Diament Spodek",
+      "before": "za hotelem Diament Spodek",
+      "ahead": "do hotelu Diament Spodek"
+    },
+    "osm:node/11115219505": {
+      "voice": true,
+      "salience": 75,
+      "street": "ulica Plebiscytowa",
+      "at": "przy Panteonie Górnośląskim",
+      "before": "za Panteonem Górnośląskim",
+      "ahead": "do Panteonu Górnośląskiego"
+    },
+    "osm:way/252732342": {
+      "voice": false
+    },
+    "osm:node/9191791414": {
+      "voice": false
+    },
+    "osm:node/6415243484": {
+      "voice": false
+    },
+    "osm:node/13483959045": {
+      "voice": false
+    },
+    "osm:node/3920520666": {
+      "voice": true,
+      "salience": 65,
+      "street": "ulica 3 Maja",
+      "at": "przy TK Maxx",
+      "before": "za TK Maxx",
+      "ahead": "do TK Maxx"
+    },
+    "osm:node/13343188159": {
+      "voice": false
+    },
+    "wolt:67ec5018da0b48e91665bf4a": {
+      "voice": false
+    },
+    "wolt:62aa01eb497f53f9e144cd68": {
+      "voice": true,
+      "salience": 75,
+      "street": "Juliusza Ligonia",
+      "at": "przy Auchan",
+      "before": "za Auchan",
+      "ahead": "do Auchan"
+    },
+    "osm:node/3920520014": {
+      "voice": true,
+      "salience": 75,
+      "street": "3 Maja",
+      "at": "przy Multikinie",
+      "before": "za Multikinem",
+      "ahead": "do Multikina"
+    },
+    "osm:way/253116094": {
+      "voice": true,
+      "salience": 70,
+      "street": "Aleja Zwycięstwa",
+      "at": "przy Urzędzie Miejskim w Sosnowcu",
+      "before": "za Urzędem Miejskim w Sosnowcu",
+      "ahead": "do Urzędu Miejskiego w Sosnowcu"
+    },
+    "osm:node/14058048235": {
+      "voice": false
+    },
+    "osm:way/192929561": {
+      "voice": false
+    },
+    "osm:node/1076148769": {
+      "voice": false
+    },
+    "osm:node/9951291770": {
+      "voice": false
+    },
+    "osm:node/1899153327": {
+      "voice": true,
+      "salience": 75,
+      "street": "Dolnych Wałów",
+      "at": "przy Kinie Amok",
+      "before": "za Kinem Amok",
+      "ahead": "do Kina Amok"
+    },
+    "osm:node/935792304": {
+      "voice": true,
+      "salience": 70,
+      "street": "3 Maja",
+      "at": "przy Teatrze Bez Sceny",
+      "before": "za Teatrem Bez Sceny",
+      "ahead": "do Teatru Bez Sceny"
+    },
+    "osm:node/1439211239": {
+      "voice": true,
+      "salience": 80,
+      "street": "Jagiellońska",
+      "at": "przy Śląskim Urzędzie Wojewódzkim",
+      "before": "za Śląskim Urzędem Wojewódzkim",
+      "ahead": "do Śląskiego Urzędu Wojewódzkiego"
+    },
+    "osm:node/3214704687": {
+      "voice": true,
+      "salience": 75,
+      "street": "plac Sejmu Śląskiego",
+      "at": "przy Teatrze Korez",
+      "before": "za Teatrem Korez",
+      "ahead": "do Teatru Korez"
+    },
+    "osm:way/184414687": {
+      "voice": false
+    },
+    "osm:node/661041832": {
+      "voice": false
+    },
+    "osm:node/2122344634": {
+      "voice": false
+    },
+    "osm:node/10826979747": {
+      "voice": false
+    },
+    "osm:way/202209343": {
+      "voice": true,
+      "salience": 75,
+      "street": "Sokolska",
+      "at": "przy hotelu Vienna House Easy",
+      "before": "za hotelem Vienna House Easy",
+      "ahead": "do hotelu Vienna House Easy"
+    },
+    "osm:node/9334006470": {
+      "voice": false
+    },
+    "osm:way/180140491": {
+      "voice": false
+    },
+    "osm:node/2122344635": {
+      "voice": true,
+      "salience": 70,
+      "street": "Aleja Walentego Roździeńskiego",
+      "at": "przy hotelu Ibis budget",
+      "before": "za hotelem Ibis budget",
+      "ahead": "do hotelu Ibis budget"
+    },
+    "wolt:660ffd59eae9d30b568a4813": {
+      "voice": false
+    },
+    "osm:node/8899983657": {
+      "voice": false
+    },
+    "osm:node/8930985564": {
+      "voice": false
+    },
+    "osm:node/3706366526": {
+      "voice": false
+    },
+    "osm:way/301585250": {
+      "voice": true,
+      "salience": 80,
+      "street": "Górnych Wałów",
+      "at": "przy Hali Widowiskowo-Sportowej",
+      "before": "za Halą Widowiskowo-Sportową",
+      "ahead": "do Hali Widowiskowo-Sportowej"
+    },
+    "osm:node/2121340224": {
+      "voice": true,
+      "salience": 65,
+      "street": "Juliusza Ligonia",
+      "at": "przy Moim Auchan",
+      "before": "za Moim Auchan",
+      "ahead": "do Mojego Auchan"
+    },
+    "osm:way/202200470": {
+      "voice": true,
+      "salience": 65,
+      "street": "Żelazna",
+      "at": "przy Netto",
+      "before": "za Netto",
+      "ahead": "do Netto"
+    },
+    "osm:node/8089568250": {
+      "voice": false
+    },
+    "osm:node/1924416960": {
+      "voice": false
+    },
+    "osm:node/3780916367": {
+      "voice": false
+    },
+    "osm:node/9991706951": {
+      "voice": true,
+      "salience": 70,
+      "street": "aleja Wojciecha Korfantego",
+      "at": "przy Galerii BWA",
+      "before": "za Galerią BWA",
+      "ahead": "do Galerii BWA"
+    },
+    "osm:node/2131629532": {
+      "voice": false
+    },
+    "osm:node/1020810049": {
+      "voice": false
+    },
+    "osm:node/1913399504": {
+      "voice": false
+    },
+    "osm:node/4523370289": {
+      "voice": false
+    },
+    "osm:way/192770430": {
+      "voice": true,
+      "salience": 70,
+      "street": "Francuska",
+      "at": "przy Domu Oświatowym",
+      "before": "za Domem Oświatowym",
+      "ahead": "do Domu Oświatowego"
+    },
+    "osm:node/8726064756": {
+      "voice": false
+    },
+    "osm:node/6425183476": {
+      "voice": false
+    },
+    "osm:node/7500978237": {
+      "voice": false
+    },
+    "osm:node/7164408704": {
+      "voice": false
+    },
+    "osm:node/3920520376": {
+      "voice": false
+    },
+    "osm:node/2017345089": {
+      "voice": false
+    },
+    "osm:node/1858420350": {
+      "voice": false
+    },
+    "osm:node/5774621486": {
+      "voice": false
+    },
+    "ov:66517a7f-0103-48c2-83d5-b5ee81e01fc1": {
+      "voice": true,
+      "salience": 85,
+      "street": "Akademicka",
+      "at": "przy Politechnice Śląskiej",
+      "before": "za Politechniką Śląską",
+      "ahead": "do Politechniki Śląskiej"
+    },
+    "osm:node/13931470163": {
+      "voice": false
+    },
+    "osm:node/2520625947": {
+      "voice": false
+    },
+    "osm:node/8589525142": {
+      "voice": false
+    },
+    "osm:node/7174816846": {
+      "voice": false
+    },
+    "osm:way/202209855": {
+      "voice": true,
+      "salience": 75,
+      "street": "Adama Mickiewicza",
+      "at": "przy Domu Handlowym Ślązak",
+      "before": "za Domem Handlowym Ślązak",
+      "ahead": "do Domu Handlowego Ślązak"
+    },
+    "osm:node/8844266672": {
+      "voice": false
+    },
+    "osm:node/11131412365": {
+      "voice": false
+    },
+    "osm:node/1858416119": {
+      "voice": false
+    },
+    "osm:node/8354367248": {
+      "voice": false
+    },
+    "osm:node/9145722682": {
+      "voice": false
+    },
+    "osm:node/938054258": {
+      "voice": false
+    },
+    "osm:node/9975777657": {
+      "voice": true,
+      "salience": 70,
+      "street": "Uniwersytecka",
+      "at": "przy Biedronce",
+      "before": "za Biedronką",
+      "ahead": "do Biedronki"
+    },
+    "osm:node/1801169457": {
+      "voice": false
+    },
+    "osm:node/4448553007": {
+      "voice": false
+    },
+    "osm:node/9442515088": {
+      "voice": false
+    },
+    "osm:node/11145972170": {
+      "voice": false
+    },
+    "osm:node/7997485045": {
+      "voice": false
+    },
+    "osm:node/11470562646": {
+      "voice": false
+    },
+    "osm:node/7072340307": {
+      "voice": false
+    },
+    "osm:node/14182421052": {
+      "voice": false
+    },
+    "osm:node/14066958384": {
+      "voice": false
+    },
+    "osm:node/7400990531": {
+      "voice": false
+    },
+    "osm:node/11480648068": {
+      "voice": false
+    },
+    "osm:way/191557441": {
+      "voice": false
+    },
+    "osm:node/10767885071": {
+      "voice": false
+    },
+    "osm:node/1895042809": {
+      "voice": false
+    },
+    "osm:node/1987447313": {
+      "voice": false
+    },
+    "osm:way/193768460": {
+      "voice": false
+    },
+    "osm:node/5839958085": {
+      "voice": false
+    },
+    "osm:node/5779538081": {
+      "voice": false
+    },
+    "osm:node/9228565367": {
+      "voice": false
+    },
+    "osm:way/87844513": {
+      "voice": false
+    },
+    "osm:node/11097179294": {
+      "voice": false
+    },
+    "wolt:6900aa22e196e59f59a3a0cb": {
+      "voice": false
+    },
+    "osm:way/238587374": {
+      "voice": true,
+      "salience": 80,
+      "street": "Dworcowa",
+      "at": "przy Hotelu Bristol",
+      "before": "za Hotelem Bristol",
+      "ahead": "do Hotelu Bristol"
+    },
+    "osm:node/7383431141": {
+      "voice": false
+    },
+    "osm:node/4805930107": {
+      "voice": false
+    },
+    "osm:node/6875736962": {
+      "voice": false
+    },
+    "osm:way/1120351685": {
+      "voice": false
+    },
+    "osm:node/3751443172": {
+      "voice": false
+    },
+    "osm:node/3822576896": {
+      "voice": false
+    },
+    "osm:node/5717633234": {
+      "voice": false
+    },
+    "osm:way/55155033": {
+      "voice": true,
+      "salience": 75,
+      "street": "rondo gen. Jerzego Ziętka",
+      "at": "przy Rondzie Sztuki",
+      "before": "za Rondem Sztuki",
+      "ahead": "do Ronda Sztuki"
+    },
+    "osm:node/7471801435": {
+      "voice": false
+    },
+    "osm:node/9975137927": {
+      "voice": false
+    },
+    "osm:node/14093876381": {
+      "voice": false
+    },
+    "osm:node/2879720544": {
+      "voice": false
+    },
+    "osm:node/6522725158": {
+      "voice": false
+    },
+    "osm:node/1481073843": {
+      "voice": false
+    },
+    "osm:way/41979099": {
+      "voice": true,
+      "salience": 70,
+      "street": "Piekarska",
+      "at": "przy Sądzie Rejonowym w Bytomiu",
+      "before": "za Sądem Rejonowym w Bytomiu",
+      "ahead": "do Sądu Rejonowego w Bytomiu"
+    },
+    "osm:node/2028008708": {
+      "voice": false
+    },
+    "osm:node/7997485036": {
+      "voice": false
+    }
+  }
+}

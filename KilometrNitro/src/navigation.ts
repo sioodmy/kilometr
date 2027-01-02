@@ -5,8 +5,11 @@ import type { MpkNewsItem } from '../../src/services/mpkNews';
 import type { LiveMapDisruptionMarker } from '../../src/services/liveMapDisruptions';
 import type { ConnectionGroupOption } from '../../src/services/routing/connectionGroups';
 import type { AttachedRailTicket } from '../../src/services/ticketStorage';
+import type { RouteMapCamera } from '../../src/map/types';
 import { isLegNavigable } from '../../src/services/bikeNavigation/eligibility';
 import { computeLegTimeline } from '../../src/services/notifications/tripProgress';
+
+type TripMapOptions = { stageId?: string; sharedId?: string; camera?: RouteMapCamera };
 
 export type Routes = {
   Welcome: undefined;
@@ -14,7 +17,12 @@ export type Routes = {
   OnboardingPermissions: undefined;
   Planner: { selection?: PlannerSelection; openSearch?: number } | undefined;
   Connections: RouteQuery & { sharedHeaderId?: string };
-  Connection: { connection: Connection; options?: ConnectionGroupOption[]; sharedId?: string };
+  Connection: {
+    connection: Connection;
+    options?: ConnectionGroupOption[];
+    sharedId?: string;
+    deckId?: string;
+  };
   DepartureAlarm: { connection: Connection };
   RailTicket: { connection: Connection };
   TicketJourney: { ticket: AttachedRailTicket };
@@ -29,8 +37,9 @@ export type Routes = {
     boarding?: number; alighting?: number; planned?: string; fullscreen?: boolean;
   };
   News: { sharedId?: string } | undefined;
+  DelaySummary: undefined;
   Article: { item: MpkNewsItem; fromMap?: boolean };
-  TripMap: { connection: Connection; stageId?: string; sharedId?: string };
+  TripMap: { connection: Connection } & TripMapOptions;
   Guide: { connection: Connection };
   BikeNav: {
     leg: Leg;
@@ -44,6 +53,9 @@ export type Routes = {
     nextStopName?: string;
     nextStopMode?: LegMode;
     nextPlatformCode?: string;
+    entranceNum?: string;
+    entranceWheelchair?: boolean;
+    entranceHint?: string;
     targetDepartureMs?: number;
     isTransitStop?: boolean;
     connectionId?: string;
@@ -60,8 +72,15 @@ export type Routes = {
     platformLabel?: string;
     line?: string;
     mode?: LegMode;
+    tripId?: string;
+    departureDir?: [number, number];
   };
-  LiveMap: { returnTo?: 'routes'; notice?: LiveMapDisruptionMarker; sharedId?: string } | undefined;
+  LiveMap: {
+    returnTo?: 'routes';
+    notice?: LiveMapDisruptionMarker;
+    focus?: { lat: number; lon: number; zoom?: number };
+    sharedId?: string;
+  } | undefined;
   Shared: { token: string };
   NativeRoute: { url: string };
   Settings: undefined;
@@ -115,6 +134,9 @@ export function buildLegNavParams(connection: Connection, legIndex: number): Rou
     nextStopName: leadsToTransit ? nextTransit?.fromStop : undefined,
     nextStopMode: nextTransit?.mode,
     nextPlatformCode: leadsToTransit ? nextTransit?.platformCode : undefined,
+    entranceNum: leadsToTransit ? nextTransit?.fromEntrance?.num : undefined,
+    entranceWheelchair: leadsToTransit ? nextTransit?.fromEntrance?.wheelchair : undefined,
+    entranceHint: leadsToTransit ? nextTransit?.fromEntrance?.hint : undefined,
     targetDepartureMs: nextTransit ? targetDepartureMs : undefined,
     isTransitStop: leadsToTransit,
     connectionId: connection.id,

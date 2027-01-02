@@ -13,6 +13,7 @@ import {
   TextInput,
   View,
   useKeyboardInset,
+  useRootContext,
   useSafeAreaInsets,
   type SharedViewProps,
   type ViewRef,
@@ -107,6 +108,7 @@ export function SearchSheet({
   returnsToDestination = false,
   onOpenLiveMap,
   sharedHeaderId,
+  launchFromY,
 }: {
   query: string;
   loading: boolean;
@@ -126,18 +128,24 @@ export function SearchSheet({
   returnsToDestination?: boolean;
   onOpenLiveMap?: () => void;
   sharedHeaderId?: string;
+  launchFromY?: number;
 }) {
   const s = useStrings();
   const cityId = useActiveCityId();
   const insets = useSafeAreaInsets();
+  const root = useRootContext();
   const keyboard = useKeyboardInset();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const typedQuery = useRef(query);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mask = useRef<ViewRef>(null);
   const panel = useRef<ViewRef>(null);
   const backdrop = useRef<ViewRef>(null);
+  const topNav = useRef<ViewRef>(null);
+  const headerWrap = useRef<ViewRef>(null);
+  const launchDelta = useRef(0);
   const animation = useRef<ReturnType<ViewRef['animate']> | undefined>(undefined);
   const closing = useRef(false);
   const focused = keyboard > 0;
@@ -157,6 +165,27 @@ export function SearchSheet({
       panel.current.opacity = panelOpacity;
     }
     if (backdrop.current) backdrop.current.opacity = backdropOpacity;
+  }, []);
+
+  // Płynny lot karty wyszukiwania między jej pozycją w bottom sheecie a górą ekranu.
+  const setLaunchProgress = useCallback((rawP: number, extraY = 0) => {
+    const p = Math.max(0, Math.min(1, rawP));
+    const delta = launchDelta.current;
+    const card = headerWrap.current;
+    if (card) {
+      card.setTranslation(0, delta * (1 - p) + extraY, 0);
+    }
+    if (backdrop.current) backdrop.current.opacity = Math.min(1, p * 1.25);
+    if (topNav.current) {
+      const np = Math.max(0, Math.min(1, (p - 0.1) / 0.9));
+      topNav.current.opacity = np;
+      topNav.current.setTranslation(0, -8 * (1 - np), 0);
+    }
+    if (panel.current) {
+      const pp = Math.max(0, Math.min(1, (p - 0.08) / 0.92));
+      panel.current.opacity = pp;
+      panel.current.setTranslation(0, 18 * (1 - pp), 0);
+    }
   }, []);
 
   // Klawiatura aktualizuje natywny EditText natychmiast; rodzica powiadamiamy po krótkim debounce,
@@ -187,66 +216,103 @@ export function SearchSheet({
   const requestClose = useCallback((immediate = false) => {
     if (closing.current) return;
     closing.current = true;
+    clearTimeout(focusTimer.current);
+    focusTimer.current = undefined;
     if (returnsToDestination && !immediate) {
       finishClose();
       return;
     }
     void Keyboard.dismiss();
-    const view = mask.current;
+    const delta = launchDelta.current;
+    const view = delta > 0 ? headerWrap.current : mask.current;
     animation.current?.stopAnimation(true);
     if (immediate || !view || !SystemPreferences.motionEnabled()) {
       finishClose();
       return;
     }
+    if (delta > 0) {
+      haptic('soft');
+      animation.current = view.animate(0.13, AnimationCurve.EaseIn, () => setLaunchProgress(0));
+      animation.current.startAnimation();
+      timer.current = setTimeout(finishClose, 135);
+      return;
+    }
     const height = view.getFrame().height;
-    animation.current = view.animate(0.15, AnimationCurve.EaseIn, () => setReveal(height, 0, 0));
+    animation.current = view.animate(0.11, AnimationCurve.EaseIn, () => setReveal(height, 0, 0));
     animation.current.startAnimation();
-    timer.current = setTimeout(finishClose, 160);
-  }, [finishClose, returnsToDestination, setReveal]);
+    timer.current = setTimeout(finishClose, 115);
+  }, [finishClose, returnsToDestination, setLaunchProgress, setReveal]);
 
   // Ustaw pozycję przed pierwszą klatką. Zmiana insetu klawiatury skraca tylko listę.
   useLayoutEffect(() => {
     const animated = SystemPreferences.motionEnabled();
-    if (animated) setReveal(0, 0, 0);
+    const targetY = insets.top + PLANNER_CARD_TOP + PLANNER_CARD_PADDING + plannerFieldLayout.height + PLANNER_FIELD_GAP;
+    const delta = launchFromY !== undefined ? Math.max(0, Math.round(launchFromY - targetY)) : 0;
+    launchDelta.current = delta;
+    if (animated) {
+      if (delta > 0) setLaunchProgress(0);
+      else setReveal(0, 0, 0);
+    }
     const handle = requestAnimationFrame(() => {
       if (closing.current) return;
-      const view = mask.current;
-      if (animated && view) {
-        const height = view.getFrame().height;
-        setReveal(height, 0, height > 0 ? 1 : 0);
-        animation.current = view.animate(0.22, AnimationCurve.EaseOut, () => setReveal(0, 1));
-        animation.current.startAnimation();
+      if (animated) {
+        if (delta > 0 && headerWrap.current) {
+          animation.current = headerWrap.current.animateSpring(0.19, 0.92, () => setLaunchProgress(1));
+          animation.current.startAnimation();
+          // Fokus IME po lądowaniu karty eliminuje relayout klawiatury w trakcie lotu.
+          focusTimer.current = setTimeout(() => {
+            focusTimer.current = undefined;
+            if (!closing.current) input.current?.focus();
+          }, 190);
+          return;
+        } else if (mask.current) {
+          const height = mask.current.getFrame().height;
+          setReveal(height, 0, height > 0 ? 1 : 0);
+          animation.current = mask.current.animate(0.15, AnimationCurve.EaseOut, () => setReveal(0, 1));
+          animation.current.startAnimation();
+        }
       }
       input.current?.focus();
     });
     return () => {
       cancelAnimationFrame(handle);
       clearTimeout(timer.current);
+      clearTimeout(focusTimer.current);
+      focusTimer.current = undefined;
       animation.current?.stopAnimation(true);
     };
-  }, [setReveal]);
+  }, [insets.top, launchFromY, setLaunchProgress, setReveal]);
 
   const pan = useMemo(() => {
     const gesture = new PanGestureRecognizer();
     let armed = false;
     let startHidden = 0;
-    gesture.gestureRecognizerShouldBegin = (recognizer, view) => {
-      const { x, y } = recognizer.translation(view);
+    gesture.gestureRecognizerShouldBegin = (recognizer) => {
+      const { x, y } = recognizer.translation(root.view);
       return !closing.current && y > Math.abs(x);
     };
-    gesture.onPan = (recognizer, view) => {
-      const dy = recognizer.translation(view).y;
+    gesture.onPan = (recognizer) => {
+      const dy = Math.max(0, recognizer.translation(root.view).y);
       if (closing.current) return;
+      const delta = launchDelta.current;
       if (recognizer.state === GestureRecognizerState.Began) {
         armed = false;
         animation.current?.stopAnimation(true);
         startHidden = -(mask.current?.translation.y ?? 0);
       }
       if (recognizer.state === GestureRecognizerState.Changed) {
-        const height = mask.current?.getFrame().height || 1;
-        const hidden = Math.max(0, Math.min(startHidden + dy, height));
-        setReveal(hidden, 1 - hidden / height);
-        const nextArmed = dy > 96;
+        if (delta > 0) {
+          const travel = Math.max(160, delta);
+          const p = Math.max(0, 1 - dy / travel);
+          const extra = dy > travel ? 24 * (1 - Math.exp(-(dy - travel) / 90)) : 0;
+          setLaunchProgress(p, extra);
+        } else {
+          const height = mask.current?.getFrame().height || 1;
+          const hidden = Math.max(0, Math.min(startHidden + dy, height));
+          setReveal(hidden, 1 - hidden / height);
+        }
+        const threshold = delta > 0 ? 84 : 96;
+        const nextArmed = dy > threshold;
         if (nextArmed !== armed) {
           armed = nextArmed;
           haptic(armed ? 'threshold' : 'thresholdReset');
@@ -254,10 +320,16 @@ export function SearchSheet({
       }
       if (recognizer.state === GestureRecognizerState.Ended || recognizer.state === GestureRecognizerState.Cancelled) {
         armed = false;
-        const velocity = recognizer.velocity(view).y;
-        if (recognizer.state === GestureRecognizerState.Ended && (dy > 96 || velocity > 760)) requestClose();
-        else if (mask.current && SystemPreferences.motionEnabled()) {
-          animation.current = mask.current.animate(0.18, AnimationCurve.EaseOut, () => setReveal(0, 1));
+        const velocity = recognizer.velocity(root.view).y;
+        const threshold = delta > 0 ? 84 : 96;
+        if (recognizer.state === GestureRecognizerState.Ended && (dy > threshold || velocity > 680)) requestClose();
+        else if (delta > 0 && headerWrap.current && SystemPreferences.motionEnabled()) {
+          animation.current = headerWrap.current.animateSpring(0.17, 0.92, () => setLaunchProgress(1));
+          animation.current.startAnimation();
+        } else if (delta > 0) {
+          setLaunchProgress(1);
+        } else if (mask.current && SystemPreferences.motionEnabled()) {
+          animation.current = mask.current.animate(0.13, AnimationCurve.EaseOut, () => setReveal(0, 1));
           animation.current.startAnimation();
         } else {
           setReveal(0, 1);
@@ -265,7 +337,7 @@ export function SearchSheet({
       }
     };
     return gesture;
-  }, [requestClose, setReveal]);
+  }, [requestClose, root, setLaunchProgress, setReveal]);
 
   const showLines = Boolean(onSelectLine) && !targetCity && isPlausibleLineQuery(trimmed);
   const linesForQuery = showLines && lineMatches?.query === trimmed && lineMatches.cityId === cityId
@@ -450,7 +522,7 @@ export function SearchSheet({
       <View ref={backdrop} layout={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0,
         paddingTop: insets.top + PLANNER_TOP, paddingLeft: insets.left + PLANNER_GUTTER, paddingRight: insets.right + PLANNER_GUTTER }}
         style={{ background: scheme.surface }}>
-        <View layout={{ flexDirection: 'row', height: PLANNER_TOOLBAR_HEIGHT, alignItems: 'center', gap: 12 }}>
+        <View ref={topNav} layout={{ flexDirection: 'row', height: PLANNER_TOOLBAR_HEIGHT, alignItems: 'center', gap: 12 }}>
           <Pressable label={s.search.closeA11y} onPress={() => requestClose()}
             layout={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}
             style={{ background: scheme.surfaceContainer, cornerRadius: shape.full }}>
@@ -460,10 +532,7 @@ export function SearchSheet({
             layout={{ flex: 1 }}>{s.city.name(targetCity ?? cityId)}</Text>
         </View>
       </View>
-      <View layout={{ marginLeft: insets.left + PLANNER_GUTTER, marginRight: insets.right + PLANNER_GUTTER, flexShrink: 0 }}>
-        {sharedHeaderId ? <SharedElement id={sharedHeaderId} layout={headerLayout}>{header}</SharedElement> : header}
-      </View>
-      <View layout={{ flex: 1, minHeight: 0, overflow: 'hidden',
+      <View layout={{ flex: 1, minHeight: 0, overflow: 'hidden', marginTop: headerLayout.height,
         marginLeft: insets.left + PLANNER_GUTTER, marginRight: insets.right + PLANNER_GUTTER }}>
         <View ref={mask} layout={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
           <View ref={panel} layout={{ flex: 1, minHeight: 0, overflow: 'hidden', paddingTop: 6 }}>
@@ -603,6 +672,22 @@ export function SearchSheet({
             </ScrollView>
           </View>
         </View>
+      </View>
+      {/* Karta wyszukiwania renderowana na końcu, aby wyniki nigdy nie przebijały przez nią w locie ani przy scrollu. */}
+      <View ref={headerWrap}
+        style={{
+          ...plannerCardShape,
+          background: scheme.surfaceContainer,
+          borderColor: scheme.outlineVariant,
+        }}
+        layout={{
+          position: 'absolute',
+          top: insets.top + PLANNER_CARD_TOP,
+          left: insets.left + PLANNER_GUTTER,
+          right: insets.right + PLANNER_GUTTER,
+          borderWidth: 0.5,
+        }}>
+        {sharedHeaderId ? <SharedElement id={sharedHeaderId} layout={headerLayout}>{header}</SharedElement> : header}
       </View>
     </View>
   );

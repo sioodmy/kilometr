@@ -42,14 +42,22 @@ export interface RichPoiRow {
 
 export interface MapPoiItem {
   id: number;
+  extId?: string;
   name: string;
   category: PoiCategory;
   subtype: string;
   address: string;
+  street?: string | null;
   lat: number;
   lon: number;
   rank: number;
   minZoom: number;
+  navVoice?: boolean | null;
+  navSalience?: number | null;
+  navStreet?: string | null;
+  navAt?: string | null;
+  navBefore?: string | null;
+  navAhead?: string | null;
 }
 
 export interface PoiDbHandle {
@@ -120,12 +128,15 @@ export function beginPoiDbSwap(cityId: string): void {
   swapGates.set(cityId, { promise, release });
 }
 
+const poiNavColumnsCache = new Map<string, boolean>();
+
 export function endPoiDbSwap(cityId: string): void {
   const gate = swapGates.get(cityId);
   if (!gate) return;
   swapGates.delete(cityId);
   poiDbPresence.delete(cityId);
   poiDbPresenceCheckedAt.delete(cityId);
+  poiNavColumnsCache.delete(cityId);
   gate.release();
 }
 
@@ -135,6 +146,7 @@ const POI_NEG_CACHE_TTL_MS = 3000;
 export async function closePoiDb(cityId: string): Promise<void> {
   poiDbPresence.delete(cityId);
   poiDbPresenceCheckedAt.delete(cityId);
+  poiNavColumnsCache.delete(cityId);
   const name = poiDbFileName(cityId);
   const p = dbPromises.get(name);
   if (!p) return;
@@ -462,6 +474,27 @@ export async function queryRichPoiCandidates(
 }
 
 /** Pobiera widoczne POI dla aktualnego kadru mapy z wykorzystaniem indeksu siatki B-tree. */
+async function hasNavColumns(db: PoiDbHandle, resolvedCity: string): Promise<boolean> {
+  const cached = poiNavColumnsCache.get(resolvedCity);
+  if (cached !== undefined) return cached;
+  try {
+    const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(pois)');
+    const names = new Set(cols.map((c) => c.name));
+    const ok =
+      names.has('nav_voice') &&
+      names.has('nav_salience') &&
+      names.has('nav_street') &&
+      names.has('nav_at') &&
+      names.has('nav_before') &&
+      names.has('nav_ahead');
+    poiNavColumnsCache.set(resolvedCity, ok);
+    return ok;
+  } catch {
+    poiNavColumnsCache.set(resolvedCity, false);
+    return false;
+  }
+}
+
 export async function queryPoisInViewport(
   bbox: readonly [number, number, number, number],
   zoom: number,
@@ -474,24 +507,37 @@ export async function queryPoisInViewport(
   const cells = poiGridCellsInBbox(bbox, level, 220);
   if (!cells.length) return [];
 
+  const resolvedCity = getCity(cityId ?? getActiveCityIdSync()).id;
   const [west, south, east, north] = bbox;
   const maxMinZoom = Math.min(16, Math.max(12, Math.floor(zoom)));
   const col = level === 'coarse' ? 'cell_coarse' : 'cell_fine';
   const placeholders = cells.map(() => '?').join(',');
   const db = await getPoiDbHandle(cityId);
+  const withNav = await hasNavColumns(db, resolvedCity);
+  const extraCols = withNav
+    ? ', ext_id, street, nav_voice, nav_salience, nav_street, nav_at, nav_before, nav_ahead'
+    : ', ext_id, street';
 
   const rows = await db.getAllAsync<{
     id: number;
+    ext_id: string;
     name: string;
     category: PoiCategory;
     subtype: string;
     address: string;
+    street: string | null;
     lat: number;
     lon: number;
     rank: number;
     min_zoom: number;
+    nav_voice?: number | null;
+    nav_salience?: number | null;
+    nav_street?: string | null;
+    nav_at?: string | null;
+    nav_before?: string | null;
+    nav_ahead?: string | null;
   }>(
-    `SELECT id, name, category, subtype, address, lat, lon, rank, min_zoom
+    `SELECT id, name, category, subtype, address, lat, lon, rank, min_zoom${extraCols}
      FROM pois
      WHERE ${col} IN (${placeholders})
        AND min_zoom <= ?
@@ -510,13 +556,21 @@ export async function queryPoisInViewport(
 
   return rows.map((r) => ({
     id: r.id,
+    extId: r.ext_id,
     name: r.name,
     category: r.category,
     subtype: r.subtype,
     address: r.address,
+    street: r.street,
     lat: r.lat,
     lon: r.lon,
     rank: r.rank,
     minZoom: r.min_zoom,
+    navVoice: r.nav_voice == null ? null : r.nav_voice === 1,
+    navSalience: r.nav_salience ?? null,
+    navStreet: r.nav_street ?? null,
+    navAt: r.nav_at ?? null,
+    navBefore: r.nav_before ?? null,
+    navAhead: r.nav_ahead ?? null,
   }));
 }

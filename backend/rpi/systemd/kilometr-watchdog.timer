@@ -1,0 +1,11 @@
+[Unit]
+Description=Cykliczny watchdog kolektora Kilometr (co 2 min)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=2min
+AccuracySec=15s
+Unit=kilometr-watchdog.service
+
+[Install]
+WantedBy=timers.target

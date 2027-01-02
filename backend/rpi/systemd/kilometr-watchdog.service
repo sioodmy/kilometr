@@ -1,0 +1,7 @@
+[Unit]
+Description=Watchdog zdrowia i lacznosci kolektora Kilometr
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/kilometr-watchdog.sh

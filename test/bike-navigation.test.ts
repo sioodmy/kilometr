@@ -31,7 +31,6 @@ import { buildLivePlan } from '../src/services/notifications/content';
 import { buildIOSLiveActivity } from '../src/services/notifications/iosLiveActivity';
 import { buildLiveNavGuidance } from '../src/services/notifications/liveNavGuidance';
 import { computeTripProgress } from '../src/services/notifications/tripProgress';
-import { toAbsoluteMs } from '../src/services/notifications/format';
 import { pl } from '../src/i18n/pl';
 import type { BikeCoord, BikeDetailedRoute, BikeNavigationPlan, BikeRouteSegment } from '../src/services/bikeNavigation/types';
 import type { Connection, Leg } from '../src/types/models';
@@ -344,9 +343,11 @@ describe('nawigacja piesza: kwalifikacja, wskazówki i powiadomienia live', () =
     const tracker = new BikeNavigationTracker(plan);
     const off1 = tracker.update({ lat: 51.1075, lon: 17.0345, speedMps: 1.3, accuracyM: 8, timestampMs: 1000 });
     assert.equal(off1.offRoute, false);
-    const off2 = tracker.update({ lat: 51.1075, lon: 17.0345, speedMps: 1.3, accuracyM: 8, timestampMs: 4200 });
+    const off2 = tracker.update({ lat: 51.1075, lon: 17.0345, speedMps: 1.3, accuracyM: 8, timestampMs: 8000 });
     assert.equal(off2.offRoute, true);
-    assert.ok(off2.triggeredCues.some((c) => c.text.includes('Zszedłeś z trasy')));
+    assert.equal(off2.needsReroute, true);
+    // Tryb pieszy przelicza trasę po cichu bez alarmującego „Zszedłeś z trasy”.
+    assert.equal(off2.triggeredCues.filter((c) => c.stage === 'alert').length, 0);
   });
 
   it('wbudowuje wskazówki piesze w Android Live Update i iOS Dynamic Island podczas śledzenia podróży', () => {
@@ -383,7 +384,7 @@ describe('nawigacja piesza: kwalifikacja, wskazówki i powiadomienia live', () =
       legs: [walkLeg, tramLeg],
     };
 
-    const now = new Date(toAbsoluteMs(10 * 3600 + 120));
+    const now = new Date(`${conn.serviceDate}T10:02:00+01:00`);
     const progress = computeTripProgress(conn, { now });
     const activeWalk = findActiveWalkLegForProgress(conn, progress);
     assert.ok(activeWalk);
@@ -1120,5 +1121,147 @@ describe('audyt jakości wskazówek głosowych (5 miast, rower + pieszo)', () =>
     for (const item of STATIC_BIKE_PHRASE_BANK) {
       auditCueText(item.text, `phrase-bank:${item.key}`);
     }
+  });
+});
+
+describe('filtr widoczności, infrastruktura i stan shortcut (pieszo)', () => {
+  it('odrzuca POI adresowane do innej ulicy oraz respektuje odwróconą skalę rank z bazy SQLite', () => {
+    const { coords, segments } = buildPolyline([51.1, 17.03], [
+      { lenM: 120, bearingDeg: 0, seg: { streetName: 'ul. Świdnicka', roadKind: 'pedestrian' } },
+      { lenM: 120, bearingDeg: 90, seg: { streetName: 'ul. Oławska', roadKind: 'pedestrian' } },
+    ]);
+    const turnCoord = coords[1];
+    const wrongStreet = buildWalkNavigationPlan(
+      {
+        coords,
+        segments,
+        pois: [
+          {
+            name: 'Orlen',
+            class: 'fuel',
+            subclass: 'Stacja paliw',
+            rank: 650,
+            lat: turnCoord[0] - 0.0001,
+            lon: turnCoord[1] + 0.0001,
+            source: 'db',
+            street: 'ul. Powstańców Śląskich 12',
+          },
+        ],
+        waters: [],
+        parks: [],
+      },
+      { walkMeta: { toName: 'Rynek' } },
+    );
+    const rightWrong = wrongStreet.steps.find((s) => s.kind === 'right');
+    assert.equal(rightWrong?.landmark, undefined);
+
+    const dbHighRank = evaluateLandmarkPoi({
+      name: 'Wzorcowy Market',
+      class: 'shop',
+      subclass: 'Supermarket',
+      rank: 520,
+      lat: 51.1,
+      lon: 17.03,
+      source: 'db',
+    });
+    assert.ok(dbHighRank);
+    const dbRejected = evaluateLandmarkPoi({
+      name: 'Ukryty Lokal',
+      class: 'shop',
+      subclass: 'Galeria handlowa',
+      rank: 900,
+      lat: 51.1,
+      lon: 17.03,
+      source: 'db',
+      navVoice: false,
+    });
+    assert.equal(dbRejected, null);
+  });
+
+  it('łączy skręt ze schodami, rozpoznaje kierunek pionowy, peron i wejście metra', () => {
+    const { coords, segments } = buildPolyline([52.23, 21.01], [
+      { lenM: 90, bearingDeg: 0, seg: { streetName: 'ul. Marszałkowska', roadKind: 'pedestrian', layer: 0 } },
+      { lenM: 25, bearingDeg: 90, seg: { streetName: 'przejście', roadKind: 'steps', layer: -1 } },
+      { lenM: 50, bearingDeg: 90, seg: { streetName: 'przejście', roadKind: 'pedestrian', brunnel: 'tunnel', layer: -1 } },
+      { lenM: 35, bearingDeg: 90, seg: { streetName: 'peron', roadKind: 'platform', layer: -1 } },
+    ]);
+    const plan = buildWalkNavigationPlan(
+      { coords, segments, pois: [], waters: [], parks: [] },
+      {
+        walkMeta: {
+          toName: 'Metro Centrum',
+          isTransitStop: true,
+          entranceNum: '4',
+          entranceWheelchair: true,
+          nextTransitLine: 'M1',
+        },
+      },
+    );
+    const turnWithStairs = plan.steps.find((s) => s.kind === 'right');
+    assert.equal(turnWithStairs?.infraAfter, 'steps');
+    assert.equal(turnWithStairs?.stairsDirection, 'down');
+    assert.match(turnWithStairs?.cues.approach ?? '', /zejdź schodami/);
+    assert.ok(plan.steps.some((s) => s.kind === 'platform'));
+    const arrive = plan.steps[plan.steps.length - 1];
+    assert.match(arrive.cues.now ?? '', /wejściem numer 4/);
+    assert.match(arrive.cues.now ?? '', /winda/);
+    auditPlan(plan, 'walk-stairs-down-platform-metro');
+  });
+
+  it('przy przechodzeniu przez plac na skos przechodzi w stan shortcut bez alarmu off-route', () => {
+    const { coords, segments } = buildPolyline([51.1095, 17.0315], [
+      { lenM: 180, bearingDeg: 0, seg: { streetName: 'Rynek', roadKind: 'pedestrian' } },
+      { lenM: 180, bearingDeg: 90, seg: { streetName: 'ul. Oławska', roadKind: 'pedestrian' } },
+    ]);
+    const plan = buildWalkNavigationPlan(
+      { coords, segments, pois: [], waters: [], parks: [] },
+      { walkMeta: { toName: 'Galeria Dominikańska' } },
+    );
+    const tracker = new BikeNavigationTracker(plan);
+    const start = tracker.update({ lat: coords[0][0], lon: coords[0][1], speedMps: 1.4, headingDeg: 0, accuracyM: 8, timestampMs: 1000 });
+    assert.equal(start.offRoute, false);
+
+    // Krok po przekątnej przez środek dużego placu (>60 m od obwodu, ale w stronę narożnika).
+    const corner = coords[1];
+    const diag1 = tracker.update({
+      lat: coords[0][0] + (corner[0] - coords[0][0]) * 0.5,
+      lon: coords[0][1] + (coords[2][1] - coords[0][1]) * 0.5,
+      speedMps: 1.4,
+      headingDeg: 45,
+      accuracyM: 8,
+      timestampMs: 5000,
+    });
+    assert.ok(diag1.offsetM > 52, `oczekiwano offsetM > 52, było ${diag1.offsetM}`);
+    assert.equal(diag1.offRoute, false);
+    assert.equal(diag1.shortcut, true);
+    assert.equal(diag1.needsReroute, false);
+    assert.equal(diag1.triggeredCues.filter((c) => c.stage === 'alert').length, 0);
+
+    // Potwierdzenie kolejnego fixa poza pasem (> 60 m od obwodu) nadal bez komunikatu off-route.
+    const diag2 = tracker.update({
+      lat: coords[0][0] + (corner[0] - coords[0][0]) * 0.58,
+      lon: coords[0][1] + (coords[2][1] - coords[0][1]) * 0.58,
+      speedMps: 1.4,
+      headingDeg: 45,
+      accuracyM: 8,
+      timestampMs: 15000,
+    });
+    assert.ok(diag2.offsetM > 52, `oczekiwano offsetM > 52, było ${diag2.offsetM}`);
+    assert.equal(diag2.offRoute, false);
+    assert.equal(diag2.shortcut, true);
+    assert.equal(diag2.needsReroute, false);
+
+    // Powrót na odcinek docelowy po przekątnej nie uruchamia alarmu i przeskakuje narożnik.
+    const rejoin = tracker.update({
+      lat: coords[2][0],
+      lon: coords[0][1] + (coords[2][1] - coords[0][1]) * 0.85,
+      speedMps: 1.4,
+      headingDeg: 90,
+      accuracyM: 8,
+      timestampMs: 30000,
+    });
+    assert.equal(rejoin.offRoute, false);
+    assert.equal(rejoin.shortcut, false);
+    assert.equal(rejoin.nextStep.kind, 'arrive');
   });
 });
