@@ -280,7 +280,7 @@ export function LiveStopBoard({ stop, departures, scheduleAvailable, now, onVehi
     const isEstimated = Boolean(item.estimated && !item.live && item.delayMin);
     const delay = status(item.delayMin ?? null, !item.live, item.typicalDelayMin, standing, isEstimated);
     const clock = secondsToTimeString(item.expectedSec);
-    const time = isEstimated ? `~${clock}` : clock;
+    const time = clock;
     const countdown = s.departInMin(Math.round((item.expectedSec - now) / 60));
     const countdownColor = item.live ? delay.color : isEstimated ? scheme.warning : scheme.onSurface;
     const info = (

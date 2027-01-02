@@ -804,7 +804,7 @@ export function HomeDeparturesBoard({
             const timeStr = minutes <= 0 ? s.common.departNow : s.common.departIn(minutes);
             const isEstimated = Boolean(item.estimated && !item.live && item.delayMin);
             const rawClock = secondsToTimeString(item.expectedSec);
-            const clock = isEstimated ? `~${rawClock}` : rawClock;
+            const clock = rawClock;
             const delayMin = item.delayMin != null && item.delayMin > 0 ? Math.round(item.delayMin) : null;
             const status = item.live
               ? delayMin != null
