@@ -358,106 +358,102 @@ for (const n of realNeighbors) {
   `;
 }
 
-// 3 kompaktowe węzły kontekstowe po prawej stronie mapy: czas + pogoda + komunikaty (jasne web nad ciemniejszym GZM).
-const timeNode = {
-  accent: '#b9c6e8',
-  stroke: '#39425c',
-  text: '15:03, dzień roboczy',
-  rightX: 892,
-  y: 294,
-};
-const weatherNode = {
-  accent: '#8cc8e8',
-  stroke: '#325466',
-  text: '5°C · deszcz',
-  rightX: 892,
-  y: 342,
-};
-const keywordNode = {
-  accent: '#e8be78',
-  stroke: '#54452a',
-  text: '„objazd” · „prace”',
-  rightX: 892,
-  y: 390,
-};
+// 3 kapsuły sygnałów kontekstowych po prawej stronie mapy: wyrazista forma kapsuły (rx=17),
+// własne barwione wypełnienie kategorii i okrągła ikona po lewej odróżniają je od prostokątów pojazdów GPS.
+const contextSpecs = [
+  {
+    id: 'time',
+    accent: '#9fb4f2',
+    fill: '#181d31',
+    stroke: '#4e5d94',
+    circleBg: '#273054',
+    textColor: '#e9eeff',
+    text: '15:03, dzień roboczy',
+    y: 292,
+    iconW: 21,
+  },
+  {
+    id: 'weather',
+    accent: '#7cd0f5',
+    fill: '#12222e',
+    stroke: '#3c718f',
+    circleBg: '#1b364a',
+    textColor: '#e4f3fc',
+    text: '5°C · deszcz',
+    y: 342,
+    iconW: 21,
+  },
+  {
+    id: 'keywords',
+    accent: '#eab86b',
+    fill: '#241c11',
+    stroke: '#7e5f2e',
+    circleBg: '#3a2c17',
+    textColor: '#f8efe2',
+    text: '„objazd” · „prace”',
+    y: 392,
+    iconW: 36,
+  },
+];
 
 let contextNodesSvg = '';
-{
-  const tagH = 33;
-  const textW = measureTextPx(timeNode.text, 12.2);
-  const tagW = 10 + 15 + 8 + textW + 12;
-  const bx = timeNode.rightX - tagW;
-  const by = timeNode.y;
-  const anchorX = bx;
-  const anchorY = by + tagH / 2;
-  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${timeNode.accent}" stroke-width="1.4" stroke-dasharray="5 5" opacity="0.68"/>`;
-  contextNodesSvg += `
-    <g>
-      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="9.5" fill="#0d1511" fill-opacity="0.93" stroke="${timeNode.stroke}" stroke-width="1.2"/>
-      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="3.4" fill="#0d1511" stroke="${timeNode.accent}" stroke-width="1.5"/>
-      <g transform="translate(${r1(bx + 10)}, ${r1(by + 9)}) scale(0.625)">
-        <path d="${ICON_PATH.schedule}" fill="${timeNode.accent}"/>
-      </g>
-      <text x="${r1(bx + 32)}" y="${r1(by + tagH / 2 + 4.3)}" fill="#dde7df" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.2" font-weight="700">${esc(timeNode.text)}</text>
-    </g>
-  `;
-}
-
-{
-  const tagH = 33;
-  const textW = measureTextPx(weatherNode.text, 12.2);
-  const tagW = 10 + 16 + 8 + textW + 12;
-  const bx = weatherNode.rightX - tagW;
-  const by = weatherNode.y;
-  const anchorX = bx;
-  const anchorY = by + tagH / 2;
-  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${weatherNode.accent}" stroke-width="1.4" stroke-dasharray="5 5" opacity="0.68"/>`;
-  contextNodesSvg += `
-    <g>
-      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="9.5" fill="#0d1511" fill-opacity="0.93" stroke="${weatherNode.stroke}" stroke-width="1.2"/>
-      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="3.4" fill="#0d1511" stroke="${weatherNode.accent}" stroke-width="1.5"/>
-      <g transform="translate(${r1(bx + 10)}, ${r1(by + 6)}) scale(0.66)">
-        <path d="${ICON_PATH.rain}" fill="${weatherNode.accent}"/>
-        <line x1="7" y1="22" x2="5.5" y2="25.5" stroke="${weatherNode.accent}" stroke-width="2.1" stroke-linecap="round"/>
-        <line x1="12.5" y1="22" x2="11" y2="25.5" stroke="${weatherNode.accent}" stroke-width="2.1" stroke-linecap="round"/>
-        <line x1="18" y1="22" x2="16.5" y2="25.5" stroke="${weatherNode.accent}" stroke-width="2.1" stroke-linecap="round"/>
-      </g>
-      <text x="${r1(bx + 32)}" y="${r1(by + tagH / 2 + 4.3)}" fill="#dde7df" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.2" font-weight="700">${esc(weatherNode.text)}</text>
-    </g>
-  `;
-}
-
-{
-  // Węzeł słów kluczowych: ciemniejszy favicon GZM POD spodem, a jasna wyraźna ikona web NA WIERZCHU.
-  const tagH = 33;
-  const textW = measureTextPx(keywordNode.text, 12.2);
-  const iconsBlockW = 36;
-  const tagW = 9 + iconsBlockW + 8 + textW + 12;
-  const bx = keywordNode.rightX - tagW;
-  const by = keywordNode.y;
-  const anchorX = bx;
-  const anchorY = by + tagH / 2;
+for (const c of contextSpecs) {
+  const tagH = 34;
+  const rx = tagH / 2;
+  const textW = measureTextPx(c.text, 12.2);
+  const padL = 7;
+  const gap = 9;
+  const padR = 14;
+  const tagW = padL + c.iconW + gap + textW + padR;
+  const bx = 892 - tagW;
+  const by = c.y;
   const cy = by + tagH / 2;
-  const cWebX = bx + 18.5;
-  const cGzmX = bx + 32;
 
-  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(anchorX)}" y2="${r1(anchorY)}" stroke="${keywordNode.accent}" stroke-width="1.4" stroke-dasharray="5 5" opacity="0.68"/>`;
-  contextNodesSvg += `
-    <g>
-      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="9.5" fill="#0d1511" fill-opacity="0.93" stroke="${keywordNode.stroke}" stroke-width="1.2"/>
-      <circle cx="${r1(anchorX)}" cy="${r1(anchorY)}" r="3.4" fill="#0d1511" stroke="${keywordNode.accent}" stroke-width="1.5"/>
+  signalLinesSvg += `<line x1="${r1(t160X)}" y1="${r1(t160Y)}" x2="${r1(bx)}" y2="${r1(cy)}" stroke="${c.accent}" stroke-width="1.4" stroke-dasharray="2 4" opacity="0.72"/>`;
+
+  let iconSvg = '';
+  if (c.id === 'time') {
+    const icx = bx + padL + 10.5;
+    iconSvg = `
+      <circle cx="${r1(icx)}" cy="${r1(cy)}" r="10.5" fill="${c.circleBg}" stroke="${c.stroke}" stroke-width="1"/>
+      <g transform="translate(${r1(icx - 7)}, ${r1(cy - 7)}) scale(0.5833)">
+        <path d="${ICON_PATH.schedule}" fill="#d6e2ff"/>
+      </g>
+    `;
+  } else if (c.id === 'weather') {
+    const icx = bx + padL + 10.5;
+    iconSvg = `
+      <circle cx="${r1(icx)}" cy="${r1(cy)}" r="10.5" fill="${c.circleBg}" stroke="${c.stroke}" stroke-width="1"/>
+      <g transform="translate(${r1(icx - 6.8)}, ${r1(cy - 7.8)}) scale(0.5667)">
+        <path d="${ICON_PATH.rain}" fill="#bdeaff"/>
+        <line x1="7" y1="22" x2="5.5" y2="25.5" stroke="#bdeaff" stroke-width="2.2" stroke-linecap="round"/>
+        <line x1="12.5" y1="22" x2="11" y2="25.5" stroke="#bdeaff" stroke-width="2.2" stroke-linecap="round"/>
+        <line x1="18" y1="22" x2="16.5" y2="25.5" stroke="#bdeaff" stroke-width="2.2" stroke-linecap="round"/>
+      </g>
+    `;
+  } else {
+    const cWebX = bx + padL + 10.5;
+    const cGzmX = bx + padL + 24.5;
+    iconSvg = `
       <!-- Kółko pod spodem: przyciemniony favicon Metropolii GZM -->
-      <circle cx="${r1(cGzmX)}" cy="${r1(cy)}" r="9.5" fill="#b4bcbf" stroke="#0d1511" stroke-width="1.7"/>
-      <g transform="translate(${r1(cGzmX - 5.6)}, ${r1(cy - 5.6)}) scale(0.467)">
+      <circle cx="${r1(cGzmX)}" cy="${r1(cy)}" r="10" fill="#aeb6ba" stroke="${c.fill}" stroke-width="1.8"/>
+      <g transform="translate(${r1(cGzmX - 5.8)}, ${r1(cy - 5.8)}) scale(0.483)">
         <path d="M12 10.6 L7.8 6.4 L10.0 4.2 L12 6.2 L14.0 4.2 L16.2 6.4 Z" fill="#940050"/>
         <path d="M3 20.5 V6.2 L12 14.5 L21 6.2 V20.5 H16.8 V13.8 L12 18.2 L7.2 13.8 V20.5 Z" fill="#940050"/>
       </g>
       <!-- Kółko na wierzchu: jasna, wyraźna ikona web -->
-      <circle cx="${r1(cWebX)}" cy="${r1(cy)}" r="9.8" fill="#ebf4f8" stroke="#0d1511" stroke-width="1.8"/>
-      <g transform="translate(${r1(cWebX - 6.9)}, ${r1(cy - 6.9)}) scale(0.575)">
+      <circle cx="${r1(cWebX)}" cy="${r1(cy)}" r="10.5" fill="#ebf4f8" stroke="${c.fill}" stroke-width="1.8"/>
+      <g transform="translate(${r1(cWebX - 7.1)}, ${r1(cy - 7.1)}) scale(0.5917)">
         <path d="${ICON_PATH.web}" fill="#143242"/>
       </g>
-      <text x="${r1(bx + 9 + iconsBlockW + 7)}" y="${r1(by + tagH / 2 + 4.3)}" fill="#dde7df" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.2" font-weight="700">${esc(keywordNode.text)}</text>
+    `;
+  }
+
+  contextNodesSvg += `
+    <g>
+      <rect x="${r1(bx)}" y="${r1(by)}" width="${tagW}" height="${tagH}" rx="${rx}" fill="${c.fill}" fill-opacity="0.90" stroke="${c.stroke}" stroke-width="1.4"/>
+      ${iconSvg}
+      <text x="${r1(bx + padL + c.iconW + gap)}" y="${r1(cy + 4.3)}" fill="${c.textColor}" font-family="Inter, DejaVu Sans, sans-serif" font-size="12.2" font-weight="700">${esc(c.text)}</text>
     </g>
   `;
 }
@@ -676,9 +672,7 @@ for (let idx = 0; idx < compactRows.length; idx++) {
     <text x="332" y="${r.y + 29}" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="11.5" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
     <text x="332" y="${r.y + 60}" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="25" font-weight="800">${esc(r.realTime)}</text>
     ${renderDelayPill({ x: 412, y: r.y + 39, text: r.delayBadge, large: false })}
-    <text x="332" y="${r.y + 81}" font-family="Inter, DejaVu Sans, sans-serif" font-size="13">
-      <tspan fill="#7e9183">planowo</tspan><tspan dx="6" fill="#8fa394" text-decoration="line-through">${esc(r.sched)}</tspan>
-    </text>
+    <text x="332" y="${r.y + 81}" fill="#8fa394" font-family="Inter, DejaVu Sans, sans-serif" font-size="14" font-weight="600" text-decoration="line-through">${esc(r.sched)}</text>
 
     <!-- Pionowy separator oddzielający benchmarki po prawej -->
     <line x1="${SEP_X}" y1="${r.y + 16}" x2="${SEP_X}" y2="${r.y + 80}" stroke="#2b3f32" stroke-width="1.4"/>
@@ -834,9 +828,7 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
   <text x="92" y="518" fill="#b7c6b9" font-family="Inter, DejaVu Sans, sans-serif" font-size="12" font-weight="600" letter-spacing="0.4">RZECZYWISTY ODJAZD</text>
   <text x="92" y="554" fill="#eef4ee" font-family="Inter Display, Inter, DejaVu Sans, sans-serif" font-size="32" font-weight="800">15:15</text>
   ${renderDelayPill({ x: 192, y: 528, text: '+12 min', large: true })}
-  <text x="92" y="577" font-family="Inter, DejaVu Sans, sans-serif" font-size="13.5">
-    <tspan fill="#7e9183">planowo</tspan><tspan dx="6" fill="#8fa394" text-decoration="line-through">15:03</tspan>
-  </text>
+  <text x="92" y="577" fill="#8fa394" font-family="Inter, DejaVu Sans, sans-serif" font-size="15" font-weight="600" text-decoration="line-through">15:03</text>
 
   <!-- Pionowy separator wyrównany idealnie z dolnymi wierszami -->
   <line x1="${SEP_X}" y1="508" x2="${SEP_X}" y2="576" stroke="#2b3f32" stroke-width="1.4"/>
