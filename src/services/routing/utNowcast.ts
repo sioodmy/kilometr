@@ -1,4 +1,4 @@
-// Silnik inferencji UT-Nowcast na urządzeniu (Android/iOS/Web/Node, bez zależności natywnych).
+// Silnik inferencji Kilometr Duga na urządzeniu (Android/iOS/Web/Node, bez zależności natywnych).
 // Szacuje bieżące opóźnienie tramwajów i autobusów bez nadajników GPS z 99 uniwersalnych cech
 // przestrzenno-czasowych (topologia GTFS, pole ruchu live, wspólny korytarz, całka po trasie,
 // pogoda, polskie święta i aktywne komunikaty) oraz zwraca skalibrowany przedział CQR [q10, q90].
