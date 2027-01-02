@@ -192,7 +192,7 @@ const target160 = {
 };
 const [t160X, t160Y] = latLonToScreen(target160.lat, target160.lon);
 
-function buildMyslowiceMapSvg() {
+function buildMyslowiceMapSvg(dottedFieldSvg = '') {
   const PAD = 30;
   const inView = (x, y) =>
     x >= MAP_X - PAD && x <= MAP_X + MAP_W + PAD && y >= MAP_Y - PAD && y <= MAP_Y + MAP_H + PAD;
@@ -299,6 +299,7 @@ function buildMyslowiceMapSvg() {
     <path d="${layers.building.join('')}" fill="${MAP_COLORS.building}" stroke="${MAP_COLORS.buildingEdge}" stroke-width="0.6"/>
     <path d="${layers.rail.join('')}" fill="none" stroke="${MAP_COLORS.rail}" stroke-width="1.3" stroke-dasharray="4 3"/>
     <path d="${layers.minor.join('')}" fill="none" stroke="${MAP_COLORS.minor}" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+    ${dottedFieldSvg ? `<g>${dottedFieldSvg}</g>` : ''}
     <path d="${layers.major.join('')}" fill="none" stroke="${MAP_COLORS.casing}" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
     <path d="${layers.major.join('')}" fill="none" stroke="${MAP_COLORS.major}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
     <path d="${layers.motorway.join('')}" fill="none" stroke="${MAP_COLORS.casing}" stroke-width="7.2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -481,84 +482,81 @@ const ghostBadge = renderLineBadge({
   size: 'xxs',
 });
 
-// Pole kropek (dot-matrix / halftone probability field) zamiast rozmytego glow i strzałki:
-// rozlewa się organicznie od ghosta 160 wzdłuż korytarza i koncentruje w punkcie predykcji Duga 0.1.
+// Zwarte, drobne pole heksagonalnych kropek wtopione pod główne ulice i trasę 160:
+// wypływa miękko spod prawej-górnej krawędzi ghosta 160 ponad załomem trasy i łączy się z ogniskiem Duga 0.1.
 function buildDottedFieldSvg() {
-  const ghostCx = ghostX + ghostW * 0.56;
-  const ghostCy = ghostY + ghostH * 0.5;
-  // Krzywa przejścia od chipa ghosta 160 przez punkt na trasie wprost do punktu Duga 0.1.
-  const ctrlX = 434;
-  const ctrlY = 342;
+  const startX = ghostX + ghostW * 0.72;
+  const startY = ghostY - 1;
+  // Łuk biegnący nad ciemną otwartą strefą (powyżej kolanka trasy 160), żeby nie ginął pod casingiem trasy.
+  const ctrlX = 424;
+  const ctrlY = 322;
   const samples = [];
   const N = 32;
   for (let i = 0; i <= N; i++) {
     const t = i / N;
     const mt = 1 - t;
-    const sx = mt * mt * ghostCx + 2 * mt * t * ctrlX + t * t * t160X;
-    const sy = mt * mt * ghostCy + 2 * mt * t * ctrlY + t * t * t160Y;
+    const sx = mt * mt * startX + 2 * mt * t * ctrlX + t * t * t160X;
+    const sy = mt * mt * startY + 2 * mt * t * ctrlY + t * t * t160Y;
     samples.push([sx, sy, t]);
   }
 
-  const step = 7.5;
-  const minX = Math.max(MAP_X + 6, Math.floor((ghostX - 42) / step) * step);
-  const maxX = Math.min(MAP_X + MAP_W - 6, Math.ceil((t160X + 115) / step) * step);
-  const minY = Math.max(MAP_Y + 6, Math.floor((t160Y - 102) / step) * step);
-  const maxY = Math.min(MAP_Y + MAP_H - 6, Math.ceil((ghostY + ghostH + 46) / step) * step);
+  // Siatka heksagonalna obrócona równolegle do korytarza (~-28 stopni), wtapiająca się w mapę.
+  const angle = -0.49;
+  const ca = Math.cos(angle);
+  const sa = Math.sin(angle);
+  const stepX = 5.4;
+  const stepY = stepX * 0.866;
 
   const dots = [];
-  for (let gy = minY; gy <= maxY; gy += step) {
-    for (let gx = minX; gx <= maxX; gx += step) {
-      // 1. Główne ognisko predykcji w punkcie Duga 0.1 (rozszerzone lekko wzdłuż korytarza).
+  let rowIdx = 0;
+  for (let v = -56; v <= 56; v += stepY, rowIdx++) {
+    const offset = rowIdx % 2 === 0 ? 0 : stepX * 0.5;
+    for (let u = -142; u <= 54; u += stepX) {
+      const gx = t160X + (u + offset) * ca - v * sa;
+      const gy = t160Y + (u + offset) * sa + v * ca;
+      if (gx < MAP_X + 6 || gx > MAP_X + MAP_W - 6 || gy < MAP_Y + 6 || gy > MAP_Y + MAP_H - 6) continue;
+
+      // 1. Zwarte ognisko w punkcie Duga 0.1.
       const dxM = gx - t160X;
       const dyM = gy - t160Y;
-      const dMainSq = dxM * dxM * 0.82 + dyM * dyM * 1.08;
-      const fMain = Math.exp(-dMainSq / (2 * 48 * 48));
+      const fMain = Math.exp(-(dxM * dxM * 0.92 + dyM * dyM * 1.15) / (2 * 23 * 23));
 
-      // 2. Rozlewający się strumień łączący ghosta 160 z punktem Duga 0.1.
+      // 2. Wyraźny, ale smukły strumień łączący ghosta 160 z ogniskiem Duga 0.1.
       let bestBridge = 0;
       let bestT = 0;
       for (let i = 0; i < samples.length; i++) {
         const [sx, sy, t] = samples[i];
         const dSq = (gx - sx) * (gx - sx) + (gy - sy) * (gy - sy);
-        const sigma = 18 + t * 23;
-        const amp = 0.56 + 0.44 * Math.pow(t, 0.7);
-        const v = amp * Math.exp(-dSq / (2 * sigma * sigma));
-        if (v > bestBridge) {
-          bestBridge = v;
+        const sigma = 8.2 + t * 11.2;
+        const amp = 0.74 + 0.22 * Math.pow(t, 0.75);
+        const valCurve = amp * Math.exp(-dSq / (2 * sigma * sigma));
+        if (valCurve > bestBridge) {
+          bestBridge = valCurve;
           bestT = t;
         }
       }
 
-      // 3. Miękka obwódka kropek wypływająca spod ghosta 160.
-      const dxG = gx - ghostCx;
-      const dyG = gy - ghostCy;
-      const fGhost = 0.64 * Math.exp(-(dxG * dxG + dyG * dyG) / (2 * 27 * 27));
+      let val = 1 - (1 - fMain) * (1 - bestBridge * 0.94);
 
-      // Gładka fuzja metaball (bez szwów).
-      let val = 1 - (1 - fMain) * (1 - bestBridge * 0.88) * (1 - fGhost * 0.68);
+      // Organiczne rozpraszanie na brzegach strumienia, żeby końcówki miękko wsiąkały w mapę.
+      const n1 = Math.sin(gx * 0.21 + gy * 0.14) * Math.cos(gx * 0.13 - gy * 0.22);
+      val *= 0.88 + 0.14 * n1;
+      if (val < 0.16) continue;
 
-      // Subtelna, deterministyczna modulacja brzegu dla organicznego efektu rozlania.
-      const organic = 0.90 + 0.10 * Math.sin(gx * 0.095 + gy * 0.07) * Math.cos(gx * 0.05 - gy * 0.11);
-      val *= organic;
+      // Omijamy wnętrze chipa ghosta 160.
+      if (gx >= ghostX - 1 && gx <= ghostX + ghostW + 1 && gy >= ghostY - 1 && gy <= ghostY + ghostH + 1) continue;
 
-      if (val < 0.12) continue;
-
-      // Subtelny oddech wokół samych punktów Dugi i rzeczywistej pozycji, żeby punkty były ostre.
-      const dReal = Math.hypot(gx - realDotX, gy - realDotY);
-      const dPin = Math.hypot(gx - t160X, gy - t160Y);
-      if (dReal < 9.5 || dPin < 10) continue;
-
-      const norm = Math.min(1, (val - 0.12) / 0.88);
-      const radius = 0.65 + Math.pow(norm, 1.05) * 1.85;
-      const opacity = 0.22 + Math.pow(norm, 0.85) * 0.74;
+      const norm = Math.min(1, (val - 0.16) / 0.84);
+      const radius = 0.68 + Math.pow(norm, 1.0) * 0.85;
+      const opacity = 0.18 + Math.pow(norm, 0.88) * 0.56;
       const color =
         norm > 0.70
-          ? '#a6f7d2'
-          : norm > 0.40
-            ? '#64d9a6'
-            : bestT > 0.30
-              ? '#34bf8e'
-              : '#3ea887';
+          ? '#7eeac0'
+          : norm > 0.42
+            ? '#46cb99'
+            : bestT > 0.22
+              ? '#34ab81'
+              : '#2d9270';
 
       dots.push(
         `<circle cx="${r1(gx)}" cy="${r1(gy)}" r="${radius.toFixed(2)}" fill="${color}" opacity="${opacity.toFixed(2)}"/>`,
@@ -700,7 +698,7 @@ for (let idx = 0; idx < compactRows.length; idx++) {
   `;
 }
 
-const mapVectorSvg = buildMyslowiceMapSvg();
+const mapVectorSvg = buildMyslowiceMapSvg(dottedFieldSvg);
 
 const subtitleText = 'Wyznaczanie opóźnień pojazdów bez pozycji live';
 const subtitleFontSize = 24;
@@ -777,11 +775,8 @@ const svg = `<?xml version="1.0" encoding="UTF-8"?>
   <rect x="64" y="176" width="856" height="416" rx="24" fill="#152019" stroke="#283a2e" stroke-width="1.4"/>
 
   <g clip-path="url(#mapCardClip)">
-    <!-- Prawdziwe warstwy wektorowe OSM/OpenFreeMap Mysłowic + trasa linii 160 -->
+    <!-- Prawdziwe warstwy wektorowe OSM/OpenFreeMap Mysłowic + wtopione pole kropek + trasa 160 -->
     ${mapVectorSvg}
-
-    <!-- Geometryczne pole kropek (dot-matrix) rozlewające się od ghosta 160 do punktu Duga 0.1 -->
-    <g>${dottedFieldSvg}</g>
 
     <!-- Linie sygnału od sąsiednich pojazdów GPS, czasu, pogody i słów kluczowych do Duga 0.1 -->
     ${signalLinesSvg}
